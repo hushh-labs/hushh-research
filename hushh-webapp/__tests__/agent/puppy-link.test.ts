@@ -139,6 +139,34 @@ describe("derivePuppyLink", () => {
   it("names a device with a blank name rather than rendering nothing", () => {
     const link = derivePuppyLink([row({ device_name: "  " })], NOW);
     expect(link.device?.name).toBe("your Mac");
+    expect(derivePuppyLink([row({ platform: "windows", device_name: "  " })], NOW).device?.name).toBe(
+      "your Windows computer",
+    );
+    expect(derivePuppyLink([row({ platform: "linux", device_name: "  " })], NOW).device?.name).toBe(
+      "your Linux computer",
+    );
+  });
+
+  it("accepts active Windows and Linux desktop devices while rejecting unknown platforms", () => {
+    const win = derivePuppyLink(
+      [row({ device_id: "win-1", platform: "windows", device_name: "Work PC", last_heartbeat_at: NOW })],
+      NOW,
+    );
+    expect(win.state).toBe("live");
+    expect(win.device?.name).toBe("Work PC");
+
+    const lin = derivePuppyLink(
+      [row({ device_id: "lin-1", platform: "linux", device_name: "ThinkPad", last_heartbeat_at: NOW })],
+      NOW,
+    );
+    expect(lin.state).toBe("live");
+    expect(lin.device?.name).toBe("ThinkPad");
+
+    const unknown = derivePuppyLink(
+      [row({ device_id: "sol-1", platform: "solaris", last_heartbeat_at: NOW })],
+      NOW,
+    );
+    expect(unknown.state).toBe("unlinked");
   });
 
   it("picks the active device with the freshest heartbeat", () => {

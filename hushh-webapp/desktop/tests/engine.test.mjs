@@ -26,12 +26,12 @@ before(async () => {
 });
 after(() => rm(folder, { recursive: true, force: true }));
 
-async function withEngine(fault, use) {
+async function withEngine(fault, use, options) {
   process.env.FAKE_ENGINE = fault;
   process.env.LLAMA_ARG_HOST = "0.0.0.0";
   const seen = [];
   const onStatus = ({ state, processor }) => seen.push(processor ? `${state} ${processor}` : state);
-  const engine = createLocalEngine({ dataDir: folder, engineDir: folder, onStatus });
+  const engine = createLocalEngine({ dataDir: folder, engineDir: folder, onStatus, ...options });
   try {
     await use(engine, seen);
   } finally {
@@ -61,7 +61,7 @@ test("an answer streams in, with whole tool calls at the end", { skip }, () =>
   }),
 );
 
-for (const fault of ["graphics-start", "graphics-answer"]) {
+for (const fault of ["graphics-start", "graphics-answer", "graphics-read"]) {
   test(`the processor takes over after ${fault} fails`, { skip }, () =>
     withEngine(fault, async (engine, seen) => {
       assert.equal((await answerOf(engine)).text, "Processor");
@@ -80,6 +80,21 @@ test("failures say what went wrong", { skip }, async () => {
   await withEngine("", (engine) =>
     assert.rejects(answerOf(engine, { model: "other" }), { code: "no_model" }),
   );
+});
+
+test("the app knows which server runs, also after a new one took over", { skip }, async () => {
+  const seen = [];
+  await withEngine(
+    "graphics-answer",
+    async (engine) => {
+      await answerOf(engine);
+      assert.notEqual(seen.at(-1), null);
+      process.kill(seen.at(-1), 0);
+    },
+    { onServer: (pid) => seen.push(pid) },
+  );
+  assert.equal(seen.at(-1), null);
+  assert.throws(() => process.kill(seen.findLast(Boolean), 0), { code: "ESRCH" });
 });
 
 test("stopping an answer ends it at once and keeps the engine", { skip }, () =>

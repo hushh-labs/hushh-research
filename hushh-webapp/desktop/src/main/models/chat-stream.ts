@@ -25,6 +25,7 @@ interface StreamEvent {
   model?: string;
   timings?: Timings;
   error?: { message?: string };
+  prompt_progress?: object;
   choices?: {
     delta?: { content?: string; reasoning_content?: string; tool_calls?: ToolCallPart[] };
     finish_reason?: string | null;
@@ -58,6 +59,8 @@ export async function* readChatStream(
     if (data === "[DONE]") return;
     const event = JSON.parse(data) as StreamEvent;
     if (event.error) throw new Error(event.error.message);
+    // Reading a long question can take minutes on a slow computer. Without a sign of life it looks stuck.
+    if (event.prompt_progress) yield {};
     const choice = event.choices?.[0];
     if (!choice) continue;
     const { content, reasoning_content: reasoning, tool_calls: parts = [] } = choice.delta ?? {};

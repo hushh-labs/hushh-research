@@ -29,6 +29,7 @@ area("no", () => {
     await expect(sheet.getByText("Done")).toBeVisible();
     await expect(task).toBeChecked();
     await sheet.getByRole("button", { name: /^Remove .*buy stamps/i }).click();
+    await one.button("Remove").click();
     await expect(sheet.getByText("Nothing here yet.")).toBeVisible();
     await page.keyboard.press("Escape");
   });

@@ -62,6 +62,12 @@ export interface LocalSearchResult {
   createdAt: string;
 }
 
+/** What was typed but not sent. Without a chat id it is for a new chat. */
+export interface LocalDraft {
+  chatId: string | null;
+  text: string;
+}
+
 export interface LocalCard {
   id: string;
   surface: LocalSurfaceMessage;
@@ -128,6 +134,10 @@ export interface LocalAgentBridge {
   stop(): Promise<void>;
   /** A button on a card. The changed message arrives through onMessage. */
   cardAction(messageId: string, intent: string): Promise<void>;
+  /** Newest first. */
+  listDrafts(): Promise<LocalDraft[]>;
+  /** Empty text removes it. */
+  saveDraft(chatId: string | null, text: string): Promise<void>;
   listFiles(): Promise<LocalFile[]>;
   saveFile(name: LocalFileName, text: string, version: number): Promise<LocalFileSave>;
   listPlans(): Promise<LocalPlans>;

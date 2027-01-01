@@ -68,10 +68,10 @@ export function PuppyPairingCard({
 
   return (
     <div className={cn("space-y-4", className)} data-testid="puppy-pairing-card">
-      {mode === "revoked" && <p>This Mac was unlinked. Follow these steps to reconnect it.</p>}
+      {mode === "revoked" && <p>This computer was unlinked. Follow these steps to reconnect it.</p>}
       <ol className="list-decimal space-y-3 pl-5 text-left leading-relaxed marker:font-medium marker:text-foreground">
         <li>
-          <strong className="block font-medium text-foreground">Choose a local model on your Mac</strong>
+          <strong className="block font-medium text-foreground">Choose a local model on your computer</strong>
           {mode === "unlinked" && (
             <>
               <a
@@ -90,14 +90,14 @@ export function PuppyPairingCard({
         </li>
         <li>
           <strong className="block font-medium text-foreground">Link this account</strong>
-          In Hermes on your Mac, run
+          In Hermes on your computer, run
           <CopyCommand command={puppyConnectCommand()} />
-          Approve the link in your browser and keep the Puppy relay running on your Mac.
+          Approve the link in your browser and keep the Puppy relay running on your computer.
         </li>
         <li>
           <strong className="block font-medium text-foreground">Enable Puppy in Trusted devices</strong>
           {trustedDevicesLink ? "Open Trusted devices." : "Check the connection to refresh this list."}{" "}
-          Turn on <strong className="font-medium text-foreground">Enable Puppy</strong> for your Mac,
+          Turn on <strong className="font-medium text-foreground">Enable Puppy</strong> for your computer,
           then tap <strong className="font-medium text-foreground">Test model</strong>. Linking alone does
           not give One access to your model.
         </li>

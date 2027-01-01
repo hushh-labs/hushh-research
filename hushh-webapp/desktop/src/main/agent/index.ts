@@ -18,6 +18,9 @@ const CALLS: AgentCall[] = [
   "vault:create",
   "vault:unlock",
   "vault:recover",
+  "vault:needs-recovery-key",
+  "vault:renew-recovery-key",
+  "vault:confirm-recovery-key",
   "agent:list-chats",
   "agent:open-chat",
   "agent:rename-chat",
@@ -29,6 +32,8 @@ const CALLS: AgentCall[] = [
   "agent:rate-reply",
   "agent:stop",
   "agent:card-action",
+  "agent:list-drafts",
+  "agent:save-draft",
   "agent:list-files",
   "agent:save-file",
   "agent:list-plans",
@@ -46,6 +51,7 @@ const NOTICES: Record<LocalNotice, string> = {
 /** Starts the agent's process when it is needed, and ends it to lock the vault. */
 export function addAgent(desktop: Desktop, modelHost: ModelHost) {
   let running: UtilityProcess | null = null;
+  let server: number | null = null;
   let locking: Promise<void> | null = null;
   let lastId = 0;
   const vault = { unlocked: false };
@@ -139,6 +145,7 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
     });
     agent.on("exit", () => {
       running = null;
+      server = null;
       vault.unlocked = false;
       abortAgentStreams();
       for (const call of waiting.values()) call.reject(new Error("AGENT_STOPPED"));
@@ -171,6 +178,17 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
     });
   }
 
+  /** The model server goes first: left to end by itself, it crashes on a Mac. */
+  function end(agent: UtilityProcess) {
+    try {
+      if (server) process.kill(server, "SIGKILL");
+    } catch {
+      // It has already ended.
+    }
+    server = null;
+    agent.kill();
+  }
+
   function lock() {
     const agent = running;
     if (!agent) return locking ?? modelHost.releaseForVaultLock();
@@ -179,7 +197,7 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
       const ended = new Promise((resolve) => agent.once("exit", resolve));
       const late = new Promise((resolve) => setTimeout(resolve, LOCK_LIMIT));
       await Promise.race([send(agent, "vault:lock", []).catch(() => {}), late]);
-      agent.kill();
+      end(agent);
       await ended;
       await modelHost.releaseForVaultLock();
       locking = null;
@@ -199,9 +217,13 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
       if (contents === desktop.window?.webContents) void lock();
     }),
   );
+<<<<<<< HEAD
   desktop.onQuit(() => {
     abortAgentStreams();
     running?.kill();
   });
+=======
+  desktop.onQuit(() => running && end(running));
+>>>>>>> origin/dev
   return vault;
 }

@@ -73,7 +73,13 @@ export class Planner {
         ? scheduleChange({ ...schedule, nextAt, version: schedule.version + 1 })
         : { id: schedule.id, remove: true },
     ]);
-    const done = await this.agent.runScheduled(schedule);
+    const done = await this.agent.runScheduled(schedule).catch(async (error: Error) => {
+      if (error.message !== "AGENT_BUSY") throw error;
+      // A question came first. The next look tries again.
+      await opened.write([scheduleChange(schedule)]);
+      return null;
+    });
+    if (done === null) return;
     this.tell(done ? "schedule_done" : "schedule_failed");
   }
 }

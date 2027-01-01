@@ -368,6 +368,31 @@ def test_trusted_device_vault_handoff_accepts_only_bounded_ciphertext() -> None:
         )
 
 
+@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
+def test_trusted_device_authorization_accepts_desktop_platforms(platform: str) -> None:
+    request = account.TrustedDeviceAuthorizationRequest(
+        redirect_uri="http://127.0.0.1:49152/callback",
+        code_challenge="c" * 43,
+        device_public_key=base64.b64encode(b"d" * 96).decode("ascii"),
+        device_name=f"One on {platform}",
+        platform=platform,
+        state="s" * 32,
+    )
+    assert request.platform == platform
+
+
+def test_trusted_device_authorization_rejects_unknown_platform() -> None:
+    with pytest.raises(ValueError):
+        account.TrustedDeviceAuthorizationRequest(
+            redirect_uri="http://127.0.0.1:49152/callback",
+            code_challenge="c" * 43,
+            device_public_key=base64.b64encode(b"d" * 96).decode("ascii"),
+            device_name="One on solaris",
+            platform="solaris",
+            state="s" * 32,
+        )
+
+
 @pytest.mark.asyncio
 async def test_trusted_device_exchange_identity_uses_verified_firebase_email(
     monkeypatch: pytest.MonkeyPatch,

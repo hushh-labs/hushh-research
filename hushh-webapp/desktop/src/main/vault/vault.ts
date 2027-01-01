@@ -6,6 +6,7 @@ import {
   unlockVaultWithPassphrase,
   unlockVaultWithRecoveryKey,
 } from "@/lib/vault/passphrase-key";
+import { generateRecoveryKey } from "@/lib/vault/recovery-key";
 import { rewrapVaultKeyWithPassphrase } from "@/lib/vault/rewrap-vault-key";
 
 import { LOCAL_VAULT_PASSWORD_MIN } from "../../../../lib/desktop/vault";
@@ -24,6 +25,8 @@ interface Locks {
   vaultId: string;
   password: Lock;
   recovery: Lock;
+  /** The person hasn't said yet that they saved the recovery key. */
+  recoveryUnsaved?: boolean;
 }
 
 /** One's vault on this computer. Uses the same encryption as the vault in the web app. */
@@ -36,6 +39,7 @@ export class LocalVault {
   }
 
   get state(): LocalVaultState {
+    if (this.store.tooNew) return "newer";
     if (this.opened) return "unlocked";
     return this.store.readLocks() ? "locked" : "none";
   }
@@ -53,6 +57,7 @@ export class LocalVault {
         salt: made.recoverySalt,
         iv: made.recoveryIv,
       },
+      recoveryUnsaved: true,
     });
     this.opened = this.store.open(made.vaultKeyHex);
     return { recoveryKey: made.recoveryKey };
@@ -67,15 +72,35 @@ export class LocalVault {
     checkPassword(newPassword);
     const locks = this.locks();
     const { encryptedVaultKey, salt, iv } = locks.recovery;
-    const typed = recoveryKey.trim().toUpperCase();
+    const typed = asRecoveryKey(recoveryKey);
     const vaultKeyHex = await unlockVaultWithRecoveryKey(typed, encryptedVaultKey, salt, iv);
     if (!vaultKeyHex) return false;
     const password = await rewrapVaultKeyWithPassphrase({
       vaultKeyHex,
       wrappingSecret: newPassword,
     });
-    this.save({ ...locks, password });
+    this.save({ ...locks, password, recoveryUnsaved: false });
     return this.open(vaultKeyHex);
+  }
+
+  get needsRecoveryKey() {
+    return this.state !== "newer" && this.state !== "none" && this.locks().recoveryUnsaved === true;
+  }
+
+  /** The key is never stored, so one that was never saved can only be replaced. */
+  async renewRecoveryKey(password: string) {
+    const locks = this.locks();
+    const { encryptedVaultKey, salt, iv } = locks.password;
+    const vaultKeyHex = await unlockVaultWithPassphrase(password, encryptedVaultKey, salt, iv);
+    if (!vaultKeyHex) return null;
+    const recoveryKey = generateRecoveryKey();
+    const recovery = await rewrapVaultKeyWithPassphrase({ vaultKeyHex, wrappingSecret: recoveryKey });
+    this.save({ ...locks, recovery, recoveryUnsaved: true });
+    return { recoveryKey };
+  }
+
+  confirmRecoveryKey() {
+    this.save({ ...this.locks(), recoveryUnsaved: false });
   }
 
   close() {
@@ -88,18 +113,31 @@ export class LocalVault {
     return Boolean(vaultKeyHex);
   }
 
-  private save({ version, vaultId, password, recovery }: Locks) {
+  private save({ version, vaultId, password, recovery, recoveryUnsaved }: Locks) {
     const only = ({ encryptedVaultKey, salt, iv }: Lock) => ({ encryptedVaultKey, salt, iv });
     this.store.writeLocks(
-      JSON.stringify({ version, vaultId, password: only(password), recovery: only(recovery) }),
+      JSON.stringify({
+        version,
+        vaultId,
+        password: only(password),
+        recovery: only(recovery),
+        ...(recoveryUnsaved && { recoveryUnsaved }),
+      }),
     );
   }
 
   private locks(): Locks {
+    if (this.store.tooNew) throw new Error("VAULT_NEWER");
     const locks = this.store.readLocks();
     if (!locks) throw new Error("VAULT_MISSING");
     return JSON.parse(locks);
   }
+}
+
+/** People type it back with spaces, in small letters or without the dashes. */
+function asRecoveryKey(typed: string) {
+  const digits = typed.toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^HRK/, "");
+  return `HRK-${(digits.match(/.{1,4}/g) ?? []).join("-")}`;
 }
 
 function checkPassword(password: string) {

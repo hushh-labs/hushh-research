@@ -61,11 +61,16 @@ export async function openApp() {
   writeFileSync(stateFile, JSON.stringify({ pid: app.pid, port, openedAt }));
 }
 
+/** Windows looks for a proxy on the local network by itself. It never leaves that network. */
+const isProxySearch = (address: string) => process.platform === "win32" && address === "http://wpad/wpad.dat";
+
 /** Every address the whole app asked for, in all its processes. The tests' own page watch sees only the page. */
 export function askedFor() {
   const logs = readdirSync(run.profile).filter((file) => /^net-.*\.json$/.test(file));
   const found = logs.flatMap((file) => readFileSync(path.join(run.profile, file), "utf8").match(/https?:\/\/[^"\s\\]+/g) ?? []);
-  return [...new Set(found)].filter((address) => !["127.0.0.1", "localhost"].includes(new URL(address).hostname));
+  return [...new Set(found)].filter(
+    (address) => !["127.0.0.1", "localhost"].includes(new URL(address).hostname) && !isProxySearch(address),
+  );
 }
 
 export async function connect() {
