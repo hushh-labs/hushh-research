@@ -26,7 +26,7 @@ import { MessagesBackButton } from "@/components/direct-messages/messages-back-b
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, Search, Trash2, UsersRound, X } from "@/components/icons";
+import { ArrowLeft, Archive, ArchiveRestore, ChevronDown, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, Search, Star, Trash2, UsersRound, X } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
@@ -225,6 +225,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   const setCircleFilter = (value: CircleInboxFilter) => setCircleFilterState({ ownerId: ownerId ?? null, value });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [showArchivedCircles, setShowArchivedCircles] = useState(false);
+  const [showStarredCircles, setShowStarredCircles] = useState(false);
   const [rowPrefsState, setRowPrefsState] = useState<{ ownerId: string | null; prefs: CircleRowPrefs }>(() => ({
     ownerId: ownerId ?? null,
     prefs: readCircleRowPrefs(ownerId),
@@ -558,21 +559,101 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           <button
             key={value}
             type="button"
-            aria-pressed={circleFilter === value}
-            className={`${peopleStyles.inboxFilterChip} border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${circleFilter === value ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]" : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
-            onClick={() => setCircleFilter(value)}
+            aria-pressed={!showArchivedCircles && !showStarredCircles && circleFilter === value}
+            className={`${peopleStyles.inboxFilterChip} border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${!showArchivedCircles && !showStarredCircles && circleFilter === value ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]" : "border-[color:var(--chat-line)] bg-transparent text-[color:var(--chat-muted)] hover:bg-[color:var(--chat-surface-2)] hover:text-[color:var(--chat-text)]"}`}
+            onClick={() => {
+              setShowArchivedCircles(false);
+              setShowStarredCircles(false);
+              setCircleFilter(value);
+            }}
           >
             {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
           </button>
         ))}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className={peopleStyles.inboxFilterMoreButton}
+              aria-label="More circle lists"
+              title="More lists"
+            >
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            sideOffset={6}
+            className={peopleStyles.inboxOverflowMenu}
+            data-one-type-scale="16-14-12"
+            data-messages-type-scale
+          >
+            <DropdownMenuItem
+              onSelect={() => {
+                setCircleFilter("all");
+                setShowStarredCircles(false);
+                setShowArchivedCircles((value) => !value);
+              }}
+            >
+              <Archive className="h-4 w-4" aria-hidden="true" />
+              <span className="flex-1">{showArchivedCircles ? "Active circles" : "Archived"}</span>
+              <span className={peopleStyles.inboxOverflowBadge}>{archivedCircleCount}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => {
+                setCircleFilter("all");
+                setShowArchivedCircles(false);
+                setShowStarredCircles(true);
+              }}
+            >
+              <Star className="h-4 w-4" aria-hidden="true" />
+              <span className="flex-1">Starred messages</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {circleFilter !== "all" || showArchivedCircles || showStarredCircles ? (
+          <button
+            type="button"
+            className={peopleStyles.inboxFilterShowAll}
+            onClick={() => {
+              setCircleFilter("all");
+              setShowArchivedCircles(false);
+              setShowStarredCircles(false);
+            }}
+          >
+            Show all
+          </button>
+        ) : null}
       </div>
       <div className={styles.rows}>
+      {showStarredCircles ? (
+        <>
+          <div className="px-3 pb-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowStarredCircles(false)}
+              className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[length:var(--one-type-label-size,14px)] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+            >
+              <span className="flex items-center gap-2">
+                <Star className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <span>Back to active circles</span>
+              </span>
+            </button>
+          </div>
+          <EmptyState
+            className={styles.listEmptyCard}
+            icon={<Star aria-hidden="true" className="size-5" />}
+            title="No starred messages yet"
+            description="Starred circle messages will appear here."
+          />
+        </>
+      ) : <>
       {!normalizedSearch && circleFilter === "all" && (archivedCircleCount > 0 || showArchivedCircles) ? (
         <div className="px-3 pb-1.5 pt-1">
           <button
             type="button"
             onClick={() => setShowArchivedCircles((value) => !value)}
-            className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+            className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[length:var(--one-type-label-size,14px)] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
           >
             <span className="flex items-center gap-2">
               <Archive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
@@ -585,6 +666,14 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
             ) : null}
           </button>
         </div>
+      ) : null}
+      {showArchivedCircles && archivedCircleCount === 0 ? (
+        <EmptyState
+          className={styles.listEmptyCard}
+          icon={<Archive aria-hidden="true" className="size-5" />}
+          title="No archived circles"
+          description="Circles you archive will appear here."
+        />
       ) : null}
       {!token || !vault?.vaultKey ? <div className={styles.empty}>
         <Lock aria-hidden="true" className="size-7" />
@@ -670,6 +759,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           onRequestRetire={() => setRetireRequest(circle)}
         />
       ))}
+      </>}
       </div>
     </aside>
     <section className={styles.thread} data-thread-open={Boolean(selected) || undefined} aria-label={selected ? `${selected.name} messages` : "Circle messages"}>

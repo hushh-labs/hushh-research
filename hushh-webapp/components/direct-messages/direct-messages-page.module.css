@@ -1926,9 +1926,9 @@ article[data-message-role="peer"] .messageCluster {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
-  padding: 0 12px 12px;
+  padding: 0 16px 12px;
   overflow-x: auto;
   scrollbar-width: none;
 }
