@@ -61,7 +61,7 @@ export function RequestScopeButton({
   renderTrigger,
 }: RequestScopeButtonProps) {
   const { user, userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const [open, setOpen] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [question, setQuestion] = useState("");
@@ -181,7 +181,7 @@ export function RequestScopeButton({
     setBusy(true);
     setError(null);
     try {
-      await bootstrapCurrentUserMarketplaceRecipientKey({ userId: owner, vaultOwnerToken, isCurrent: admitted });
+      await bootstrapCurrentUserMarketplaceRecipientKey({ userId: owner, vaultOwnerToken, vaultKey, isCurrent: admitted });
       if (!admitted()) return;
       const token = await AuthService.getIdToken();
       if (!token) throw new Error("Sign in to send this request.");

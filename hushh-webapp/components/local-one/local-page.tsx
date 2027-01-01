@@ -9,7 +9,9 @@ import { PageTitle } from "@/components/app-ui/typography";
 import { LocalConnect } from "@/components/local-one/local-connect";
 import { LocalDashboard } from "@/components/local-one/local-dashboard";
 import { LocalFeed } from "@/components/local-one/local-feed";
-import type { LocalAgentBridge } from "@/lib/desktop/agent";
+import { LocalFiles } from "@/components/local-one/local-files";
+import type { PersonalDrafts } from "@/components/local-one/local-personal-files";
+import type { LocalAgentBridge, LocalAttachment } from "@/lib/desktop/agent";
 import type { LocalPageName } from "@/lib/desktop/local-pages";
 import type { TopShellTabSet } from "@/lib/navigation/top-shell-tabs";
 
@@ -19,15 +21,25 @@ export const LOCAL_PAGE_TITLES: Record<Name, string> = {
   dashboard: "Dashboard",
   connect: "Connect",
   feed: "Feed",
+  files: "Files",
 };
-const PAGES = { dashboard: LocalDashboard, connect: LocalConnect, feed: LocalFeed };
+const PAGES = { dashboard: LocalDashboard, connect: LocalConnect, feed: LocalFeed, files: LocalFiles };
+
+export type FilesTab = "files" | "you";
 
 export interface LocalPageProps {
   agent: LocalAgentBridge;
   /** Asks One in a new chat. */
   onAsk: (prompt: string) => void;
-  onFiles: () => void;
+  /** Puts a file into a new chat, to ask about it. */
+  onAttach: (file: LocalAttachment) => void;
+  /** Opens the files, or what One knows about the person. */
+  onFiles: (tab: FilesTab) => void;
+  filesTab: FilesTab;
   onTasks: () => void;
+  /** Changes to the personal files that are not saved yet. They outlive the page. */
+  drafts: PersonalDrafts;
+  onDrafts: (drafts: PersonalDrafts) => void;
 }
 
 /** A page of One beside the chat, laid out like the web's. It asks the internet for nothing. */

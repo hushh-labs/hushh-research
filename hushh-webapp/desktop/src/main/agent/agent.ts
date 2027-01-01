@@ -3,7 +3,12 @@
 
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 
-import { LOCAL_ATTACHMENTS_MAX, LOCAL_FILE_NAMES } from "../../../../lib/desktop/agent";
+import {
+  LOCAL_ATTACHMENTS_MAX,
+  LOCAL_FILE_NAMES,
+  LOCAL_PICTURE_CHARS,
+  LOCAL_PICTURES_MAX,
+} from "../../../../lib/desktop/agent";
 import type {
   LocalAttachment,
   LocalChatMessage,
@@ -19,9 +24,19 @@ import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inferen
 import type { Change } from "../vault/store";
 import type { LocalVault } from "../vault/vault";
 import { card } from "./cards";
-import { fileChange, messageChange, readFile, readFiles, taskChange } from "./records";
+import { hideCard, makeFeed, readFeed } from "./feed";
+import {
+  fileChange,
+  messageChange,
+  pictureChange,
+  picturesOf,
+  readFile,
+  readFiles,
+  taskChange,
+} from "./records";
 import type { Draft, Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
-import { excerpt, FILE_MAX, oneLine, runTool } from "./tools";
+import { excerpt, oneLine } from "./text";
+import { FILE_MAX, runTool } from "./tools";
 import { reviewChat, runTurn, warmUp } from "./turn";
 
 const SHOW_EVERY = 40;
@@ -32,6 +47,7 @@ const TITLE_MAX = 48;
 const RENAMED_MAX = 160;
 const SEARCH_MAX = 128;
 const FOUND_MAX = 50;
+const PICTURE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 /** A chat this quiet counts as finished. */
 const REVIEW_AFTER = 120_000;
 
@@ -131,8 +147,12 @@ export class LocalAgent {
     this.background.abort();
     await this.inOrder(async () => {
       const left = (await this.opened.list("message", chatId)).length - exchange.length;
-      await this.opened.write(left > 0 ? exchange.map(removal) : [{ id: chatId, remove: true }]);
+      await this.opened.write(left > 0 ? exchange.flatMap(removal) : [{ id: chatId, remove: true }]);
     });
+  }
+
+  async readPicture(id: string) {
+    return id.startsWith("picture:") ? this.opened.get<string>(id) : null;
   }
 
   /** Not for a reply with cards: what its tools did would be done twice. */
@@ -163,10 +183,12 @@ export class LocalAgent {
     if (!text && !attachments.length) throw new Error("MESSAGE_EMPTY");
     if (attachments.reduce((sum, file) => sum + file.text.length, 0) > LOCAL_ATTACHMENTS_MAX)
       throw new Error("ATTACHMENTS_TOO_LONG");
+    const pictures = await this.takePictures(attachments);
     if (this.active) throw new Error("AGENT_BUSY");
     const now = new Date().toISOString();
-    const chat: StoredChat = (chatId &&
-      (await this.opened.get<StoredChat>(chatId))) || {
+    const found = chatId ? await this.opened.get<StoredChat>(chatId) : null;
+    if (chatId && !found) throw new Error("CHAT_UNKNOWN");
+    const chat: StoredChat = found ?? {
       id: `chat:${crypto.randomUUID()}`,
       title: title ?? titleOf(text || attachments[0].name),
       updatedAt: now,
@@ -175,7 +197,7 @@ export class LocalAgent {
     const history = (await this.messages(chat.id)).filter(({ id }) => !gone.has(id));
     if (this.active) throw new Error("AGENT_BUSY");
     const question = message(chat.id, "user", text, "done");
-    if (attachments.length) question.attachments = attachments;
+    if (attachments.length) question.attachments = pictures.attachments;
     if (scheduled) question.scheduled = true;
     const reply = message(chat.id, "assistant", "", "running");
     const stop = new AbortController();
@@ -184,8 +206,9 @@ export class LocalAgent {
     this.background.abort();
     try {
       await this.change([
-        ...replaced.map(removal),
+        ...replaced.flatMap(removal),
         { id: chat.id, kind: "chat", value: { ...chat, updatedAt: now } },
+        ...pictures.found.map(({ id, data }) => pictureChange(id, chat.id, data)),
         messageChange(question),
         messageChange(reply),
       ]);
@@ -208,14 +231,14 @@ export class LocalAgent {
     return (await this.opened.get<StoredMessage>(id))?.status === "done";
   }
 
-  /** Saves lasting facts from one finished chat, on a card that can be undone. */
+  /** Saves lasting facts from one finished chat, on a card that can be undone. False when no chat waits for that. */
   async reviewOne(now: Date) {
     const chats = await this.opened.list<StoredChat>("chat");
     const chat = chats.find(
       ({ updatedAt, reviewedAt }) =>
         reviewedAt !== updatedAt && now.getTime() - Date.parse(updatedAt) > REVIEW_AFTER,
     );
-    if (!chat || this.active) return;
+    if (!chat || this.active) return false;
     const signal = this.whenIdle();
     const history = await this.messages(chat.id);
     const last = history.findLast(({ role }) => role === "assistant");
@@ -232,6 +255,27 @@ export class LocalAgent {
       await this.opened.write([...changes, ...(saved.changes ?? []), messageChange(reply)]);
       this.tell(forPage(reply));
     });
+    return true;
+  }
+
+  getFeed() {
+    return readFeed(this.opened, new Date());
+  }
+
+  async hideFeedCard(id: string) {
+    await this.inOrder(async () => this.opened.write(await hideCard(this.opened, id)));
+  }
+
+  /** Makes today's ideas when they are missing. Says whether the Feed is different now. */
+  async makeFeed(now: Date) {
+    if (this.active) return false;
+    this.background = new AbortController();
+    const { signal } = this.background;
+    // A question or a lock ends this, and it starts again in the next quiet moment.
+    const change = await makeFeed(this.engine, this.opened, now, signal).catch(() => null);
+    if (!change || signal.aborted) return false;
+    await this.change([change]);
+    return true;
   }
 
   /** A question that comes first ends it, and that is not an error. */
@@ -340,6 +384,25 @@ export class LocalAgent {
     return this.vault.opened;
   }
 
+  /** Gives each picture its own place in the vault, also one that is sent a second time. */
+  private async takePictures(attachments: LocalAttachment[]) {
+    const found: { id: string; data: string }[] = [];
+    const kept: LocalAttachment[] = [];
+    for (const { picture, pictureId, ...file } of attachments) {
+      if (picture === undefined && !pictureId) {
+        kept.push(file);
+        continue;
+      }
+      const data = picture ?? (await this.readPicture(pictureId!));
+      if (!data || data.length > LOCAL_PICTURE_CHARS || !PICTURE.test(data)) throw new Error("PICTURE_INVALID");
+      const id = `picture:${crypto.randomUUID()}`;
+      found.push({ id, data });
+      kept.push({ ...file, pictureId: id });
+    }
+    if (found.length > LOCAL_PICTURES_MAX) throw new Error("TOO_MANY_PICTURES");
+    return { attachments: kept, found };
+  }
+
   /** The changes behind a button, or null when what it would change is different by now. */
   private async fulfil({ expects, changes, edit }: Offer): Promise<Change[] | null> {
     if (expects) {
@@ -354,11 +417,18 @@ export class LocalAgent {
 
   /** The chat as saved. A reply that was running when the app died is marked, never run again. */
   private async messages(chatId: string) {
-    const messages = await this.opened.list<StoredMessage>("message", chatId);
+    const read = () => this.opened.list<StoredMessage>("message", chatId);
+    const isBroken = ({ id, status }: StoredMessage) => status === "running" && id !== this.active?.reply.id;
+    let messages = await read();
+    if (messages.some(isBroken))
+      await this.inOrder(async () => {
+        // An answer that ended meanwhile is saved by now, and must not be written over.
+        messages = await read();
+        const broken = messages.filter(isBroken);
+        for (const reply of broken) Object.assign(reply, { status: "interrupted", activity: undefined });
+        if (broken.length) await this.opened.write(broken.map(messageChange));
+      });
     const running = this.active?.reply;
-    const broken = messages.filter(({ id, status }) => status === "running" && id !== running?.id);
-    for (const reply of broken) Object.assign(reply, { status: "interrupted", activity: undefined });
-    if (broken.length) await this.change(broken.map(messageChange));
     return messages.map((saved) => (saved.id === running?.id ? running : saved));
   }
 
@@ -411,6 +481,8 @@ export class LocalAgent {
     clearTimeout(quiet);
     clearTimeout(shown);
     reply.activity = undefined;
+    // Stopped in the middle of a thought.
+    if (reply.thinkingMs === null) delete reply.thinkingMs;
     try {
       await this.change([], reply);
     } catch {
@@ -445,7 +517,8 @@ function message(
   return { id: `message:${crypto.randomUUID()}`, chatId, role, text, createdAt, status, cards: [], offers: {} };
 }
 
-const removal = ({ id }: StoredMessage): Change => ({ id, remove: true });
+const removal = (message: StoredMessage): Change[] =>
+  [message.id, ...picturesOf(message)].map((id) => ({ id, remove: true }));
 
 const forPage = ({ offers: _offers, steps: _steps, scheduled: _scheduled, ...shown }: StoredMessage): LocalChatMessage => shown;
 

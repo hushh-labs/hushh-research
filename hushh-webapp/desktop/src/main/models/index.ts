@@ -53,6 +53,7 @@ export function addModels(desktop: Desktop) {
   });
   desktop.answer("models:status", () => models.look());
   desktop.answer("models:download", (id) => models.download(id));
+  desktop.answer("models:download-vision", (id) => models.downloadVision(id));
   desktop.answer("models:cancel-download", () => models.cancelDownload());
   desktop.answer("models:remove", (id) => models.remove(id));
   desktop.answer("models:select", (id) => models.select(id));

@@ -93,7 +93,7 @@ export function LocalDashboard({ agent, onFiles, onTasks }: LocalPageProps) {
         />
       </div>
     );
-  const here: Record<string, () => void> = { pkm: onFiles, files: onFiles, goals: onTasks };
+  const here: Record<string, () => void> = { pkm: () => onFiles("you"), files: () => onFiles("files"), goals: onTasks };
   return (
     <OneAgentRosterBody
       model={model}
