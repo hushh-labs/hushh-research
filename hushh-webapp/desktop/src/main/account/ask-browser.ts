@@ -8,11 +8,14 @@ import { openOutside } from "../window-rules";
 import { listenOnLoopback, respondWithPage, sameText, secret } from "./loopback";
 
 const WAIT = 10 * 60_000; // A first sign-in can need a second step.
+const CHECK = 15_000;
 
 export interface BrowserAnswer {
   code: string;
   /** Kept on this computer. Without it the code of a sign-in is useless. */
   verifier: string;
+  /** Ends when the person cancels or asks again, so that what follows the answer stops too. */
+  signal: AbortSignal;
 }
 
 /**
@@ -20,30 +23,42 @@ export interface BrowserAnswer {
  * back to this computer. The answer is null when the person or a newer question ended the wait.
  */
 export class BrowserQuestion {
-  private stop: (() => void) | undefined;
+  private current: AbortController | undefined;
 
   cancel() {
-    this.stop?.();
+    this.current?.abort();
   }
 
   async ask(page: string, details: Record<string, string>): Promise<BrowserAnswer | null> {
     this.cancel();
-    if (!(await siteHas(page))) throw new Error("This One server doesn’t support the desktop app yet.");
+    const { signal } = (this.current = new AbortController());
+    const found = await siteHas(page, signal).catch(() => null);
+    if (signal.aborted) return null;
+    if (found === null) throw new Error("One can’t be reached. Check your connection and try again.");
+    if (!found) throw new Error("This One server doesn’t support the desktop app yet.");
     const state = secret();
     const verifier = secret();
     const { port, code, stop } = await waitForCode(state);
-    this.stop = stop;
+    if (signal.aborted) {
+      stop();
+      return null;
+    }
+    signal.addEventListener("abort", stop, { once: true });
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const query = new URLSearchParams({ ...details, challenge, state, port: String(port) });
     openOutside(`${ONE_SITE}${page}?${query}`);
     const answer = await code;
-    return answer === null ? null : { code: answer, verifier };
+    return answer === null ? null : { code: answer, verifier, signal };
   }
 }
 
 /** A website released before this app would leave the person on an error page. */
-export async function siteHas(page: string) {
-  const response = await net.fetch(`${ONE_SITE}${page}`, { credentials: "omit" });
+export async function siteHas(page: string, signal?: AbortSignal) {
+  const limit = AbortSignal.timeout(CHECK);
+  const response = await net.fetch(`${ONE_SITE}${page}`, {
+    credentials: "omit",
+    signal: signal ? AbortSignal.any([signal, limit]) : limit,
+  });
   return response.status !== 404;
 }
 
