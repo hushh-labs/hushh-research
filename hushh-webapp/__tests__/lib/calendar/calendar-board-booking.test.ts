@@ -5,7 +5,7 @@ vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCusto
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: mocks.pod } }));
 vi.mock("@/lib/services/google-calendar-transport", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/services/google-calendar-transport")>(), scheduleRequest: mocks.request }));
 
-import { reviewBoardBooking } from "@/lib/calendar/calendar-board-booking";
+import { AGENT_UPDATE_NEEDED, reviewBoardBooking } from "@/lib/calendar/calendar-board-booking";
 
 const input = { vaultOwnerToken: "token", userId: "owner", accountId: "default", checkedAccountIds: ["default"], selectedDate: "2026-11-25", title: "Invite customers",
   startAt: "2026-11-25T06:15:00.000Z", endAt: "2026-11-25T06:45:00.000Z", timeZone: "Asia/Kolkata", attendees: [], description: "", meetingType: "google_meet" as const, meetingLink: "", location: "" };
@@ -15,7 +15,7 @@ const answer = (overlaps: { start_at: string }[]) => ({ ok: true, json: async ()
 }) });
 
 describe("Booking from Schedule for a private owner", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { vi.clearAllMocks(); mocks.pod.mockReset(); });
 
   it("binds a private move to its account and the digest of the exact occurrence", async () => {
     const account = "ab".repeat(16);
@@ -51,6 +51,35 @@ describe("Booking from Schedule for a private owner", () => {
   it("refuses an incomplete review instead of letting it be confirmed", async () => {
     mocks.custody.mockResolvedValue(true);
     mocks.pod.mockResolvedValue({ ok: true, json: async () => ({ proposal_id: "not-a-calendar-proposal", expires_at: "x", plan: {}, overlaps: [] }) });
-    await expect(reviewBoardBooking(input)).rejects.toThrow("incomplete booking review");
+    await expect(reviewBoardBooking(input)).rejects.toThrow("Couldn’t check this meeting. Nothing was changed. Try again.");
   });
+
+  const refused = (status: number, code: string) => ({ ok: false, status, json: async () => ({ detail: { code } }) });
+  const bodies = () => mocks.pod.mock.calls.map(call => JSON.parse(call[1].body));
+
+  it("books on an older agent that refuses the newer request, with the same meeting and nothing left out", async () => {
+    mocks.custody.mockResolvedValue(true);
+    mocks.pod.mockResolvedValueOnce(refused(422, "CALENDAR_PROPOSAL_INVALID")).mockResolvedValueOnce(answer([]));
+    const review = await reviewBoardBooking({ ...input, reviewFirst: true, attendees: ["guest@example.com"], meetingType: "phone", location: "Phone" });
+    expect(review.proposal_id).toMatch(/^gcal_/);
+    const [first, second] = bodies();
+    expect(first).toMatchObject({ action: "create", account_id: "default", meeting_type: "phone" });
+    const { action: _action, account_id: _account, ...same } = first;
+    expect(second).toEqual({ ...same, meeting_type: "in_person" });
+  });
+
+  it("never asks an older agent to book when it cannot check every connected calendar", async () => {
+    mocks.custody.mockResolvedValue(true);
+    mocks.pod.mockResolvedValue(refused(422, "CALENDAR_PROPOSAL_INVALID"));
+    await expect(reviewBoardBooking({ ...input, checkedAccountIds: ["default", "ab".repeat(16)] })).rejects.toThrow(AGENT_UPDATE_NEEDED);
+    expect(mocks.pod).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[502, "PROVIDER_FAILED", "Couldn’t reach Google Calendar"], [403, "CALENDAR_ACTION_REFUSED", "Reconnect this Google account"], [409, "calendar_accounts_changed", "Your calendar changed"]])(
+    "says what a %i refusal means and does not send it again", async (status, code, words) => {
+      mocks.custody.mockResolvedValue(true);
+      mocks.pod.mockResolvedValue(refused(status, code));
+      await expect(reviewBoardBooking({ ...input, reviewFirst: true })).rejects.toThrow(words);
+      expect(mocks.pod).toHaveBeenCalledTimes(1);
+    });
 });

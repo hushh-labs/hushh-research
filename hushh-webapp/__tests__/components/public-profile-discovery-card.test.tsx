@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   user: { uid: "owner-1", getIdToken: vi.fn(async () => "firebase-token") },
 }));
 
+// The row is off for now. Its own rules still have to hold when it returns.
+vi.mock("@/lib/profile/profile-claim-entry", () => ({ PROFILE_CLAIM_ENTRY_SHOWN: true }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.routerPush, replace: vi.fn(), prefetch: vi.fn() }),
 }));

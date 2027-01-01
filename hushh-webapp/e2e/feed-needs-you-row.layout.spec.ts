@@ -108,9 +108,9 @@ for (const dark of [false, true]) {
         const t = title.getBoundingClientRect();
         const d = description?.getBoundingClientRect();
         const stamp = time?.getBoundingClientRect();
-        // An actionable row centers the whole time + controls column. A
+        // An actionable or history row centers the whole time + controls column. A
         // standalone timestamp is itself the trailing column.
-        const stack = time?.closest('[data-slot="feed-actionable-trailing"]');
+        const stack = time?.closest('[data-slot="feed-actionable-trailing"], [data-slot="feed-row-trailing"]');
         const trailing = stack?.getBoundingClientRect() ?? stamp;
         const buttons = [...row.querySelectorAll('button')].filter(node => node.getBoundingClientRect().width > 0 && !node.contains(copy));
         return {

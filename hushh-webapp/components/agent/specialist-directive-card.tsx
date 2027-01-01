@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import React from "react";
 import { useEffect, useId, useState } from "react";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { ArrowUpRight, ConsentAgentIcon, ExternalLink, ShieldCheck, ShieldOff, WalletAgentIcon } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
@@ -64,7 +65,7 @@ export function SpecialistDirectiveCard({
 }: SpecialistCardProps) {
   return (
     <div
-      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-3.5`}
+      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} ${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4`}
       data-testid="specialist-directive-card"
       data-review-pulse={reviewPulse ? "true" : undefined}
       data-connect-type-scale={brand === "calendar" ? "page" : undefined}
@@ -174,7 +175,7 @@ export function SpecialistFreeTextPromptCard({
   return (
     <div
       data-testid="specialist-free-text-prompt-card"
-      className="rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-4"
+      className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4`}
     >
       <p className="text-sm font-medium">{question}</p>
       <textarea
@@ -264,7 +265,7 @@ export function SpecialistConsentRequiredCard({
   return (
     <div
       data-testid="specialist-consent-required-card"
-      className="consent-presentation-surface rounded-[var(--app-card-radius-standard)] border border-emerald-500/25 bg-emerald-500/[0.04] p-4"
+      className={`consent-presentation-surface ${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4`}
     >
       <div className="flex items-start gap-3">
         {/* The /one Consent glyph, bare on a transparent well: never a tile. */}

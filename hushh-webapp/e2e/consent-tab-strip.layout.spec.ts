@@ -79,9 +79,7 @@ for (const width of [320, 350, 360, 390, 400, 430, 768, 1440, 1920])
     }));
     expect(geometry.map((item) => item.label)).toEqual(["Requests", "Shared", "History"]);
     for (const item of geometry) {
-      expect([item.size, item.line, item.weight]).toEqual(width >= 640
-        ? ["14px", "20px", "600"]
-        : ["15px", "20px", "550"]);
+      expect([item.size, item.line, item.weight]).toEqual(["14px", "20px", "600"]);
       expect(item.clipped, item.label!).toBe(false);
       expect(item.height).toBeGreaterThanOrEqual(32);
     }

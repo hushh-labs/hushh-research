@@ -368,3 +368,178 @@ describe("content-free pod sync telemetry", () => {
     }
   });
 });
+
+describe("read-only capability negotiation and atomic page sensitivity sync", () => {
+  const docWithPrivate = [
+    "<!-- PAGE: memory -->\n# memory.md\n\n## Facts\n- Likes oolong tea\n",
+    "<!-- PAGE: identity -->\n# identity.md\n",
+    "<!-- PAGE: soul -->\n# soul.md\n",
+    "<!-- PAGE: style -->\n# style.md\n",
+    "<!-- PAGE: clinic | folder: health -->\n# Clinic\n\n- Private synthetic clinic detail\n",
+    "<!-- PAGE: diary | folder: notes -->\n# Diary\n\n- Private synthetic diary note\n",
+    "<!-- PAGE: projects | folder: projects -->\n# Projects\n\n- Building audio synth\n",
+  ].join("\n");
+  const sensitivity = {
+    clinic: "private" as const,
+    diary: "private" as const,
+    projects: "standard" as const,
+  };
+  const supportsSensitivity = async (_route: string, init?: RequestInit) =>
+    new Response(
+      init?.method === "GET"
+        ? '{"provenanceVersion":1,"sensitivityVersion":1}'
+        : '{"stored":true,"provenanceVersion":1,"sensitivityVersion":1}',
+    );
+  const rawCalls = () => ownerPodRequest.mock.calls.map(([route, init]) => [
+    route,
+    init.method,
+    init.body ? JSON.parse(init.body) : null,
+  ]);
+
+  it("checks capabilities read-only on cold start, then sends ONE atomic PUT with full text and labels (zero shortened PUTs)", async () => {
+    ownerPodRequest.mockImplementation(supportsSensitivity);
+    const ok = await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: sensitivity,
+    });
+    expect(ok).toBe(true);
+    const calls = rawCalls();
+    expect(calls).toHaveLength(2);
+    // Call 1: read-only GET capability check (zero store mutation, zero shortened doc).
+    expect(calls[0]).toEqual(["memory/document/capabilities", "GET", null]);
+    // Call 2: single atomic PUT with full markdown + sensitivity map.
+    expect(calls[1]![0]).toBe("memory/document");
+    expect(calls[1]![1]).toBe("PUT");
+    expect(calls[1]![2].pageSensitivity).toEqual(sensitivity);
+    expect(calls[1]![2].markdown).toContain("Private synthetic clinic detail");
+    expect(calls[1]![2].markdown).toContain("Private synthetic diary note");
+    // Identical repeat is now deduplicated because both text and labels were confirmed.
+    expect(await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: sensitivity,
+    })).toBe(true);
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("enforces policy at the shared boundary even when a caller omits pageSensitivity or supplies a partial map", async () => {
+    ownerPodRequest.mockImplementation(supportsSensitivity);
+    // Caller omits pageSensitivity on v2 markdown with private pages.
+    expect(await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+    })).toBe(true);
+    const calls = rawCalls();
+    expect(calls[0]).toEqual(["memory/document/capabilities", "GET", null]);
+    expect(calls[1]![1]).toBe("PUT");
+    expect(calls[1]![2].pageSensitivity).toMatchObject({ clinic: "private", diary: "private", projects: "standard" });
+
+    // Partial map leaving 'projects' unlabeled treats 'projects' fail-closed as private (requires capability probe).
+    session.epoch += 1;
+    ownerPodRequest.mockReset().mockImplementation(async (_route, init) =>
+      init?.method === "GET" ? reply(404) : reply(200),
+    );
+    const partialDoc = docWithPrivate
+      .replace(/<!-- PAGE: clinic[\s\S]*?(?=<!-- PAGE: projects)/, "");
+    expect(await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: partialDoc,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: {},
+    })).toBe(false);
+    expect(rawCalls()).toEqual([["memory/document/capabilities", "GET", null]]);
+  });
+
+  it("never confirms or deduplicates when the atomic PUT returns stored=false", async () => {
+    ownerPodRequest
+      .mockImplementationOnce(supportsSensitivity)
+      .mockImplementationOnce(async () => new Response('{"stored":false,"sensitivityVersion":1}'))
+      .mockImplementationOnce(supportsSensitivity);
+    const first = await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: sensitivity,
+    });
+    expect(first).toBe(false);
+    const retry = await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: sensitivity,
+    });
+    expect(retry).toBe(true);
+    expect(ownerPodRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it("preserves existing Pod copy untouched (zero writes) on legacy 404 Pod, lock-mid-probe, and 422 downgrade", async () => {
+    // 1. Legacy Pod (GET capabilities -> 404): zero PUTs sent (no shortened deletion, no unlabelled private leak).
+    ownerPodRequest.mockImplementation(async (_route, init) =>
+      init?.method === "GET" ? reply(404) : reply(200),
+    );
+    expect(await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: sensitivity,
+    })).toBe(false);
+    expect(rawCalls()).toEqual([["memory/document/capabilities", "GET", null]]);
+
+    // 2. Interrupted right after GET (vault locked): zero PUTs sent.
+    session.epoch += 1;
+    ownerPodRequest.mockReset().mockImplementationOnce(async () => {
+      session.epoch += 1;
+      return new Response('{"provenanceVersion":1,"sensitivityVersion":1}');
+    });
+    expect(await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: sensitivity,
+    })).toBe(false);
+    expect(rawCalls()).toEqual([["memory/document/capabilities", "GET", null]]);
+
+    // 3. Upgraded then rolled-back Pod (422 on atomic PUT): refuses fallback write so existing copy stays intact.
+    session.epoch += 1;
+    ownerPodRequest.mockReset().mockImplementation(supportsSensitivity);
+    expect(await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      pageSensitivity: sensitivity,
+    })).toBe(true);
+    ownerPodRequest.mockReset().mockImplementation(async () => reply(422));
+    expect(await syncMemoryDocumentToPod({
+      userId: "owner",
+      markdown: docWithPrivate.replace("Building audio synth", "Building modular synth"),
+      updatedAt: "2026-12-30T11:00:00.000Z",
+      pageSensitivity: sensitivity,
+    })).toBe(false);
+    expect(rawCalls()).toHaveLength(1);
+    expect(rawCalls()[0]![1]).toBe("PUT");
+  });
+
+  it("treats local route/policy refusal (POD_APP_ROUTE_REFUSED) as terminal without scheduling 15s deferred retries", async () => {
+    vi.useFakeTimers();
+    try {
+      ownerPodRequest.mockRejectedValue(new Error("POD_APP_ROUTE_REFUSED"));
+      const ok = await syncMemoryDocumentToPod({
+        userId: "owner",
+        markdown: docWithPrivate,
+        updatedAt: "2026-12-30T10:00:00.000Z",
+        pageSensitivity: sensitivity,
+      });
+      expect(ok).toBe(false);
+      expect(getPodMemoryDocumentSyncTelemetry().lastOutcome).toBe("client_refused");
+      expect(getPodMemoryDocumentSyncTelemetry().deferredRetries).toBe(0);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(ownerPodRequest).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

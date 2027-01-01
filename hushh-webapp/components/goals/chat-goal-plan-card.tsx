@@ -141,7 +141,7 @@ export function ChatGoalDraft({ plan, controls }: {
           </div>
         </div>
       )}
-      {controls?.error && <p role="alert" data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">{controls.error}</p>}
+      {controls?.error && <p role="alert" data-one-type-role="caption" className="text-one-caption text-destructive">{controls.error}</p>}
       {controls?.recovery ?? (showActions && (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
           {isBuying && onAnswer ? (

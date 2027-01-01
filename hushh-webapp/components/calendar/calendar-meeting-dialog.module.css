@@ -266,38 +266,7 @@
   font-weight: 560;
 }
 .reminderTrigger > svg { color: var(--md-muted); }
-.brief { margin-top: 5px; scroll-margin-block-end: 21px; }
-.briefToggle {
-  display: flex;
-  position: relative;
-  align-items: center;
-  justify-content: center;
-  gap: 11px;
-  border: 0;
-  width: 100%;
-  min-height: 46px;
-  border-radius: 15px;
-  padding: 0 36px;
-  background: var(--md-brief-bg);
-  color: var(--md-brief-ink);
-  font-size: var(--one-type-label-size, 14px);
-  font-weight: 620;
-}
-.briefToggle > svg:last-child { position: absolute; right: 16px; }
-.briefToggle[aria-expanded="true"] > svg:last-child,
 .guestsToggle[aria-expanded="true"] .guestPreview > svg { transform: rotate(180deg); }
-.briefCard {
-  display: grid;
-  gap: 9px;
-  padding: 14px 4px 0;
-  font-size: var(--one-type-caption-size, 12px);
-  line-height: 1.55;
-}
-.briefCard > ul { margin: 0; padding-inline-start: 16px; list-style: disc; }
-.briefCard > ul:empty { display: none; }
-.briefCard p { margin: 0; }
-.briefCard strong { font-size: var(--one-type-label-size, 14px); }
-.briefCardActions { display: flex; flex-wrap: wrap; justify-content: center; }
 .extra:empty { display: none; }
 
 /* Still open section */
@@ -530,12 +499,11 @@
   .circleBtn:hover:not(:disabled)::before { background: white; }
   .copyBtn:hover { background: var(--md-brief-bg); }
   .guestsToggle:hover:not(:disabled) .rowLabel, .reminderTrigger:hover { color: var(--md-blue); }
-  .briefToggle:hover { filter: brightness(.96); }
   .meetActions:not([data-declined]) a:hover { background: var(--md-blue-hover); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .guestPreview > svg, .briefToggle > svg:last-child { transition: transform var(--md-spring); }
-  .briefCard, .guestList { animation: reveal var(--md-spring) both; }
+  .guestPreview > svg { transition: transform var(--md-spring); }
+  .guestList { animation: reveal var(--md-spring) both; }
 }
 @keyframes reveal {
   from { opacity: 0; transform: translateY(-5px); }

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -73,7 +74,7 @@ export function ConnectPersonCard({
   return (
     <section
       aria-label={people.length === 1 ? `Connect with ${people[0]!.name}` : "People to connect with"}
-      className="rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-3.5"
+      className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4`}
       data-testid="connect-person-card"
     >
       <ul className="space-y-3.5">

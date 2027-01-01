@@ -18,9 +18,18 @@ function Fixture() {
     setFixtureIdentity(owner);
     publishValidatedAuthSessionPrincipal({ firebaseUid: owner.id, ownerId: owner.id, accountGeneration: 0 });
   }, [owner]);
-  const board = new URLSearchParams(location.search).has("board");
+  const params = new URLSearchParams(location.search);
+  const board = params.has("board");
+  const coverage = params.get("coverage");
   const boardAccounts = ["qa-owner@example.com", "qa-work@example.com", "qa-projects@example.com"]
     .map((google_email, index) => ({ account_id: index === 0 ? "default" : index === 1 ? "work" : "projects", google_email, google_email_verified: index < 2, status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true }));
+  if (coverage === "fourth") boardAccounts.push({ ...boardAccounts[2]!, account_id: "fourth", google_email: "qa-fourth@example.com" });
+  const boardStatus = {
+    accounts: boardAccounts, account_limit: 3,
+    ...(coverage === "over-limit" ? { over_limit: true } : {}),
+    ...(coverage === "unsupported" ? { unsupported_account_count: 1 } : {}),
+    ...(coverage === "unavailable" ? { account_list: "unavailable" as const } : {}),
+  };
   return <div data-app-shell-root="true" className="contents">
     <Toaster />
     <div data-app-top-bar className={`fixed inset-x-0 top-0 z-50 flex h-12 items-center justify-center text-xs text-muted-foreground ${board ? "" : "bg-background"}`}>{location.search.includes("providerReplay=1") ? "Explorer-backed local replay · sanitized dates · not live UAT" : "Synthetic Calendar QA fixture"}</div>
@@ -29,7 +38,7 @@ function Fixture() {
         <p className="mb-4">Who should join?</p>
         <AgentCalendarProposalCard accountId="default" action="create" title="Meeting with QA attendee" startAt="2030-01-17T08:30:00Z" endAt="2030-01-17T09:00:00Z" timeZone="Asia/Kolkata" attendees={["long-calendar-attendee-for-responsive-verification@example.test"]} location={null} sendUpdates googleMeet conflicts={[]} confirmLabel="Schedule meeting" busy={busy} timeOptions={["2030-01-17T08:30:00Z", "2030-01-17T08:45:00Z"]} onChangeTime={start => setAction(`change-time:${start}`)} onConfirm={() => { setBusy(true); setAction("confirmed-once"); }} onCancel={() => setAction("cancelled-without-event")} />
       </div> : !mounted ? null : <CalendarConnectedWorkspace userId={owner.id}
-        status={{ configured: true, connected: true, status: "connected", google_email: owner.email, access_level: "manage", scope_csv: "calendar.events calendar.freebusy", calendar_list_access: true, ...(board ? { accounts: boardAccounts, account_limit: 3 } : {}) }}
+        status={{ configured: true, connected: true, status: "connected", google_email: owner.email, access_level: "manage", scope_csv: "calendar.events calendar.freebusy", calendar_list_access: true, ...(board ? boardStatus : {}) }}
         busy={false} getIdToken={async () => owner.token} onConnect={access => setAction(`connect:${access}`)}
         onAddAccount={board ? () => setAction("add-account") : undefined}
         onReconnectAccount={board ? accountId => setAction(`reconnect:${accountId}`) : undefined}

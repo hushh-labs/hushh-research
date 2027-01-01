@@ -46,6 +46,7 @@ import { resolveLocationRecoveryGuide } from "@/lib/one-location/location-permis
 
 import {
   Loader2,
+  ContactsBookIcon,
   Copy,
   Link2,
   Pencil,
@@ -93,7 +94,6 @@ import {
   shareReplacementsLosingTime,
 } from "@/lib/one-location/share-replacement";
 import {
-  FindPersonSearchIcon,
   ManageConnectionsIcon,
 } from "@/components/icons/ui/people-action-icons";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
@@ -4596,6 +4596,7 @@ function LocationSettingsFlow({
                   variant="text"
                   size="standard"
                   onClick={() => setScopeSheetOpen(false)}
+                  className="bg-transparent text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
                 >
                   Cancel
                 </Button>
@@ -5801,12 +5802,12 @@ export function PeopleHub({
         onClick={() => vm.onSyncContacts()}
         className="min-h-11 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill)]"
       >
-        <FindPersonSearchIcon aria-hidden="true" className="mr-1.5 size-5 shrink-0" />
+        <ContactsBookIcon aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
         {vm.busy === "contactSync"
-          ? "Finding contacts"
+          ? "Syncing contacts"
           : vm.contactSyncSummary
             ? "Sync contacts again"
-            : "Find contacts"}
+            : "Sync contacts"}
       </Button>
       {vm.contactSyncSummary && vm.onViewContactSyncResults ? (
         <Button
@@ -5864,7 +5865,7 @@ export function PeopleHub({
       ...((currentNativePage + 1) * 24 < filtered.length ? [{ key: "next-page", label: "Next people", run: () => setNativePage(currentNativePage + 1) }] : []),
       ...(!filtered.length ? [{ key: "find-people", label: "Find or invite someone", run: () => hasSearch ? requestInternalAppNavigation({ href: peopleConnectRecoveryHref(vm.recipientSearch), replace: false, scroll: false, source: "tap", transitionMode: "full" }) : onAddConnections(), web: true }] : []),
       ...(vm.recipientPageHasMore ? [{ key: "more", label: vm.recipientPageLoading ? "Loading more" : "Load more people", pending: vm.recipientPageLoading, enabled: !vm.recipientPageLoading, run: vm.onLoadMoreRecipients }] : []),
-      { key: "sync", label: vm.contactSyncSummary ? "Sync contacts again" : "Find contacts", pending: vm.busy === "contactSync", enabled: vm.busy !== "contactSync", run: vm.onSyncContacts, web: true },
+      { key: "sync", label: vm.contactSyncSummary ? "Sync contacts again" : "Sync contacts", pending: vm.busy === "contactSync", enabled: vm.busy !== "contactSync", run: vm.onSyncContacts, web: true },
       ...(vm.contactSyncSummary && vm.onViewContactSyncResults ? [{ key: "sync-results", label: "View contact sync results", run: vm.onViewContactSyncResults, web: true }] : []),
       { key: "invite", label: "Invite to One", run: onInvite },
       { key: "connections", label: "Manage connections", run: onAddConnections, web: true },
@@ -7632,7 +7633,8 @@ function ShareFlow({
                 disabled={vm.busy === "contactSync"}
                 onClick={() => vm.onSyncContacts()}
               >
-                {vm.busy === "contactSync" ? "Finding contacts" : "Find contacts"}
+                <ContactsBookIcon aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
+                {vm.busy === "contactSync" ? "Syncing contacts" : "Sync contacts"}
               </Button>
               <Button asChild size="sm" className="min-h-11 rounded-full px-4">
                 <Link href={peopleConnectRecoveryHref(vm.shareRecipientSearch)}>
@@ -7656,7 +7658,8 @@ function ShareFlow({
                 disabled={vm.busy === "contactSync"}
                 onClick={() => vm.onSyncContacts()}
               >
-                {vm.busy === "contactSync" ? "Finding contacts" : "Find contacts"}
+                <ContactsBookIcon aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
+                {vm.busy === "contactSync" ? "Syncing contacts" : "Sync contacts"}
               </Button>
               <Button asChild size="sm" className="min-h-11 rounded-full px-4">
                 <Link href={ROUTES.CONNECT}>Find or invite</Link>
@@ -8061,6 +8064,7 @@ function LiveShareDurationEditor({
             onClick={onCancel}
             disabled={saving}
             data-testid="one-location-live-share-duration-cancel"
+            className="bg-transparent text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
           >
             Cancel
           </Button>
@@ -8673,9 +8677,6 @@ function AskFlow({
                 optional
                 presentation="buttons"
               />
-              <p className="text-xs text-muted-foreground -mt-4">
-                The person you ask will see your selected reason.
-              </p>
               {reason === "Other" ? (
                 <div className="min-w-0 space-y-2.5">
                   <FormLabel as="label" htmlFor="one-location-ask-other-reason">
@@ -8709,7 +8710,7 @@ function AskFlow({
             <FlowActionGroup
               stacked
               separateSecondary={false}
-              className="mx-auto max-w-[244px]"
+              className="mx-auto max-w-[244px] [&>div]:gap-2"
               primary={
                 <Button
                   onClick={sendRequest}
@@ -8727,7 +8728,7 @@ function AskFlow({
                   variant="text"
                   size="standard"
                   onClick={() => onClose()}
-                  className="h-[50px] min-h-[50px] bg-transparent text-[color:var(--app-accent)] hover:bg-transparent"
+                  className="h-9 min-h-9 w-full justify-center bg-transparent px-4 text-center text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
                 >
                   Cancel
                 </Button>

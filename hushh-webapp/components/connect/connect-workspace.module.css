@@ -138,8 +138,10 @@
   text-align: center;
 }
 .listMeta {
-  font-size: var(--one-type-body-size);
-  line-height: var(--one-type-body-line);
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
+  letter-spacing: var(--one-type-heading-tracking);
   color: var(--app-secondary-label);
 }
 .utilityAction {
@@ -180,14 +182,15 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 22px;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
+  letter-spacing: var(--one-type-heading-tracking);
 }
 .circleHeading h3 {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
   color: var(--app-secondary-label);
 }
 .circleSectionLabel {
@@ -199,12 +202,12 @@
   margin-bottom: 8px;
 }
 .circleSectionLabel h3 {
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 20px;
-  letter-spacing: normal;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
+  letter-spacing: var(--one-type-heading-tracking);
   text-transform: none;
-  color: var(--foreground);
+  color: var(--app-secondary-label);
 }
 .circleRow {
   display: grid;
@@ -241,22 +244,23 @@
 .circleOpen strong {
   display: block;
   font-family: var(--font-app-body), system-ui, sans-serif;
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 20px;
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
+  letter-spacing: var(--one-type-label-tracking);
   color: var(--foreground);
   overflow-wrap: anywhere;
 }
-.circleOpen small { white-space: normal; overflow-wrap: break-word;
+.circleOpen small {
+  white-space: normal;
+  overflow-wrap: break-word;
   display: block;
   margin-top: 2px;
-  color: #8A8A93;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 18px;
-  }
-:global(.dark) .circleOpen small {
   color: var(--app-secondary-label);
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
+  line-height: var(--one-type-caption-line);
+  letter-spacing: var(--one-type-caption-tracking);
 }
 .circleOpen > svg {
   width: 16px;
@@ -279,9 +283,10 @@
   min-height: 44px;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
+  letter-spacing: var(--one-type-heading-tracking);
   color: var(--foreground);
   text-align: left;
 }
@@ -521,11 +526,11 @@
     section[data-testid^="connection-source-"]
       [data-slot="settings-group-heading"]
   ) {
-  --type-section-label-size: var(--one-type-caption-size);
+  --type-section-label-size: var(--one-type-heading-size);
   --type-section-label-weight: var(--one-type-heading-weight);
-  --type-section-label-line: var(--one-type-caption-line);
-  font-size: var(--one-type-caption-size);
-  line-height: var(--one-type-caption-line);
+  --type-section-label-line: var(--one-type-heading-line);
+  font-size: var(--one-type-heading-size);
+  line-height: var(--one-type-heading-line);
 }
 /* Keep the shell's 44px hit box. Transparent block borders leave a 36px
    face, with the same 12px inset for text and icon-plus-label actions. */
@@ -533,7 +538,7 @@
 .actions button,
 .filters button,
 .directoryTrigger,
-.network :global(button[data-connect-role="action"]:not([data-network-focus])) {
+.network :global(button[data-connect-role="action"]:not([data-network-focus]):not([data-network-filter-tab])) {
   position: relative;
   min-height: 44px;
   height: auto;
@@ -547,12 +552,12 @@
   min-width: 44px;
   justify-content: center;
 }
-.network :global(button[data-connect-role="action"][aria-pressed]) {
+.network :global(button[data-connect-role="action"][aria-pressed]:not([data-network-filter-tab])) {
   padding-block: 8px;
 }
 .filters button::before,
 .directoryTrigger::before,
-.network :global(button[data-connect-role="action"].rounded-full:not([data-network-focus]))::before {
+.network :global(button[data-connect-role="action"].rounded-full:not([data-network-focus]):not([data-network-filter-tab]))::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -611,16 +616,18 @@
 }
 
 .emptyCenteredTitle {
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
+  font-size: var(--one-type-title-size);
+  font-weight: var(--one-type-title-weight);
+  line-height: var(--one-type-title-line);
+  letter-spacing: var(--one-type-title-tracking);
   color: var(--foreground);
 }
 
 .emptyCenteredSubtitle {
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
+  line-height: var(--one-type-caption-line);
+  letter-spacing: var(--one-type-caption-tracking);
   color: var(--muted-foreground);
   max-width: 280px;
 }

@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { bookingWindow, dismissEmailMeeting, readScheduleProposals, type EmailMeeting, type EmailProposal } from "@/lib/calendar/calendar-invitation-email";
 import { coalescedInsightsRead, insightsResourceKey } from "@/lib/calendar/calendar-insights-resource";
@@ -27,9 +26,11 @@ function waitingSince(start: number, now: number) {
 }
 
 /** Mount for one owner, account selection and connection revision. Booking stays with the source account. */
-export function CalendarScheduleRequests({ userId, accountIds, now, zone, today, getIdToken, reviews, busy }: {
+export function CalendarScheduleRequests({ userId, accountIds, now, zone, today, getIdToken, reviews, busy, onShown }: {
   userId: string; accountIds: string[]; now: number; zone: string; today: string;
   getIdToken: () => Promise<string>; reviews: ReadonlyMap<string, Review>; busy: boolean;
+  /** Whether there is anything to show, so the one From One panel around it appears only then. */
+  onShown?: (shown: boolean) => void;
 }) {
   const [rows, setRows] = useState<Suggestion[]>([]);
   const [partial, setPartial] = useState(false);
@@ -77,7 +78,10 @@ export function CalendarScheduleRequests({ userId, accountIds, now, zone, today,
   const activeSelection = selected && rows.find(row => row.accountId === selected.accountId &&
     row.meeting.key === selected.meeting.key && row.meeting.request.revision === selected.meeting.request.revision);
   const upcoming = rows.filter(row => !row.meeting.startAt || Date.parse(row.meeting.startAt) > now);
-  if (!upcoming.length && !missing && !partial) return null;
+  const shown = Boolean(upcoming.length || missing || partial);
+  // Before paint, so the panel and its rows arrive in the same frame.
+  useLayoutEffect(() => { onShown?.(shown); return () => onShown?.(false); }, [onShown, shown]);
+  if (!shown) return null;
   const dismiss = async (row: Suggestion) => {
     if (saving) return;
     setSaving(true);
@@ -118,16 +122,17 @@ export function CalendarScheduleRequests({ userId, accountIds, now, zone, today,
   </ScheduleRequestList>;
 }
 
+/** The meeting requests group. It sits inside the Schedule's From One panel, which carries the only From One sign. */
 export function ScheduleRequestList({ entries, busy, children }: {
   entries: { id: string; title: string; detail: string; open: () => void }[]; busy: boolean; children: React.ReactNode;
 }) {
   const [more, setMore] = useState(false);
   const visible = more ? entries : entries.slice(0, 2);
   return <section className={styles.requests} aria-label="Meeting requests from Mail">
-    <header><HushhMark className="size-5" aria-hidden="true" />From One
-      {!!entries.length && <small>{visible.length} of {entries.length}</small>}
+    {entries.length ? <header><span>Meeting requests</span>
+      <small>{visible.length} of {entries.length}</small>
       {entries.length > 2 && <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}>{more ? "Show less" : "See all"}</button>}
-    </header>
+    </header> : null}
     {visible.map(entry => <button key={entry.id} type="button" className={styles.request}
       disabled={busy} onClick={entry.open} aria-haspopup="dialog">
       <span>{entry.title}<small>{entry.detail}</small></span><span>Schedule</span>

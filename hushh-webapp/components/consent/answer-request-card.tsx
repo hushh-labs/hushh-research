@@ -975,12 +975,12 @@ export function AnswerRequestCard({
             <HelperText as="p">
               Deletes the delivered encrypted copy immediately so the requester can no longer open it. Your copy in Private Files stays safe. Any copy already downloaded to another device remains local on that device.
             </HelperText>
-            <div className="grid w-full grid-cols-2 gap-2" data-symmetric-pair="true">
+            <div className={embedded ? "grid w-full grid-cols-1 gap-2" : "grid w-full grid-cols-2 gap-2"} data-symmetric-pair="true">
               <Button
                 type="button"
                 size="standard"
                 variant="none"
-                className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
+                className={embedded ? "h-auto min-h-[44px] w-full rounded-full border border-border/80 py-2 whitespace-normal" : "h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"}
                 disabled={busy}
                 onClick={() => setConfirmRevokeOpen(false)}
               >
@@ -990,7 +990,7 @@ export function AnswerRequestCard({
                 type="button"
                 size="standard"
                 variant="destructive"
-                className="h-9 min-h-9 w-full rounded-full [@media(pointer:coarse)]:min-h-10"
+                className={embedded ? "h-auto min-h-[44px] w-full rounded-full py-2 whitespace-normal" : "h-9 min-h-9 w-full rounded-full [@media(pointer:coarse)]:min-h-10"}
                 disabled={busy}
                 data-testid="confirm-revoke-and-dispose-btn"
                 onClick={() => {
@@ -1005,13 +1005,13 @@ export function AnswerRequestCard({
         ) : null}
         {error ? <HelperText role="alert">{error}</HelperText> : null}
         {ownerCanRevoke && !confirmRevokeOpen ? (
-          <div className="grid w-full grid-cols-2 gap-2" data-symmetric-pair="true">
+          <div className={embedded ? "grid w-full grid-cols-1 gap-2" : "grid w-full grid-cols-2 gap-2"} data-symmetric-pair="true">
             {messagesLane ? refreshControl : <Button
               data-consent-role="compact-action"
               type="button"
               size="standard"
               variant="none"
-              className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
+              className={embedded ? "h-auto min-h-[44px] w-full rounded-full border border-border/80 py-2 whitespace-normal" : "h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"}
               disabled={busy}
               onClick={() => void load()}
             >
@@ -1021,7 +1021,7 @@ export function AnswerRequestCard({
               type="button"
               size="standard"
               variant="none"
-              className="h-9 min-h-9 w-full rounded-full border border-destructive/35 text-destructive hover:bg-destructive/10 hover:text-destructive [@media(pointer:coarse)]:min-h-10"
+              className={embedded ? "h-auto min-h-[44px] w-full rounded-full border border-destructive/35 py-2 whitespace-normal text-destructive hover:bg-destructive/10 hover:text-destructive [@media(hover:hover)_and_(pointer:fine)]:hover:text-destructive" : "h-9 min-h-9 w-full rounded-full border border-destructive/35 text-destructive hover:bg-destructive/10 hover:text-destructive [@media(hover:hover)_and_(pointer:fine)]:hover:text-destructive [@media(pointer:coarse)]:min-h-10"}
               disabled={busy}
               data-testid="open-revoke-and-dispose-btn"
               onClick={() => setConfirmRevokeOpen(true)}

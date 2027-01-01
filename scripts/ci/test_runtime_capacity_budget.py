@@ -477,6 +477,137 @@ class RuntimeCapacityBudgetTest(unittest.TestCase):
             budget.candidate_connections("app", SETTINGS)["connections"], 70
         )
 
+    def test_only_verified_offline_notices_are_free_and_never_replace_rollback(self) -> None:
+        environments = json.loads(budget.DEFAULT_PROFILE.read_text())["environments"]
+        api = "consent-protocol"
+        settings = environments["uat"]["services"][api]
+        run = "52927616403"
+        name = f"{api}-notice-{run}"
+        image = "gcr.io/hushh-pda-uat/maintenance-responder@sha256:" + "a" * 64
+        account = "maintenance-notice-uat@hushh-pda-uat.iam.gserviceaccount.com"
+        labels = {"maintenance-notice": run, "serving.knative.dev/service": api}
+        annotations = {
+            "autoscaling.knative.dev/maxScale": "10",
+            "autoscaling.knative.dev/minScale": "2",
+        }
+        container = {
+            "image": image,
+            "env": [{"name": "MAINTENANCE_TARGET", "value": "uat"}],
+            "ports": [{"containerPort": 8080}],
+            "resources": {"limits": {"cpu": "1", "memory": "512Mi"}},
+        }
+        spec = {
+            "serviceAccountName": account, "containers": [container],
+            "containerConcurrency": 32, "timeoutSeconds": 30,
+        }
+        notice = {
+            "metadata": {"name": name, "labels": labels, "annotations": annotations,
+                         "creationTimestamp": "2026-10-02"},
+            "spec": spec, "status": {"imageDigest": image},
+        }
+        current = "consent-protocol-03584-xyz"
+        rollback = "consent-protocol-03583-abc"
+        serving = revision(current)
+        serving["metadata"]["labels"] = {"maintenance-notice": run}
+        revisions = [serving, revision(rollback, created="2026-09-30"), notice]
+        traffic = [{"revisionName": current, "percent": 100}]
+        service = {"status": {"traffic": traffic}, "spec": {"template": notice}}
+        for retained in (True, False):
+            with self.subTest(count_retained_revisions=retained):
+                policy = {**settings, "count_retained_revisions": retained}
+                rows = budget.service_budget(api, policy, service, revisions, CONNECTION)
+                self.assertEqual({r["name"]: r["connections"] for r in rows},
+                                 {current: 70, rollback: 70, name: 0})
+        with self.assertRaises(budget.BudgetError):
+            budget.inherited_candidate_connections(api, settings, service, revisions, CONNECTION)
+        with mock.patch.dict(service["status"], latestReadyRevisionName=name):
+            rows = budget.service_budget(api, settings, service, revisions, CONNECTION)
+            self.assertEqual(sum(row["connections"] for row in rows), 140)
+            with mock.patch.dict(service["spec"], traffic=[{"latestRevision": True, "percent": 100}]):
+                with self.assertRaises(budget.BudgetError):
+                    budget.service_budget(api, settings, service, revisions, CONNECTION)
+        for source in ("spec", "status"):
+            for route in ({"percent": 1}, {"tag": "notice-123"}):
+                targets = [{"revisionName": current, "percent": 100 - route.get("percent", 0)},
+                           {"revisionName": name, **route}]
+                with self.subTest(source=source, route=route), mock.patch.dict(
+                    service[source], traffic=targets
+                ), self.assertRaises(budget.BudgetError):
+                    budget.service_budget(api, settings, service, revisions, CONNECTION)
+        for target, key, value in (
+            (settings, "maintenance_notice_account", ""),
+            (settings, "maintenance_notice_account", account.replace("-uat@", "-other@")),
+            (notice["metadata"], "name", f"{api}-notice-invalid"),
+            (notice["metadata"], "name", f"{api}-other"),
+            (notice["metadata"], "labels", {}),
+            (labels, "maintenance-notice", "123"),
+            (labels, "serving.knative.dev/service", "other"),
+            (annotations, "autoscaling.knative.dev/maxScale", "0"),
+            (annotations, "autoscaling.knative.dev/maxScale", "11"),
+            (annotations, "autoscaling.knative.dev/minScale", "11"),
+            (annotations, "run.googleapis.com/cloudsql-instances", CONNECTION),
+            (annotations, "run.googleapis.com/vpc-access-connector", "connector"),
+            (annotations, "run.googleapis.com/vpc-access-egress", "all-traffic"),
+            (annotations, "run.googleapis.com/network-interfaces", "[]"),
+            (annotations, "run.googleapis.com/secrets", "other"),
+            (spec, "serviceAccountName", "other"),
+            (spec, "containers", [container, container]),
+            (spec, "volumes", [{"name": "data"}]),
+            (spec, "containerConcurrency", 33),
+            (spec, "timeoutSeconds", 31),
+            (container, "image", image.split("@")[0] + ":latest"),
+            (container, "image", image.replace("hushh-pda-uat", "other")),
+            (notice["status"], "imageDigest", image[:-1] + "b"),
+            (container, "env", [*container["env"], {"name": "EXTRA", "value": "1"}]),
+            (container, "envFrom", [{"secretRef": {"name": "other"}}]),
+            (container, "env", [{"name": "MAINTENANCE_TARGET", "valueFrom": {"secretKeyRef": {}}}]),
+            (container, "env", [{"name": "MAINTENANCE_TARGET", "value": "production"}]),
+            (container, "command", ["other"]),
+            (container, "args", ["other"]),
+            (container, "volumeMounts", [{"name": "data"}]),
+            (container, "ports", [{"containerPort": 8081}]),
+            (container["resources"]["limits"], "cpu", "2"),
+            (container["resources"]["limits"], "memory", "1Gi"),
+        ):
+            with self.subTest(key=key, value=value), mock.patch.dict(
+                target, {key: value}
+            ), self.assertRaises(budget.BudgetError):
+                budget.service_budget(api, settings, service, revisions, CONNECTION)
+        production = environments["production"]["services"][api]
+        self.assertEqual(
+            production["maintenance_notice_account"],
+            "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+        )
+        connection = "hushh-pda:us-central1:hushh-vault-db"
+        app = revision(current)
+        app["metadata"]["annotations"]["run.googleapis.com/cloudsql-instances"] = connection
+        spec["serviceAccountName"] = production["maintenance_notice_account"]
+        container["image"] = notice["status"]["imageDigest"] = image.replace("-uat", "")
+        container["env"][0]["value"] = "production"
+        unpinned = {k: v for k, v in production.items() if k != "maintenance_notice_account"}
+        with self.assertRaises(budget.BudgetError):
+            budget.service_budget(api, unpinned, service, [app, notice], connection)
+        with mock.patch.dict(spec, {"serviceAccountName": account.replace("-uat", "")}):
+            with self.assertRaises(budget.BudgetError):
+                budget.service_budget(api, production, service, [app, notice], connection)
+
+        recovery = budget.production_recovery_profile()
+        bridge = recovery.template()
+        bridge["metadata"].update(uid=recovery.OBSERVED_BRIDGE_UID, creationTimestamp="2026-10-03")
+        bridge["metadata"]["labels"]["serving.knative.dev/serviceUid"] = recovery.BACKEND_SERVICE_UID
+        ready = [{"type": "Ready", "status": "True"}]
+        bridge["status"] = {"imageDigest": recovery.BACKEND_IMAGE, "conditions": ready}
+        service["metadata"] = {"uid": recovery.BACKEND_SERVICE_UID, "generation": 1}
+        service["status"].update(observedGeneration=1, conditions=ready)
+        service["spec"]["traffic"] = traffic
+        older = copy.deepcopy(app)
+        older["metadata"]["name"] = rollback
+        rows = budget.service_budget(api, production, service, [app, older, notice, bridge], connection)
+        self.assertEqual(
+            {row["name"]: row["connections"] for row in rows},
+            {current: 70, rollback: 70, name: 0, recovery.REVISION: 0},
+        )
+
     def test_inherited_candidate_reserves_live_template_and_serving_ceiling(self) -> None:
         profile = json.loads(budget.DEFAULT_PROFILE.read_text())
         config = profile["environments"]["uat"]

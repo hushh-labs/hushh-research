@@ -182,8 +182,8 @@ export function ConnectCircleRow({
             )}
           </div>
           <div className={styles.circleText}>
-            <strong>{title}</strong>
-            <small>{description}</small>
+            <strong data-connect-role="name">{title}</strong>
+            <small data-connect-role="description">{description}</small>
           </div>
         </button>
         <Button

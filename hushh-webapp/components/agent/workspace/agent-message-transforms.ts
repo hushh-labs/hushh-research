@@ -1658,6 +1658,24 @@ export function formatAgentDisplayName(
 // and must NOT be reclassified — the pattern is intentionally narrow.
 const LEGACY_SELECTION_SEED = /^I selected:.*do not guess/s;
 
+/**
+ * One's secure login cards stay usable for a while after One offers them: the
+ * turn settling, a save and a reload must not turn a card the owner is about to
+ * fill into "from an earlier chat". Only an older card, or one whose time is
+ * unknown, reads as earlier. Storage always marks them historical; the message
+ * time decides here.
+ */
+export const LOGIN_CARD_LIVE_MS = 30 * 60_000;
+
+function withLoginCardLiveness<T extends { experience: unknown }>(entry: T, createdAt: Date | null, now = Date.now()): T {
+  const experience = entry.experience as { type?: unknown; historical?: unknown };
+  if (experience?.type !== "one.vault_login_save.v1" && experience?.type !== "one.vault_login_share.v1") return entry;
+  const at = createdAt?.getTime();
+  const recent = typeof at === "number" && Number.isFinite(at) && now - at <= LOGIN_CARD_LIVE_MS && at - now <= 60_000;
+  const { historical: _historical, ...rest } = experience as Record<string, unknown>;
+  return { ...entry, experience: recent ? rest : { ...rest, historical: true } };
+}
+
 export function storedMessageToAgentMessage(
   message: StoredAgentChatMessage,
   seenExperienceIds: Set<string> = new Set(),
@@ -1738,7 +1756,7 @@ export function storedMessageToAgentMessage(
     if (seenExperienceIds.has(entry.id)) return false;
     seenExperienceIds.add(entry.id);
     return true;
-  });
+  }).map(entry => withLoginCardLiveness(entry, createdAt));
   // The same Activity rows the owner saw live, rebuilt from app-owned labels.
   const streamEvents: AgentVisibleStreamEvent[] = message.role === "assistant"
     ? parseRestoredTurnActivity(message.metadata?.turnActivity).map((step) => {

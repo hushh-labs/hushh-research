@@ -1362,6 +1362,10 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         previous: dict | None,
     ) -> int | None:
         """Persist one owner's Puppy choice without replacing other pod metadata."""
+        from hushh_mcp.services.pod_binding_contract import (
+            POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS,
+        )
+
         response = await asyncio.to_thread(
             self._db().execute_raw,
             """
@@ -1384,7 +1388,22 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
               AND NOT (backend_metadata ? 'erasure')
               AND EXISTS (SELECT 1 FROM trusted_devices d
                   WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
-                  AND d.status = 'active' AND d.platform = 'macos')
+                  AND d.status = 'active'
+                  AND d.platform IN ('macos', 'windows', 'linux')
+                  AND (
+                      NOT :enabled
+                      OR d.platform = 'macos'
+                      OR (
+                          jsonb_typeof(personal_agent_registry.backend_metadata->'podCapabilities') = 'array'
+                          AND personal_agent_registry.backend_metadata->'podCapabilities'
+                              @> jsonb_build_array(CAST(:desktop_platforms_cap AS text))
+                      )
+                      OR (
+                          jsonb_typeof(personal_agent_registry.backend_metadata->'podCapabilities') = 'object'
+                          AND personal_agent_registry.backend_metadata->'podCapabilities'->:desktop_platforms_cap
+                              = 'true'::jsonb
+                      )
+                  ))
               AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
                 OR (deployment_target = 'ace' AND backend = 'ace'
                     AND backend_metadata->>'tenancy' = 'hussh-hosted'
@@ -1403,6 +1422,7 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                 "service_uid": access["serviceUid"],
                 "readiness": json.dumps(readiness),
                 "previous": json.dumps(previous) if previous is not None else None,
+                "desktop_platforms_cap": POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS,
             },
         )
         rows = list(getattr(response, "data", None) or [])
@@ -1445,7 +1465,7 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
               AND status = 'provisioned' AND NOT (backend_metadata ? 'erasure')
               AND EXISTS (SELECT 1 FROM trusted_devices d
                   WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
-                  AND d.status = 'active' AND d.platform = 'macos')
+                  AND d.status = 'active' AND d.platform IN ('macos', 'windows', 'linux'))
               AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
                 OR (deployment_target = 'ace' AND backend = 'ace'
                     AND backend_metadata->>'tenancy' = 'hussh-hosted'
@@ -1513,7 +1533,7 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
               AND status = 'provisioned' AND NOT (backend_metadata ? 'erasure')
               AND EXISTS (SELECT 1 FROM trusted_devices d
                   WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
-                  AND d.status = 'active' AND d.platform = 'macos')
+                  AND d.status = 'active' AND d.platform IN ('macos', 'windows', 'linux'))
               AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
                 OR (deployment_target = 'ace' AND backend = 'ace'
                     AND backend_metadata->>'tenancy' = 'hussh-hosted'

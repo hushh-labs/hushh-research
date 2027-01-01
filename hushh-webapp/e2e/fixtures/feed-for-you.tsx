@@ -40,9 +40,10 @@ const props: Record<string, Partial<FeedForYouViewProps>> = {
     ] },
     suggestions: [
       { id: "s1", kind: "news", title: "Apple adds passkey sharing to Family groups in iOS 26.3", summary: "Families can now share a passkey the way they share a password, with one tap.",
-        why: "You keep logins for your family's streaming accounts.", topic: "Security", url: "https://example.com/passkeys", source: "example.com" },
+        why: "You keep logins for your family's streaming accounts.", topic: "Security", url: "https://example.com/passkeys", source: "example.com",
+        image: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1200' height='630'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23334155'/><stop offset='1' stop-color='%230ea5e9'/></linearGradient></defs><rect width='1200' height='630' fill='url(%23g)'/><circle cx='900' cy='220' r='140' fill='%23ffffff' fill-opacity='0.18'/><rect x='120' y='380' width='520' height='40' rx='20' fill='%23ffffff' fill-opacity='0.35'/></svg>" },
       { id: "s2", kind: "idea", title: "Block an hour on Monday for the planning prep", summary: "Your week starts with quarterly planning; a quiet hour before it helps.",
-        why: "From your goals page.", topic: "Work", url: null, source: null },
+        why: "From your goals page.", topic: "Work", url: null, source: null, image: null },
     ],
     picks: { preparing: true, status: "ready", generatedAt: "2026-12-26T07:00:00.000Z" },
   },

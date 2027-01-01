@@ -1,0 +1,136 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Hardened Electron security policy for Puppy by hussh.
+ * Kept pure and dependency-free so every invariant is unit-tested in Node CI
+ * before wiring platform-specific Electron binaries in Phase 1.
+ */
+
+export const DEFAULT_LOCAL_APP_ORIGIN = "hussh-app://one.local";
+
+export function buildHardenedWebPreferences(preloadScriptPath) {
+  if (typeof preloadScriptPath !== "string" || !preloadScriptPath.trim()) {
+    throw new Error("A concrete preload script path is required for DesktopBridge.");
+  }
+  return Object.freeze({
+    preload: preloadScriptPath,
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    nodeIntegrationInWorker: false,
+    nodeIntegrationInSubFrames: false,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    webviewTag: false,
+    experimentalFeatures: false,
+  });
+}
+
+const LOOPBACK_CONNECT_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const CSP_FORBIDDEN_CHARS = /[\s;,'"`<>\\\r\n*]/;
+
+function canonicalPackagedOrigin(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ""));
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "hussh-app:" || !parsed.host || parsed.username || parsed.password) {
+    return null;
+  }
+  return `${parsed.protocol}//${parsed.host}`.toLowerCase();
+}
+
+export function validateConnectOrigin(rawOrigin) {
+  const raw = String(rawOrigin || "").trim();
+  if (!raw || CSP_FORBIDDEN_CHARS.test(raw)) {
+    throw new Error(`Invalid CSP connect origin: ${raw}`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Malformed CSP connect origin: ${raw}`);
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("CSP connect origin must not contain credentials, query, or hash.");
+  }
+  if (parsed.pathname && parsed.pathname !== "/") {
+    throw new Error("CSP connect origin must be an origin without a path.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host) {
+    throw new Error("CSP connect origin requires a hostname.");
+  }
+  if (parsed.protocol === "https:" || parsed.protocol === "wss:") {
+    return `${parsed.protocol}//${parsed.host}`.toLowerCase();
+  }
+  if (
+    (parsed.protocol === "http:" || parsed.protocol === "ws:") &&
+    LOOPBACK_CONNECT_HOSTS.has(host)
+  ) {
+    return `${parsed.protocol}//${parsed.host}`.toLowerCase();
+  }
+  throw new Error(`Refusing unsafe CSP connect origin protocol/host: ${raw}`);
+}
+
+const SCRIPT_HASH = /^'sha256-[A-Za-z0-9+/]{43}='$/;
+
+/** `scriptHashes` names the inline scripts Next.js writes into the page being served. */
+export function buildDesktopCsp({ connectOrigins = [], scriptHashes = [] } = {}) {
+  if (!scriptHashes.every((hash) => SCRIPT_HASH.test(hash))) {
+    throw new Error("Inline scripts are only allowed by their sha256 hash.");
+  }
+  const validatedConnect = connectOrigins.map((origin) => validateConnectOrigin(origin));
+  const uniqueConnect = [...new Set(["'self'", DEFAULT_LOCAL_APP_ORIGIN, ...validatedConnect])];
+  return [
+    "default-src 'self'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    ["script-src 'self'", ...scriptHashes].join(" "),
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    `connect-src ${uniqueConnect.join(" ")}`,
+  ].join("; ");
+}
+
+export function assertProductionElectronFuses(fuses) {
+  if (!fuses || typeof fuses !== "object") {
+    throw new Error("Electron fuse configuration is required.");
+  }
+  if (fuses.runAsNode !== false) {
+    throw new Error("Production builds must disable Electron RunAsNode fuse.");
+  }
+  if (fuses.enableNodeOptionsEnvironmentVariable !== false) {
+    throw new Error("Production builds must disable NODE_OPTIONS injection.");
+  }
+  if (fuses.enableNodeCliInspectArguments !== false) {
+    throw new Error("Production builds must disable Node CLI inspect arguments.");
+  }
+  if (fuses.onlyLoadAppFromAsar !== true) {
+    throw new Error("Production builds must load packaged app assets only from signed ASAR.");
+  }
+  return true;
+}
+
+export function isAllowedWindowNavigation(targetUrl) {
+  return canonicalPackagedOrigin(targetUrl) === DEFAULT_LOCAL_APP_ORIGIN;
+}
+
+export function validateIpcSender({ senderUrl, isMainFrame, ownerMatches }) {
+  if (isMainFrame !== true) {
+    return { allowed: false, code: "IPC_NON_MAIN_FRAME" };
+  }
+  if (ownerMatches !== true) {
+    return { allowed: false, code: "IPC_OWNER_MISMATCH" };
+  }
+  if (!isAllowedWindowNavigation(senderUrl)) {
+    return { allowed: false, code: "IPC_UNTRUSTED_ORIGIN" };
+  }
+  return { allowed: true, code: "IPC_ALLOWED" };
+}

@@ -1,4 +1,4 @@
-import { calendarResponse, canReplyToInvitation } from "./calendar-event-status";
+import { calendarResponse, canReplyToInvitation, mergeMeetingResponse } from "./calendar-event-status";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { reviewBoardBooking } from "@/lib/calendar/calendar-board-booking";
@@ -19,11 +19,42 @@ export type MeetingTarget = {
   zone: string;
   getIdToken: () => Promise<string>;
   getVaultOwnerToken?: () => string | null;
+  /** The owner's answer as the screen knows it, when the guest detail told it more than the day did. */
+  answered?: string | null;
+  /** Throws when what the owner agreed to is no longer so. Runs right before every write. */
+  check?: () => void;
 };
 
-function sessionGuard(userId: string): () => boolean {
+/** Whether the person who was signed in at this moment still is. Take it when the question is asked. */
+export function ownerSession(userId: string): () => boolean {
   const owner = snapshotValidatedAuthSessionOwner();
-  return () => !owner || (owner.userId === userId && isValidatedAuthSessionOwnerCurrent(owner));
+  return () => owner ? owner.userId === userId && isValidatedAuthSessionOwnerCurrent(owner) : snapshotValidatedAuthSessionOwner() === null;
+}
+
+export const OWNER_CHANGED = "Your signed-in account changed. Try again.";
+
+/**
+ * Both checks, the signed-in owner and what they agreed to, carried to the request itself. Opening the private
+ * agent can take a while, so the transport asks `stillReady` in the same step that sends. When it says no,
+ * nothing was sent, and the owner reads why.
+ */
+function guardedWrite(target: MeetingTarget, current: () => boolean) {
+  const check = () => {
+    if (!current()) throw new Error(OWNER_CHANGED);
+    target.check?.();
+  };
+  return async <T>(send: (stillReady: () => boolean) => Promise<T>): Promise<T> => {
+    let refused: { reason: unknown } | null = null;
+    check();
+    try {
+      return await send(() => {
+        try { check(); return true; }
+        catch (reason) { refused = { reason }; return false; }
+      });
+    } catch (failure) {
+      throw refused ? (refused as { reason: unknown }).reason : failure;
+    }
+  };
 }
 
 /** Whether the owner organises this meeting: cancelling it removes it for everyone. */
@@ -37,31 +68,32 @@ export function ownsMeeting(event: CalendarEventSummary, accountEmail: string): 
 export async function answerMeeting(target: MeetingTarget, answer: MeetingAnswer): Promise<void> {
   const { event, accountId, accountEmail, zone, date, userId } = target;
   if (!event.id || event.status === "cancelled" || ownsMeeting(event, accountEmail)) throw new Error("This meeting can't be answered here.");
-  const previous = calendarResponse(event, accountEmail);
+  const previous = mergeMeetingResponse(calendarResponse(event, accountEmail), target.answered);
   if (!canReplyToInvitation(previous, answer)) throw new Error("You already answered this invitation.");
-  const current = sessionGuard(userId);
+  const current = ownerSession(userId);
+  const write = guardedWrite(target, current);
+  const eventId = event.id;
   let calendar: string;
   let problem: string | null = null;
   if (await ownerUsesPrivateConnectorCustody(userId)) {
-    const response = await ApiService.ownerPodRequest("actions/calendar/meeting-response", {
+    const response = await write(stillReady => ApiService.ownerPodRequest("actions/calendar/meeting-response", {
       method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ account_id: accountId, time_zone: zone, event_ref: event.id, date, response_status: answer }),
-    });
+      body: JSON.stringify({ account_id: accountId, time_zone: zone, event_ref: eventId, date, response_status: answer }),
+    }, false, undefined, undefined, stillReady));
     if (!response.ok) throw await calendarError(response, "Your reply couldn't be saved.");
     const value = await response.json() as { calendar?: string; calendar_error?: string | null };
     calendar = String(value.calendar);
     problem = value.calendar_error ?? null;
   } else {
     const firebaseIdToken = await target.getIdToken();
-    const review = await GoogleCalendarService.reviewRsvp({
-      firebaseIdToken, eventId: event.id, calendarId: event.source_calendar_id || event.calendar_id || "primary",
+    const review = await write(stillReady => GoogleCalendarService.reviewRsvp({
+      firebaseIdToken, eventId, calendarId: event.source_calendar_id || event.calendar_id || "primary",
       accountId, expectedAccountEmail: accountEmail || undefined, responseStatus: answer, timeZone: zone,
-      allowChange: previous === "tentative", isEffectCurrent: current,
-    });
-    if (!current()) throw new Error("Your signed-in account changed. Try again.");
-    const result = await GoogleCalendarService.confirmRsvp({
-      firebaseIdToken, accountId, reviewId: review.review_id, reviewToken: review.review_token, isEffectCurrent: current,
-    });
+      allowChange: previous === "tentative", isEffectCurrent: stillReady,
+    }));
+    const result = await write(stillReady => GoogleCalendarService.confirmRsvp({
+      firebaseIdToken, accountId, reviewId: review.review_id, reviewToken: review.review_token, isEffectCurrent: stillReady,
+    }));
     calendar = result.calendar;
   }
   if (calendar !== answer) throw new Error(problem || "Calendar didn't confirm your reply. Check before trying again.");
@@ -78,21 +110,22 @@ export async function removeMeeting(target: MeetingTarget, reason: string): Prom
     return "declined";
   }
   if (!event.id || !event.start?.dateTime || !event.end?.dateTime) throw new Error("This meeting can't be cancelled here.");
-  const current = sessionGuard(userId);
+  const current = ownerSession(userId);
+  const write = guardedWrite(target, current);
   const vaultOwnerToken = target.getVaultOwnerToken?.() ?? "";
   if (!vaultOwnerToken && !(await ownerUsesPrivateConnectorCustody(userId))) throw new Error("Unlock your vault to cancel this meeting.");
-  const review = await reviewBoardBooking({
+  const start = event.start.dateTime, end = event.end.dateTime, id = event.id;
+  const review = await write(stillReady => reviewBoardBooking({
     vaultOwnerToken, userId, accountId, checkedAccountIds: [accountId], selectedDate: date,
-    title: event.title, startAt: event.start.dateTime, endAt: event.end.dateTime, timeZone: zone,
+    title: event.title, startAt: start, endAt: end, timeZone: zone,
     attendees: [], description: "", meetingType: "google_meet", meetingLink: "", location: "",
-    change: { kind: "cancel", id: event.id, date, calendarId: event.source_calendar_id || event.calendar_id || "primary" },
-    cancelReason: reason,
-  });
-  if (!current()) throw new Error("Your signed-in account changed. Try again.");
-  const result = await GoogleCalendarService.executeProposal({
-    vaultOwnerToken, userId, proposalId: review.proposal_id, accountId, isEffectCurrent: current,
+    change: { kind: "cancel", id, date, calendarId: event.source_calendar_id || event.calendar_id || "primary" },
+    cancelReason: reason, isEffectCurrent: stillReady,
+  }));
+  const result = await write(stillReady => GoogleCalendarService.executeProposal({
+    vaultOwnerToken, userId, proposalId: review.proposal_id, accountId, isEffectCurrent: stillReady,
     ...(review.review_contract === 1 ? { reviewContract: 1 as const } : {}),
-  });
+  }));
   if (result.action !== "cancel") throw new Error("Calendar didn't confirm the change. Check before trying again.");
   return "cancelled";
 }
@@ -187,7 +220,7 @@ export async function sendReplyNote(input: {
   if (earlier) return earlier;
   const key = await noteKey(input.userId, input.eventId, input.answer);
   const hash = await digest(JSON.stringify([input.userId, input.eventId, input.answer, input.body]));
-  const current = sessionGuard(input.userId);
+  const current = ownerSession(input.userId);
   const privateOwner = await ownerUsesPrivateConnectorCustody(input.userId);
   const draft: EmailDraft = {
     to: input.to.trim().toLowerCase(), cc: "", bcc: "", subject: input.subject, body: input.body,
@@ -195,7 +228,7 @@ export async function sendReplyNote(input: {
   };
   const signed = await auth();
   if (!privateOwner && !signed.vaultOwnerToken) throw new Error("Unlock your vault to send this.");
-  if (!current()) throw new Error("Your signed-in account changed. Try again.");
+  if (!current()) throw new Error(OWNER_CHANGED);
   let state: NoteState;
   // Known from the start for a private send, and from the review for a shared one.
   let actionId = draft.proposalId;
@@ -203,7 +236,7 @@ export async function sendReplyNote(input: {
   try {
     const prepared = await EmailDeliveryService.prepare({ ...signed, draft, idempotencyKey: `calendar-reply-${hash.slice(0, 48)}`, intent: "send" });
     actionId = prepared.actionId;
-    if (!current()) throw new Error("Your signed-in account changed. Try again.");
+    if (!current()) throw new Error(OWNER_CHANGED);
     // A shared send goes from whichever Gmail is connected, so it must be the address that was invited.
     const from = prepared.senderLabel?.trim().toLowerCase();
     const invited = input.accountEmail.trim().toLowerCase();

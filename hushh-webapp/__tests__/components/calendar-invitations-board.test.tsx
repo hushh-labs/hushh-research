@@ -364,7 +364,7 @@ describe("Invitations for a private agent's own login", () => {
     await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Invitation declined.", expect.anything()));
   });
 
-  it("opens the invitation window from the card, with the organizer's request in its prep brief", async () => {
+  it("opens the invitation window from the card", async () => {
     load("private", [invite()]);
     board();
     const card = await screen.findByRole("article", { name: "Design review" });
@@ -372,8 +372,7 @@ describe("Invitations for a private agent's own login", () => {
     expect(within(card).queryByRole("button", { name: /Original invitation|10:00/ })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Design review" }));
     const detail = await screen.findByRole("dialog", { name: "Design review" });
-    fireEvent.click(within(detail).getByRole("button", { name: "Prep brief" }));
-    expect(within(detail).getByText("Agenda: Maya Desai invited you to review the latest designs.")).toBeInTheDocument();
+    expect(within(detail).getByRole("radiogroup", { name: "Going?" })).toBeInTheDocument();
   });
 
   it.each(["accepted", "declined"] as const)("keeps %s details readable without any second reply", async response_status => {
@@ -396,7 +395,13 @@ describe("Invitations for a private agent's own login", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Change" }));
     expect(await screen.findByRole("radio", { name: "Maybe" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "No" })).toBeEnabled();
+    // Choosing Yes sends nothing: Not now takes it back, and only Send answers.
     fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.getByRole("radio", { name: "Maybe" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
     expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1);
     expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });

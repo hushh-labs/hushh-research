@@ -9,7 +9,7 @@ import { buildOneVaultRoute } from "@/lib/navigation/routes";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import type { WebsiteLoginInput, WebsiteLoginSummary } from "@/lib/pkm/website-credential";
 import { forgetLoginCardPrefill, forgetLoginCardPrefills, takeLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
-import { websiteName, websiteOriginFrom } from "@/lib/secrets/login-share";
+import { loginSaveBlocker, suggestedWebsite, websiteName, websiteOriginFrom } from "@/lib/secrets/login-share";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 import { VaultLoginSaveView, type VaultLoginSaveViewState } from "./login-card-views";
@@ -34,7 +34,7 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
   const model = useWebsiteLogins({ loadList: false });
   const memory = useMemo(() => cardMemory<Remembered>(userId, offerId), [userId, offerId]);
   const [remembered, setRemembered] = useState<Remembered | null>(null);
-  const [website, setWebsite] = useState(suggested);
+  const [website, setWebsite] = useState(() => suggestedWebsite(suggested));
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState(false);
@@ -116,7 +116,8 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
   }, [savedId, model.locked]);
 
   const origin = websiteOriginFrom(website);
-  const canSave = !!origin && password.length > 0 && password.length <= 8192 && username.length <= 1024;
+  const saveBlocker = loginSaveBlocker({ website, username, password });
+  const canSave = !!origin && !saveBlocker;
 
   const findSaved = async (name: string, wantedOrigin: string, secretId?: string) => {
     const items = await SecretsVaultService.listWebsiteLogins(model.shareContext());
@@ -228,6 +229,7 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
         password={password}
         passwordShown={shown}
         canSave={canSave}
+        saveBlocker={saveBlocker}
         onWebsite={setWebsite}
         onUsername={setUsername}
         onPassword={setPassword}
