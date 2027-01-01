@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import { existsSync } from "node:fs";
+
 import { release, version, updateKey } from "./scripts/release.mjs";
 import { assertProductionElectronFuses } from "./src/main/security-policy.mjs";
 
@@ -14,6 +16,8 @@ const electronFuses = {
   grantFileProtocolExtraPrivileges: false,
 };
 assertProductionElectronFuses(electronFuses);
+if (!existsSync(new URL("../out/one/index.html", import.meta.url)))
+  throw new Error("One's pages are missing. Run `npm run desktop:build` in hushh-webapp first.");
 
 /** A separate identity keeps team builds out of the release profile. */
 const config = {
