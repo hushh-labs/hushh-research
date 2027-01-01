@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Coroutine, Iterable
 from datetime import datetime, timezone
 from time import monotonic
 from typing import Any, Callable, Dict, Literal
@@ -16,10 +16,14 @@ from sqlalchemy import text
 from db.db_client import get_db, get_db_connection
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import account_choice_erasure as choices
+from hushh_mcp.services import account_reset_cleanup as reset_cleanup
+from hushh_mcp.services import account_reset_files
+from hushh_mcp.services import account_reset_proof as reset_proof
 from hushh_mcp.services.account_answer_erasure import guard_answer_erasure
 from hushh_mcp.services.account_connection_sharing_erasure import (
     CONNECTION_SHARING_ERASURE_TABLES,
     connection_sharing_erasure_queries,
+    erase_fragment_viewer,
 )
 from hushh_mcp.services.account_deletion_inventory_review import (
     ACCOUNT_ERASURE_SQL_LIMITS as _ACCOUNT_ERASURE_SQL_LIMITS,
@@ -64,6 +68,15 @@ from hushh_mcp.services.account_push_erasure import (
     push_registration_erasure_queries,
 )
 from hushh_mcp.services.account_recovery_erasure import recovery_erasure_queries
+from hushh_mcp.services.account_reset_erasure import (
+    RESET_UNATTACHED_TABLES,
+    assign_new_private_agent_identity,
+    blank_vault_row,
+    clear_attached_account_rows,
+    clear_unattached_choices,
+    clear_uploaded_photo,
+    remove_unused_coin_wallets,
+)
 from hushh_mcp.services.connection_graph_service import (
     list_connection_graph_viewer_ids,
     lock_connection_graph_users,
@@ -1014,6 +1027,8 @@ class AccountService:
             raise ValueError(f"Unsafe or unsupported cleanup table requested: {table_name}")
         started = monotonic()
         try:
+            if table_name == "information_exchange_secret_shares":
+                erase_fragment_viewer(conn, user_id=params["user_id"])
             if table_name in {"pkm_domain_revision_segments", "pkm_domain_revisions"}:
                 # Bound both ciphertext and parent/FK work in the same atomic
                 # transaction. Advance over the existing keys so later batches
@@ -1592,15 +1607,8 @@ class AccountService:
                 )
         results["live_memory_source_journal"] = True
 
-    def _clear_user_data_tables(self, conn, user_id: str, results: dict[str, bool]) -> None:
-        """Clear all per-user data tables EXCEPT the account spine.
-
-        Shared by full-account deletion and account reset. Deletes finance, Gmail,
-        PKM, connected systems, consent audit, KYC, location, marketplace, and
-        relationship rows. Does NOT touch vault_keys, vault_key_wrappers,
-        actor_profiles, actor_identity_cache, or actor_verified_email_aliases so the
-        One identity and vault survive a reset.
-        """
+    def _remove_erased_files_row(self, conn, user_id: str, results: dict[str, bool]) -> None:
+        """Drop the file library's row, only once its objects are proven erased."""
         params = {"user_id": user_id}
         if self._table_exists(conn, "shared_files_storage"):
             row = (
@@ -1629,6 +1637,22 @@ class AccountService:
                     text("DELETE FROM shared_files_storage WHERE user_id=:user_id"), params
                 )
             results["shared_files_storage"] = True
+
+    def _clear_user_data_tables(
+        self, conn, user_id: str, results: dict[str, bool], *, keep_files_row: bool = False
+    ) -> None:
+        """Clear all per-user data tables EXCEPT the account spine.
+
+        Shared by full-account deletion and account reset. Deletes finance, Gmail,
+        PKM, connected systems, consent audit, KYC, location, marketplace, and
+        relationship rows. Does NOT touch vault_keys, vault_key_wrappers,
+        actor_profiles, actor_identity_cache, or actor_verified_email_aliases so the
+        One identity and vault survive a reset. With ``keep_files_row`` the file
+        library stays recorded, because its objects are erased after the commit.
+        """
+        params = {"user_id": user_id}
+        if not keep_files_row:
+            self._remove_erased_files_row(conn, user_id, results)
 
         self._clear_external_connector_data(conn, user_id, results, permanent=False)
         if self._table_exists(conn, "pwm_claim_invitations"):
@@ -1923,26 +1947,188 @@ class AccountService:
             connection_factory=get_db_connection,
         )
 
-    async def reset_account(self, user_id: str) -> Dict[str, Any]:
-        """Reset the One account to a fresh, just-onboarded state.
+    def prepare_reset(self, user_id: str) -> Dict[str, Any]:
+        """Settle every refusal, then issue the proof the reset itself requires.
 
-        Clears all personal data (PKM, finance, Gmail, connected systems, consents,
-        KYC, location, marketplace, relationships) but KEEPS the One identity: the
-        Firebase user, vault_keys + vault_key_wrappers (unlock methods), and the
-        actor_profiles spine. The dashboard re-provisions lazily on next use, and the
-        user re-runs onboarding.
+        Erases nothing. The reset repeats these checks under the same locks, so
+        a change in between still refuses.
         """
-        cleanup = await self._erase_shared_files_if_present(user_id)
-        if cleanup is not None:
-            return {**cleanup, "account_reset": False}
-        logger.warning("♻️ ACCOUNT RESET requested for %s", user_id)
-        results: dict[str, bool] = {}
         try:
             with get_db_connection() as conn:
+                conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
+                self._lock_reset_owner(conn, user_id)
+                guard_answer_erasure(conn, user_id=user_id)
+                self._assert_personal_agent_external_resources_absent(
+                    conn, params={"user_id": user_id}
+                )
+                return {"success": True, **reset_proof.issue_reset_proof(conn, user_id)}
+        except Exception as exc:
+            return self._reset_failure(self._reset_refusal_code(user_id, exc), {})
+
+    def read_reset_receipt(self, user_id: str, operation_id: str) -> Dict[str, Any] | None:
+        """The outcome of one confirmed reset, after any reset still running."""
+        with get_db_connection() as conn:
+            conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
+            self._lock_reset_owner(conn, user_id)
+            receipt = reset_proof.read_reset_receipt(
+                conn, user_id, reset_proof.normalize_operation_id(operation_id)
+            )
+            return self._reset_receipt_now(conn, user_id, receipt) if receipt else None
+
+    @staticmethod
+    def _reset_receipt_now(conn, user_id: str, receipt: Dict[str, Any]) -> Dict[str, Any]:
+        """The original receipt, plus what is still being cleaned up right now."""
+        return {
+            **reset_proof.public_receipt(receipt),
+            "cleanup_now": reset_cleanup.current_cleanup(conn, user_id, receipt),
+            "vault_replaced": reset_proof.was_vault_replaced(conn, user_id, receipt),
+        }
+
+    def _lock_reset_owner(self, conn, user_id: str) -> None:
+        """Take the same locks, in the same order, as every other account erasure."""
+        self._lock_fabric_receipt_users(conn, user_ids=(user_id,))
+        AccountDeletionLifecycleService._lock_user_ids_in_transaction(conn, user_ids=(user_id,))
+
+    @staticmethod
+    def _reset_refusal_code(user_id: str, exc: Exception) -> str:
+        """Name why nothing was erased. The transaction has already rolled back."""
+        if isinstance(exc, PersonalAgentDeprovisioningRequiredError):
+            code = PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
+        elif isinstance(exc, reset_proof.AccountResetRefusedError):
+            code = exc.code
+        elif "ANSWER_PAYMENT_RECONCILIATION_REQUIRED" in str(exc):
+            code = reset_proof.RESET_PAYMENTS_PENDING
+        elif _postgres_sqlstate(exc) == "55P03":
+            code = reset_proof.RESET_BUSY
+        else:
+            logger.error("❌ Account reset failed for %s", user_id, exc_info=exc)
+            return "account_reset_failed"
+        logger.warning("Account reset refused for %s: %s", user_id, code)
+        return code
+
+    async def reset_account(
+        self,
+        user_id: str,
+        operation_id: str,
+        *,
+        bank_access_tokens: Iterable[str] = (),
+        banks_listed: bool = False,
+    ) -> Dict[str, Any]:
+        """Return the account to the state right after sign-up and phone verification.
+
+        Everything a full deletion removes is removed here too: private data, the
+        vault and its unlock methods, connected accounts and the private agent.
+        The person keeps their sign-in and verified phone, plus the records listed
+        in ``account_reset_erasure.RESET_RETAINED_TABLES``. They create a new vault
+        password next, and set each feature up again.
+
+        ``operation_id`` is the proof from ``prepare_reset``. Repeating a completed
+        operation returns its first receipt and erases nothing.
+
+        ``bank_access_tokens`` come from the vault being erased. They are used once,
+        after the commit, so a refused reset leaves every bank connected.
+        ``banks_listed`` says the device could read the whole list.
+        """
+        try:
+            operation_id = reset_proof.normalize_operation_id(operation_id)
+        except reset_proof.AccountResetRefusedError as exc:
+            return self._reset_failure(exc.code, {})
+
+        async def reset_and_release() -> Dict[str, Any]:
+            await account_reset_files.settle_uploads(user_id)
+            result, provider_credentials, erased_agent_ids = await asyncio.to_thread(
+                self._reset_account_transaction, user_id, operation_id
+            )
+            if not result["success"] or result.get("replayed"):
+                return result
+            files_library = result.pop("files_library")
+            purged, files, released, banks = await asyncio.gather(
+                reset_cleanup.purge_agent_storage(erased_agent_ids),
+                account_reset_files.purge_library(user_id, files_library),
+                release_provider_grants_after_erasure(provider_credentials),
+                reset_cleanup.release_bank_connections(
+                    list(bank_access_tokens), complete=banks_listed
+                ),
+            )
+            result["details"]["provider_grant_release"] = released
+            # The reset is done either way. Private agent storage and files are retried by
+            # the cleanup worker; an outside connection has to be removed by the person.
+            result["cleanup"] = {
+                "private_agent": "complete" if purged else "pending",
+                "files": "complete" if files else "pending",
+                "connected_apps": "complete"
+                if reset_cleanup.provider_release_complete(released)
+                else "failed",
+                "banks": banks,
+            }
+            await asyncio.to_thread(
+                self._record_reset_cleanup, user_id, operation_id, result["cleanup"]
+            )
+            return result
+
+        return await self._settle_despite_cancellation(reset_and_release())
+
+    @staticmethod
+    def _record_reset_cleanup(user_id: str, operation_id: str, cleanup: dict[str, str]) -> None:
+        try:
+            with get_db_connection() as conn:
+                reset_proof.update_reset_cleanup(conn, user_id, operation_id, cleanup)
+        except Exception:  # the receipt then says cleanup is not confirmed
+            logger.warning("account.reset_cleanup_unrecorded", exc_info=True)
+
+    def _reset_account_transaction(
+        self, user_id: str, operation_id: str
+    ) -> tuple[Dict[str, Any], ProviderCredentialSnapshot, list[str]]:
+        logger.warning("♻️ ACCOUNT RESET requested for %s", user_id)
+        results: dict[str, Any] = {}
+        provider_credentials = ProviderCredentialSnapshot(user_id=user_id)
+        erased_agent_ids: list[str] = []
+        graph_viewer_ids: set[str] = set()
+        try:
+            with get_db_connection() as conn:
+                conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
                 params = {"user_id": user_id}
-                self._lock_fabric_receipt_users(conn, user_ids=(user_id,))
-                lock_connection_graph_users(conn, user_ids=[user_id])
-                self._clear_user_data_tables(conn, user_id, results)
+                self._lock_reset_owner(conn, user_id)
+                receipt = reset_proof.read_reset_receipt(conn, user_id, operation_id)
+                if receipt is not None:
+                    replay = self._reset_receipt_now(conn, user_id, receipt)
+                    return {**replay, "replayed": True}, provider_credentials, []
+                reset_proof.require_reset_proof(conn, user_id, operation_id)
+                erased_vault = reset_proof.vault_generation(conn, user_id)
+                earlier_receipts = reset_proof.read_recent_receipts(conn, user_id)
+                guard_answer_erasure(conn, user_id=user_id)
+                files_library = (
+                    account_reset_files.close_library(conn, user_id)
+                    if self._table_exists(conn, "shared_files_storage")
+                    else None
+                )
+                # Refuses while the owner's own cloud still runs an agent, before
+                # the shared wipe removes the lifecycle rows that prove it.
+                erased_agent_ids = self._delete_personal_agent_state(
+                    conn, params=params, results=results
+                )
+                provider_credentials = snapshot_provider_credentials_in_transaction(
+                    conn,
+                    user_id=user_id,
+                    table_exists=lambda table_name: self._table_exists(conn, table_name),
+                )
+                graph_viewer_ids = set(
+                    list_connection_graph_viewer_ids(
+                        conn,
+                        user_id=user_id,
+                        include_pending_requests=True,
+                        include_location_audiences=True,
+                        table_exists=lambda table_name: self._table_exists(conn, table_name),
+                    )
+                )
+                self._clear_user_data_tables(conn, user_id, results, keep_files_row=True)
+                self._delete_optional_user_tables(
+                    conn,
+                    table_names=list(RESET_UNATTACHED_TABLES),
+                    params=params,
+                    results=results,
+                )
+                clear_attached_account_rows(conn, user_id, results)
 
                 # Re-seed the profile spine to a clean One default so the dashboard
                 # rebuilds from a known state.
@@ -1979,13 +2165,10 @@ class AccountService:
                 )
                 results["runtime_persona_state"] = True
 
-                # Reset setup progress so the user re-runs setup. Keeps the
-                # vault row (identity + unlock methods) intact; only clears the
-                # setup/tour flags carried on it. The row must look like a new
-                # account's: a NULL setup flag means "established before setup
-                # existed" and would skip setup instead of restarting it.
-                now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-                conn.execute(
+                # The row must look like a new account's: a NULL setup flag means
+                # "established before setup existed" and would skip setup.
+                # Later than every state a device could have read, whatever the clocks say.
+                reset_at = conn.execute(
                     text(
                         """
                         UPDATE vault_keys
@@ -2005,73 +2188,108 @@ class AccountService:
                             onboarding_resume_route = NULL,
                             onboarding_callback_state = NULL,
                             onboarding_journey_updated_at = NULL,
-                            setup_state_updated_at = :now_ms,
+                            setup_state_updated_at =
+                                GREATEST(:now_ms, COALESCE(setup_state_updated_at, 0) + 1),
                             updated_at = :now_ms
                         WHERE user_id = :user_id
+                        RETURNING setup_state_updated_at
                         """
                     ),
                     {
                         "user_id": user_id,
-                        "now_ms": now_ms,
+                        "now_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
                         "first_chat": FIRST_CHAT_ONBOARDING,
                     },
+                ).scalar()
+                if reset_at is None:
+                    raise RuntimeError("account row missing")
+                blank_vault_row(
+                    conn,
+                    user_id,
+                    table_exists=self._table_exists,
+                    column_exists=self._column_exists,
                 )
-                if self._column_exists(
-                    conn, "vault_keys", "one_hosting_choice"
-                ) and self._column_exists(conn, "vault_keys", "one_hosting_choice_at"):
-                    conn.execute(
-                        text(
-                            "UPDATE vault_keys SET one_hosting_choice = NULL, one_hosting_choice_at = NULL WHERE user_id = :user_id"
-                        ),
-                        {"user_id": user_id},
-                    )
-                for optional_col, optional_stmt in (
-                    (
-                        "onboarding_callback_attempt_id",
-                        text(
-                            "UPDATE vault_keys SET onboarding_callback_attempt_id = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                    (
-                        "initial_contacts_source",
-                        text(
-                            "UPDATE vault_keys SET initial_contacts_source = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                    (
-                        "initial_contacts_welcome_acknowledged",
-                        text(
-                            "UPDATE vault_keys SET initial_contacts_welcome_acknowledged = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                    (
-                        "initial_contacts_circle_id",
-                        text(
-                            "UPDATE vault_keys SET initial_contacts_circle_id = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                ):
-                    if self._column_exists(conn, "vault_keys", optional_col):
-                        conn.execute(optional_stmt, {"user_id": user_id})
+                results["vault_keys_reset"] = True
                 results["onboarding_reset"] = True
+                clear_uploaded_photo(conn, user_id, column_exists=self._column_exists)
+                clear_unattached_choices(conn, user_id, table_exists=self._table_exists)
+                remove_unused_coin_wallets(conn, user_id, table_exists=self._table_exists)
+                if self._table_exists(conn, "personal_agent_registry"):
+                    assign_new_private_agent_identity(conn, user_id)
+                if erased_agent_ids:
+                    reset_cleanup.queue_agent_storage_purge(conn, erased_agent_ids, operation_id)
                 self._clear_live_memory_source_journal(conn, user_id, results, permanent=False)
+                receipt = {
+                    "success": True,
+                    "account_deleted": False,
+                    "account_reset": True,
+                    "operation_id": operation_id,
+                    "completed_at": int(reset_at),
+                    "erased_vault": erased_vault,
+                    "files_library": files_library,
+                    "cleanup": {
+                        "private_agent": "pending",
+                        "files": "pending" if files_library else "complete",
+                        "connected_apps": "unconfirmed",
+                        "banks": "unconfirmed",
+                    },
+                }
+                reset_proof.record_reset_receipt(conn, user_id, receipt, earlier=earlier_receipts)
 
             logger.info("✅ ACCOUNT RESET completed for %s", user_id)
-            return {
-                "success": True,
-                "account_deleted": False,
-                "account_reset": True,
+        except Exception as exc:
+            code = self._reset_refusal_code(user_id, exc)
+            return self._reset_failure(code, results), provider_credentials, []
+
+        if graph_viewer_ids:
+            try:
+                from hushh_mcp.services.connections_service import _notify_connection_graph_changed
+
+                _notify_connection_graph_changed(user_ids=graph_viewer_ids)
+            except Exception:  # a failed doorbell cannot undo a committed reset
+                logger.warning("account.graph_sync_failed", exc_info=True)
+        return (
+            {
+                **reset_proof.public_receipt(receipt),
+                "files_library": files_library,
                 "details": results,
-            }
-        except Exception:
-            logger.exception("❌ Account reset failed for %s", user_id)
-            return {
-                "success": False,
-                "error": "account_reset_failed",
-                "account_deleted": False,
-                "account_reset": False,
-                "details": results,
-            }
+            },
+            provider_credentials,
+            erased_agent_ids,
+        )
+
+    @staticmethod
+    def _reset_failure(code: str, results: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "success": False,
+            "error": code,
+            "error_code": code,
+            "account_deleted": False,
+            "account_reset": False,
+            "details": results,
+        }
+
+    @staticmethod
+    async def _settle_despite_cancellation(
+        work: Coroutine[Any, Any, Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Finish a committed erasure and its cleanup even if the caller leaves."""
+        # A disconnected/cancelled caller cannot cancel psycopg2. Settle both
+        # the transaction and post-commit cleanup before propagating cancellation
+        # so no worker or encrypted provider snapshot is silently abandoned.
+        operation = asyncio.create_task(work)
+        cancellation = None
+        while True:
+            try:
+                result = await asyncio.shield(operation)
+                break
+            except asyncio.CancelledError as exc:
+                if operation.cancelled():
+                    raise
+                cancellation = exc
+        if cancellation is not None:
+            raise cancellation
+        return result
 
     async def erase_uat_backend_account(self, user_id: str) -> Dict[str, Any]:
         """Maintainer-only erasure; not exposed by any account HTTP route.
@@ -2248,22 +2466,7 @@ class AccountService:
                 )
             return result
 
-        # A disconnected/cancelled caller cannot cancel psycopg2. Settle both
-        # the transaction and post-commit cleanup before propagating cancellation
-        # so no worker or encrypted provider snapshot is silently abandoned.
-        operation = asyncio.create_task(erase_and_release())
-        cancellation = None
-        while True:
-            try:
-                result = await asyncio.shield(operation)
-                break
-            except asyncio.CancelledError as exc:
-                if operation.cancelled():
-                    raise
-                cancellation = exc
-        if cancellation is not None:
-            raise cancellation
-        return result
+        return await self._settle_despite_cancellation(erase_and_release())
 
     async def finalize_provider_cleanup(self, claim: ProviderCleanupClaim) -> Dict[str, Any]:
         """Settle the already-approved operation after durable provider proof."""

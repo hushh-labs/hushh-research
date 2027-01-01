@@ -4,6 +4,7 @@ import asyncio
 import logging
 import pathlib
 import re
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -496,32 +497,115 @@ async def test_shared_cleanup_startup_follows_the_revision(
     monkeypatch.setenv("ENVIRONMENT", environment)
     monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", posture)
     monkeypatch.setattr(server, "pod_mode", lambda: False)
-    started = []
-    monkeypatch.setattr(cleanup, "start_account_deletion_cleanup_loop", lambda: started.append(1))
-    monkeypatch.setattr(server, "_track_startup_background_task", lambda task: None)
+    task = asyncio.get_running_loop().create_future()
+    start = Mock(return_value=task)
+    monkeypatch.setattr(cleanup, "start_account_deletion_cleanup_loop", start)
+    monkeypatch.setattr(listener_lifecycle, "_STARTUP_BACKGROUND_TASKS", set())
     assert server.startup_account_deletion_cleanup_worker in server.app.router.on_startup
     await server.startup_account_deletion_cleanup_worker()
-    assert started == ([1] if starts else [])
+    assert start.call_count == int(starts)
+    assert listener_lifecycle._STARTUP_BACKGROUND_TASKS == ({task} if starts else set())
+    task.cancel()
+    if environment == "production" and starts:
+        start.side_effect = RuntimeError("offline")
+        with pytest.raises(RuntimeError, match="offline"):
+            await server.startup_account_deletion_cleanup_worker()
 
 
 @pytest.mark.asyncio
-async def test_dark_startup_skips_shared_workers_but_still_checks_schema(monkeypatch):
+@pytest.mark.parametrize(
+    ("source", "posture"),
+    [
+        ("deploy-production", "stage_dark"),
+        ("deploy-production-phone-rollback", "stage_dark"),
+        ("deploy-production-phone-rollback", "phone_fallback_isolated"),
+        ("deploy-production", None),
+        ("deploy-production", "LIVE"),
+    ],
+)
+async def test_isolated_startup_runs_guards_without_launching_shared_workers(
+    monkeypatch, caplog, source, posture
+):
+    caplog.set_level(logging.INFO, logger=server.__name__)
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    monkeypatch.setenv("TESTING", "false")
+    monkeypatch.setenv("HUSHH_DEPLOY_SOURCE", source)
+    if posture is None:
+        monkeypatch.delenv("HUSHH_TRAFFIC_POSTURE", raising=False)
+    else:
+        monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", posture)
+    monkeypatch.setenv("ONE_BACKGROUND_PUSH_DISABLED", "false")
     monkeypatch.setattr(server, "pod_mode", lambda: False)
-    for worker in (
-        server.startup_independent_email_delivery,
-        server.startup_market_insights_refresh,
-        server.startup_gmail_receipts_sync,
-        server.startup_magic_discovery_retention,
-        server.startup_consent_revocation_worker,
-        server.startup_personal_agent_reconcile_worker,
-        server.startup_pod_liveness_worker,
-        server.startup_scheduled_mail_drain_worker,
+    transport = AsyncMock()
+    monkeypatch.setattr(server, "startup_remote_mcp", transport)
+    monkeypatch.setattr(
+        "hushh_mcp.services.ria_verification.validate_regulated_runtime_configuration", Mock()
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_capability_broker.validate_hub_custody_kms_config",
+        lambda: "local",
+    )
+    for module in (
+        "market_cache_store",
+        "pwm_service",
+        "fabric_grant_service",
+        "fabric_request_service",
     ):
-        assert worker in server.app.router.on_startup
-        assert hasattr(worker, "__wrapped__")
-        await worker()
+        factory = (
+            "get_market_cache_store_service" if module == "market_cache_store" else f"get_{module}"
+        )
+        monkeypatch.setattr(
+            f"hushh_mcp.services.{module}.{factory}", Mock(return_value=AsyncMock())
+        )
+    pool = _FakePool([{"table_name": name} for name in server.REQUIRED_RUNTIME_TABLES])
+    monkeypatch.setattr(pool, "get_min_size", lambda: 1, raising=False)
+    monkeypatch.setattr(_FakeConn, "fetchval", AsyncMock(return_value=1), raising=False)
+    monkeypatch.setattr(
+        "hushh_mcp.services.ria_iam_service.RIAIAMService._batch_tables_exist",
+        AsyncMock(return_value=set()),
+    )
+    get_pool = AsyncMock(return_value=pool)
+    monkeypatch.setattr("db.connection.get_pool", get_pool)
+
+    tasks = []
+
+    def capture_task(coro, **kwargs):
+        tasks.append(coro.__name__)
+        coro.close()
+        return tasks[-1]
+
+    monkeypatch.setattr(asyncio, "create_task", capture_task)
+    tracked = []
+    monkeypatch.setattr(server, "_track_startup_background_task", tracked.append)
+    monkeypatch.setattr(server, "_track_database_listener_task", tracked.append)
+    registered = Mock()
+    monkeypatch.setattr(server, "start_gmail_receipts_background_sync", registered)
+    monkeypatch.setattr(server, "start_market_insights_background_refresh", registered)
+    before = asyncio.all_tasks()
+    for handler in server.app.router.on_startup:
+        if handler is server.startup_one_runtime_dependency_guard and posture != "stage_dark":
+            with pytest.raises(RuntimeError, match="HUSHH_TRAFFIC_POSTURE"):
+                await handler()
+            continue
+        await handler()
+    expected = []
+    if source == "deploy-production" and posture == "stage_dark":
+        expected = [
+            "run_consent_listener",
+            "run_referral_listener",
+            "run_pod_lifecycle_listener",
+            "_load_cache",
+            "warm_one_turn_path_in_background",
+        ]
+    assert tasks == tracked == expected
+    assert (
+        caplog.text.count("startup.worker_skipped worker=startup.account.deletion.cleanup.worker ")
+        == 1
+    )
+    registered.assert_not_called()
+    assert not asyncio.all_tasks() - before
+    get_pool.assert_awaited()
+    transport.assert_awaited_once()
 
     async def offline():
         raise ConnectionRefusedError("db offline")

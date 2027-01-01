@@ -352,7 +352,7 @@ describe("Confidential Sandbox paged memory store", () => {
     expect(copy).not.toHaveBeenCalled();
     await append(["Likes tea"]);
     await vi.waitFor(() => expect(copy).toHaveBeenCalledWith({ userId: "owner", markdown: slot().markdown, updatedAt: "2026-12-18T00:00:00Z",
-      provenance: { uploads: [], firstSaved: expect.any(Object) } }));
+      provenance: { uploads: [], firstSaved: expect.any(Object) }, pageSensitivity: {} }));
     const before = (await reload()).markdown;
     await replaceMarkdownMemoryDocument({ ...session, markdown: before.replace("Likes tea", "Likes coffee"),
       expectedMarkdown: before, expectedPersisted: true, beforeEffect: async () => {} });
@@ -377,6 +377,388 @@ describe("Confidential Sandbox paged memory store", () => {
     expect(result.success).toBe(true);
     expect(peekMarkdownMemory("owner")!.markdown).toContain("<!-- PAGE: identity -->");
     expect(await loadMemoryV2Revisions(session)).toMatchObject([{ markdown: before, reason: "owner_edit" }]);
+  });
+
+  it("scrubs forgotten facts from all saved revisions and blocks restore from resurrecting them", async () => {
+    await append(["Likes tea", "Plays Racing Sim 2"]);
+    const before = (await reload()).markdown;
+    const withoutGame = before.replace("- Plays Racing Sim 2\n", "");
+    const forgot = await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: withoutGame,
+      expectedMarkdown: before,
+      expectedPersisted: true,
+      beforeEffect: async () => {},
+    });
+    expect(forgot.success).toBe(true);
+    const revs = await loadMemoryV2Revisions(session);
+    expect(revs.length).toBeGreaterThan(0);
+    for (const rev of revs) {
+      expect(rev.markdown).not.toContain("Racing Sim 2");
+    }
+    const restored = await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: before,
+      expectedMarkdown: (await reload()).markdown,
+      expectedPersisted: true,
+      revisionReason: "restore",
+      beforeEffect: async () => {},
+    });
+    expect(restored.success).toBe(true);
+    expect(restored.markdown).not.toContain("Racing Sim 2");
+    expect(restored.markdown).toContain("Likes tea");
+  });
+
+  it("handles mixed forget+add by scrubbing equivalent spellings across revisions and blocking undo", async () => {
+    await append(["Likes tea", "Plays Racing Sim 2!"]);
+    const rev1 = (await reload()).markdown;
+    const rev2Edit = rev1.replace("- Plays Racing Sim 2!\n", "- plays racing sim 2\n- Drinks matcha\n");
+    expect((await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: rev2Edit,
+      expectedMarkdown: rev1,
+      expectedPersisted: true,
+      beforeEffect: async () => {},
+    })).success).toBe(true);
+    const beforeMixed = (await reload()).markdown;
+    // Mixed Forget + Add: removes Racing Sim 2 AND adds Pottery class in one turn.
+    const afterMixed = beforeMixed.replace("- plays racing sim 2\n", "- Started a pottery class\n");
+    const mixed = await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: afterMixed,
+      expectedMarkdown: beforeMixed,
+      expectedPersisted: true,
+      revisionReason: "owner_edit",
+      forget: true,
+      beforeEffect: async () => {},
+    });
+    expect(mixed.success).toBe(true);
+    const revs = await loadMemoryV2Revisions(session);
+    expect(revs.length).toBeGreaterThanOrEqual(2);
+    for (const rev of revs) {
+      expect(rev.markdown.toLowerCase()).not.toContain("racing sim 2");
+    }
+    // Undo is rejected BEFORE writing when the deletion fence would strip the intended restoration
+    // so shortened or surviving items are never lost and Undo never announces false success.
+    const beforeUndo = (await reload()).markdown;
+    const undone = await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: rev1,
+      expectedMarkdown: beforeUndo,
+      expectedPersisted: true,
+      revisionReason: "undo",
+      beforeEffect: async () => {},
+    });
+    expect(undone.success).toBe(false);
+    const afterBlockedUndo = (await reload()).markdown;
+    expect(afterBlockedUndo).toBe(beforeUndo);
+    expect(afterBlockedUndo.toLowerCase()).not.toContain("racing sim 2");
+    expect(afterBlockedUndo).toContain("Started a pottery class");
+  });
+
+  it("rejects Undo of a shortened forgotten item before writing so the shortened item stays intact", async () => {
+    const { undoMemorySave } = await import("@/lib/agent/memory-save-receipt");
+    await append(["Plays chess weekly", "Likes tea"]);
+    const original = (await reload()).markdown;
+    const shortened = original.replace("- Plays chess weekly", "- Plays chess");
+    expect((await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: shortened,
+      expectedMarkdown: original,
+      expectedPersisted: true,
+      forget: true,
+      beforeEffect: async () => {},
+    })).success).toBe(true);
+    const beforeUndo = (await reload()).markdown;
+    expect(beforeUndo).toContain("- Plays chess\n");
+    expect(beforeUndo).not.toContain("Plays chess weekly");
+
+    // Undo proposes restoring original ("Plays chess weekly") while replacing shortened ("Plays chess").
+    // Pre-write deletion-fence rejection must return false AND preserve "- Plays chess" intact!
+    const undone = await undoMemorySave({
+      ...session,
+      previousMarkdown: original,
+      markdown: beforeUndo,
+      isCurrent: () => true,
+    });
+    expect(undone).toBe(false);
+    const afterUndo = (await reload()).markdown;
+    expect(afterUndo).toBe(beforeUndo);
+    expect(afterUndo).toContain("- Plays chess\n");
+    expect(afterUndo).not.toContain("Plays chess weekly");
+  });
+
+  it("pairs pageSensitivity atomically with text on loadAgentPkmContext and keeps post-overflow revisions", async () => {
+    await append(["Likes tea"]);
+    const base = (await reload()).markdown;
+    const withClinic = `${base.trimEnd()}\n\n<!-- PAGE: clinic | folder: health -->\n# Clinic\n\n- Routine checkup\n`;
+    expect((await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: withClinic,
+      expectedMarkdown: base,
+      expectedPersisted: true,
+      beforeEffect: async () => {},
+    })).success).toBe(true);
+    const ctx = await loadAgentPkmContext({ ...session, markdownOnly: true, requireDecrypted: true });
+    expect(ctx.pageSensitivity?.clinic).toBe("private");
+
+    // Simulate a prior overflow (forgotten_overflow=true, already dropped old revisions once),
+    // then verify a later normal save KEEPS its new revision in _revisions.
+    const currentV3 = readMemoryV3(store.data?._memory_v3)!;
+    store.data = {
+      ...store.data,
+      _memory_v3: { ...currentV3, forgotten_overflow: true },
+    };
+    const beforeNext = (await reload()).markdown;
+    expect((await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: beforeNext.replace("- Likes tea", "- Likes oolong tea"),
+      expectedMarkdown: beforeNext,
+      expectedPersisted: true,
+      beforeEffect: async () => {},
+    })).success).toBe(true);
+    const revsAfter = await loadMemoryV2Revisions(session);
+    expect(revsAfter.length).toBeGreaterThan(0);
+    expect(revsAfter[0]!.markdown).toContain("- Likes tea");
+
+    // Codex #2: force-refreshing a new revision WITHOUT a sensitivity slot binds explicit {} (never carries forward stale "standard").
+    const { prepareNativeTurnMemoryContext } = await import("@/lib/services/agent-chat-client");
+    const docWithStdRoadmap = `${base.trimEnd()}\n\n<!-- PAGE: roadmap | folder: projects -->\n# Roadmap\n\n- Old roadmap item\n`;
+    store.data = {
+      ...paged(docWithStdRoadmap),
+      _memory_sensitivity: { schema_version: "one.memory.sensitivity.v1", pages: { roadmap: "standard" } },
+    };
+    const stdCtx = await loadAgentPkmContext({ ...session, markdownOnly: true, requireDecrypted: true, forceRefresh: true });
+    expect(stdCtx.pageSensitivity?.roadmap).toBe("standard");
+
+    const refreshedNoSlot = docWithStdRoadmap.replace("Old roadmap item", "NEWCANARY secret update");
+    store.data = paged(refreshedNoSlot); // NO _memory_sensitivity slot on the refreshed revision!
+    const refreshedCtx = await loadAgentPkmContext({ ...session, markdownOnly: true, requireDecrypted: true, forceRefresh: true });
+    expect(refreshedCtx.pageSensitivity).toEqual({});
+    const legacyPacket = await prepareNativeTurnMemoryContext({
+      rawPkmContext: refreshedCtx.text,
+      pkmMemoryEnd: Array.from(refreshedCtx.text).length,
+      pkmPageSensitivity: refreshedCtx.pageSensitivity,
+      sendSingleMemory: true,
+      agentSupportsMemoryBoundary: false,
+    });
+    expect(legacyPacket.mergedNativePkmContext ?? "").not.toContain("NEWCANARY");
+
+    // Codex #4: capped 4,000-tombstone index drops revisions ONLY ONCE on overflow transition; subsequent
+    // ordinary corrections retain newer scrubbed revisions, and an explicit owner re-add survives Restore.
+    const { memoryClaimId, reconcileMemoryV3WithScrub } = await import("@/lib/pkm/memory-v3");
+    const readdedFact = "Plays vintage pinball on Fridays";
+    const forgottenFact = "Collected vintage stamps";
+    const readdedId = await memoryClaimId(readdedFact);
+    const fake4000 = Array.from({ length: 4_000 }, (_, i) => `wcl_${i.toString(16).padStart(16, "0")}`);
+    const seedDoc = spliceMemoryV2Page(emptyMemoryV2(), "memory", `# memory.md\n\n## Facts\n- Likes tea\n- ${readdedFact}\n- ${forgottenFact}\n`);
+    const afterForgetBoth = seedDoc.replace(`- ${readdedFact}\n`, "").replace(`- ${forgottenFact}\n`, "");
+    const firstOverflow = await reconcileMemoryV3WithScrub({
+      previous: { schema_version: "one.memory.wiki.v3", claims: {}, sources: {}, tombstones: fake4000, forgotten: fake4000 },
+      previousMarkdown: seedDoc,
+      markdown: afterForgetBoth,
+      source: "owner",
+      forget: true,
+    });
+    expect(firstOverflow.justOverflowed).toBe(true);
+    expect(firstOverflow.index.forgotten_overflow).toBe(true);
+
+    // Next ordinary correction (evicts 1 more tombstone on already-capped index) MUST have justOverflowed=false!
+    const correctedDoc = afterForgetBoth.replace("- Likes tea", "- Likes green tea");
+    const secondCorrection = await reconcileMemoryV3WithScrub({
+      previous: firstOverflow.index,
+      previousMarkdown: afterForgetBoth,
+      markdown: correctedDoc,
+      source: "owner",
+    });
+    expect(secondCorrection.justOverflowed).toBe(false);
+
+    // Persist overflowed index + bloom containing readdedId, then verify correction keeps revision history
+    // AND explicit owner re-add of an overflowed fact survives a subsequent Restore!
+    const bloomContainingReadded = (await reconcileMemoryV3WithScrub({
+      previous: { schema_version: "one.memory.wiki.v3", claims: {}, sources: {}, tombstones: [...fake4000, readdedId], forgotten: [...fake4000, readdedId] },
+      previousMarkdown: afterForgetBoth,
+      markdown: afterForgetBoth,
+      source: "owner",
+    })).index.overflow_bloom;
+    store.data = {
+      ...paged(afterForgetBoth),
+      _memory_v3: {
+        ...firstOverflow.index,
+        tombstones: fake4000,
+        forgotten: fake4000,
+        overflow_bloom: bloomContainingReadded,
+      },
+    };
+    const loadedOverflow = (await reload()).markdown;
+    // Ordinary correction retains newer revision (not wiped by second justOverflowed!).
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: loadedOverflow.replace("- Likes tea", "- Likes green tea"),
+      expectedMarkdown: loadedOverflow, expectedPersisted: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    expect((await loadMemoryV2Revisions(session)).length).toBeGreaterThan(0);
+
+    // Explicit owner re-add of readdedFact -> later edit -> Restore preserves readdedFact (not stripped by persistent Bloom!).
+    const afterCorr = (await reload()).markdown;
+    const withReadded = afterCorr.replace("- Likes green tea", `- Likes green tea\n- ${readdedFact}`);
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: withReadded, expectedMarkdown: afterCorr, expectedPersisted: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const savedWithReadded = (await reload()).markdown;
+    const laterEdit = savedWithReadded.replace("- Likes green tea", "- Likes jasmine tea");
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: laterEdit, expectedMarkdown: savedWithReadded, expectedPersisted: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const restoredWithReadded = await replaceMarkdownMemoryDocument({
+      ...session,
+      markdown: savedWithReadded,
+      expectedMarkdown: (await reload()).markdown,
+      expectedPersisted: true,
+      revisionReason: "restore",
+      beforeEffect: async () => {},
+    });
+    expect(restoredWithReadded.success).toBe(true);
+    expect(restoredWithReadded.markdown).toContain(readdedFact);
+  });
+
+  it("scrubs forgotten standalone prose lines across revisions and resolves an older revision uniquely on restore", async () => {
+    const { restoreMemoryRevision } = await import("@/lib/pkm/memory-pages");
+    await append(["Likes tea"]);
+    const baseDoc = (await reload()).markdown;
+    const withProse = `${baseDoc.trimEnd()}\n\n<!-- PAGE: garden | folder: projects -->\n# Garden\n\nPlant tomatoes in March.\n`;
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: withProse, expectedMarkdown: baseDoc, expectedPersisted: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const v1 = (await reload()).markdown;
+    const v2Doc = v1.replace("Likes tea", "Likes jasmine tea");
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: v2Doc, expectedMarkdown: v1, expectedPersisted: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const v2 = (await reload()).markdown;
+    // Forget the standalone prose line (no bullet marker!).
+    const withoutProse = v2.replace("Plant tomatoes in March.\n", "");
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: withoutProse, expectedMarkdown: v2, expectedPersisted: true, forget: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const revs = await loadMemoryV2Revisions(session);
+    expect(revs.length).toBeGreaterThanOrEqual(2);
+    for (const rev of revs) {
+      expect(rev.markdown).not.toContain("Plant tomatoes in March.");
+    }
+    // Selecting the OLDER revision (index 1, not newest index 0!) restores that exact older version (with prose still scrubbed).
+    const olderRev = revs[1]!;
+    const restored = await restoreMemoryRevision({ ...session, revision: { ...olderRev, markdown: withProse } });
+    expect(restored.success).toBe(true);
+    const afterRestore = (await reload()).markdown;
+    expect(afterRestore).not.toContain("Plant tomatoes in March.");
+    // Missing/unknown revision is refused rather than trusting stale UI bytes.
+    const missing = await restoreMemoryRevision({
+      ...session,
+      revision: { markdown: withProse, saved_at: "1999-01-01T00:00:00.000Z", reason: "stale" },
+    });
+    expect(missing.success).toBe(false);
+  });
+
+  it("preserves exact persisted bytes (CRLF and trailing spaces on final untouched page), preserves wpg_ ID private labels, and blocks reimport on overflow", async () => {
+    const { memoryPageId, mergeOlderNotes, reconcileMemorySensitivityWithIds } = await import("@/lib/pkm/memory-v3");
+    await append(["Likes tea"]);
+    const baseDoc = (await reload()).markdown;
+    const crlfWithTrailingSpaces =
+      "<!-- PAGE: memory -->\r\n# memory.md\r\n\r\n## Facts\r\n- Likes tea\r\n\r\n" +
+      "<!-- PAGE: identity -->\r\n# identity.md\r\n\r\n" +
+      "<!-- PAGE: soul -->\r\n# soul.md\r\n\r\n" +
+      "<!-- PAGE: style -->\r\n# style.md\r\n\r\n- Keep short   \r\n";
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: crlfWithTrailingSpaces, expectedMarkdown: baseDoc, expectedPersisted: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const persistedReload = (await reload()).markdown;
+    expect(persistedReload).toBe(crlfWithTrailingSpaces);
+
+    // wpg_ ID-keyed private label on a 'projects' page survives saving another page.
+    const projId = await memoryPageId("secret-proj");
+    const docWithProj = `${baseDoc.trimEnd()}\n\n<!-- PAGE: secret-proj | folder: projects -->\n# Secret proj\n- Confidential milestone\n`;
+    const reconciledSens = await reconcileMemorySensitivityWithIds({
+      previous: { schema_version: "one.memory.sensitivity.v1", pages: { [projId]: "private" } },
+      markdown: docWithProj,
+    });
+    expect(reconciledSens.pages["secret-proj"]).toBe("private");
+
+    // Once forgotten_overflow is set (>4,000 removals), mergeOlderNotes refuses reimporting older notes,
+    // overflow_bloom blocks automatic chat re-adds of the 4,001st forgotten fact, and new saves still keep new revisions.
+    const { memoryClaimId, reconcileMemoryV3WithScrub } = await import("@/lib/pkm/memory-v3");
+    const fact4001 = "Plays vintage pinball on Fridays";
+    const id4001 = await memoryClaimId(fact4001);
+    const fake4000 = Array.from({ length: 4_000 }, (_, i) => `wcl_${i.toString(16).padStart(16, "0")}`);
+    const docWith4001 = baseDoc.replace("- Likes tea", `- Likes tea\n- ${fact4001}`);
+    const overflowRec = await reconcileMemoryV3WithScrub({
+      previous: { schema_version: "one.memory.wiki.v3", claims: {}, sources: {}, tombstones: fake4000, forgotten: fake4000 },
+      previousMarkdown: docWith4001,
+      markdown: baseDoc,
+      source: "owner",
+      forget: true,
+    });
+    expect(overflowRec.justOverflowed).toBe(true);
+    expect(overflowRec.index.forgotten_overflow).toBe(true);
+    expect(overflowRec.index.overflow_bloom).toBeDefined();
+    expect(overflowRec.index.tombstones).toHaveLength(4_000);
+    // Automatic chat trying to re-add an overflowed forgotten fact (the 4,001st) is blocked by overflow_bloom!
+    const oldestEvicted = fake4000[fake4000.length - 1]!;
+    expect(overflowRec.index.tombstones.includes(oldestEvicted)).toBe(false);
+    const docWithFeedAndTrailing =
+      "<!-- PAGE: memory -->\r\n# memory.md\r\n\r\n## Facts\r\n- Likes tea\r\n- Plays chess\r\n\r\n" +
+      "<!-- PAGE: identity -->\r\n# identity.md\r\n\r\n" +
+      "<!-- PAGE: soul -->\r\n# soul.md\r\n\r\n" +
+      "<!-- PAGE: feed | folder: preferences -->\r\n# Feed\r\n- Plays chess\r\n\r\n" +
+      "<!-- PAGE: style -->\r\n# style.md\r\n\r\n- Keep short   \r\n";
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: docWithFeedAndTrailing, expectedMarkdown: (await reload()).markdown, expectedPersisted: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const curFeedDoc = (await reload()).markdown;
+    const forgotChess = curFeedDoc.replace("- Plays chess\r\n", "");
+    expect((await replaceMarkdownMemoryDocument({
+      ...session, markdown: forgotChess, expectedMarkdown: curFeedDoc, expectedPersisted: true, forget: true, beforeEffect: async () => {},
+    })).success).toBe(true);
+    const afterFeedScrub = (await reload()).markdown;
+    // Feed was scrubbed of Plays chess, while untouched final style page kept exact trailing spaces + CRLF!
+    expect(afterFeedScrub).not.toContain("Plays chess");
+    expect(afterFeedScrub.endsWith("<!-- PAGE: style -->\r\n# style.md\r\n\r\n- Keep short   \r\n")).toBe(true);
+
+    // Subsequent save after overflow has justOverflowed=false so new revisions are kept.
+    const nextRec = await reconcileMemoryV3WithScrub({
+      previous: overflowRec.index,
+      previousMarkdown: baseDoc,
+      markdown: baseDoc.replace("- Likes tea", "- Likes tea\n- Drinks matcha"),
+      source: "owner",
+    });
+    expect(nextRec.justOverflowed).toBe(false);
+    // Re-adding an overflowed fact via automatic chat fails with MEMORY_REMOVED_FACT.
+    const bloomIndex = {
+      ...overflowRec.index,
+      tombstones: fake4000, // simulate id4001 pushed past the 4,000 list cap into overflow_bloom!
+      forgotten: fake4000,
+      overflow_bloom: (await reconcileMemoryV3WithScrub({
+        previous: { schema_version: "one.memory.wiki.v3", claims: {}, sources: {}, tombstones: [...fake4000, id4001], forgotten: [...fake4000, id4001] },
+        previousMarkdown: baseDoc,
+        markdown: baseDoc,
+        source: "owner",
+      })).index.overflow_bloom,
+    };
+    await expect(reconcileMemoryV3WithScrub({
+      previous: bloomIndex,
+      previousMarkdown: baseDoc,
+      markdown: docWith4001,
+      source: "chat",
+    })).rejects.toThrow("MEMORY_REMOVED_FACT");
+
+    const merged = await mergeOlderNotes({
+      current: baseDoc,
+      older: [{ target: "wiki", title: "Old", folder: "notes", text: "- Forgotten item 4001" }],
+      deletedFactLabels: [],
+      index: { schema_version: "one.memory.wiki.v3", claims: {}, sources: {}, tombstones: [], forgotten_overflow: true },
+      revisions: [],
+    });
+    expect(merged.added).toEqual([]);
+    expect(merged.markdown).toBe(baseDoc);
   });
 
   it("leaves an own-cloud owner's classic document alone", async () => {

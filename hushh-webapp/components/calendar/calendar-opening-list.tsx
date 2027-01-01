@@ -33,9 +33,9 @@ export function OpeningList({ slots, index, zone, disabled, onSelect }: PickerPr
   const current = groups[active];
   if (!current) return null;
   const labels = current.entries.map(i => clockLabel(slots[i]!.start, zone).toUpperCase());
-  const cols = 4;
   const panel = {
     "--parts": groups.length,
+    "--slots": current.entries.length,
     "--part": active,
   } as CSSProperties;
 
@@ -49,13 +49,18 @@ export function OpeningList({ slots, index, zone, disabled, onSelect }: PickerPr
   }
 
   function move(event: KeyboardEvent<HTMLButtonElement>, at: number) {
+    if (disabled || event.altKey || event.metaKey || event.ctrlKey) return;
     const entries = groups[active]!.entries;
+    // Let CSS own the breakpoints. Only vertical moves need the rendered row width.
+    const cols = event.key === "ArrowUp" || event.key === "ArrowDown"
+      ? Number(getComputedStyle(event.currentTarget).getPropertyValue("--columns")) || 3
+      : 0;
     const targets: Record<string, number> = {
       ArrowLeft: at - 1, ArrowRight: at + 1,
       ArrowUp: at - cols, ArrowDown: at + cols,
       Home: 0, End: entries.length - 1,
     };
-    if (!Object.prototype.hasOwnProperty.call(targets, event.key) || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (!Object.prototype.hasOwnProperty.call(targets, event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     const target = targets[event.key]!;

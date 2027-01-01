@@ -364,7 +364,7 @@ describe("Invitations for a private agent's own login", () => {
     await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Invitation declined.", expect.anything()));
   });
 
-  it("opens the invitation window from the card, with the organizer's request in its prep brief", async () => {
+  it("opens the invitation window from the card", async () => {
     load("private", [invite()]);
     board();
     const card = await screen.findByRole("article", { name: "Design review" });
@@ -372,37 +372,39 @@ describe("Invitations for a private agent's own login", () => {
     expect(within(card).queryByRole("button", { name: /Original invitation|10:00/ })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Design review" }));
     const detail = await screen.findByRole("dialog", { name: "Design review" });
-    fireEvent.click(within(detail).getByRole("button", { name: "Prep brief" }));
-    expect(within(detail).getByText("Agenda: Maya Desai invited you to review the latest designs.")).toBeInTheDocument();
+    expect(within(detail).getByRole("radiogroup", { name: "Going?" })).toBeInTheDocument();
   });
 
-  it("offers an explicit change instead of accepting a declined invitation through Undo", async () => {
-    load("private", [invite({ response_status: "declined" })]);
+  it.each(["accepted", "declined"] as const)("keeps %s details readable without any second reply", async response_status => {
+    load("private", [invite({ response_status })]);
     board();
-    expect(await screen.findByText("Declined")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+    await screen.findByRole("heading", { name: "Responded" });
+    expect(screen.queryByRole("button", { name: /Undo|^Change$/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Design review" }));
+    const detail = await screen.findByRole("dialog", { name: "Design review" });
+    for (const choice of within(detail).getAllByRole("radio")) expect(choice).toBeDisabled();
+    expect(within(detail).queryByRole("button", { name: /Decline invitation|Edit invitation time|Offer another/ })).toBeNull();
     expect(mock.readInvitationCheck).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Change" }));
-    fireEvent.click(await screen.findByRole("radio", { name: "Yes" }));
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+    expect(onSchedule).not.toHaveBeenCalled();
+  });
+
+  it("offers a final Yes or No after Maybe and rechecks for conflicts", async () => {
+    load("private", [invite({ response_status: "tentative" })]);
+    board();
+    fireEvent.click(await screen.findByRole("button", { name: "Change" }));
+    expect(await screen.findByRole("radio", { name: "Maybe" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "No" })).toBeEnabled();
+    // Choosing Yes sends nothing: Not now takes it back, and only Send answers.
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.getByRole("radio", { name: "Maybe" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
     expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1);
     expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
-  });
-
-  it("shows Change before Accepted and reopens the invitation without leaving Responded", async () => {
-    load("private", [invite({ response_status: "accepted" })]);
-    board();
-    expect(await screen.findByRole("heading", { name: "Responded" })).toBeInTheDocument();
-    expect(screen.getByText("Accepted")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
-    const change = screen.getByRole("button", { name: "Change" });
-    expect(change).toBeEnabled();
-    expect(change.compareDocumentPosition(screen.getByText("Accepted")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "View in Schedule" })).toBeNull();
-    expect(mock.readInvitationCheck).not.toHaveBeenCalled();
-    fireEvent.click(change);
-    expect(await screen.findByRole("dialog", { name: "Design review" })).toBeInTheDocument();
-    expect(onSchedule).not.toHaveBeenCalled();
   });
 });
 
@@ -839,6 +841,33 @@ describe("Day navigation", () => {
     await openDay("2030-10-21");
     expect(await screen.findByRole("heading", { name: "Meeting weekly-1021" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).not.toBeInTheDocument();
+  });
+
+  it("keeps Change on the next Maybe date from one cached multi-week series read", async () => {
+    const series = { recurring_event_id: "weekly", response_status: "tentative" } as const;
+    const ref = "a".repeat(64), revision = "b".repeat(64);
+    mock.readInvitations.mockResolvedValueOnce({
+      custody: "shared", account_email: "me@example.test", pending_count: 0, unreadable_calendars: [],
+      complete: true, time_zone: "UTC", start_at: at("00:00"), end_at: at("00:00", "28"),
+      events: [
+        dayInvite("weekly-1014", "14", { ...series, series_available: true, review_ref: ref, review_revision: revision }),
+        dayInvite("weekly-1021", "21", series),
+      ],
+      review: { card: `${NOW / 1000}.${"a".repeat(24)}`, chat: "calendar-invitations", total: 1, rows: [{ ref, revision, proof: "c".repeat(64) }] },
+    });
+    mock.readInvitationHolds.mockResolvedValueOnce({ open: new Map(), offersEnabled: true });
+    board();
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1014" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+    await openDay("2030-10-21");
+    expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1021" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    const detail = within(await screen.findByRole("dialog"));
+    expect(detail.getByRole("radio", { name: "Yes" })).toBeEnabled();
+    expect(detail.getByRole("radio", { name: "No" })).toBeEnabled();
+    expect(detail.getByRole("radio", { name: "Maybe" })).toBeDisabled();
+    expect(mock.readInvitations).toHaveBeenCalledTimes(1);
   });
 
   it("keeps withdrawal on the invitation date", async () => {

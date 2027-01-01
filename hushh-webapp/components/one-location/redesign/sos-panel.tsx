@@ -11,7 +11,8 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { Check, Loader2, Phone, Siren } from "@/components/icons";
+import { Check, Loader2, Phone } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 import { Button } from "@/components/ui/button";
 
 import {
@@ -567,9 +568,7 @@ export function SosPanel({
           className="flex flex-col items-center justify-center gap-5 px-4 py-14 text-center"
           data-testid="sms-empty-setup-guide"
         >
-          <span className="flex h-14 w-14 items-center justify-center rounded-[18px] bg-[color:var(--app-destructive)]/10 text-[color:var(--app-destructive)]">
-            <Siren className="h-7 w-7" aria-hidden="true" />
-          </span>
+          <SmsTextIcon size="lg" />
           <div className="space-y-1">
             <p className="text-[15px] font-semibold text-[color:var(--app-label)]">
               No emergency contacts yet
@@ -775,8 +774,8 @@ export function SosPanel({
                   disabled && "cursor-not-allowed opacity-65",
                 )}
               >
-                <span data-location-type-role="sms-display" className="px-3 text-center font-[family-name:var(--font-app-body)] text-[18px] font-semibold leading-6 tracking-normal">
-                  Save My Soul
+                <span data-location-type-role="sms-display" className="px-3 text-center font-[family-name:var(--font-app-body)] text-[34px] font-semibold leading-none tracking-normal">
+                  SMS
                 </span>
               </button>
             </div>

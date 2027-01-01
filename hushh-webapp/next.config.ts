@@ -11,16 +11,20 @@ execFileSync(process.execPath, [path.resolve("scripts/prepare-wallet-ocr.mjs")],
 /**
  * Next.js Configuration
  *
- * Supports two modes:
+ * Supports three modes:
  * 1. Web/Cloud Run (Default): Standard server-side build, API routes enabled.
  * 2. Capacitor (Mobile): Static export, API routes disabled (ignored).
+ * 3. Desktop (Electron): Static export, API routes disabled, local-first runtime enabled.
  *
  * Usage:
  * - Web: npm run build
  * - Mobile: npm run cap:build (sets CAPACITOR_BUILD=true)
+ * - Desktop: npm run desktop:build (sets DESKTOP_BUILD=true)
  */
 
 const isCapacitorBuild = process.env.CAPACITOR_BUILD === "true";
+const isDesktopBuild = process.env.DESKTOP_BUILD === "true";
+const isStaticClientBuild = isCapacitorBuild || isDesktopBuild;
 const brandMarkUrl = new URL(HUSHH_MARK_PATH, "https://one.hushh.ai");
 
 /**
@@ -47,6 +51,7 @@ const config: NextConfig = {
   env: {
     NEXT_PUBLIC_CLIENT_VERSION: clientVersion,
     NEXT_PUBLIC_VAULT_WRITE_PROTOCOL_VERSION: vaultWriteProtocolVersion,
+    NEXT_PUBLIC_DESKTOP_BUILD: isDesktopBuild ? "true" : "false",
   },
 
   // This selects the native export destination, not an isolated compiler cache:
@@ -63,23 +68,23 @@ const config: NextConfig = {
 
   // Dynamic output mode
   // 'standalone' is REQUIRED for Docker/Cloud Run builds to reduce image size
-  output: isCapacitorBuild ? "export" : "standalone",
+  output: isStaticClientBuild ? "export" : "standalone",
 
   // Trailing slash is important for static export routing
-  trailingSlash: isCapacitorBuild,
+  trailingSlash: isStaticClientBuild,
 
-  // Page Extensions Strategy for Mobile Build
-  // Mobile static export still needs TS resolution for App Router internals.
-  // `cap:build` applies the app-page-only build-path filter that keeps web-only
-  // app/api route handlers out of Capacitor bundles.
-  pageExtensions: isCapacitorBuild
-    ? ["tsx", "ts"] // Mobile: Include TypeScript app-loader resolution.
+  // Page Extensions Strategy for Static Client Builds (Capacitor / Desktop)
+  // Static export still needs TS resolution for App Router internals.
+  // `cap:build` and `desktop:build` apply the app-page-only build-path filter
+  // that keeps web-only app/api route handlers out of packaged bundles.
+  pageExtensions: isStaticClientBuild
+    ? ["tsx", "ts"] // Static client: Include TypeScript app-loader resolution.
     : ["tsx", "ts", "jsx", "js"], // Web: Include everything
 
   images: {
-    // Unoptimized for static export (Mobile)
+    // Unoptimized for static export (Mobile / Desktop)
     // Optimized for cloud (Web)
-    unoptimized: isCapacitorBuild,
+    unoptimized: isStaticClientBuild,
     formats: ["image/webp", "image/avif"],
     // Keep Next's query-free local image policy, with one exact brand cache revision.
     localPatterns: [
@@ -98,7 +103,7 @@ const config: NextConfig = {
   // Short first-party booking links: /b/<code> opens the guest page for that code. The code moves into the
   // URL fragment, which the page reads once and removes, exactly as for a full /calendar/book#<capability>
   // link. The static native export has no server to redirect, and guests never open it there.
-  ...(isCapacitorBuild
+  ...(isStaticClientBuild
     ? {}
     : {
         async redirects() {
@@ -135,7 +140,7 @@ const config: NextConfig = {
   // Strip console.* from production client bundles (keep error/warn for triage).
   // No effect on dev or on the server runtime.
   compiler: {
-    removeConsole: isCapacitorBuild ? false : { exclude: ["error", "warn"] },
+    removeConsole: isStaticClientBuild ? false : { exclude: ["error", "warn"] },
   },
   experimental: {
     // Bound page collection and the explicit webpack fallback. The default

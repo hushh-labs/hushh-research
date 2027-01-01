@@ -211,3 +211,39 @@ async def test_exchange_list_shows_each_person_their_own_side(pool):
         assert SEALED not in str(listed)
         if expected:
             assert listed["envelopes"][0]["envelope_id"] == allowed["envelope_id"]
+
+
+async def test_public_identity_columns_have_an_erasure_path(pool):
+    from tests.services.test_account_erasure_coverage import (
+        ForeignKey,
+        Schema,
+        Table,
+        assert_identity_lifecycle_paths,
+        erasure_delete_targets,
+    )
+
+    schema = Schema()
+    rows = await pool.fetch("""
+        SELECT t.relname, a.attname, fk.conname, p.relname AS parent, fk.confdeltype::text AS action
+        FROM pg_class t JOIN pg_attribute a ON a.attrelid = t.oid
+        LEFT JOIN pg_constraint fk ON fk.conrelid = t.oid AND fk.contype = 'f'
+          AND fk.convalidated AND a.attnum = ANY(fk.conkey)
+        LEFT JOIN pg_class p ON p.oid = fk.confrelid AND p.relnamespace = t.relnamespace
+        WHERE t.relnamespace = 'public'::regnamespace AND t.relkind IN ('r','p')
+          AND a.attnum > 0 AND NOT a.attisdropped
+    """)
+    actions = {"c": "CASCADE", "n": "SET NULL", "r": "RESTRICT", "a": "NO ACTION"}
+    for row in rows:
+        table = schema.tables.setdefault(row["relname"], Table())
+        table.columns.add(row["attname"])
+        if row["parent"] and row["action"] in actions:
+            table.foreign_keys[f"{row['conname']}.{row['attname']}"] = ForeignKey(
+                (row["attname"],), row["parent"], actions[row["action"]]
+            )
+
+    audit = schema.tables["information_exchange_secret_share_audit"]
+    assert (
+        ForeignKey(("share_id",), "information_exchange_secret_shares", "CASCADE")
+        in audit.foreign_keys.values()
+    )
+    assert_identity_lifecycle_paths(schema, erasure_delete_targets())

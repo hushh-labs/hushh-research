@@ -1249,4 +1249,364 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).toContain("I prefer jasmine tea.");
     expect(memory.markdown).not.toContain(token);
   });
+
+  it("stages Pending conflicts durably across reload, rejects same-day stale revisions and Forget resurrection, and resolves valid conflicts", async () => {
+    const aboutPage = (body: string) =>
+      `${emptyMemoryV2()}\n<!-- PAGE: about | folder: notes | updated: 2026-12-31 -->\n# About\n\n${body}\n`;
+    memory.markdown = aboutPage("- Owns a Honda\n- Speaks Hindi");
+    const surfaced: Array<{ id: string; question: string; ownerUserId?: string }> = [];
+    const rewrite: Rewrite = vi.fn(async ({ currentMarkdown }) => ({
+      markdown: currentMarkdown.replace("Owns a Honda", "Has no car"),
+      ownerRequests: [{ page: "about", action: "correct" as const, quote: "I sold my car", targets: ["Owns a Honda"] }],
+    }));
+    const runtime1 = createChatMemoryRuntime({
+      getSession: () => session,
+      memoryFormat: async () => "v2",
+      rewrite,
+      onV2Conflict: ({ conflict }) => { surfaced.push(conflict); return () => undefined; },
+    });
+    runtimes.push(runtime1);
+    await runtime1.registerSnapshot({ conversationId: "chat", messages: [source("m-car", "I sold my car")] });
+    await runtime1.trigger("remember");
+
+    // 1. Old fact remains authoritative; unsupported "Has no car" is NOT active; conflict surfaced with question & owner scope.
+    expect(memory.markdown).toContain("Owns a Honda");
+    expect(memory.markdown).not.toContain("Has no car");
+    expect(memory.markdown).toContain("Speaks Hindi");
+    expect(surfaced).toHaveLength(1);
+    expect(surfaced[0]!.question).toContain("Owns a Honda");
+    expect(surfaced[0]!.ownerUserId).toBe("owner");
+    expect(runtime1.peekPendingConflicts()).toHaveLength(1);
+    const conflictId = surfaced[0]!.id;
+
+    // 2. Reload survival: fresh runtime instance hydrates encrypted durable Pending and re-surfaces onV2Conflict.
+    const surfacedReload: Array<{ id: string; question: string }> = [];
+    const runtimeReload = createChatMemoryRuntime({
+      getSession: () => session,
+      memoryFormat: async () => "v2",
+      rewrite,
+      onV2Conflict: ({ conflict }) => { surfacedReload.push(conflict); return () => undefined; },
+    });
+    runtimes.push(runtimeReload);
+    await runtimeReload.hydrateAndFlush();
+    expect(runtimeReload.peekPendingConflicts()).toHaveLength(1);
+    expect(surfacedReload).toHaveLength(1);
+    expect(surfacedReload[0]!.id).toBe(conflictId);
+
+    // 3. Same-day edit to the TARGET statement itself (IDENTICAL YYYY-MM-DD updated stamp!) makes stale answer
+    //    fail closed via s1: statement revision hash and re-presents a refreshed conflict for the updated line.
+    const savedBeforeStale = memory.markdown;
+    memory.markdown = aboutPage("- Owns a 2020 Honda\n- Speaks Hindi");
+    await expect(runtimeReload.resolvePendingConflict(conflictId, "replace")).resolves.toEqual({
+      ok: false,
+      reason: "stale_revision",
+    });
+    expect(memory.markdown).not.toContain("Has no car");
+    // Re-presented with the updated current line!
+    expect(runtimeReload.peekPendingConflicts()).toHaveLength(1);
+    expect(runtimeReload.peekPendingConflicts()[0]!.existing).toBe("- Owns a 2020 Honda");
+
+    // 4. Restore exact base revision and verify valid resolution replaces cleanly and clears Pending.
+    durable = null;
+    memory.markdown = savedBeforeStale;
+    const runtimeValid = createChatMemoryRuntime({
+      getSession: () => session,
+      memoryFormat: async () => "v2",
+      rewrite,
+    });
+    runtimes.push(runtimeValid);
+    await runtimeValid.hydrateAndFlush();
+    await runtimeValid.registerSnapshot({ conversationId: "chat", messages: [source("m-car-2", "I sold my car")] });
+    await runtimeValid.trigger("remember");
+    const validConflict = runtimeValid.peekPendingConflicts()[0]!;
+    await expect(runtimeValid.resolvePendingConflict(validConflict.id, "replace")).resolves.toEqual({ ok: true, applied: true });
+    expect(memory.markdown).toContain("Has no car");
+    expect(memory.markdown).not.toContain("Owns a Honda");
+    expect(runtimeValid.peekPendingConflicts()).toHaveLength(0);
+
+    // 5. Forget during Pending purges staged conflicts, prevents resurrection, and NEVER stores deleted plaintext in durable state.
+    durable = null;
+    memory.markdown = aboutPage("- Owns a Honda\n- Speaks Hindi");
+    const runtimeForget = createChatMemoryRuntime({
+      getSession: () => session,
+      memoryFormat: async () => "v2",
+      rewrite: vi.fn(async ({ currentMarkdown, messages }) => {
+        if (messages.some((m) => m.content.includes("Forget"))) {
+          return {
+            markdown: currentMarkdown.replace("- Owns a Honda\n", ""),
+            ownerRequests: [{ page: "about", action: "remove" as const, quote: "Forget my Honda", targets: ["Owns a Honda"] }],
+          };
+        }
+        return {
+          markdown: currentMarkdown.replace("Owns a Honda", "Has no car"),
+          ownerRequests: [{ page: "about", action: "correct" as const, quote: "I sold my car", targets: ["Owns a Honda"] }],
+        };
+      }),
+    });
+    runtimes.push(runtimeForget);
+    await runtimeForget.registerSnapshot({ conversationId: "chat", messages: [source("m-car-3", "I sold my car")] });
+    await runtimeForget.trigger("remember");
+    const stagedBeforeForget = runtimeForget.peekPendingConflicts()[0]!;
+    await runtimeForget.registerSnapshot({ conversationId: "chat", messages: [source("m-forget", "Forget my Honda")] });
+    await runtimeForget.trigger("remember");
+    expect(memory.markdown).not.toContain("Owns a Honda");
+    expect(runtimeForget.peekPendingConflicts()).toHaveLength(0);
+    // Durable store contains ONLY non-reversible tombstones (`tmb:...`), zero verbatim deleted plaintext!
+    const serializedDurable = JSON.stringify(durable);
+    expect(serializedDurable).not.toContain("Owns a Honda");
+    expect(serializedDurable).toContain("tmb:");
+    await expect(runtimeForget.resolvePendingConflict(stagedBeforeForget.id, "replace")).resolves.toEqual({
+      ok: false,
+      reason: "conflict_not_found",
+    });
+  });
+
+  it("retains Pending on failed save, resolves two sequential questions on one page, and accepts Python-wire s1 Pending proposals", async () => {
+    const page = (b: string) =>
+      `${emptyMemoryV2()}\n<!-- PAGE: about | folder: notes | updated: 2026-12-31 -->\n# About\n\n${b}\n`;
+    const start = async (facts: string, pairs: [string, string][], q: string) => {
+      durable = null;
+      memory.markdown = page(facts);
+      const shown: Array<{ onResolve: (d: "replace" | "keep_existing") => Promise<boolean> }> = [];
+      const rw: Rewrite = vi.fn(async ({ currentMarkdown }) => ({
+        markdown: pairs.reduce((m, [a, b]) => m.replace(a, b), currentMarkdown),
+        ownerRequests: pairs.map(([a]) => ({ page: "about", action: "correct" as const, quote: q, targets: [a] })),
+      }));
+      const rt = createChatMemoryRuntime({
+        getSession: () => session,
+        memoryFormat: async () => "v2",
+        rewrite: rw,
+        onV2Conflict: (x) => {
+          shown.push(x);
+          return () => undefined;
+        },
+      });
+      runtimes.push(rt);
+      await rt.registerSnapshot({ conversationId: "chat", messages: [source(`m-${Math.random()}`, q)] });
+      await rt.trigger("remember");
+      return { rt, shown };
+    };
+
+    // 1. Failed save keeps Pending in both in-memory and durable queues and does not save the new fact.
+    {
+      const { rt, shown } = await start(
+        "- Has no kids\n- Speaks Hindi",
+        [["Has no kids", "Expecting a baby in June"]],
+        "We're having a baby in June",
+      );
+      mocks.replace.mockResolvedValueOnce({ success: false });
+      const ans = await shown[0]!.onResolve("replace");
+      expect(ans).toBe(false);
+      expect(rt.peekPendingConflicts()).toHaveLength(1);
+      expect(JSON.stringify(durable)).toContain("Expecting a baby in June");
+      expect(memory.markdown).not.toContain("baby");
+    }
+
+    // 2. Two Pending questions on one page both resolve cleanly sequentially!
+    {
+      const { rt, shown } = await start(
+        "- Has no kids\n- Sees Dr. Lee for teeth\n- Speaks Hindi",
+        [
+          ["Has no kids", "Expecting a baby in June"],
+          ["Sees Dr. Lee for teeth", "Dentist is Dr. Rao"],
+        ],
+        "We're having a baby in June and my dentist is Dr. Rao now",
+      );
+      expect(shown).toHaveLength(2);
+      const rs = [];
+      for (const x of [...shown]) rs.push(await x.onResolve("replace"));
+      expect(rs).toEqual([true, true]);
+      expect(rt.peekPendingConflicts()).toHaveLength(0);
+      expect(memory.markdown).toContain("Expecting a baby in June");
+      expect(memory.markdown).toContain("Dentist is Dr. Rao");
+    }
+
+    // 3. Python-serialized wire Pending conflict (`s1:347e4e6996062e07`) from `apply_v2_page_deltas` resolves cleanly on unchanged page!
+    {
+      durable = null;
+      memory.markdown = page("- Drives a Honda Civic\n- Speaks Hindi");
+      const wireShown: Array<{ onResolve: (d: "replace" | "keep_existing") => Promise<boolean> }> = [];
+      const rwWire: Rewrite = vi.fn(async ({ currentMarkdown }) => ({
+        markdown: currentMarkdown,
+        ownerRequests: [{ page: "about", action: "correct" as const, quote: "I sold my car yesterday", targets: ["Drives a Honda Civic"] }],
+        pendingConflicts: [
+          {
+            id: "about:347e4e699606:8643aaa4",
+            page: "about",
+            existing: "- Drives a Honda Civic",
+            proposed: "- Sold their car",
+            baseRevisionHash: "s1:347e4e6996062e07",
+            baseUpdated: "2026-12-31",
+            question: 'Replace "Drives a Honda Civic" with "Sold their car" on about?',
+          },
+        ],
+      }));
+      const rtWire = createChatMemoryRuntime({
+        getSession: () => session,
+        memoryFormat: async () => "v2",
+        rewrite: rwWire,
+        onV2Conflict: (x) => {
+          wireShown.push(x);
+          return () => undefined;
+        },
+      });
+      runtimes.push(rtWire);
+      await rtWire.registerSnapshot({ conversationId: "chat", messages: [source("m-wire", "I sold my car yesterday")] });
+      await rtWire.trigger("remember");
+      expect(wireShown).toHaveLength(1);
+      await expect(wireShown[0]!.onResolve("replace")).resolves.toBe(true);
+      expect(memory.markdown).toContain("- Sold their car");
+      expect(memory.markdown).not.toContain("Drives a Honda Civic");
+      expect(rtWire.peekPendingConflicts()).toHaveLength(0);
+    }
+
+    // 4. Ask-before-save approval (`Yes`) carries Pending conflicts together with the approved addition!
+    {
+      durable = null;
+      memory.markdown = page("- Drives a Honda Civic\n- Speaks Hindi");
+      let answerHeld: ((save: boolean) => void) | null = null;
+      const shownHeldConflicts: Array<{ id: string }> = [];
+      const rwHeld: Rewrite = vi.fn(async ({ currentMarkdown }) => ({
+        markdown: currentMarkdown.replace("- Speaks Hindi", "- Speaks Hindi\n- Plays violin"),
+        ownerRequests: [{ page: "about", action: "correct" as const, quote: "I sold my car", targets: ["Drives a Honda Civic"] }],
+        pendingConflicts: [
+          {
+            id: "about:347e4e699606:8643aaa4",
+            page: "about",
+            existing: "- Drives a Honda Civic",
+            proposed: "- Sold their car",
+            baseRevisionHash: "s1:347e4e6996062e07",
+            baseUpdated: "2026-12-31",
+            question: 'Replace "Drives a Honda Civic" with "Sold their car" on about?',
+          },
+        ],
+      }));
+      const rtHeld = createChatMemoryRuntime({
+        getSession: () => session,
+        memoryFormat: async () => "v2",
+        askBeforeSaving: () => true,
+        rewrite: rwHeld,
+        onV2Held: ({ answer }) => {
+          answerHeld = answer;
+          return () => undefined;
+        },
+        onV2Conflict: ({ conflict }) => {
+          shownHeldConflicts.push(conflict);
+          return () => undefined;
+        },
+      });
+      runtimes.push(rtHeld);
+      await rtHeld.registerSnapshot({
+        conversationId: "chat",
+        messages: [source("m-held-1", "I play violin and I sold my car")],
+      });
+      await rtHeld.trigger("idle");
+      expect(answerHeld).not.toBeNull();
+      answerHeld!(true);
+      await vi.waitFor(() => expect(memory.markdown).toContain("Plays violin"));
+      await vi.waitFor(() => expect(rtHeld.peekPendingConflicts()).toHaveLength(1));
+      expect(shownHeldConflicts).toHaveLength(1);
+    }
+
+    // 5. Forgetting an unrelated sibling line on the same page (`Forget Hindi`) keeps Honda's Pending question intact!
+    {
+      durable = null;
+      memory.markdown = page("- Drives a Honda Civic\n- Speaks Hindi");
+      const rwSibling: Rewrite = vi.fn(async ({ currentMarkdown, messages }) => {
+        if (messages.some((m) => m.content.includes("Forget Hindi"))) {
+          return {
+            markdown: currentMarkdown.replace("- Speaks Hindi\n", ""),
+            ownerRequests: [{ page: "about", action: "remove" as const, quote: "Forget Hindi", targets: ["Speaks Hindi"] }],
+          };
+        }
+        return {
+          markdown: currentMarkdown.replace("Drives a Honda Civic", "Sold their car"),
+          ownerRequests: [{ page: "about", action: "correct" as const, quote: "I sold my car", targets: ["Drives a Honda Civic"] }],
+        };
+      });
+      const rtSibling = createChatMemoryRuntime({
+        getSession: () => session,
+        memoryFormat: async () => "v2",
+        rewrite: rwSibling,
+      });
+      runtimes.push(rtSibling);
+      await rtSibling.registerSnapshot({ conversationId: "chat", messages: [source("m-sib-1", "I sold my car")] });
+      await rtSibling.trigger("remember");
+      expect(rtSibling.peekPendingConflicts()).toHaveLength(1);
+      await rtSibling.registerSnapshot({ conversationId: "chat", messages: [source("m-sib-2", "Forget Hindi")] });
+      await rtSibling.trigger("remember");
+      expect(memory.markdown).not.toContain("Speaks Hindi");
+      expect(memory.markdown).toContain("Drives a Honda Civic");
+      expect(rtSibling.peekPendingConflicts()).toHaveLength(1);
+    }
+
+    // 6. Reload after a manual edit deletes `Honda` and advances `editGeneration`:
+    //    a fresh runtime prunes the deleted question BEFORE surfacing any UI card and reports 0 questions.
+    {
+      durable = null;
+      memory.markdown = page("- Drives a Honda Civic\n- Speaks Hindi");
+      memory.chatMemoryCheckpoint = { version: 1, editGeneration: 1, conversations: {}, requests: [] };
+      const rwManual: Rewrite = vi.fn(async ({ currentMarkdown }) => ({
+        markdown: currentMarkdown.replace("Drives a Honda Civic", "Sold their car"),
+        ownerRequests: [{ page: "about", action: "correct" as const, quote: "I sold my car", targets: ["Drives a Honda Civic"] }],
+      }));
+      const rtBefore = createChatMemoryRuntime({
+        getSession: () => session,
+        memoryFormat: async () => "v2",
+        rewrite: rwManual,
+      });
+      runtimes.push(rtBefore);
+      await rtBefore.registerSnapshot({ conversationId: "chat", messages: [source("m-man-1", "I sold my car")] });
+      await rtBefore.trigger("remember");
+      expect(rtBefore.peekPendingConflicts()).toHaveLength(1);
+
+      // Simulate manual deletion of Honda + editGeneration bump before reload.
+      memory.markdown = page("- Speaks Hindi");
+      memory.chatMemoryCheckpoint = { version: 1, editGeneration: 2, conversations: {}, requests: [] };
+      const surfacedAfterManual: MemoryV2PendingConflict[] = [];
+      const rtAfter = createChatMemoryRuntime({
+        getSession: () => session,
+        memoryFormat: async () => "v2",
+        rewrite: rwManual,
+        onV2Conflict: ({ conflict }) => {
+          surfacedAfterManual.push(conflict);
+          return () => undefined;
+        },
+      });
+      runtimes.push(rtAfter);
+      await rtAfter.hydrateAndFlush();
+      expect(surfacedAfterManual).toHaveLength(0);
+      expect(rtAfter.peekPendingConflicts()).toHaveLength(0);
+    }
+
+    // 7. 25-change overflow tells the person how many were left out and never half-edits item 25.
+    {
+      durable = null;
+      const old25 = Array.from({ length: 25 }, (_, i) => `Old hobby ${i + 1}`);
+      memory.markdown = page(old25.map((h) => `- ${h}`).join("\n"));
+      memory.chatMemoryCheckpoint = { version: 1, editGeneration: 1, conversations: {}, requests: [] };
+      const overflowCounts: number[] = [];
+      const rwOverflow: Rewrite = vi.fn(async ({ currentMarkdown }) => {
+        let next = currentMarkdown;
+        for (let i = 0; i < 25; i++) next = next.replace(`- Old hobby ${i + 1}`, `- New recipe ${i + 1}`);
+        return {
+          markdown: next,
+          ownerRequests: old25.map((t) => ({ page: "about", action: "correct" as const, quote: "I revised my list", targets: [t] })),
+        };
+      });
+      const rtOverflow = createChatMemoryRuntime({
+        getSession: () => session,
+        memoryFormat: async () => "v2",
+        rewrite: rwOverflow,
+        onV2ConflictOverflow: (count) => overflowCounts.push(count),
+      });
+      runtimes.push(rtOverflow);
+      await rtOverflow.registerSnapshot({ conversationId: "chat", messages: [source("m-ov-1", "I revised my list")] });
+      await rtOverflow.trigger("remember");
+      expect(rtOverflow.peekPendingConflicts()).toHaveLength(24);
+      expect(overflowCounts).toEqual([1]);
+      expect(memory.markdown).toContain("- Old hobby 25");
+      expect(memory.markdown).not.toContain("- New recipe 25");
+    }
+  });
 });

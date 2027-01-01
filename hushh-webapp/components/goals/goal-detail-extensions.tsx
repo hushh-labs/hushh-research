@@ -36,10 +36,13 @@ function formatEntryKindLabel(kind: GoalEntryKind): string {
   return "Note";
 }
 
+const ENTRY_VALUE_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
+
 function formatEntryMeasurement(value: number, unit?: string): string {
   const trimmedUnit = unit?.trim();
-  if (!trimmedUnit) return String(value);
-  return trimmedUnit === "%" ? `${value}%` : `${value} ${trimmedUnit}`;
+  const formatted = Number.isFinite(value) ? ENTRY_VALUE_FORMAT.format(value) : String(value);
+  if (!trimmedUnit) return formatted;
+  return trimmedUnit === "%" ? `${formatted}%` : `${formatted} ${trimmedUnit}`;
 }
 
 export function GoalDetailExtensions({
@@ -115,7 +118,11 @@ export function GoalDetailExtensions({
               : "This goal’s target date has passed."}
           </p>
           <HelperText as="p" className="mt-1">
-            Check off finished steps above, or tap Edit goal to adjust the target date.
+            {truth.overdueSteps.length > 0
+              ? "Check off finished steps above, or open Tasks to reschedule overdue steps."
+              : truth.nextStep
+                ? "Finish remaining steps above, or tap Edit goal to adjust the target date."
+                : "Tap Edit goal to adjust the target date, or mark this goal complete."}
           </HelperText>
         </SurfaceCard>
       ) : null}
@@ -163,16 +170,16 @@ export function GoalDetailExtensions({
               </SectionLabel>
             ) : null}
             {canLog && !addingEntry ? (
-              <Button
+              <ActionButton
                 type="button"
                 size="compact"
-                variant="plain"
-                className="rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
+                variant="outline"
                 disabled={saving}
                 onClick={() => setAddingEntry(true)}
+                className="rounded-full border-border/80 bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted/60"
               >
                 Log progress
-              </Button>
+              </ActionButton>
             ) : null}
           </div>
           {canLog && addingEntry ? (

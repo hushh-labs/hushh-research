@@ -40,6 +40,10 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionInProgressError,
     AccountDeletionLifecycleService,
 )
+from hushh_mcp.services.account_personal_agent_erasure import (
+    PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE,
+)
+from hushh_mcp.services.account_reset_proof import RESET_REFUSAL_MESSAGES
 from hushh_mcp.services.account_service import AccountService
 
 ACCOUNT_SERVICE = "account"
@@ -61,8 +65,9 @@ ClientStatus = Literal[
 ]
 
 RESET_SUMMARY = (
-    "reset your Hussh account: keep your sign-in and vault, clear your personal setup "
-    "and data, and start onboarding again"
+    "reset your Hussh account: permanently erase your vault, files and saved information, "
+    "keep your sign-in, phone, accepted terms, coin balance and completed referrals, "
+    "and start onboarding again"
 )
 DELETE_SUMMARY = (
     "permanently delete your Hussh account, its Memory, connections and shares. "
@@ -128,7 +133,29 @@ async def prepare_reset(ctx: ToolContext, args: ResetAccountInput) -> Prepared |
             reason_code="lifecycle_unavailable",
             spoken_facts=["I can't check your account right now, so I didn't start a reset."],
         )
-    return Prepared(summary=RESET_SUMMARY, snapshot={"user_id": ctx.user_id})
+    # The proof is taken for the vault that exists while the card is shown. A vault
+    # created before the tap then refuses, instead of being the one that is erased.
+    try:
+        proof = await asyncio.to_thread(_account(ctx).prepare_reset, ctx.user_id)
+    except Exception:  # noqa: BLE001 - nothing was erased and nothing is armed
+        proof = {}
+    if not proof.get("success"):
+        return Rejected(
+            reason_code="reset_refused",
+            spoken_facts=[_reset_refusal_fact(str(proof.get("error_code") or ""))],
+        )
+    return Prepared(
+        summary=RESET_SUMMARY,
+        snapshot={"user_id": ctx.user_id, "operation_id": proof["operation_id"]},
+    )
+
+
+def _reset_refusal_fact(code: str) -> str:
+    if code == PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE:
+        reason = "Your cloud setup has to be removed before you reset."
+    else:
+        reason = RESET_REFUSAL_MESSAGES.get(code, "I can't start a reset right now.")
+    return f"{reason} Nothing was erased."
 
 
 def summarize_reset(ctx: ToolContext, args: ResetAccountInput) -> str:
@@ -137,7 +164,7 @@ def summarize_reset(ctx: ToolContext, args: ResetAccountInput) -> str:
 
 async def reset_account(ctx: ToolContext, args: ResetAccountInput) -> ToolResult:
     snapshot = ctx.prepared or {}
-    if str(snapshot.get("user_id") or "") != ctx.user_id:
+    if str(snapshot.get("user_id") or "") != ctx.user_id or not snapshot.get("operation_id"):
         return Rejected(
             reason_code="owner_changed",
             spoken_facts=["The signed-in account changed, so I didn't reset anything."],
@@ -151,7 +178,7 @@ async def reset_account(ctx: ToolContext, args: ResetAccountInput) -> ToolResult
         setup_was_complete=before is not None and before.get("setup_completed") is True,
         needs="client_step",
         spoken_facts=["Resetting your account now."],
-        client_step=_step("reset", ctx),
+        client_step={**_step("reset", ctx), "operation_id": str(snapshot["operation_id"])},
     )
 
 
@@ -364,7 +391,7 @@ TOOLS: tuple[ToolSpec, ...] = (
         output_model=ResetAccountResult,
         description=(
             "Reset the person's own Hussh account after they tap Confirm: keeps their sign-in "
-            "and vault, clears personal setup and data, and restarts onboarding. Use only for a "
+            "and phone, erases the vault and everything else, restarts onboarding. Use only for a "
             "clear request to reset or start the account over -- not for 'start over' about a "
             "draft or this conversation, and never as a substitute for deleting. A spoken yes "
             "cannot arm it. It returns reset_step_issued, which means the device is running the "

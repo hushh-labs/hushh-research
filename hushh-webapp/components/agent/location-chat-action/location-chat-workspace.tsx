@@ -14,7 +14,7 @@ import { LocationChatContacts } from "./location-chat-contacts";
 import type { LocationConversationProps } from "./use-location-conversation-turn";
 
 type Mode = "circles" | "saved_places" | "ratings" | "contacts" | "settings";
-const TITLES: Record<Mode, string> = { circles: "Circles", saved_places: "Saved places", ratings: "Place ratings", contacts: "Find contacts", settings: "Location settings" };
+const TITLES: Record<Mode, string> = { circles: "Circles", saved_places: "Saved places", ratings: "Place ratings", contacts: "Sync contacts", settings: "Location settings" };
 
 export type LocationChatPlaceDraft = {
   label?: string;

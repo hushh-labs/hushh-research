@@ -11,8 +11,8 @@
  * (`hushh_mcp/one_adk/memory_page_tools.py`); both sides test the same examples.
  */
 import {
-  MEMORY_V2_CORE_PAGES, MEMORY_V2_FOLDERS, MEMORY_V2_MAX_CHARS, MEMORY_V2_MAX_PAGES,
-  insertMemoryV2Lines, isMemoryV2CorePage, onlyAddsTo, parseMemoryV2, repairMemoryV2, serializeMemoryV2, stampMemoryV2, todayIso,
+  MEMORY_V2_CORE_PAGES, MEMORY_V2_FEED_PAGE, MEMORY_V2_FOLDERS, MEMORY_V2_MAX_CHARS, MEMORY_V2_MAX_PAGES,
+  insertMemoryV2Lines, isMemoryV2CorePage, onlyAddsTo, parseMemoryV2, repairMemoryV2, serializeMemoryV2, stampMemoryV2, stripMemoryV2MatchingLines, todayIso,
   type MemoryV2Folder, type MemoryV2Page, type MemoryV2Revision,
 } from "./memory-v2";
 import { omitCredentialsFromMemory } from "./secret-span-guard";
@@ -21,6 +21,18 @@ import { soulFactKey } from "./soul-labelled-facts";
 export const MEMORY_V3_SCHEMA = "one.memory.wiki.v3";
 /** Private slot beside `_memory_v2` in the encrypted `one_memory` domain. */
 export const MEMORY_V3_SLOT = "_memory_v3";
+/** Versioned root sibling slot for page sensitivity labels (never inside Markdown markers). */
+export const MEMORY_SENSITIVITY_SLOT = "_memory_sensitivity";
+export const MEMORY_SENSITIVITY_SCHEMA = "one.memory.sensitivity.v1";
+export type MemoryPageSensitivity = "private" | "standard";
+export type MemorySensitivitySlot = {
+  schema_version: typeof MEMORY_SENSITIVITY_SCHEMA;
+  /** Keyed by page slug (or `wpg_` id). Missing/unknown fails closed to private. */
+  pages: Record<string, MemoryPageSensitivity>;
+};
+const PRIVATE_SENSITIVITY_FOLDERS = new Set<string>(["health", "financial", "relationships", "career", "identity"]);
+/** Folders that ALWAYS remain private regardless of stale or mismatched sensitivity labels. */
+export const HARD_PRIVATE_MEMORY_FOLDERS: ReadonlySet<string> = PRIVATE_SENSITIVITY_FOLDERS;
 /** Newest kept. Far above real use. */
 export const MEMORY_V3_MAX_TOMBSTONES = 4_000;
 
@@ -43,7 +55,72 @@ export type MemoryV3Index = {
   sources: Record<string, MemoryV3Upload>;
   /** Ids of removed facts, newest first. */
   tombstones: string[];
+  /** Subset of tombstones explicitly forgotten (scrubbed from _revisions and blocked on Restore). */
+  forgotten?: string[];
+  /** True once removals exceeded the bounded tombstone cap; blocks older-note reimports to prevent resurrection. */
+  forgotten_overflow?: boolean;
+  /** Constant-size 65,536-bit (8 KB) Bloom filter covering all overflowed forgotten IDs beyond the 4,000 list cap. */
+  overflow_bloom?: string;
+  /** Claim IDs explicitly re-added by the owner after overflowing into `overflow_bloom` (cleared if re-forgotten). */
+  readded_over_bloom?: string[];
 };
+
+const OVERFLOW_BLOOM_BYTES = 8_192; // 65,536 bits = 4 independent 16-bit slices per wcl_<16 hex> SHA-256 id
+
+function decodeOverflowBloom(encoded: string | undefined): Uint8Array | null {
+  if (!encoded || typeof encoded !== "string") return null;
+  try {
+    const raw = typeof atob === "function"
+      ? Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0))
+      : Uint8Array.from(Buffer.from(encoded, "base64"));
+    return raw.length === OVERFLOW_BLOOM_BYTES ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function encodeOverflowBloom(bytes: Uint8Array): string {
+  if (typeof btoa === "function") {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!);
+    return btoa(binary);
+  }
+  return Buffer.from(bytes).toString("base64");
+}
+
+function claimIdBloomSlots(id: string): [number, number, number, number] | null {
+  const hex = id.startsWith("wcl_") ? id.slice(4) : id;
+  if (!/^[a-f0-9]{16}$/i.test(hex)) return null;
+  return [
+    parseInt(hex.slice(0, 4), 16),
+    parseInt(hex.slice(4, 8), 16),
+    parseInt(hex.slice(8, 12), 16),
+    parseInt(hex.slice(12, 16), 16),
+  ];
+}
+
+function addIdsToOverflowBloom(existing: string | undefined, ids: readonly string[]): string | undefined {
+  if (!ids.length) return existing;
+  const bytes = decodeOverflowBloom(existing) ?? new Uint8Array(OVERFLOW_BLOOM_BYTES);
+  let mutated = false;
+  for (const id of ids) {
+    const slots = claimIdBloomSlots(id);
+    if (!slots) continue;
+    for (const bit of slots) {
+      bytes[bit >> 3] = (bytes[bit >> 3] ?? 0) | (1 << (bit & 7));
+    }
+    mutated = true;
+  }
+  return mutated ? encodeOverflowBloom(bytes) : existing;
+}
+
+export function overflowBloomHasId(encoded: string | undefined, id: string): boolean {
+  const bytes = decodeOverflowBloom(encoded);
+  if (!bytes) return false;
+  const slots = claimIdBloomSlots(id);
+  if (!slots) return false;
+  return slots.every((bit) => ((bytes[bit >> 3] ?? 0) & (1 << (bit & 7))) !== 0);
+}
 
 const BULLET_RE = /^\s*[-*+]\s+(\S.*)$/;
 
@@ -78,16 +155,29 @@ async function shortHash(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].slice(0, 8).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+/** Stable page id matching Python `memory_page_tools.memory_page_id(slug)`. */
+export const memoryPageId = async (slug: string) => `wpg_${await shortHash(`memory_page|${slug.trim().toLowerCase()}`)}`;
+
 /** Not tied to a page, so moving a fact between pages neither removes nor re-adds it. */
 export const memoryClaimId = async (statement: string) => `wcl_${await shortHash(`memory_claim|${factKeyOf(statement)}`)}`;
 
 /** The id this fact had while ids ignored symbols. Saved indexes and receipts can still hold it. */
 export const olderMemoryClaimId = async (statement: string) => `wcl_${await shortHash(`memory_claim|${plainKeyOf(statement)}`)}`;
 
+const STANDALONE_WIKI_LINK_RE = /^\[\[[^\[\]\r\n]+\]\]$/;
+
+function extractStatementText(line: string): string | null {
+  const bullet = BULLET_RE.exec(line)?.[1]?.trim();
+  if (bullet) return STANDALONE_WIKI_LINK_RE.test(bullet) ? null : bullet;
+  const trimmed = line.trim();
+  if (!trimmed || /^(?:#|<!--|```|~~~)/.test(trimmed) || STANDALONE_WIKI_LINK_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
 export function pageStatements(body: string): string[] {
   const seen = new Set<string>();
   return body.split("\n").flatMap((line) => {
-    const text = BULLET_RE.exec(line)?.[1]?.trim();
+    const text = extractStatementText(line);
     const key = text ? factKeyOf(text) : "";
     if (!text || !key || seen.has(key)) return [];
     seen.add(key);
@@ -105,26 +195,42 @@ export function readMemoryV3(value: unknown): MemoryV3Index | null {
       typeof source?.name === "string" && typeof source?.added_at === "string")),
     claims: Object.fromEntries(Object.entries(index.claims).filter(([, claim]) =>
       typeof claim?.observed_at === "string" && typeof claim?.source === "string")),
-    tombstones: index.tombstones.filter((id) => typeof id === "string") };
+    tombstones: index.tombstones.filter((id) => typeof id === "string"),
+    ...(Array.isArray(index.forgotten) ? { forgotten: index.forgotten.filter((id) => typeof id === "string") } : {}),
+    ...(index.forgotten_overflow === true ? { forgotten_overflow: true } : {}),
+    ...(typeof index.overflow_bloom === "string" ? { overflow_bloom: index.overflow_bloom } : {}),
+    ...(Array.isArray(index.readded_over_bloom)
+      ? { readded_over_bloom: index.readded_over_bloom.filter((id) => typeof id === "string") }
+      : {}) };
 }
 
-/** Rebuild the index from the text being saved, keeping what the last index knew about each fact. */
-export async function reconcileMemoryV3(params: {
+/** Rebuild the index and return unbounded removal sets for complete pre-truncation scrubbing. */
+export async function reconcileMemoryV3WithScrub(params: {
   previous: unknown;
   /** The document this save replaces, for an index that was never written or fell behind. */
   previousMarkdown: string;
   markdown: string;
   source: MemoryV3SourceKind;
+  /** True when this save is an explicit forget or pure deletion that must scrub revision history. */
+  forget?: boolean;
   /** The file this save writes up. */
   upload?: { name: string; text: string };
   now?: Date;
-}): Promise<MemoryV3Index> {
+}): Promise<{
+  index: MemoryV3Index;
+  scrubTombstones: string[];
+  scrubForgotten: string[];
+  justOverflowed: boolean;
+  forgottenTruncated: boolean;
+}> {
   const today = todayIso(params.now);
   const previous = readMemoryV3(params.previous);
   const datesOf = async (markdown: string) => {
     const parsed = markdown ? parseMemoryV2(repairMemoryV2(markdown)) : null;
-    const facts = parsed?.ok ? parsed.pages.flatMap((page) =>
-      pageStatements(page.body).map((statement) => ({ statement, date: page.updated ?? today }))) : [];
+    const facts = parsed?.ok ? parsed.pages
+      .filter((page) => page.slug !== MEMORY_V2_FEED_PAGE)
+      .flatMap((page) =>
+        pageStatements(page.body).map((statement) => ({ statement, date: page.updated ?? today }))) : [];
     return new Map(await Promise.all(facts.map(async ({ statement, date }) =>
       [await memoryClaimId(statement), { date, older: await olderMemoryClaimId(statement) }] as const)));
   };
@@ -142,10 +248,18 @@ export async function reconcileMemoryV3(params: {
   // is harmless. Only a direct owner edit may restore a removed fact.
   if (params.source !== "owner" && previous) {
     const removed = new Set(previous.tombstones);
+    const readdedExempt = new Set(previous.readded_over_bloom ?? []);
     for (const [id, { older }] of after) {
       if (before.has(id)) continue;
-      // An older id may be this very fact, so a removal it recorded still holds.
-      if ([id, ...(before.has(older) ? [] : [older])].some((past) => removed.has(past) || Object.hasOwn(known, past))) {
+      // An older id may be this very fact, so a removal it recorded still holds (including >4,000 overflow Bloom).
+      if (
+        [id, ...(before.has(older) ? [] : [older])].some(
+          (past) =>
+            removed.has(past) ||
+            Object.hasOwn(known, past) ||
+            (overflowBloomHasId(previous.overflow_bloom, past) && !readdedExempt.has(past)),
+        )
+      ) {
         throw new Error("MEMORY_REMOVED_FACT");
       }
     }
@@ -160,12 +274,236 @@ export async function reconcileMemoryV3(params: {
     compiled_at: (params.now ?? new Date()).toISOString() } } : {}), ...previous?.sources };
   // Once nothing from a file is left, its name goes too.
   const sources = Object.fromEntries(Object.entries(uploads).filter(([id]) => cited.has(id)));
-  const tombstones = [...new Set([...Object.keys(known), ...before.keys(), ...(previous?.tombstones ?? [])])]
-    .filter((id) => !after.has(id)).slice(0, MEMORY_V3_MAX_TOMBSTONES);
-  return { schema_version: MEMORY_V3_SCHEMA, claims, sources, tombstones };
+  const newlyRemoved = [...new Set([...Object.keys(known), ...before.keys()])].filter((id) => !after.has(id));
+  const unboundedTombstones = [...new Set([...newlyRemoved, ...(previous?.tombstones ?? [])])]
+    .filter((id) => !after.has(id));
+  const tombstones = unboundedTombstones.slice(0, MEMORY_V3_MAX_TOMBSTONES);
+  const priorForgotten = (previous?.forgotten ?? []).filter((id) => !after.has(id));
+  const unboundedForgotten = params.forget
+    ? [...new Set([...newlyRemoved, ...priorForgotten])]
+    : priorForgotten;
+  const overflowTombstones = unboundedTombstones.slice(MEMORY_V3_MAX_TOMBSTONES);
+  const overflowForgotten = unboundedForgotten.slice(MEMORY_V3_MAX_TOMBSTONES);
+  // Transition-only flag: drop pre-overflow revisions ONCE when the 4,000 cap is first crossed,
+  // never again on later ordinary corrections (which retain newer scrubbed revisions).
+  const justOverflowed =
+    previous?.forgotten_overflow !== true && (overflowTombstones.length > 0 || overflowForgotten.length > 0);
+  const forgottenTruncated = justOverflowed || previous?.forgotten_overflow === true;
+  const overflowBloom = addIdsToOverflowBloom(previous?.overflow_bloom, [...overflowTombstones, ...overflowForgotten]);
+  const forgotten = unboundedForgotten.slice(0, MEMORY_V3_MAX_TOMBSTONES);
+  const newlyRemovedSet = new Set(newlyRemoved);
+  const readdedSet = new Set((previous?.readded_over_bloom ?? []).filter((id) => !newlyRemovedSet.has(id)));
+  if (params.source === "owner" && overflowBloom) {
+    for (const [id, { older }] of after) {
+      if (overflowBloomHasId(overflowBloom, id)) readdedSet.add(id);
+      if (older !== id && overflowBloomHasId(overflowBloom, older)) readdedSet.add(older);
+    }
+  }
+  const readdedOverBloom = [...readdedSet].slice(0, MEMORY_V3_MAX_TOMBSTONES);
+  const index: MemoryV3Index = {
+    schema_version: MEMORY_V3_SCHEMA,
+    claims,
+    sources,
+    tombstones,
+    ...(forgotten.length ? { forgotten } : {}),
+    ...(forgottenTruncated ? { forgotten_overflow: true } : {}),
+    ...(overflowBloom ? { overflow_bloom: overflowBloom } : {}),
+    ...(readdedOverBloom.length ? { readded_over_bloom: readdedOverBloom } : {}),
+  };
+  return {
+    index,
+    scrubTombstones: unboundedTombstones,
+    scrubForgotten: unboundedForgotten,
+    justOverflowed,
+    forgottenTruncated,
+  };
+}
+
+/** Rebuild the index from the text being saved, keeping what the last index knew about each fact. */
+export async function reconcileMemoryV3(params: Parameters<typeof reconcileMemoryV3WithScrub>[0]): Promise<MemoryV3Index> {
+  return (await reconcileMemoryV3WithScrub(params)).index;
 }
 
 const uploadName = (name: string) => omitCredentialsFromMemory(name).replace(/\s+/g, " ").trim().slice(0, 120) || "Uploaded file";
+
+/** Read the separate versioned root sensitivity slot. Null when absent or malformed.
+ * Folds key aliases/casing, retains the strictest ("private") label on collision, and fails closed
+ * on unknown or non-"standard" values. */
+export function readMemorySensitivity(value: unknown): MemorySensitivitySlot | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<MemorySensitivitySlot>;
+  if (raw.schema_version !== MEMORY_SENSITIVITY_SCHEMA || !raw.pages || typeof raw.pages !== "object") return null;
+  const pages: Record<string, MemoryPageSensitivity> = {};
+  for (const [rawSlug, rawLabel] of Object.entries(raw.pages)) {
+    const slug = rawSlug.trim().toLowerCase();
+    if (!slug) continue;
+    const norm = typeof rawLabel === "string" ? rawLabel.trim().toLowerCase() : "";
+    const effective: MemoryPageSensitivity = norm === "standard" ? "standard" : "private";
+    pages[slug] = pages[slug] === "private" || effective === "private" ? "private" : "standard";
+  }
+  return { schema_version: MEMORY_SENSITIVITY_SCHEMA, pages };
+}
+
+/** Deterministic structural markers for sensitive non-credential personal facts (mirrors backend memory_page_tools.py). */
+const SENSITIVE_MEMORY_LINE_PATTERNS: readonly RegExp[] = [
+  // Medical / health history, conditions, medications, allergies
+  /\b(?:osteoarthritis|stent|bypass|blood\s+thinner|aspirin|cardiolog\w*|heart\s+disease|kidney\s+safety|renal|allerg(?:y|ies|ic)|prescription|diagnosis|diagnosed|surgery|medication|dosage|blood\s+pressure|insulin|diabetes|asthma|chemotherapy|biopsy)\b/i,
+  // Compensation, equity, deposits, financial spend, banking
+  /(?:\$\s?\d[\d,]*(?:\.\d{1,2})?(?:\s*[kmb])?|\b(?:salary|annual\s+salary|base\s+pay|compensation|equity|vesting|stipend|security\s+deposit|billing\s+spend|net\s+worth|bank\s+account|routing\s+number|tax\s+return|gross\/net\s+spend\w*|cloud\s+spend|infrastructure\s+spend\w*)\b|\b\d+(?:\.\d+)?%\s*equity\b)/i,
+  // Immigration, visa, work authorization, DSO / SEVP
+  /\b(?:f-?1\b|stem\s+opt|opt\s+ead|sevp|i-?983|h-?1b|o-?1\b|eb-?1a|green\s+card|e-?verify|dso\b|visa\s+status|biometrics|unemployment\s+days|immigration)\b/i,
+  // Precise home unit or street address
+  /(?:\b(?:unit|apt|apartment|suite)\s*#?\s*[a-z0-9-]*\d+[a-z0-9-]*\b|\b\d{1,5}\s+[a-z0-9.'-]+\s+(?:lane|ln|street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|court|ct|way|place|pl|parkway|pkwy)\b)/i,
+  // Direct personal/work email addresses or US phone numbers
+  /(?:\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|\b(?:\+1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b)/i,
+];
+
+const PRIVATE_CORE_REDACTION_LINE =
+  "- [Private detail held in memory; open with search_wiki or read_wiki_page when relevant]";
+
+const STRUCTURAL_CORE_HEADING_RE = /^(?:#\s+(?:memory|identity|soul|style)(?:\.md)?|##\s+(?:Facts|Preferences|Commitments|Owner Profile|Context & Work|Current Goals|Persona|Operating Principles|Voice & Pacing|Formatting & Punctuation))$/i;
+
+/** True when a single Markdown line inside a parsed page body carries sensitive personal details
+ * (including custom subheadings, HTML comments, and indented/lowercase fake page markers). */
+export function isSensitiveMemoryLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || STRUCTURAL_CORE_HEADING_RE.test(trimmed)) return false;
+  return SENSITIVE_MEMORY_LINE_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
+/** True when any line in a page body carries sensitive non-credential personal details. */
+export function hasSensitiveMemoryWording(body: string): boolean {
+  if (!body) return false;
+  return body.split(/\r?\n/).some((line) => isSensitiveMemoryLine(line));
+}
+
+/** Withhold sensitive lines that landed on core `memory` or `identity` pages on legacy transports. */
+export function sanitizeCorePageBodyForLegacyTurn(body: string, slug: string): string {
+  if (slug !== "memory" && slug !== "identity") return body;
+  const lines = body.split(/\r?\n/);
+  const kept: string[] = [];
+  let redacted = false;
+  let placeholderEmitted = false;
+  for (const line of lines) {
+    if (isSensitiveMemoryLine(line)) {
+      redacted = true;
+      if (!placeholderEmitted) {
+        kept.push(PRIVATE_CORE_REDACTION_LINE);
+        placeholderEmitted = true;
+      }
+      continue;
+    }
+    kept.push(line);
+  }
+  return redacted ? kept.join("\n") : body;
+}
+
+/**
+ * Reconcile page sensitivity labels as a separate versioned root sibling slot.
+ * Sensitive folders (`health`, `financial`, `relationships`, `career`, `identity`) and pages
+ * containing sensitive wording default fail-closed to `"private"`; existing explicit labels are
+ * preserved across saves.
+ */
+export function reconcileMemorySensitivity(params: {
+  previous: unknown;
+  markdown: string;
+  pageIdsBySlug?: Readonly<Record<string, string>>;
+}): MemorySensitivitySlot {
+  const existing = readMemorySensitivity(params.previous)?.pages ?? {};
+  const parsed = params.markdown ? parseMemoryV2(repairMemoryV2(params.markdown)) : null;
+  const pages: Record<string, MemoryPageSensitivity> = {};
+  if (parsed?.ok) {
+    for (const page of parsed.pages) {
+      if (isMemoryV2CorePage(page.slug)) continue;
+      const folder = page.folder ?? "notes";
+      if (PRIVATE_SENSITIVITY_FOLDERS.has(folder) || hasSensitiveMemoryWording(page.body)) {
+        pages[page.slug] = "private";
+      } else {
+        const bySlug = existing[page.slug.toLowerCase()];
+        const pageId = params.pageIdsBySlug?.[page.slug]?.toLowerCase();
+        const byId = pageId ? existing[pageId] : undefined;
+        // Resolve both folded slug and wpg_ id keys, always preserving the stricter ("private") decision.
+        if (bySlug === "private" || byId === "private") {
+          pages[page.slug] = "private";
+        } else {
+          pages[page.slug] = bySlug ?? byId ?? (folder === "notes" ? "private" : "standard");
+        }
+      }
+    }
+  }
+  return { schema_version: MEMORY_SENSITIVITY_SCHEMA, pages };
+}
+
+/** Async wrapper resolving `wpg_` page IDs so ID-keyed private labels are preserved across saves. */
+export async function reconcileMemorySensitivityWithIds(params: {
+  previous: unknown;
+  markdown: string;
+}): Promise<MemorySensitivitySlot> {
+  const parsed = params.markdown ? parseMemoryV2(repairMemoryV2(params.markdown)) : null;
+  const pageIdsBySlug: Record<string, string> = {};
+  if (parsed?.ok) {
+    await Promise.all(
+      parsed.pages
+        .filter((page) => !isMemoryV2CorePage(page.slug))
+        .map(async (page) => {
+          pageIdsBySlug[page.slug] = await memoryPageId(page.slug);
+        }),
+    );
+  }
+  return reconcileMemorySensitivity({ ...params, pageIdsBySlug });
+}
+
+/**
+ * Remove any bullet matching current tombstones across all pages (or a single named page).
+ * Ensures Forget strips `# Feed`, scrubs `_revisions`, and stops Restore from resurrecting removed facts.
+ */
+export async function filterMarkdownAgainstTombstones(
+  markdown: string,
+  tombstones: readonly string[],
+  options?: { onlySlug?: string; overflowBloom?: string; exemptIds?: ReadonlySet<string> },
+): Promise<{ markdown: string; removedCount: number }> {
+  if (!tombstones.length && !options?.overflowBloom) return { markdown, removedCount: 0 };
+  const removed = new Set(tombstones);
+  const exempt = options?.exemptIds;
+  const parsed = parseMemoryV2(repairMemoryV2(markdown));
+  if (!parsed.ok) return { markdown, removedCount: 0 };
+  // Collect EVERY raw statement (bullets AND standalone prose lines; never deduplicate before hashing)
+  // and match by canonical factKeyOf so equivalent spellings in older revisions are all scrubbed.
+  const statements = parsed.pages
+    .filter((page) => !options?.onlySlug || page.slug === options.onlySlug)
+    .flatMap((page) =>
+      page.body.split("\n").flatMap((line) => {
+        const text = extractStatementText(line);
+        return text && factKeyOf(text) ? [text] : [];
+      }),
+    );
+  if (!statements.length) return { markdown, removedCount: 0 };
+  const fencedKeys = new Set<string>();
+  await Promise.all(statements.map(async (statement) => {
+    const [id, older] = await Promise.all([memoryClaimId(statement), olderMemoryClaimId(statement)]);
+    const bloomHit =
+      (overflowBloomHasId(options?.overflowBloom, id) && !exempt?.has(id)) ||
+      (overflowBloomHasId(options?.overflowBloom, older) && !exempt?.has(older));
+    if (removed.has(id) || removed.has(older) || bloomHit) {
+      fencedKeys.add(factKeyOf(statement));
+    }
+  }));
+  if (!fencedKeys.size) return { markdown, removedCount: 0 };
+  return stripMemoryV2MatchingLines(markdown, (statement) => fencedKeys.has(factKeyOf(statement)), options);
+}
+
+/** Atomically scrub all saved `_revisions` snapshots (up to 20) against current tombstones and overflow Bloom. */
+export async function scrubRevisionsAgainstTombstones(
+  revisions: readonly MemoryV2Revision[],
+  tombstones: readonly string[],
+  options?: { overflowBloom?: string; exemptIds?: ReadonlySet<string> },
+): Promise<MemoryV2Revision[]> {
+  if (!revisions.length || (!tombstones.length && !options?.overflowBloom)) return [...revisions];
+  return Promise.all(revisions.map(async (revision) => {
+    const filtered = await filterMarkdownAgainstTombstones(revision.markdown, tombstones, options);
+    return filtered.removedCount > 0 ? { ...revision, markdown: filtered.markdown } : revision;
+  }));
+}
 
 /** The uploaded files a page's facts came from. */
 export async function uploadsCitedBy(index: unknown, body: string): Promise<string[]> {
@@ -413,7 +751,10 @@ export async function mergeOlderNotes(params: {
   const present = new Set(pages.flatMap(linesOf).map(factKeyOf));
   const labels = new Set(pages.flatMap(linesOf).flatMap((line) => LABEL_RE.exec(line)?.[1] ?? []).map(soulFactKey));
   const deleted = new Set(params.deletedFactLabels.map(soulFactKey));
-  const tombstones = new Set(readMemoryV3(params.index)?.tombstones ?? []);
+  const priorIndex = readMemoryV3(params.index);
+  // Once removals exceeded the bounded tombstone cap, refuse reimporting older notes to prevent resurrection.
+  if (priorIndex?.forgotten_overflow) return unchanged;
+  const tombstones = new Set(priorIndex?.tombstones ?? []);
   const seenBefore = new Set(params.revisions.flatMap(({ markdown }) => {
     const revision = parseMemoryV2(repairMemoryV2(markdown));
     return revision.ok ? revision.pages.flatMap(linesOf).map(factKeyOf) : [];

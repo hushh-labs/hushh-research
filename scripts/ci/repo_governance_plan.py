@@ -130,7 +130,9 @@ class Check:
     diagnostic_only: bool = False
 
 
-def _check(check_id: str, *argv: str, groups: Sequence[str] = (), diagnostic: bool = False) -> Check:
+def _check(
+    check_id: str, *argv: str, groups: Sequence[str] = (), diagnostic: bool = False
+) -> Check:
     return Check(check_id, tuple(argv), frozenset(groups), diagnostic)
 
 
@@ -138,8 +140,16 @@ def _check(check_id: str, *argv: str, groups: Sequence[str] = (), diagnostic: bo
 # regression group remain in the focused baseline; non-blocking hygiene is
 # diagnostic-only, and the named regression groups are selected by changed path.
 CHECKS = (
-    _check("email-risk-artifact-integrity", "uv", "run", "--frozen", "--project", "consent-protocol",
-           "python", "-c", """import json, sys
+    _check(
+        "email-risk-artifact-integrity",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-c",
+        """import json, sys
 from pathlib import Path
 sys.path.insert(0, 'consent-protocol')
 from hushh_mcp.services.email_auth.domain_policy import RiskSnapshot
@@ -150,136 +160,652 @@ if value['file'] != 'disposable-domains.txt' or value['license'] != 'LICENSE-dis
 if not (manifest.parent / value['license']).is_file():
     raise ValueError('Email risk snapshot licence is missing')
 RiskSnapshot.load(str(manifest))
-""", groups=("controller",)),
-    _check("email-risk-policy-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
-           "python", "-m", "pytest", "-q",
-           "consent-protocol/tests/services/test_email_auth_postgres.py::test_domain_admission_requires_usable_safe_mail_route",
-           "consent-protocol/tests/services/test_email_auth_postgres.py::test_required_risk_expiry_must_be_finite",
-           groups=("controller",)),
-    _check("capability-graph-integrity", "uv", "run", "--frozen", "--project", "consent-protocol",
-           "python", "consent-protocol/scripts/generate_capability_graph.py", "--check", groups=("controller",)),
-    _check("route-index-integrity", "node", "--input-type=module", "-e",
-           "process.chdir('hushh-webapp'); process.argv.push('--check'); await import('./hushh-webapp/scripts/voice/generate-route-orchestration-index.mjs');"),
-    _check("route-index-reader", "uv", "run", "--frozen", "--project", "consent-protocol",
-           "python", "-m", "pytest", "-q", "consent-protocol/tests/test_route_orchestration_index.py"),
-    _check("release-controller-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
-           "python", "-m", "pytest", "-q", *RELEASE_CONTROLLER_TESTS, groups=("controller",)),
-    _check("skill-lint", "python3", ".agents/skills/skill-authoring/scripts/skill_lint.py", diagnostic=True),
+""",
+        groups=("controller",),
+    ),
+    _check(
+        "email-risk-policy-contracts",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "consent-protocol/tests/services/test_email_auth_postgres.py::test_domain_admission_requires_usable_safe_mail_route",
+        "consent-protocol/tests/services/test_email_auth_postgres.py::test_required_risk_expiry_must_be_finite",
+        groups=("controller",),
+    ),
+    _check(
+        "capability-graph-integrity",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "consent-protocol/scripts/generate_capability_graph.py",
+        "--check",
+        groups=("controller",),
+    ),
+    _check(
+        "route-index-integrity",
+        "node",
+        "--input-type=module",
+        "-e",
+        "process.chdir('hushh-webapp'); process.argv.push('--check'); await import('./hushh-webapp/scripts/voice/generate-route-orchestration-index.mjs');",
+    ),
+    _check(
+        "route-index-reader",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "consent-protocol/tests/test_route_orchestration_index.py",
+    ),
+    _check(
+        "release-controller-contracts",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        *RELEASE_CONTROLLER_TESTS,
+        groups=("controller",),
+    ),
+    _check(
+        "skill-lint",
+        "python3",
+        ".agents/skills/skill-authoring/scripts/skill_lint.py",
+        diagnostic=True,
+    ),
     # Vendor discovery and new package instructions can appear under any product path.
     _check("agent-map-integrity", "python3", "scripts/ci/test_agent_map_integrity.py"),
-    _check("agent-orchestration", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", groups=("agent",)),
-    _check("agent-orchestration-selftest", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", "--self-test", groups=("agent",)),
-    _check("memory-judge-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
-           "python", "-m", "pytest", "-q", "consent-protocol/tests/test_memory_judge.py", groups=("agent",)),
-    _check("architecture-fitness-selftest", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--self-test", diagnostic=True),
-    _check("architecture-fitness-baseline", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--baseline", "docs/development/quality/architecture-fitness-baseline.json", "--limit", "20", diagnostic=True),
-    _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
-    _check("worktree-hygiene", "python3", "scripts/ci/test_worktree_hygiene.py", groups=("operations",)),
-    _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
-    _check("ci-compute-mirror", "uv", "run", "--frozen", "--project", "consent-protocol",
-           "python", "-m", "unittest",
-           "scripts.ci.test_ci_compute_backend", "scripts.ci.test_cloudbuild_cache",
-           "scripts.ci.test_cloudbuild_telemetry", "scripts.ci.test_cloudbuild_spend",
-           "scripts.ci.test_cloudbuild_reaper", groups=("operations",)),
-    _check("governance-plan-selection", "python3", "scripts/ci/test_repo_governance_plan.py", groups=("operations",)),
-    _check("protected-pipeline-edits", "python3", "scripts/ci/verify-protected-pipeline-edits.py", groups=("operations",)),
-    _check("protected-pipeline-selftest", "python3", "scripts/ci/verify-protected-pipeline-edits.py", "--self-test", groups=("operations",)),
-    _check("protected-behavior-tests", "python3", "scripts/ci/verify-protected-behavior-tests.py", groups=("operations",)),
-    _check("protected-behavior-selftest", "python3", "scripts/ci/verify-protected-behavior-tests.py", "--self-test", groups=("operations",)),
-    _check("live-memory-source", "python3", "scripts/ci/live-memory-source-gate.py", groups=("operations",)),
-    _check("live-memory-source-selftest", "python3", "scripts/ci/live-memory-source-gate.py", "--self-test", groups=("operations",)),
-    _check("live-memory-pr-context", "python3", "scripts/ci/test_live_memory_pr_context.py", groups=("operations",)),
-    _check("github-security-authority", "python3", "scripts/ci/test_github_security_authority.py", groups=("operations",)),
-    _check("github-security-receipt", "python3", "scripts/ci/test_github_security_receipt.py", groups=("operations",)),
-    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py",
-           "scripts/ci/test_pr_review_routing_workflow.py", "scripts/ci/test_auto_deploy_rings.py", groups=("controller", "operations")),
-    _check("arc-spot-runner-config", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_arc_spot_runner_config.py", groups=("controller", "operations")),
-    _check("agui-client-pins", "python3", "scripts/ops/test_verify_agui_agent_chat_contract.py", groups=("agent",)),
-    _check("pr-base-policy", "python3", "scripts/ci/verify-pr-base-policy.py", "--self-test", groups=("operations",)),
-    _check("pr-base-policy-tests", "python3", "scripts/ci/test_verify_pr_base_policy.py", groups=("controller", "operations")),
-    _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_emergency_merge.py", "scripts/ci/test_review_dismissal_authority.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
-    _check("queue-entry-reuse", "python3", "scripts/ci/verify-queue-entry-reuses-pr-validation.py", "--self-test", groups=("operations",)),
-    _check("branch-governance-docs", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", diagnostic=True),
-    _check("branch-governance-docs-selftest", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", "--self-test", diagnostic=True),
-    _check("deployment-environment-governance", "python3", "scripts/ci/test_verify_deployment_environment_governance.py", groups=("controller", "release", "operations")),
-    _check("release-cadence", "python3", "scripts/ci/test_release_cadence.py", groups=("controller", "release")),
-    _check("release-version-control", "python3", "scripts/ci/test_release_version_control.py", groups=("controller", "release")),
-    _check("release-control-center-sync", "python3", "scripts/ci/test_release_control_center_sync.py", groups=("controller", "release")),
-    _check("release-version-parity", "python3", "scripts/ci/release_version_control.py", "verify-versions"),
-    _check("android-build-number", "python3", "scripts/ci/test_resolve_android_build_number.py", groups=("controller", "release")),
-    _check("release-cadence-qualification", "python3", "scripts/ci/test_release_cadence_qualification.py", groups=("controller", "release")),
-    _check("production-recovery-ci", "python3", "scripts/ci/test_production_recovery_ci.py", groups=("controller", "release")),
-    _check("uat-exact-ci", "python3", "scripts/ci/test_uat_exact_ci.py", groups=("controller", "release")),
-    _check("uat-pr-scope", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "scripts/ci/test_uat_pr_scope.py", groups=("controller", "release")),
-    _check("release-cadence-maintenance", "python3", "scripts/ci/test_release_cadence_maintenance.py", groups=("controller",)),
-    _check("local-ci-window", "python3", "scripts/ci/test_watch_ci_window.py", groups=("controller",)),
-    _check("release-cadence-monitor", "python3", "scripts/ci/test_release_cadence_monitor.py", groups=("controller",)),
-    _check("release-cadence-checkpoint", "python3", "scripts/ci/test_release_cadence_checkpoint.py", groups=("controller",)),
-    _check("protocol-ci-parity", "bash", "scripts/ci/verify-protocol-ci-parity.sh", "--self-test", groups=("operations",)),
-    _check("protocol-manifest-transport", "python3", "scripts/ci/test_protocol_manifest_transport.py", groups=("operations",)),
-    _check("governance-teams", "python3", "scripts/ci/test_apply_governance_teams.py", groups=("controller",)),
-    _check("resolve-deploy-scope", "python3", "scripts/ci/test_resolve_deploy_scope.py", groups=("controller", "release", "operations")),
-    _check("cloudrun-retention", "python3", "scripts/ci/test_cloudrun_retention.py", groups=("retention",)),
-    _check("uat-per-revision-drain", "python3", "scripts/ci/test_uat_per_revision_drain.py", groups=("retention",)),
-    _check("pending-uat-retention", "python3", "scripts/ci/test_pending_uat_retention_state.py", groups=("retention",)),
-    _check("retention-preflight-checkpoint", "python3", "scripts/ci/test_retention_preflight_checkpoint.py", groups=("retention",)),
-    _check("retention-error-diagnostics", "python3", "scripts/ci/test_retention_error_diagnostics.py", groups=("retention",)),
-    _check("retention-preparing", "python3", "scripts/ci/test_retention_preparing.py", groups=("retention",)),
-    _check("retention-preflight-evidence", "python3", "scripts/ci/test_retention_preflight_evidence.py", groups=("retention",)),
-    _check("retention-production-evidence", "python3", "scripts/ci/test_retention_production_evidence.py", groups=("retention",)),
-    _check("retention-production-clock", "python3", "scripts/ci/test_retention_production_clock_evidence.py", groups=("retention",)),
-    _check("retention-uat-guard", "python3", "scripts/ci/test_retention_uat_guard_evidence.py", groups=("retention",)),
-    _check("wait-uat-capacity", "python3", "scripts/ci/test_wait_uat_capacity.py", groups=("retention",)),
-    _check("runtime-capacity-budget", "python3", "scripts/ci/test_runtime_capacity_budget.py", groups=("retention",)),
-    _check("runtime-capacity-uat-health", "python3", "scripts/ci/test_runtime_capacity_uat_health_job.py", groups=("retention",)),
-    _check("runtime-capacity-inventory", "python3", "scripts/ci/test_runtime_capacity_inventory.py", groups=("retention",)),
-    _check("runtime-capacity-volume", "python3", "scripts/ci/test_runtime_capacity_volume.py", groups=("retention",)),
-    _check("runtime-capacity-isolated", "python3", "scripts/ci/test_runtime_capacity_isolated.py", groups=("retention",)),
-    _check("runtime-capacity-route-secrets", "python3", "scripts/ci/test_runtime_capacity_route_secrets.py", groups=("retention",)),
-    _check("production-capacity-bridge", "python3", "scripts/ci/test_production_capacity_bridge.py", groups=("retention",)),
-    _check("production-capacity-recovery", "python3", "scripts/ci/test_production_capacity_recovery.py", groups=("retention",)),
-    _check("production-verification", "python3", "scripts/ci/test_production_verification.py", groups=("controller", "release")),
-    _check("production-verification-workflow", "python3", "scripts/ci/test_production_verification_workflow.py", groups=("controller", "release")),
+    _check(
+        "agent-orchestration",
+        "python3",
+        ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py",
+        groups=("agent",),
+    ),
+    _check(
+        "agent-orchestration-selftest",
+        "python3",
+        ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py",
+        "--self-test",
+        groups=("agent",),
+    ),
+    _check(
+        "memory-judge-contracts",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "consent-protocol/tests/test_memory_judge.py",
+        groups=("agent",),
+    ),
+    _check(
+        "architecture-fitness-selftest",
+        "python3",
+        ".agents/skills/repo-context/scripts/architecture_fitness.py",
+        "--self-test",
+        diagnostic=True,
+    ),
+    _check(
+        "architecture-fitness-baseline",
+        "python3",
+        ".agents/skills/repo-context/scripts/architecture_fitness.py",
+        "--baseline",
+        "docs/development/quality/architecture-fitness-baseline.json",
+        "--limit",
+        "20",
+        diagnostic=True,
+    ),
+    _check(
+        "pr-governance-sections",
+        "python3",
+        "scripts/ci/verify-pr-governance-sections.py",
+        groups=("operations",),
+    ),
+    _check(
+        "worktree-hygiene",
+        "python3",
+        "scripts/ci/test_worktree_hygiene.py",
+        groups=("operations",),
+    ),
+    _check(
+        "pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)
+    ),
+    _check(
+        "ci-compute-mirror",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "unittest",
+        "scripts.ci.test_ci_compute_backend",
+        "scripts.ci.test_cloudbuild_cache",
+        "scripts.ci.test_cloudbuild_telemetry",
+        "scripts.ci.test_cloudbuild_spend",
+        "scripts.ci.test_cloudbuild_reaper",
+        groups=("operations",),
+    ),
+    _check(
+        "governance-plan-selection",
+        "python3",
+        "scripts/ci/test_repo_governance_plan.py",
+        groups=("operations",),
+    ),
+    _check(
+        "protected-pipeline-edits",
+        "python3",
+        "scripts/ci/verify-protected-pipeline-edits.py",
+        groups=("operations",),
+    ),
+    _check(
+        "protected-pipeline-selftest",
+        "python3",
+        "scripts/ci/verify-protected-pipeline-edits.py",
+        "--self-test",
+        groups=("operations",),
+    ),
+    _check(
+        "protected-behavior-tests",
+        "python3",
+        "scripts/ci/verify-protected-behavior-tests.py",
+        groups=("operations",),
+    ),
+    _check(
+        "protected-behavior-selftest",
+        "python3",
+        "scripts/ci/verify-protected-behavior-tests.py",
+        "--self-test",
+        groups=("operations",),
+    ),
+    _check(
+        "live-memory-source",
+        "python3",
+        "scripts/ci/live-memory-source-gate.py",
+        groups=("operations",),
+    ),
+    _check(
+        "live-memory-source-selftest",
+        "python3",
+        "scripts/ci/live-memory-source-gate.py",
+        "--self-test",
+        groups=("operations",),
+    ),
+    _check(
+        "live-memory-pr-context",
+        "python3",
+        "scripts/ci/test_live_memory_pr_context.py",
+        groups=("operations",),
+    ),
+    _check(
+        "github-security-authority",
+        "python3",
+        "scripts/ci/test_github_security_authority.py",
+        groups=("operations",),
+    ),
+    _check(
+        "github-security-receipt",
+        "python3",
+        "scripts/ci/test_github_security_receipt.py",
+        groups=("operations",),
+    ),
+    _check(
+        "comment-secret-guard",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "scripts/ci/test_comment_secret_guard.py",
+        "scripts/ci/test_pr_review_routing_workflow.py",
+        "scripts/ci/test_auto_deploy_rings.py",
+        groups=("controller", "operations"),
+    ),
+    _check(
+        "arc-spot-runner-config",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "scripts/ci/test_arc_spot_runner_config.py",
+        groups=("controller", "operations"),
+    ),
+    _check(
+        "agui-client-pins",
+        "python3",
+        "scripts/ops/test_verify_agui_agent_chat_contract.py",
+        groups=("agent",),
+    ),
+    _check(
+        "pr-base-policy",
+        "python3",
+        "scripts/ci/verify-pr-base-policy.py",
+        "--self-test",
+        groups=("operations",),
+    ),
+    _check(
+        "pr-base-policy-tests",
+        "python3",
+        "scripts/ci/test_verify_pr_base_policy.py",
+        groups=("controller", "operations"),
+    ),
+    _check(
+        "queue-combined-authority",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "scripts/ci/test_queue_combined_result.py",
+        "scripts/ci/test_emergency_merge.py",
+        "scripts/ci/test_review_dismissal_authority.py",
+        "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py",
+        groups=("controller",),
+    ),
+    _check(
+        "queue-entry-reuse",
+        "python3",
+        "scripts/ci/verify-queue-entry-reuses-pr-validation.py",
+        "--self-test",
+        groups=("operations",),
+    ),
+    _check(
+        "branch-governance-docs",
+        "python3",
+        "scripts/ci/verify-branch-governance-doc-consistency.py",
+        diagnostic=True,
+    ),
+    _check(
+        "branch-governance-docs-selftest",
+        "python3",
+        "scripts/ci/verify-branch-governance-doc-consistency.py",
+        "--self-test",
+        diagnostic=True,
+    ),
+    _check(
+        "deployment-environment-governance",
+        "python3",
+        "scripts/ci/test_verify_deployment_environment_governance.py",
+        groups=("controller", "release", "operations"),
+    ),
+    _check(
+        "release-cadence",
+        "python3",
+        "scripts/ci/test_release_cadence.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "release-version-control",
+        "python3",
+        "scripts/ci/test_release_version_control.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "release-control-center-sync",
+        "python3",
+        "scripts/ci/test_release_control_center_sync.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "release-version-parity",
+        "python3",
+        "scripts/ci/release_version_control.py",
+        "verify-versions",
+    ),
+    _check(
+        "android-build-number",
+        "python3",
+        "scripts/ci/test_resolve_android_build_number.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "release-cadence-qualification",
+        "python3",
+        "scripts/ci/test_release_cadence_qualification.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "production-recovery-ci",
+        "python3",
+        "scripts/ci/test_production_recovery_ci.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "uat-exact-ci",
+        "python3",
+        "scripts/ci/test_uat_exact_ci.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "uat-pr-scope",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "scripts/ci/test_uat_pr_scope.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "release-cadence-maintenance",
+        "python3",
+        "scripts/ci/test_release_cadence_maintenance.py",
+        groups=("controller",),
+    ),
+    _check(
+        "local-ci-window",
+        "python3",
+        "scripts/ci/test_watch_ci_window.py",
+        groups=("controller",),
+    ),
+    _check(
+        "release-cadence-monitor",
+        "python3",
+        "scripts/ci/test_release_cadence_monitor.py",
+        groups=("controller",),
+    ),
+    _check(
+        "release-cadence-checkpoint",
+        "python3",
+        "scripts/ci/test_release_cadence_checkpoint.py",
+        groups=("controller",),
+    ),
+    _check(
+        "protocol-ci-parity",
+        "bash",
+        "scripts/ci/verify-protocol-ci-parity.sh",
+        "--self-test",
+        groups=("operations",),
+    ),
+    _check(
+        "protocol-manifest-transport",
+        "python3",
+        "scripts/ci/test_protocol_manifest_transport.py",
+        groups=("operations",),
+    ),
+    _check(
+        "governance-teams",
+        "python3",
+        "scripts/ci/test_apply_governance_teams.py",
+        groups=("controller",),
+    ),
+    _check(
+        "resolve-deploy-scope",
+        "python3",
+        "scripts/ci/test_resolve_deploy_scope.py",
+        groups=("controller", "release", "operations"),
+    ),
+    _check(
+        "cloudrun-retention",
+        "python3",
+        "scripts/ci/test_cloudrun_retention.py",
+        groups=("retention",),
+    ),
+    _check(
+        "uat-per-revision-drain",
+        "python3",
+        "scripts/ci/test_uat_per_revision_drain.py",
+        groups=("retention",),
+    ),
+    _check(
+        "pending-uat-retention",
+        "python3",
+        "scripts/ci/test_pending_uat_retention_state.py",
+        groups=("retention",),
+    ),
+    _check(
+        "retention-preflight-checkpoint",
+        "python3",
+        "scripts/ci/test_retention_preflight_checkpoint.py",
+        groups=("retention",),
+    ),
+    _check(
+        "retention-error-diagnostics",
+        "python3",
+        "scripts/ci/test_retention_error_diagnostics.py",
+        groups=("retention",),
+    ),
+    _check(
+        "retention-preparing",
+        "python3",
+        "scripts/ci/test_retention_preparing.py",
+        groups=("retention",),
+    ),
+    _check(
+        "retention-preflight-evidence",
+        "python3",
+        "scripts/ci/test_retention_preflight_evidence.py",
+        groups=("retention",),
+    ),
+    _check(
+        "retention-production-evidence",
+        "python3",
+        "scripts/ci/test_retention_production_evidence.py",
+        groups=("retention",),
+    ),
+    _check(
+        "retention-production-clock",
+        "python3",
+        "scripts/ci/test_retention_production_clock_evidence.py",
+        groups=("retention",),
+    ),
+    _check(
+        "retention-uat-guard",
+        "python3",
+        "scripts/ci/test_retention_uat_guard_evidence.py",
+        groups=("retention",),
+    ),
+    _check(
+        "wait-uat-capacity",
+        "python3",
+        "scripts/ci/test_wait_uat_capacity.py",
+        groups=("retention",),
+    ),
+    _check(
+        "runtime-capacity-budget",
+        "python3",
+        "scripts/ci/test_runtime_capacity_budget.py",
+        groups=("retention",),
+    ),
+    _check(
+        "runtime-capacity-uat-health",
+        "python3",
+        "scripts/ci/test_runtime_capacity_uat_health_job.py",
+        groups=("retention",),
+    ),
+    _check(
+        "runtime-capacity-inventory",
+        "python3",
+        "scripts/ci/test_runtime_capacity_inventory.py",
+        groups=("retention",),
+    ),
+    _check(
+        "runtime-capacity-volume",
+        "python3",
+        "scripts/ci/test_runtime_capacity_volume.py",
+        groups=("retention",),
+    ),
+    _check(
+        "runtime-capacity-isolated",
+        "python3",
+        "scripts/ci/test_runtime_capacity_isolated.py",
+        groups=("retention",),
+    ),
+    _check(
+        "runtime-capacity-route-secrets",
+        "python3",
+        "scripts/ci/test_runtime_capacity_route_secrets.py",
+        groups=("retention",),
+    ),
+    _check(
+        "production-capacity-bridge",
+        "python3",
+        "scripts/ci/test_production_capacity_bridge.py",
+        groups=("retention",),
+    ),
+    _check(
+        "production-capacity-recovery",
+        "python3",
+        "scripts/ci/test_production_capacity_recovery.py",
+        groups=("retention",),
+    ),
+    _check(
+        "production-verification",
+        "python3",
+        "scripts/ci/test_production_verification.py",
+        groups=("controller", "release"),
+    ),
+    _check(
+        "production-verification-workflow",
+        "python3",
+        "scripts/ci/test_production_verification_workflow.py",
+        groups=("controller", "release"),
+    ),
     _check(
         "production-emergency-authority",
-        "uv", "run", "--frozen", "--project", "consent-protocol",
-        "python", "-m", "pytest", "-q",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
         "consent-protocol/tests/test_production_emergency.py",
         groups=("controller",),
     ),
     _check(
         "production-restoration-fixture-owner",
-        "uv", "run", "--frozen", "--project", "consent-protocol",
-        "python", "-m", "pytest", "-q", *RESTORATION_FIXTURE_TESTS,
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        *RESTORATION_FIXTURE_TESTS,
         groups=("controller",),
     ),
     _check(
         "uat-deploy-parallelism",
-        "uv", "run", "--frozen", "--project", "consent-protocol",
-        "python", "-m", "pytest", "-q",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
         "consent-protocol/tests/test_uat_deploy_parallelism.py",
         groups=("controller",),
     ),
     _check(
         "account-deletion-release-workflow",
-        "uv", "run", "--frozen", "--project", "consent-protocol",
-        "python", "-m", "pytest", "-q",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
         *ACCOUNT_DELETION_TESTS,
         groups=("controller",),
     ),
-    _check("passkey-domain-associations", "python3", "scripts/ci/test_verify_passkey_domain_associations.py", groups=("controller",)),
-    _check("prod-places-readiness", "python3", "scripts/ci/test_verify_prod_places_readiness.py", groups=("controller",)),
-    _check("uat-verification-plan", "python3", "scripts/ci/test_resolve_uat_verification_plan.py"),
-    _check("change-aware-verification-wiring", "python3", "scripts/ci/test_change_aware_verification_wiring.py"),
+    _check(
+        "passkey-domain-associations",
+        "python3",
+        "scripts/ci/test_verify_passkey_domain_associations.py",
+        groups=("controller",),
+    ),
+    _check(
+        "prod-places-readiness",
+        "python3",
+        "scripts/ci/test_verify_prod_places_readiness.py",
+        groups=("controller",),
+    ),
+    _check(
+        "uat-verification-plan",
+        "python3",
+        "scripts/ci/test_resolve_uat_verification_plan.py",
+    ),
+    _check(
+        "change-aware-verification-wiring",
+        "python3",
+        "scripts/ci/test_change_aware_verification_wiring.py",
+    ),
     _check("main-sync", "python3", "scripts/ci/test_check_main_sync.py"),
-    _check("sync-base-regenerate", "python3", "scripts/ci/test_sync_base_regenerate.py"),
-    _check("database-lane-selection", "python3", "scripts/ci/test_database_lane_selection.py"),
-    _check("owner-route-selection", "python3", "scripts/ci/test_owner_route_selection.py"),
-    _check("backend-test-selection", "python3", "scripts/ci/test_backend_test_selection.py"),
+    _check(
+        "sync-base-regenerate", "python3", "scripts/ci/test_sync_base_regenerate.py"
+    ),
+    _check(
+        "database-lane-selection",
+        "python3",
+        "scripts/ci/test_database_lane_selection.py",
+    ),
+    _check(
+        "owner-route-selection", "python3", "scripts/ci/test_owner_route_selection.py"
+    ),
+    _check(
+        "backend-test-selection", "python3", "scripts/ci/test_backend_test_selection.py"
+    ),
     _check("ui-contract-gate", "python3", "scripts/ci/test_ui_contract_gate.py"),
     _check("web-lane-partition", "python3", "scripts/ci/test_web_ci_lane_partition.py"),
-    _check("local-dependency-reuse", "node", "--test", "scripts/ci/test_reuse_local_node_modules.mjs", groups=("controller",)),
-    _check("affected-tests-selector-contract", "node", "--test", "hushh-webapp/scripts/testing/affected-tests.test.mjs", groups=("controller", "operations")),
+    _check(
+        "local-dependency-reuse",
+        "node",
+        "--test",
+        "scripts/ci/test_reuse_local_node_modules.mjs",
+        groups=("controller",),
+    ),
+    _check(
+        "affected-tests-selector-contract",
+        "node",
+        "--test",
+        "hushh-webapp/scripts/testing/affected-tests.test.mjs",
+        groups=("controller", "operations"),
+    ),
     _check(
         "local-runtime-contracts",
         "python3",
@@ -290,31 +816,148 @@ RiskSnapshot.load(str(manifest))
         "scripts/env/test_local_bootstrap_and_proxy_parity.py",
         groups=("controller", "operations"),
     ),
-    _check("pkm-upgrade-gate-scope", "python3", "scripts/ci/test_pkm_upgrade_gate_scope.py"),
-    _check("deploy-identity-provenance-record", "python3", "scripts/ci/verify-deploy-identity-provenance.py", "--record-only", groups=("operations",)),
-    _check("deploy-identity-provenance", "python3", "scripts/ci/test_verify_deploy_identity_provenance.py", groups=("operations",)),
-    _check("private-native-artifact", "python3", "scripts/ci/test_private_native_artifact.py"),
-    _check("ios-appstore-dispatch", "node", "--test", "scripts/release/dispatch-ios-appstore.test.mjs"),
-    _check("android-store-dispatch", "node", "--test", "scripts/release/dispatch-android-playstore.test.mjs"),
-    _check("ios-build-number", "python3", "scripts/ci/test_resolve_ios_build_number.py"),
-    _check("ci-path-ownership", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "consent-protocol/tests/test_ci_path_filters_cover_lane_scripts.py", "consent-protocol/tests/test_ios_lane_path_filter_covers_native_test_surfaces.py", groups=("controller",)),
+    _check(
+        "pkm-upgrade-gate-scope", "python3", "scripts/ci/test_pkm_upgrade_gate_scope.py"
+    ),
+    _check(
+        "deploy-identity-provenance-record",
+        "python3",
+        "scripts/ci/verify-deploy-identity-provenance.py",
+        "--record-only",
+        groups=("operations",),
+    ),
+    _check(
+        "deploy-identity-provenance",
+        "python3",
+        "scripts/ci/test_verify_deploy_identity_provenance.py",
+        groups=("operations",),
+    ),
+    _check(
+        "private-native-artifact",
+        "python3",
+        "scripts/ci/test_private_native_artifact.py",
+    ),
+    _check(
+        "ios-appstore-dispatch",
+        "node",
+        "--test",
+        "scripts/release/dispatch-ios-appstore.test.mjs",
+    ),
+    _check(
+        "android-store-dispatch",
+        "node",
+        "--test",
+        "scripts/release/dispatch-android-playstore.test.mjs",
+    ),
+    _check(
+        "ios-build-number", "python3", "scripts/ci/test_resolve_ios_build_number.py"
+    ),
+    _check(
+        "ci-path-ownership",
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "consent-protocol",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "consent-protocol/tests/test_ci_path_filters_cover_lane_scripts.py",
+        "consent-protocol/tests/test_ios_lane_path_filter_covers_native_test_surfaces.py",
+        groups=("controller",),
+    ),
     _check("ci-cache-scopes", "python3", "scripts/ci/test_ci_cache_scopes.py"),
     _check("docs-verify", "./bin/hushh", "docs", "verify", diagnostic=True),
-    _check("data-model-audit", "./bin/hushh", "codex", "data-model-audit", diagnostic=True),
-    _check("runtime-topology-index", "python3", "scripts/ops/generate_runtime_topology_index.py", "--check", diagnostic=True),
-    _check("apache-license-surface", "python3", "scripts/licenses/verify_apache_surface.py"),
-    _check("runtime-config-contract", "python3", "scripts/ci/verify-runtime-config-contract.py", groups=("operations",)),
-    _check("agent-fleet-audit", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_fleet_audit.py", "--text", diagnostic=True),
-    _check("agent-router-smoke", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_router_smoke.py", diagnostic=True),
-    _check("trigger-evals", "python3", ".agents/skills/skill-authoring/scripts/trigger_evals.py", diagnostic=True),
-    _check("trigger-eval-tests", "python3", ".agents/skills/skill-authoring/scripts/test_trigger_evals.py", diagnostic=True),
-    _check("compact-kernel-smoke", "python3", ".agents/skills/skill-authoring/scripts/compact_kernel_smoke.py", diagnostic=True),
-    _check("route-check", "python3", ".agents/routing/scripts/route.py", "--check", diagnostic=True),
-    _check("route-request-tests", "python3", ".agents/routing/scripts/test_route_requests.py", groups=("agent",)),
-    _check("client-env-parity", "bash", ".agents/skills/client-env-parity/check.sh", groups=("operations",)),
-    _check("db-release-contract", "./bin/hushh", "db", "verify-release-contract", groups=("operations",)),
-    _check("db-production-posture", "./bin/hushh", "db", "report-prod-posture", groups=("operations",)),
-    _check("deploy-secret-coverage", "python3", "scripts/ci/check-deploy-secret-coverage.py", groups=("operations",)),
+    _check(
+        "data-model-audit", "./bin/hushh", "codex", "data-model-audit", diagnostic=True
+    ),
+    _check(
+        "runtime-topology-index",
+        "python3",
+        "scripts/ops/generate_runtime_topology_index.py",
+        "--check",
+        diagnostic=True,
+    ),
+    _check(
+        "apache-license-surface", "python3", "scripts/licenses/verify_apache_surface.py"
+    ),
+    _check(
+        "runtime-config-contract",
+        "python3",
+        "scripts/ci/verify-runtime-config-contract.py",
+        groups=("operations",),
+    ),
+    _check(
+        "agent-fleet-audit",
+        "python3",
+        ".agents/skills/agent-orchestration-governance/scripts/agent_fleet_audit.py",
+        "--text",
+        diagnostic=True,
+    ),
+    _check(
+        "agent-router-smoke",
+        "python3",
+        ".agents/skills/agent-orchestration-governance/scripts/agent_router_smoke.py",
+        diagnostic=True,
+    ),
+    _check(
+        "trigger-evals",
+        "python3",
+        ".agents/skills/skill-authoring/scripts/trigger_evals.py",
+        diagnostic=True,
+    ),
+    _check(
+        "trigger-eval-tests",
+        "python3",
+        ".agents/skills/skill-authoring/scripts/test_trigger_evals.py",
+        diagnostic=True,
+    ),
+    _check(
+        "compact-kernel-smoke",
+        "python3",
+        ".agents/skills/skill-authoring/scripts/compact_kernel_smoke.py",
+        diagnostic=True,
+    ),
+    _check(
+        "route-check",
+        "python3",
+        ".agents/routing/scripts/route.py",
+        "--check",
+        diagnostic=True,
+    ),
+    _check(
+        "route-request-tests",
+        "python3",
+        ".agents/routing/scripts/test_route_requests.py",
+        groups=("agent",),
+    ),
+    _check(
+        "client-env-parity",
+        "bash",
+        ".agents/skills/client-env-parity/check.sh",
+        groups=("operations",),
+    ),
+    _check(
+        "db-release-contract",
+        "./bin/hushh",
+        "db",
+        "verify-release-contract",
+        groups=("operations",),
+    ),
+    _check(
+        "db-production-posture",
+        "./bin/hushh",
+        "db",
+        "report-prod-posture",
+        groups=("operations",),
+    ),
+    _check(
+        "deploy-secret-coverage",
+        "python3",
+        "scripts/ci/check-deploy-secret-coverage.py",
+        groups=("operations",),
+    ),
 )
 
 
@@ -330,25 +973,61 @@ DIAGNOSTIC_IDS = frozenset(check.check_id for check in CHECKS if check.diagnosti
 
 KNOWN_ROOTS = frozenset(
     {
-        ".agents", ".github", ".githooks", "LICENSES", "archive", "artifacts", "bin", "clawhub", "config",
-        "consent-protocol", "contracts", "data", "deploy", "docs", "hushh-webapp",
-        "ios", "android", "packages", "scripts", "tests",
+        ".agents",
+        ".github",
+        ".githooks",
+        "LICENSES",
+        "archive",
+        "artifacts",
+        "bin",
+        "clawhub",
+        "config",
+        "consent-protocol",
+        "contracts",
+        "data",
+        "deploy",
+        "docs",
+        "hushh-webapp",
+        "ios",
+        "android",
+        "packages",
+        "scripts",
+        "tests",
         # Recognize removal of retired root skillsagentic/ bundles during branch syncs.
         "skillsagentic",
     }
 )
 KNOWN_ROOT_FILES = frozenset(
     {
-        ".gcloudignore", ".gitattributes", ".gitignore", ".gitleaks.toml", ".gitleaksignore",
-        "AGENTS.md", "LICENSE", "LICENSES", "Makefile", "NOTICE", "README.md",
+        ".gcloudignore",
+        ".gitattributes",
+        ".gitignore",
+        ".gitleaks.toml",
+        ".gitleaksignore",
+        "AGENTS.md",
+        "LICENSE",
+        "LICENSES",
+        "Makefile",
+        "NOTICE",
+        "README.md",
         "llms.txt",
         # Recognize removal of retired, tracked documentation generators.
-        "hussh-mega-map.gen.py", "hussh-mega-map-v2.gen.py",
-        "hussh-mega-map.dark.svg", "hussh-mega-map.light.svg",
-        "hussh-mega-map.dark.public.svg", "hussh-mega-map.light.public.svg",
-        "REUSE.toml", "SECURITY.md", "TESTING.md", "THIRD_PARTY_NOTICES.md",
-        "code_of_conduct.md", "contributing.md", "docker-compose.yml",
-        "docker-compose.offline.yml", "getting_started.md", "skills-lock.json",
+        "hussh-mega-map.gen.py",
+        "hussh-mega-map-v2.gen.py",
+        "hussh-mega-map.dark.svg",
+        "hussh-mega-map.light.svg",
+        "hussh-mega-map.dark.public.svg",
+        "hussh-mega-map.light.public.svg",
+        "REUSE.toml",
+        "SECURITY.md",
+        "TESTING.md",
+        "THIRD_PARTY_NOTICES.md",
+        "code_of_conduct.md",
+        "contributing.md",
+        "docker-compose.yml",
+        "docker-compose.offline.yml",
+        "getting_started.md",
+        "skills-lock.json",
     }
 )
 
@@ -379,14 +1058,23 @@ def _same_impact_tree(env: dict[str, str]) -> bool:
     try:
         trees = subprocess.check_output(
             ["git", "rev-parse", *(sha + "^{commit}^{tree}" for sha in commits)],
-            cwd=ROOT, text=True, stderr=subprocess.DEVNULL, timeout=5,
+            cwd=ROOT,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
         ).splitlines()
     except (OSError, subprocess.SubprocessError):
         return False
-    return len(trees) == 2 and trees[0] == trees[1] and re.fullmatch(r"[0-9a-f]{40}", trees[0]) is not None
+    return (
+        len(trees) == 2
+        and trees[0] == trees[1]
+        and re.fullmatch(r"[0-9a-f]{40}", trees[0]) is not None
+    )
 
 
-def _changed_files_from_environment(env: dict[str, str], *, focused: bool) -> tuple[tuple[str, ...], str | None]:
+def _changed_files_from_environment(
+    env: dict[str, str], *, focused: bool
+) -> tuple[tuple[str, ...], str | None]:
     inline = env.get("CI_CHANGED_FILES")
     filename = env.get("CI_CHANGED_FILES_FILE")
     if inline is not None and filename is not None:
@@ -488,7 +1176,10 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             return frozenset({"controller"}), None
         if parts[1] == "ops" and "runtime_topology" in lower:
             return frozenset(), None
-        if path in {"scripts/ci/resolve-ci-changed-files.sh", "scripts/ci/document-delivery-check.sh"}:
+        if path in {
+            "scripts/ci/resolve-ci-changed-files.sh",
+            "scripts/ci/document-delivery-check.sh",
+        }:
             return frozenset({"controller"}), None
         if path in {
             "scripts/ci/assert-governed-actor.py",
@@ -575,25 +1266,59 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ops/test_managed_ai_config.py",
         }:
             return frozenset({"controller"}), None
+        if path.startswith("scripts/stress/"):
+            return frozenset({"controller"}), None
         if path in {
             "scripts/ci/repo-governance-check.sh",
             "scripts/ci/repo_governance_plan.py",
             "scripts/ci/test_repo_governance_plan.py",
         }:
             return REGRESSION_GROUPS, None
-        if any(token in lower for token in ("retention", "capacity", "wait_uat", "drain")):
+        if any(
+            token in lower for token in ("retention", "capacity", "wait_uat", "drain")
+        ):
             return frozenset({"retention"}), None
-        if any(token in lower for token in ("agent", "router", "route_request", "orchestration")):
+        if any(
+            token in lower
+            for token in ("agent", "router", "route_request", "orchestration")
+        ):
             return frozenset({"agent"}), None
         controller_tokens = (
-            "deploy", "release", "uat", "production", "environment", "identity",
-            "security", "governance", "scope", "artifact", "passkey", "places",
-            "readiness", "protocol", "queue", "protected", "branch", "main_sync",
-            "live_memory", "verification", "rollback", "secret",
+            "deploy",
+            "release",
+            "uat",
+            "production",
+            "maintenance",
+            "environment",
+            "identity",
+            "security",
+            "governance",
+            "scope",
+            "artifact",
+            "passkey",
+            "places",
+            "readiness",
+            "protocol",
+            "queue",
+            "protected",
+            "branch",
+            "main_sync",
+            "live_memory",
+            "verification",
+            "rollback",
+            "secret",
         )
         if any(token in lower for token in controller_tokens):
             return frozenset({"controller"}), None
-        known_nonregression_tokens = ("web", "ui", "cache", "ios", "android", "native", "pkm")
+        known_nonregression_tokens = (
+            "web",
+            "ui",
+            "cache",
+            "ios",
+            "android",
+            "native",
+            "pkm",
+        )
         if any(token in lower for token in known_nonregression_tokens):
             return frozenset(), None
         return frozenset(), f"unrecognized scripts owner path: {path}"
@@ -613,10 +1338,12 @@ def _select_groups(files: tuple[str, ...]) -> tuple[tuple[str, ...], str | None]
 
 
 # Inputs read by the lane-topology regression owner, not product behavior.
-EMAIL_RISK_INPUTS = frozenset({
-    "consent-protocol/config/email-auth/disposable-domains.txt",
-    "consent-protocol/config/email-auth/risk-manifest.json",
-})
+EMAIL_RISK_INPUTS = frozenset(
+    {
+        "consent-protocol/config/email-auth/disposable-domains.txt",
+        "consent-protocol/config/email-auth/risk-manifest.json",
+    }
+)
 GENERATED_MIRROR_INPUTS = frozenset(
     f"{prefix}contracts/kai/one-{name}.v1.json"
     for prefix in ("", "hushh-webapp/", "consent-protocol/")
@@ -625,22 +1352,26 @@ GENERATED_MIRROR_INPUTS = frozenset(
 GENERATED_MIRROR_CHECKS = frozenset({"route-index-integrity", "route-index-reader"})
 
 
-EMAIL_RISK_CHECKS = frozenset({"email-risk-artifact-integrity", "email-risk-policy-contracts"})
+EMAIL_RISK_CHECKS = frozenset(
+    {"email-risk-artifact-integrity", "email-risk-policy-contracts"}
+)
 
 
-WEB_LANE_INPUTS = frozenset({
-    'hushh-webapp/package.json',
-    'hushh-webapp/playwright.config.ts',
-    'hushh-webapp/scripts/testing/playwright-shard.cjs',
-    'scripts/ci/test_web_ci_lane_partition.py',
-    'scripts/ci/web_ci_lane_fixture.py',
-    'scripts/ci/web_lane_topology_contract.py',
-    'scripts/ci/web-targeted-check.sh',
-    'scripts/ci/web-targeted-plan.sh',
-    'scripts/ci/web-common.sh',
-    'scripts/ci/web-full-suite-check.sh',
-    'scripts/ci/web-browser-core.py',
-})
+WEB_LANE_INPUTS = frozenset(
+    {
+        "hushh-webapp/package.json",
+        "hushh-webapp/playwright.config.ts",
+        "hushh-webapp/scripts/testing/playwright-shard.cjs",
+        "scripts/ci/test_web_ci_lane_partition.py",
+        "scripts/ci/web_ci_lane_fixture.py",
+        "scripts/ci/web_lane_topology_contract.py",
+        "scripts/ci/web-targeted-check.sh",
+        "scripts/ci/web-targeted-plan.sh",
+        "scripts/ci/web-common.sh",
+        "scripts/ci/web-full-suite-check.sh",
+        "scripts/ci/web-browser-core.py",
+    }
+)
 
 BACKEND_TEST_SELECTION_PREFIXES = (
     "consent-protocol/",
@@ -669,26 +1400,37 @@ OPS_AND_RELEASE_PATH_PREFIXES = (
     "hushh-webapp/.env",
     ".agents/skills/client-env-parity/",
 )
-OPS_PATH_GATED_CHECKS = frozenset({
-    "uat-verification-plan",
-    "change-aware-verification-wiring",
-    "main-sync",
-    "sync-base-regenerate",
-    "database-lane-selection",
-    "owner-route-selection",
-    "ui-contract-gate",
-    "pkm-upgrade-gate-scope",
-    "private-native-artifact",
-    "ios-appstore-dispatch",
-    "android-store-dispatch",
-    "ios-build-number",
-    "ci-cache-scopes",
-})
-RELEASE_TRAIN_BASE_REFS = frozenset({"main", "uat", "uat-isolated", "integration/pr-train"})
+OPS_PATH_GATED_CHECKS = frozenset(
+    {
+        "uat-verification-plan",
+        "change-aware-verification-wiring",
+        "main-sync",
+        "sync-base-regenerate",
+        "database-lane-selection",
+        "owner-route-selection",
+        "ui-contract-gate",
+        "pkm-upgrade-gate-scope",
+        "private-native-artifact",
+        "ios-appstore-dispatch",
+        "android-store-dispatch",
+        "ios-build-number",
+        "ci-cache-scopes",
+    }
+)
+RELEASE_TRAIN_BASE_REFS = frozenset(
+    {"main", "uat", "uat-isolated", "integration/pr-train"}
+)
 # Fast product-safety invariants that must always execute on product PRs even
 # when operational/release governance checks are path-gated.
 UNIVERSAL_INVARIANT_IDS = frozenset({"protected-behavior-tests", "live-memory-source"})
-_UV_PROTOCOL_PYTHON_PREFIX = ("uv", "run", "--frozen", "--project", "consent-protocol", "python")
+_UV_PROTOCOL_PYTHON_PREFIX = (
+    "uv",
+    "run",
+    "--frozen",
+    "--project",
+    "consent-protocol",
+    "python",
+)
 
 # Checks that temporarily create directories inside the repository tree run
 # after the parallel wave so read-only walkers never observe transient files.
@@ -712,7 +1454,9 @@ HEAVY_CHECK_PRIORITY = {
 
 def build_selection(env: dict[str, str]) -> Selection:
     raw_level = env.get("CI_VALIDATION_LEVEL")
-    level = raw_level.strip().lower() if raw_level and raw_level.strip() else "diagnostic"
+    level = (
+        raw_level.strip().lower() if raw_level and raw_level.strip() else "diagnostic"
+    )
     level_error = None
     if level not in VALID_LEVELS:
         level_error = f"unsupported CI_VALIDATION_LEVEL: {raw_level!r}"
@@ -724,7 +1468,9 @@ def build_selection(env: dict[str, str]) -> Selection:
     files, file_error = _changed_files_from_environment(env, focused=level == "focused")
     if not files and file_error is None:
         return Selection(level, (), (), (), EMPTY_IMPACT)
-    groups, group_error = _select_groups(files) if file_error is None else (REGRESSION_GROUPS, None)
+    groups, group_error = (
+        _select_groups(files) if file_error is None else (REGRESSION_GROUPS, None)
+    )
     selection_error = level_error or file_error or group_error
     if selection_error:
         groups = REGRESSION_GROUPS
@@ -735,8 +1481,10 @@ def build_selection(env: dict[str, str]) -> Selection:
             # Main owns these controller checks; historical Protocol cannot cover them.
             requested_groups.add("controller")
     base_ref = (
-        env.get("CI_GOVERNANCE_BASE_REF") or env.get("GITHUB_BASE_REF") or ""
-    ).strip().removeprefix("refs/heads/")
+        (env.get("CI_GOVERNANCE_BASE_REF") or env.get("GITHUB_BASE_REF") or "")
+        .strip()
+        .removeprefix("refs/heads/")
+    )
     # On merge_group, widen fail-closed whenever the target base ref is anything
     # other than a confirmed `dev` queue (blank, release trains, or future branches).
     merge_group_requires_operations = (
@@ -761,17 +1509,22 @@ def build_selection(env: dict[str, str]) -> Selection:
             check.check_id in UNIVERSAL_INVARIANT_IDS
             or not check.groups.intersection(gated_groups)
             or bool(check.groups.intersection(effective_groups))
-            or (check.check_id == "capability-graph-integrity"
-                and bool(GENERATED_MIRROR_INPUTS.intersection(files)))
+            or (
+                check.check_id == "capability-graph-integrity"
+                and bool(GENERATED_MIRROR_INPUTS.intersection(files))
+            )
+        )
+        and (check.check_id not in OPS_PATH_GATED_CHECKS or include_operations)
+        and (
+            check.check_id not in GENERATED_MIRROR_CHECKS
+            or selection_error
+            or bool(GENERATED_MIRROR_INPUTS.intersection(files))
         )
         and (
-            check.check_id not in OPS_PATH_GATED_CHECKS
-            or include_operations
+            check.check_id not in EMAIL_RISK_CHECKS
+            or selection_error
+            or bool(EMAIL_RISK_INPUTS.intersection(files))
         )
-        and (check.check_id not in GENERATED_MIRROR_CHECKS
-             or selection_error or bool(GENERATED_MIRROR_INPUTS.intersection(files)))
-        and (check.check_id not in EMAIL_RISK_CHECKS
-             or selection_error or bool(EMAIL_RISK_INPUTS.intersection(files)))
         and (
             check.check_id != "web-lane-partition"
             or level == "release"
@@ -802,7 +1555,9 @@ def _checks_for_ids(check_ids: Sequence[str]) -> tuple[Check, ...]:
     return tuple(check for check in CHECKS if check.check_id in selected)
 
 
-def _checks_for_selection(selection: Selection, env: dict[str, str]) -> tuple[Check, ...]:
+def _checks_for_selection(
+    selection: Selection, env: dict[str, str]
+) -> tuple[Check, ...]:
     checks = _checks_for_ids(selection.check_ids)
     # Protocol retains its full manifest, import collection and runtime envelope.
     # Transfer only whole-module duplicates when that required hosted owner runs.
@@ -810,7 +1565,8 @@ def _checks_for_selection(selection: Selection, env: dict[str, str]) -> tuple[Ch
         selection.error
         or selection.level == "diagnostic"
         or env.get("GITHUB_ACTIONS") != "true"
-        or env.get("GITHUB_EVENT_NAME") not in {"pull_request", "merge_group", "workflow_dispatch"}
+        or env.get("GITHUB_EVENT_NAME")
+        not in {"pull_request", "merge_group", "workflow_dispatch"}
         or env.get("CI_PROTOCOL_CONTROLLER_OWNER") != "true"
         or env.get("PRODUCTION_RECOVERY_SHA")
     ):
@@ -819,13 +1575,21 @@ def _checks_for_selection(selection: Selection, env: dict[str, str]) -> tuple[Ch
     try:
         if manifest.is_symlink():
             return checks
-        paths = [line for line in manifest.read_text().splitlines()
-                 if line.strip() and not line.lstrip().startswith("#")]
-        if not paths or len(paths) != len(set(paths)) or any(
-            not path.startswith("tests/") or not path.endswith(".py")
-            or any(part in {"", ".", ".."} for part in path.split("/"))
-            or not (ROOT / "consent-protocol" / path).is_file()
-            for path in paths
+        paths = [
+            line
+            for line in manifest.read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if (
+            not paths
+            or len(paths) != len(set(paths))
+            or any(
+                not path.startswith("tests/")
+                or not path.endswith(".py")
+                or any(part in {"", ".", ".."} for part in path.split("/"))
+                or not (ROOT / "consent-protocol" / path).is_file()
+                for path in paths
+            )
         ):
             return checks
     except (OSError, UnicodeError):
@@ -834,10 +1598,14 @@ def _checks_for_selection(selection: Selection, env: dict[str, str]) -> tuple[Ch
     result = []
     for check in checks:
         if check.check_id == "release-controller-contracts":
-            remaining = tuple(path for path in RELEASE_CONTROLLER_TESTS if path not in protocol_owned)
+            remaining = tuple(
+                path for path in RELEASE_CONTROLLER_TESTS if path not in protocol_owned
+            )
             if not remaining:
                 continue  # Never invoke pytest without paths and discover the repository.
-            check = replace(check, argv=check.argv[:-len(RELEASE_CONTROLLER_TESTS)] + remaining)
+            check = replace(
+                check, argv=check.argv[: -len(RELEASE_CONTROLLER_TESTS)] + remaining
+            )
         result.append(check)
     return tuple(result)
 
@@ -875,7 +1643,9 @@ def _governance_workers(env: Mapping[str, str]) -> int:
     raw = env.get("CI_GOVERNANCE_WORKERS", "").strip()
     if raw:
         if not raw.isdigit() or int(raw) < 1:
-            raise ValueError(f"Invalid CI_GOVERNANCE_WORKERS: {raw!r} (expected positive integer)")
+            raise ValueError(
+                f"Invalid CI_GOVERNANCE_WORKERS: {raw!r} (expected positive integer)"
+            )
         return min(8, int(raw))
     cpus = max(1, os.cpu_count() or 1)
     ram_gib = _host_memory_gib()
@@ -894,7 +1664,9 @@ def _governance_workers(env: Mapping[str, str]) -> int:
     return min(2, cpus)
 
 
-def _check_env(check: Check, base_env: dict[str, str], *, parallel_pytest: bool) -> dict[str, str]:
+def _check_env(
+    check: Check, base_env: dict[str, str], *, parallel_pytest: bool
+) -> dict[str, str]:
     if (
         parallel_pytest
         and check.check_id == "release-controller-contracts"
@@ -943,10 +1715,12 @@ def _run_checks(
     child_env = dict(os.environ)
     child_env.pop("PRODUCTION_RECOVERY_SHA", None)
 
-    preflight_checked = (
-        child_env.get("CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT") == "1"
-        and child_env.get("GITHUB_EVENT_NAME") in {"pull_request", "pull_request_target"}
-    )
+    preflight_checked = child_env.get(
+        "CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT"
+    ) == "1" and child_env.get("GITHUB_EVENT_NAME") in {
+        "pull_request",
+        "pull_request_target",
+    }
     runnable: list[Check] = []
     for check in checks:
         if preflight_checked and check.check_id == "protected-pipeline-edits":
@@ -967,7 +1741,10 @@ def _run_checks(
                 status = result.returncode
             except OSError as exc:
                 status = 127
-                print(f"unable to start check: {type(exc).__name__}: {exc}", file=sys.stderr)
+                print(
+                    f"unable to start check: {type(exc).__name__}: {exc}",
+                    file=sys.stderr,
+                )
             if status < 0 or status >= 124:
                 print(
                     f"Governance interrupted: {check.check_id} (exit {status}); no further checks started",
@@ -988,9 +1765,13 @@ def _run_checks(
         return 0
 
     indexed = list(enumerate(runnable))
-    parallel_items = [(idx, c) for idx, c in indexed if c.check_id not in SERIAL_CHECK_IDS]
+    parallel_items = [
+        (idx, c) for idx, c in indexed if c.check_id not in SERIAL_CHECK_IDS
+    ]
     serial_items = [(idx, c) for idx, c in indexed if c.check_id in SERIAL_CHECK_IDS]
-    parallel_items.sort(key=lambda item: (-HEAVY_CHECK_PRIORITY.get(item[1].check_id, 0), item[0]))
+    parallel_items.sort(
+        key=lambda item: (-HEAVY_CHECK_PRIORITY.get(item[1].check_id, 0), item[0])
+    )
 
     ordered_failures: list[tuple[int, str, str]] = []
     state_lock = threading.Lock()
@@ -1056,12 +1837,16 @@ def _run_checks(
         if status:
             groups = ",".join(sorted(check.groups)) or "baseline"
             with state_lock:
-                ordered_failures.append((index, groups, f"{check.check_id} (exit {status})"))
+                ordered_failures.append(
+                    (index, groups, f"{check.check_id} (exit {status})")
+                )
 
     if parallel_items:
         worker_count = min(max_workers, len(parallel_items))
         with ThreadPoolExecutor(max_workers=worker_count) as pool:
-            futures = [pool.submit(run_one, idx, check) for idx, check in parallel_items]
+            futures = [
+                pool.submit(run_one, idx, check) for idx, check in parallel_items
+            ]
             for future in futures:
                 future.result()
 
@@ -1081,7 +1866,9 @@ def _run_checks(
             status = result.returncode
         except OSError as exc:
             status = 127
-            print(f"unable to start check: {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(
+                f"unable to start check: {type(exc).__name__}: {exc}", file=sys.stderr
+            )
         if status < 0 or status >= 124:
             print(
                 f"Governance interrupted: {check.check_id} (exit {status}); no further checks started",
@@ -1113,7 +1900,11 @@ def _emit_plan(selection: Selection) -> None:
         "selected_groups": list(selection.groups),
         "selection_error": selection.error,
         "commands": [
-            {"id": check.check_id, "groups": sorted(check.groups), "argv": list(check.argv)}
+            {
+                "id": check.check_id,
+                "groups": sorted(check.groups),
+                "argv": list(check.argv),
+            }
             for check in checks
         ],
     }
@@ -1123,9 +1914,19 @@ def _emit_plan(selection: Selection) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--plan", action="store_true", help="print the selected checks as JSON")
-    action.add_argument("--commands-group", choices=("operations", "release", *REGRESSION_GROUPS, "diagnostic"), help="print a reusable group command list as JSON")
-    action.add_argument("--run-group", choices=("operations", "release", *REGRESSION_GROUPS, "diagnostic"), help="run one named check group")
+    action.add_argument(
+        "--plan", action="store_true", help="print the selected checks as JSON"
+    )
+    action.add_argument(
+        "--commands-group",
+        choices=("operations", "release", *REGRESSION_GROUPS, "diagnostic"),
+        help="print a reusable group command list as JSON",
+    )
+    action.add_argument(
+        "--run-group",
+        choices=("operations", "release", *REGRESSION_GROUPS, "diagnostic"),
+        help="run one named check group",
+    )
     return parser
 
 
@@ -1135,17 +1936,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.commands_group == "diagnostic":
             selected = CHECKS
         elif args.commands_group == "operations":
-            selected = tuple(check for check in CHECKS if check.check_id in OPERATIONS_IDS)
+            selected = tuple(
+                check for check in CHECKS if check.check_id in OPERATIONS_IDS
+            )
         else:
             tag = "release" if args.commands_group == "release" else args.commands_group
             selected = tuple(check for check in CHECKS if tag in check.groups)
-        print(json.dumps([{"id": check.check_id, "argv": list(check.argv)} for check in selected], separators=(",", ":")))
+        print(
+            json.dumps(
+                [
+                    {"id": check.check_id, "argv": list(check.argv)}
+                    for check in selected
+                ],
+                separators=(",", ":"),
+            )
+        )
         return 0
     if args.run_group:
         if args.run_group == "diagnostic":
             selected = CHECKS
         elif args.run_group == "operations":
-            selected = tuple(check for check in CHECKS if check.check_id in OPERATIONS_IDS)
+            selected = tuple(
+                check for check in CHECKS if check.check_id in OPERATIONS_IDS
+            )
         else:
             tag = "release" if args.run_group == "release" else args.run_group
             selected = tuple(check for check in CHECKS if tag in check.groups)

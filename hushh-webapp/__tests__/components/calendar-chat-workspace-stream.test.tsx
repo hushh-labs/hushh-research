@@ -20,6 +20,7 @@ import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { ChatEnrollmentRefusal } from "@/lib/agent/owner-pod-turn-errors";
 import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { ApiService } from "@/lib/services/api-service";
 import { GoogleCalendarService, GoogleCalendarError } from "@/lib/services/google-calendar-service";
@@ -2140,6 +2141,42 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(fixture.router.push).not.toHaveBeenCalledWith("/one/calendar");
   });
 
+  it.each(["raw", "wrapped"])("explains a %s enrollment refusal without retrying history on token renewal", async kind => {
+    clearAgentChatHistoryCache("owner");
+    const refusal = new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+    const events = vi.spyOn(await import("@/lib/services/pod-chat-live-mirror"), "subscribePodChatRunEvents")
+      .mockResolvedValue(undefined);
+    const list = vi.mocked(ApiService.listAgentChatConversations)
+      .mockRejectedValue(kind === "wrapped" ? new ChatEnrollmentRefusal(refusal) : refusal);
+    const message = "Sign in to this account with Google or Apple, then try again.";
+    if (kind === "wrapped") {
+      const start = new Date(Date.now() + 3600000).toISOString();
+      useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarSlot: {
+        ownerId: "owner", accountEmail: "owner@example.com", date: start.slice(0, 10), windowStart: start,
+        windowEnd: new Date(Date.parse(start) + 7200000).toISOString(), durationMinutes: 30, timeZone: "UTC",
+      } });
+    }
+    const expected = kind === "wrapped" ? message + " Your Calendar selection is retained." : message;
+    const view = workspace();
+    expect(await screen.findByText(expected)).toBeVisible();
+    expect(screen.queryByText(/Your conversation could not be restored|SELF_ENROLL_FAILED|AUTH_INDEPENDENT_SIGN_IN_REQUIRED/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry conversation" })).toBeNull();
+    const previousToken = fixture.vault.vaultOwnerToken;
+    try {
+      fixture.vault.vaultOwnerToken = "renewed-owner-token";
+      await act(async () => {
+        view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+      });
+      expect(list).toHaveBeenCalledOnce();
+      expect(events).toHaveBeenCalledOnce();
+      expect(events.mock.calls[0][0].signal.aborted).toBe(true);
+      expect(screen.getByText(expected)).toBeVisible();
+      if (kind === "wrapped") expect(useOneConversationSession.getState().pendingHandoff?.calendarSlot).toBeDefined();
+    } finally {
+      fixture.vault.vaultOwnerToken = previousToken;
+    }
+  });
+
   it("retains a cold slot through failed history and resumes after explicit retry", async () => {
     clearAgentChatHistoryCache("owner");
     vi.mocked(ApiService.listAgentChatConversations).mockRejectedValueOnce(new Error("temporary history failure"));
@@ -2426,7 +2463,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         // Without its reply the line stays where it was said, after the owner's question.
         fireEvent.click(within(bubble as HTMLElement).getAllByRole("button", { name: /delete/i, hidden: true })[0]!);
         const dialog = await screen.findByRole("alertdialog");
-        fireEvent.click(within(dialog).getByRole("button", { name: /^(Delete exchange|Remove from view)$/ }));
+        fireEvent.click(within(dialog).getByRole("button", { name: /^(Delete|Remove)$/ }));
         await waitFor(() => expect(said).not.toBeInTheDocument());
         const kept = screen.getByTestId("memory-removal-line");
         expect(screen.getByText("Drop my address from what you know").compareDocumentPosition(kept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

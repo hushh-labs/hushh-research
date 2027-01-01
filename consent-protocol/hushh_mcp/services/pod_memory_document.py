@@ -30,7 +30,7 @@ import re
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from functools import cached_property, lru_cache
@@ -464,18 +464,92 @@ def _keyed(key: bytes, hashes: Iterable[str]) -> list[str]:
     ]
 
 
-def _content_lines(markdown: str | None) -> list[str]:
+_FEED_PAGE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:\s*feed\s*(?:\||-->)", re.I)
+
+
+def _content_lines(markdown: str | None, *, exclude_feed: bool = False) -> list[str]:
     if not markdown:
         return []
     lines: list[str] = []
+    in_feed = False
     for raw in markdown.replace("\r\n", "\n").splitlines():
         stripped = raw.strip()
-        if not stripped or _MARKER_LINE_RE.match(stripped) or _HEADING_LINE_RE.match(stripped):
+        if not stripped:
+            continue
+        if _MARKER_LINE_RE.match(stripped):
+            in_feed = bool(exclude_feed and _FEED_PAGE_RE.match(stripped))
+            continue
+        if in_feed or _HEADING_LINE_RE.match(stripped):
             continue
         cleaned = re.sub(r"^[-*+]\s+", "", stripped).strip()
         if cleaned:
             lines.append(cleaned)
     return lines
+
+
+def strip_fenced_feed_lines(markdown: str | None, fence: MemoryDeletionFence) -> str | None:
+    """Strip any bullets on `# Feed` matching an active deletion fence."""
+    if not markdown or not fence.entries or fence.unreadable:
+        return markdown
+    lines = markdown.replace("\r\n", "\n").splitlines()
+    out: list[str] = []
+    in_feed = False
+    changed = False
+    for raw in lines:
+        stripped = raw.strip()
+        if _MARKER_LINE_RE.match(stripped):
+            in_feed = bool(_FEED_PAGE_RE.match(stripped))
+            out.append(raw)
+            continue
+        if (
+            in_feed
+            and stripped
+            and not _HEADING_LINE_RE.match(stripped)
+            and fence.matches_text(stripped)
+        ):
+            changed = True
+            continue
+        out.append(raw)
+    return "\n".join(out) if changed else markdown
+
+
+def validate_restore_against_fence(markdown: str, fence: MemoryDeletionFence) -> str:
+    """Strip any lines in a restored snapshot that match the active deletion fence."""
+    if not markdown or not fence.entries or fence.unreadable:
+        return markdown
+    out: list[str] = []
+    for raw in markdown.replace("\r\n", "\n").splitlines():
+        stripped = raw.strip()
+        if (
+            stripped
+            and not _MARKER_LINE_RE.match(stripped)
+            and not _HEADING_LINE_RE.match(stripped)
+            and fence.matches_text(stripped)
+        ):
+            continue
+        out.append(raw)
+    return "\n".join(out)
+
+
+def scrub_memory_revisions(
+    revisions: Iterable[Mapping[str, Any]],
+    fence: MemoryDeletionFence,
+) -> list[dict[str, Any]]:
+    """Scrub forgotten lines across all saved `_revisions` snapshots (up to 20)."""
+    cleaned: list[dict[str, Any]] = []
+    for entry in revisions:
+        if not isinstance(entry, Mapping):
+            continue
+        md = entry.get("markdown")
+        if not isinstance(md, str):
+            continue
+        scrubbed_md = (
+            validate_restore_against_fence(md, fence)
+            if fence.entries and not fence.unreadable
+            else md
+        )
+        cleaned.append({**dict(entry), "markdown": scrubbed_md})
+    return cleaned
 
 
 def _extract_fence_from_record(
@@ -593,11 +667,11 @@ def _compute_next_deletion_fence(
         previous_record or {}, hushh_id=hushh_id, owner_user_id=owner_user_id
     )
     prev_markdown = previous_record.get("markdown") if previous_record is not None else None
-    prev_lines = _content_lines(prev_markdown)
+    prev_lines = _content_lines(prev_markdown, exclude_feed=True)
     if next_markdown is None and previous_record:
         # A device clearing its memory also retires reviews it never downloaded.
         prev_lines.extend(previous_record.get("pending_facts", ()))
-    next_lines = _content_lines(next_markdown)
+    next_lines = _content_lines(next_markdown, exclude_feed=True)
     prev_norms = {_norm(line) for line in prev_lines}
     next_norms = {_norm(line) for line in next_lines}
     unfenced = next_norms | _style_settings(prev_markdown)
@@ -719,7 +793,10 @@ def _only_deletes(prev_markdown: str | None, next_markdown: str | None) -> bool:
         stems = {_stem(part) for word in _words(line) for part in _pairs(word)} - {"and"}
         return stems | symbol_words(line)
 
-    before, after = _content_lines(prev_markdown), _content_lines(next_markdown)
+    before, after = (
+        _content_lines(prev_markdown, exclude_feed=True),
+        _content_lines(next_markdown, exclude_feed=True),
+    )
     before_norms, after_norms = {_norm(line) for line in before}, {_norm(line) for line in after}
     if after_norms - before_norms:
         return False
@@ -739,6 +816,8 @@ class MemoryDocument:
     uploads: tuple[dict[str, Any], ...] = field(default=(), repr=False)
     #: The day each saved fact was first saved, by fact id. A page's own date moves with any edit.
     first_saved: dict[str, str] = field(default_factory=dict, repr=False)
+    #: Separate versioned sensitivity map keyed by page slug or id (None when legacy client never sent it).
+    page_sensitivity: dict[str, str] | None = field(default=None, repr=False)
     background_review_allowed: bool = False
 
 
@@ -1094,6 +1173,16 @@ async def read_memory_document(
 
         markdown = with_pending_facts(markdown, pending)
     known = _provenance_for(markdown, record.get("provenance"))
+    raw_sensitivity = record.get("page_sensitivity")
+    page_sensitivity: dict[str, str] | None = (
+        {
+            str(k): str(v)
+            for k, v in raw_sensitivity.items()
+            if isinstance(k, str) and isinstance(v, str)
+        }
+        if isinstance(raw_sensitivity, dict)
+        else None
+    )
     await log.require_open(force=True)
     return MemoryDocument(
         markdown=markdown,
@@ -1103,6 +1192,7 @@ async def read_memory_document(
         background_review_allowed=review_allowed and bool(markdown),
         uploads=tuple(known.get("uploads", ())),
         first_saved=known.get("first_saved", {}),
+        page_sensitivity=page_sensitivity,
     )
 
 
@@ -1156,21 +1246,52 @@ async def has_memory_document(owner_user_id: str, *, hushh_id: str = "", log: An
     return fence is not None and (fence.has_document or fence.unreadable)
 
 
+async def read_memory_page_sensitivity(
+    owner_user_id: str, *, hushh_id: str = "", log: Any = None
+) -> dict[str, str] | None:
+    """Read the sealed page-sensitivity map for this owner's memory.md, or None if unavailable."""
+    owner = str(owner_user_id or "").strip()
+    resolved_hushh_id = str(hushh_id or os.environ.get("HUSSH_ID") or "").strip()
+    if not (owner and resolved_hushh_id):
+        return None
+    try:
+        if log is None:
+            from hushh_mcp.services.pod_memory_service import _resolve_log
+
+            log = await asyncio.to_thread(_resolve_log)
+        if log is None:
+            return None
+        document = await read_memory_document(log, hushh_id=resolved_hushh_id, owner_user_id=owner)
+    except Exception:  # noqa: BLE001 - fail closed (empty map hides all non-core pages)
+        return {}
+    if document is None or document.page_sensitivity is None:
+        return None
+    return dict(document.page_sensitivity)
+
+
 #: How a shortened copy is told from the whole document.
 EXCERPT_NOTE: Final = "(Pages not supplied in full here:"
 
 
-def memory_excerpt(markdown: str, limit: int) -> str:
-    """Whole pages up to ``limit`` characters, then the start of the first that did not fit.
+def memory_excerpt(
+    markdown: str,
+    limit: int,
+    *,
+    page_sensitivity: Mapping[str, str] | None = None,
+) -> str:
+    """Whole non-private pages up to ``limit`` characters, filtering private pages first.
 
     The pages left out are named, so the assistant does not claim nothing is saved.
     """
-    if len(markdown) <= limit:
-        return markdown
+    from hushh_mcp.one_adk.memory_page_tools import memory_for_turn
+
+    filtered = memory_for_turn(markdown, only_memory=True, page_sensitivity=page_sensitivity)
+    if len(filtered) <= limit:
+        return filtered
     kept: list[str] = []
     missing: list[str] = []
     room = limit
-    for page in re.split(r"(?m)^(?=<!-- PAGE: )", markdown):
+    for page in re.split(r"(?m)^(?=<!-- PAGE: )", filtered):
         if len(page) <= room:
             kept.append(page)
             room -= len(page)
@@ -1195,6 +1316,8 @@ async def write_memory_document(
     updated_at: object,
     provenance: dict[str, Any] | None = None,
     accept_pending: bool | None = None,
+    page_sensitivity: Mapping[str, str] | None = None,
+    revisions: Iterable[Mapping[str, Any]] | None = None,
 ) -> bool:
     """Replace the copy. ``markdown=None`` clears it. False when a newer one is stored.
 
@@ -1218,6 +1341,16 @@ async def write_memory_document(
         next_accept = bool(text) and (accepted if accept_pending is None else accept_pending)
         stored_known = (current or {}).get("provenance") or {}
         next_known = _provenance_for(text, stored_known if provenance is None else provenance)
+        stored_sensitivity = (current or {}).get("page_sensitivity")
+        next_sensitivity: dict[str, str] | None = (
+            stored_sensitivity
+            if page_sensitivity is None
+            else {
+                str(k): str(v)
+                for k, v in page_sensitivity.items()
+                if isinstance(k, str) and isinstance(v, str)
+            }
+        )
         if current is not None:
             stored_at = _parse_time(current["updated_at"])
             if stored_at > saved_at and accept_pending is not None:
@@ -1239,7 +1372,10 @@ async def write_memory_document(
             if current["markdown"] == text and (
                 stored_at > saved_at
                 or (
-                    stored_at == saved_at and next_known == stored_known and next_accept == accepted
+                    stored_at == saved_at
+                    and next_known == stored_known
+                    and next_accept == accepted
+                    and next_sensitivity == stored_sensitivity
                 )
             ):
                 _cache_deletion_fence(fence)
@@ -1266,13 +1402,20 @@ async def write_memory_document(
             next_markdown=text,
             prev_fence=fence,
         )
-        deleted = await asyncio.to_thread(_only_deletes, (current or {}).get("markdown"), text)
+        effective_text = (
+            await asyncio.to_thread(strip_fenced_feed_lines, text, next_fence)
+            if text is not None and next_fence.entries and not next_fence.unreadable
+            else text
+        )
+        deleted = await asyncio.to_thread(
+            _only_deletes, (current or {}).get("markdown"), effective_text
+        )
         receipt = new_receipt("memory_deleted") if deleted else None
         record = {
             "kind": MEMORY_DOCUMENT_KIND,
             "hushh_id": hushh_id,
             "owner_user_id": owner_user_id,
-            "markdown": text,
+            "markdown": effective_text,
             "updated_at": saved_at.isoformat(),
             "recorded_at_ms": int(time.time() * 1000),
             "deletion_epoch": next_fence.epoch,
@@ -1280,13 +1423,24 @@ async def write_memory_document(
             "deletion_fence_unreadable": next_fence.unreadable,
             "deletion_receipt": receipt or (current or {}).get("deletion_receipt"),
         }
-        # Added to the document alone, so the second copy never holds a file name.
+        # Added to the document alone, so the second copy never holds a file name or revision text.
         document = record.copy()
         if next_known:
             document["provenance"] = next_known
         if next_accept:
             document["accept_pending"] = True
-        if pending := _remaining_facts(text, (current or {}).get("pending_facts", ()), next_fence):
+        if isinstance(next_sensitivity, dict):
+            document["page_sensitivity"] = next_sensitivity
+        raw_revisions = (current or {}).get("revisions") if revisions is None else revisions
+        if isinstance(raw_revisions, Iterable) and not isinstance(raw_revisions, (str, bytes)):
+            scrubbed_revisions = await asyncio.to_thread(
+                scrub_memory_revisions, raw_revisions, next_fence
+            )
+            if scrubbed_revisions:
+                document["revisions"] = scrubbed_revisions[:20]
+        if pending := _remaining_facts(
+            effective_text, (current or {}).get("pending_facts", ()), next_fence
+        ):
             document["pending_facts"] = list(pending)
         # Before the document, so a stop in between leaves this copy ahead, never behind.
         # Conditional, so a late save cannot bring it back after an erasure.
@@ -1332,5 +1486,9 @@ __all__ = [
     "load_memory_deletion_fence",
     "memory_excerpt",
     "read_memory_document",
+    "read_memory_page_sensitivity",
+    "scrub_memory_revisions",
+    "strip_fenced_feed_lines",
+    "validate_restore_against_fence",
     "write_memory_document",
 ]

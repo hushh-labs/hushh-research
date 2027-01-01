@@ -90,18 +90,32 @@ async def test_a_decline_is_one_etag_guarded_calendar_write_that_carries_the_rea
     assert sent["payload"]["attendees"][0]["comment"] == "I have another commitment."
 
 
-async def test_an_invitation_already_answered_is_never_written_again():
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("declined", "accepted"),
+        ("accepted", "declined"),
+        ("accepted", "tentative"),
+        ("declined", "declined"),
+        ("accepted", "accepted"),
+        ("tentative", "tentative"),
+    ],
+)
+async def test_a_meeting_cannot_reopen_or_repeat_a_reply_even_with_a_new_note(before, after):
     log: list = []
     with pytest.raises(GoogleConnectionError) as refused:
-        await _replier(log, own="declined").respond_direct(
+        await _replier(log, own=before).respond_direct(
             user_id="owner",
             event_id="inv",
             calendar_id="primary",
-            response_status="accepted",
+            response_status=after,
             time_zone="UTC",
-            accept_conflicts=True,
+            reason="Out that day" if after == "declined" else "",
+            allow_change=True,
         )
-    assert refused.value.reason_code == "calendar_invitation_already_responded" and log == []
+    assert refused.value.status_code == 409
+    assert refused.value.reason_code == "calendar_invitation_already_responded"
+    assert log == []
 
 
 async def test_accepting_a_clash_needs_the_owner_to_say_so_and_a_free_time_does_not():
@@ -150,39 +164,36 @@ async def test_a_write_google_does_not_confirm_is_reported_unknown_never_as_done
     assert result["calendar"] == "unknown" and "did not confirm" in result["calendar_error"]
 
 
-@pytest.mark.parametrize(("before", "after"), [("declined", "accepted"), ("accepted", "tentative")])
-async def test_the_owner_can_change_their_answer_on_a_meeting_they_opened(before, after):
+@pytest.mark.parametrize("after", ["accepted", "declined"])
+async def test_the_owner_can_give_a_final_answer_after_maybe(after):
     log: list = []
-    result = await _replier(log, own=before).respond_direct(
+    result = await _replier(log, own="tentative").respond_direct(
         user_id="owner",
         event_id="inv",
         calendar_id="primary",
         response_status=after,
         time_zone="UTC",
         accept_conflicts=True,
-        allow_change=True,
     )
     assert result["calendar"] == after
     assert [name for name, _ in log] == ["request"]
 
 
-async def test_the_same_answer_again_never_emails_the_organizer_again():
-    async def reply(own, status, reason=""):
-        log: list = []
-        result = await _replier(log, own=own).respond_direct(
-            user_id="owner",
-            event_id="inv",
-            calendar_id="primary",
-            response_status=status,
-            time_zone="UTC",
-            reason=reason,
-            accept_conflicts=True,
-            allow_change=True,
-        )
-        assert result["calendar"] == status and result["calendar_error"] is None
-        return [name for name, _ in log]
-
-    assert await reply("accepted", "accepted") == []
-    assert await reply("declined", "declined") == []
-    # A reason the organizer has not been given yet is news.
-    assert await reply("declined", "declined", "Out that day") == ["request"]
+async def test_a_refused_write_can_be_retried_while_google_still_has_maybe():
+    service = _replier([], own="tentative")
+    service.calendar._request = AsyncMock(
+        side_effect=[
+            GoogleConnectionError("Limited", status_code=429),
+            {"attendees": [{"email": "me@example.com", "responseStatus": "declined"}]},
+        ]
+    )
+    reply = dict(
+        user_id="owner",
+        event_id="inv",
+        calendar_id="primary",
+        response_status="declined",
+        time_zone="UTC",
+    )
+    assert (await service.respond_direct(**reply))["calendar"] == "failed"
+    assert (await service.respond_direct(**reply))["calendar"] == "declined"
+    assert service.calendar._request.await_count == 2

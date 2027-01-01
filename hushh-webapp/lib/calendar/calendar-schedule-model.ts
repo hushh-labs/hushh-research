@@ -1,3 +1,4 @@
+import { calendarResponse } from "./calendar-event-status";
 import type { CalendarEventSummary, CalendarOpening } from "@/lib/services/google-calendar-service";
 import { isCountedBoardEvent } from "./calendar-board-event";
 
@@ -108,10 +109,7 @@ export function isAllDayEvent(event: Pick<CalendarEventSummary, "start">): boole
 }
 
 function declinedByOwner(event: CalendarEventSummary, accountEmail?: string | null): boolean {
-  if (event.decline_view) return true;
-  const own = event.attendees?.find(guest => accountEmail ? guest.email?.toLowerCase() === accountEmail.toLowerCase() : guest.self);
-  // A private day lists no guest addresses; the owner's own answer arrives on the event.
-  return (own?.response_status ?? (event as { self_response?: string }).self_response) === "declined";
+  return Boolean(event.decline_view) || calendarResponse(event, accountEmail) === "declined";
 }
 
 /** Time the person is actually committed: scheduled, shown as busy and not declined. */
@@ -259,18 +257,45 @@ export function seriesKey(event: Pick<CalendarEventSummary, "account_id" | "cale
   return event.recurring_event_id ? [event.account_id || "default", event.calendar_id || "primary", event.recurring_event_id].join("\u001f") : null;
 }
 
+/** When this occurrence was first due, whatever time it was moved to since. */
+function originalStart(event: CalendarEventSummary): string | null {
+  const { dateTime, date } = event.original_start_time ?? {};
+  if (!dateTime) return date || null;
+  // An hour with no zone names a different moment on each account, so it proves nothing.
+  const instant = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(dateTime) ? Date.parse(dateTime) : NaN;
+  return Number.isFinite(instant) ? String(instant) : null;
+}
+
 /**
- * An event appears once even when several accounts carry a copy of the same occurrence, and the copy the
- * owner organises is the one kept. A private agent names the shared occurrence `occurrence_ref`.
+ * One meeting's name on every connected account it is on. A private agent names it `occurrence_ref`.
+ * Every date of a repeating meeting shares its iCal UID, so one date moved onto the next is told apart by
+ * when it was first due. A repeating copy that does not say so is never taken for another account's.
+ */
+export function sharedOccurrenceKey(event: CalendarEventSummary): string {
+  const interval = eventInterval(event);
+  if (!interval) return occurrenceKey(event);
+  if (event.occurrence_ref) return `${event.occurrence_ref}\u001f${interval.start}`;
+  const original = originalStart(event);
+  if (!event.ical_uid || (!original && (event.recurring_event_id || event.original_start_time))) return occurrenceKey(event);
+  return [event.ical_uid, original ?? "single", interval.start].join("\u001f");
+}
+
+/**
+ * An inactive copy must not hide a live meeting on another account. Within each group keep
+ * the organizer's copy.
  */
 export function dedupeOccurrences(events: CalendarEventSummary[]): CalendarEventSummary[] {
-  const hosts = (event: CalendarEventSummary) => event.can_manage === true || event.organizer?.self === true;
+  const priority = (event: CalendarEventSummary) => {
+    if (event.status === "cancelled") return 0;
+    if (declinedByOwner(event)) return 1;
+    if (event.can_manage || event.organizer?.self) return 4;
+    return calendarResponse(event) === "accepted" ? 3 : 2;
+  };
   const once = new Map<string, CalendarEventSummary>();
   for (const event of events) {
-    const shared = event.occurrence_ref || event.ical_uid;
-    const key = shared && eventInterval(event) ? `${shared}\u001f${eventInterval(event)!.start}` : occurrenceKey(event);
+    const key = sharedOccurrenceKey(event);
     const held = once.get(key);
-    if (!held || (hosts(event) && !hosts(held))) once.set(key, event);
+    if (!held || priority(event) > priority(held)) once.set(key, event);
   }
   return [...once.values()];
 }

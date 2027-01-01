@@ -141,7 +141,7 @@ function GoalProgress({
                           Next
                         </span>
                       ) : null}
-                      <span className={isDone ? "text-foreground/75" : "text-foreground"}>
+                      <span className={isDone ? "line-through text-[color:var(--app-secondary-label)]" : "text-foreground"}>
                         {task.title}
                       </span>
                     </div>
@@ -445,7 +445,7 @@ export function ChatSavedGoalsCard({
           ...editor.goal,
           ...(editor.goal.status === "active" && !editor.goal.taskIds.length ? { steps: [""] } : {}),
           ...(!updatesApplied && offer.updates),
-        }} tasks={workspace?.tasks ?? []}
+        }} tasks={(workspace?.tasks ?? []).filter(task => task.status !== "deleted")}
           owner={credentials} matchReview={editor.matchReview} error={null} saving={saving || busy}
           onSave={saveEdit} onCancel={closeEditor} />
       ) : (

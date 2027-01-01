@@ -733,7 +733,7 @@ function AgentSettingsBody({
     );
   }
 
-  const { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox } =
+  const { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox, appVersion, appServer } =
     agentSettingsSummary(model);
   const hasUpdateDetails = Boolean(
     isPod &&
@@ -806,6 +806,8 @@ function AgentSettingsBody({
     <div className="space-y-5">
       <SettingsGroup density="compact">
         <SettingsRow title="Status" description={stateLabel} />
+        {appVersion ? <SettingsRow title="App version" description={appVersion} /> : null}
+        {appServer ? <SettingsRow title="App server" description={appServer} /> : null}
         {isPod ? (
           <SettingsRow
             title="Current version"

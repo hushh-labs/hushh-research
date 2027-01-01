@@ -831,7 +831,9 @@ function OwnerTodoListPage({
                 {query.trim() ? "No tasks match your search" : goalScoped ? "No steps to show" : effectiveTasks.every(task => task.status === "deleted") ? "No tasks yet" : "No pending tasks"}
               </MediumRowLabel>
               <p data-one-type-role="body" className="mt-1 text-one-body text-muted-foreground">
-                {writeReady && liveTasks.sourceLoading
+                {query.trim()
+                  ? "Try a different keyword or adjust your search."
+                  : writeReady && liveTasks.sourceLoading
                   ? "Checking your tasks…"
                   : effectiveTasks.every(task => task.status === "deleted")
                   ? writeReady
@@ -918,6 +920,7 @@ function OwnerTodoListPage({
       data-profile-type-scale="page"
       data-todo-list-page="true"
       width="agent"
+      headerContentSpacing="compact"
       fitContent
       className="bg-transparent"
       nativeTest={{
@@ -1002,7 +1005,9 @@ function OwnerTodoListPage({
                 {query.trim() ? "No tasks match your search" : goalScoped ? "No steps to show" : effectiveTasks.every(task => task.status === "deleted") ? "No tasks yet" : "No pending tasks"}
               </MediumRowLabel>
               <p data-one-type-role="body" className="mt-1 text-one-body text-muted-foreground">
-                {writeReady && liveTasks.sourceLoading
+                {query.trim()
+                  ? "Try a different keyword or adjust your search."
+                  : writeReady && liveTasks.sourceLoading
                   ? "Checking your tasks…"
                   : effectiveTasks.every(task => task.status === "deleted")
                   ? writeReady

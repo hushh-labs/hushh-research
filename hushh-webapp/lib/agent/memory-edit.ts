@@ -22,6 +22,7 @@ import {
 } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import {
+  applyPendingMemoryConflictResolution,
   hasExplicitMemoryDeleteIntent,
   isMemoryV2Blank,
   isMemoryV2CorePage,
@@ -29,11 +30,13 @@ import {
   MEMORY_V2_MAX_PAGES,
   parseMemoryV2,
   readMemoryV2Page,
+  refreshStalePendingConflict,
   repairMemoryV2,
   serializeMemoryV2,
   stampMemoryV2,
   validateMemoryV2Rewrite,
   type MemoryV2Page,
+  type MemoryV2PendingConflict,
 } from "@/lib/pkm/memory-v2";
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
@@ -53,6 +56,10 @@ export type MemoryEditProposal = {
   /** Pages of the one memory.md kept as the owner wrote them. */
   keptPages?: string[];
   changes: MemoryEditChange[];
+  /** Unconfirmed replacements or conflicting alternatives staged for explicit owner confirmation. */
+  pendingConflicts?: MemoryV2PendingConflict[];
+  /** Number of extra unconfirmed changes left out past the 24-question cap (untouched in memory). */
+  pendingOverflowCount?: number;
   /** Wiki files that could not be read, so a fact in them may be missed. */
   uncheckedFiles: number;
   credentialsOmitted: boolean;
@@ -325,8 +332,15 @@ async function proposePagedEdit(
     throw new MemoryEditError(verdict.reason === "too_many_pages"
       ? "Your memory already has 31 pages. Merge or remove some first."
       : "I couldn't make that change safely, so nothing changed. Try wording it differently.");
+  const mergedConflicts: MemoryV2PendingConflict[] = [
+    ...(rewritten.pendingConflicts ?? []),
+    ...(verdict.pendingConflicts ?? []),
+  ].map((c) => ({ ...c, ownerUserId: c.ownerUserId ?? session.userId }));
+  const mergedOverflow = (rewritten.pendingOverflowCount ?? 0) + (verdict.pendingOverflowCount ?? 0);
   return {
     changes: diffMemoryMarkdown(memory.markdown, verdict.markdown),
+    ...(mergedConflicts.length > 0 ? { pendingConflicts: mergedConflicts } : {}),
+    ...(mergedOverflow > 0 ? { pendingOverflowCount: mergedOverflow } : {}),
     uncheckedFiles: 0,
     credentialsOmitted: request !== raw.trim(),
     keptPages: verdict.restoredPages,
@@ -461,6 +475,67 @@ export async function saveMemoryEdit(
     if (result.success) {
       if (paged) await afterPagedMemorySaved(session, memory.markdown, result.markdown ?? markdown).catch(() => undefined);
       return { wiki: !paged };
+    }
+    if (!result.conflict) {
+      if (result.message?.includes("too long")) {
+        throw new MemoryEditError("Your memory is full. Remove something you no longer need, then try again.");
+      }
+      throw new MemoryEditError("Your latest memories are still saving. Try again in a moment.");
+    }
+  }
+  throw new MemoryEditError("Your memory changed while this was saving. Try again.");
+}
+
+export type ResolveMemoryEditConflictResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "wrong_owner" | "stale_revision" | "forgotten_statement" | "page_missing";
+      refreshed: MemoryV2PendingConflict | null;
+    };
+
+/**
+ * Resolve a staged Pending conflict from the Memory Edit card strictly bound to its original
+ * page slug and `s1:` statement revision hash. Never mutates sibling pages and never reports
+ * success on a no-op; returns a refreshed conflict if the target line changed in place.
+ */
+export async function resolveMemoryEditConflict(
+  session: ChatMemorySession,
+  conflict: MemoryV2PendingConflict,
+): Promise<ResolveMemoryEditConflictResult> {
+  const beforeEffect = async () => assertCurrent(session);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const memory = await loadMarkdownMemory({ ...session, forceRefresh: true });
+    assertCurrent(session);
+    if (!memory) throw new MemoryEditError("Your memory couldn't be opened. Try again.");
+    const resolved = applyPendingMemoryConflictResolution({
+      currentMarkdown: memory.markdown,
+      conflict,
+      decision: "replace",
+      ownerUserId: session.userId,
+    });
+    if (!resolved.ok) {
+      const refreshed =
+        resolved.reason === "stale_revision"
+          ? refreshStalePendingConflict({ currentMarkdown: memory.markdown, conflict })
+          : null;
+      return { ok: false, reason: resolved.reason, refreshed };
+    }
+    if (resolved.markdown.trim() === memory.markdown.trim()) {
+      return { ok: false, reason: "stale_revision", refreshed: null };
+    }
+    const result = await replaceMarkdownMemoryDocument({
+      userId: session.userId,
+      vaultKey: session.vaultKey,
+      vaultOwnerToken: session.vaultOwnerToken,
+      markdown: resolved.markdown,
+      expectedMarkdown: memory.markdown,
+      expectedPersisted: memory.persisted,
+      beforeEffect,
+    });
+    if (result.success) {
+      await afterPagedMemorySaved(session, memory.markdown, result.markdown ?? resolved.markdown).catch(() => undefined);
+      return { ok: true };
     }
     if (!result.conflict) {
       if (result.message?.includes("too long")) {

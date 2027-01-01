@@ -253,10 +253,10 @@ export function DirectMessageLocationShareCard({
   return (
     <div
       data-testid={`dm-location-share-card-${grantId}`}
-      className="min-w-[220px] max-w-[320px] space-y-2 rounded-xl border border-border bg-card p-3 text-left text-foreground"
+      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold tracking-tight text-muted-foreground">
+      <div className="flex items-center justify-between gap-2.5">
+        <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
           {senderIsViewer ? "Location shared" : "Live location"}
         </span>
         {!isVaultUnlocked || checking ? (
@@ -272,7 +272,7 @@ export function DirectMessageLocationShareCard({
         )}
       </div>
 
-      <p className="text-sm leading-snug text-foreground">
+      <p className="text-[16px] font-semibold leading-[1.35] break-words text-foreground">
         {!isVaultUnlocked
           ? "Unlock your vault to view live location status."
           : checking
@@ -284,7 +284,7 @@ export function DirectMessageLocationShareCard({
       </p>
 
       {grant && (active || ended) && endAtMs !== null && endValue ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] leading-[1.45] text-muted-foreground">
           {active ? "Ends " : "Ended "}
           <time dateTime={endValue}>
             {new Intl.DateTimeFormat(undefined, {
@@ -301,23 +301,25 @@ export function DirectMessageLocationShareCard({
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-[9px] pt-2">
         {ended && senderIsViewer && isVaultUnlocked && onShareAgain ? (
-          <Button type="button" variant="none" size="sm" className="min-h-11 px-2.5 text-xs"
+          <Button type="button" variant="none" size="sm"
+            className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white hover:text-white [@media(hover:hover)_and_(pointer:fine)]:hover:text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
             onClick={() => { if (currentScope.current === scopeKey) onShareAgain(); }}>
             Share again
           </Button>
         ) : null}
         {isVaultUnlocked && (unavailable || error || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={retrying}
-            onClick={() => void handleRetry()} className="min-h-11 px-2.5 text-xs">
+            onClick={() => void handleRetry()}
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal">
             {retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
         {active ? (
           <Link
             href={ROUTES.ONE_LOCATION}
-            className="inline-flex min-h-9 items-center rounded-lg border border-border px-3 text-xs font-semibold text-foreground"
+            className="inline-flex min-h-[44px] flex-auto items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
           >
             {senderIsViewer ? "Open Location" : "View live location"}
           </Link>
@@ -329,7 +331,7 @@ export function DirectMessageLocationShareCard({
             size="sm"
             disabled={busy}
             onClick={() => void handleStop()}
-            className="h-9 px-2.5 text-xs text-muted-foreground hover:text-destructive"
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground hover:text-destructive whitespace-normal"
           >
             {busy ? <span role="status">Stopping</span> : "Stop sharing"}
           </Button>

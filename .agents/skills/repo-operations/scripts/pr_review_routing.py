@@ -23,9 +23,10 @@ REPO = "hushh-labs/hushh-research"
 TEAMS = {"allowed-maintainers-to-approve", "pipeline-editors"}
 BRANCHES = {"dev", "uat", "main"}
 MAX_PR_PAGES = 5
+MAX_REVIEW_PAGES = 20
 APP_HELP = ("The hussh-ci-team-authority app needs Pull requests: Read and write, "
             "approved for this repository in the organization's GitHub App settings.")
-FAILURES = (Refused, BoundedReadError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError)
+FAILURES = (AttributeError, Refused, BoundedReadError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError)
 
 
 def git(*args):
@@ -136,6 +137,35 @@ def read_open_prs(page):
     ))
 
 
+def review_history(prefix, read):
+    """Read through the first short page, retaining no review bodies."""
+    seen = set()
+    for page in range(1, MAX_REVIEW_PAGES + 1):
+        rows = read(f"{prefix}/reviews?per_page=100&page={page}")
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise Refused("Incomplete review page")
+        for row in rows:
+            if not isinstance(row, dict):
+                raise Refused("Malformed review")
+            identity = row.get("id")
+            if identity is not None or page > 1 or len(rows) == 100:
+                if type(identity) is not int or identity <= 0 or identity in seen:
+                    raise Refused("Missing or repeated review identity")
+                seen.add(identity)
+            state = row["state"]
+            if state == "PENDING" or row["user"] is None:
+                continue
+            login = row["user"]["login"]
+            commit = row["commit_id"]
+            if (state not in {"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"}
+                    or not isinstance(login, str) or not login or not SHA.fullmatch(commit)):
+                raise Refused("Malformed review metadata")
+            yield login.lower(), state, commit
+        if len(rows) < 100:
+            return
+    raise Refused("Review inventory exceeds routing bounds")
+
+
 def route_target(source, *, apply=False, read=cli_read, read_page=read_file_page, write=None, teams=None):
     """Request only. Leave approval decisions and existing reviewers untouched."""
     number = source["number"]
@@ -162,31 +192,45 @@ def route_target(source, *, apply=False, read=cli_read, read_page=read_file_page
 
     def answered():
         """GitHub clears a team request once a member reviews. Do not ask again for the same head."""
-        reviews = read(prefix + "/reviews?per_page=100")
-        if not isinstance(reviews, list) or len(reviews) >= 100:
-            raise Refused("Review inventory unavailable or incomplete")
         members = {login.lower() for login in (teams() if teams else read_teams(read))[team]}
-        return any(
-            review["commit_id"] == source["head"]["sha"]
-            and review["state"] in {"APPROVED", "CHANGES_REQUESTED", "COMMENTED"}
-            and (review.get("user") or {}).get("login", "").lower() in members - {source["user"]["login"].lower()}
-            for review in reviews
-        )
+        members.discard(source["user"]["login"].lower())
+        covered = False
+        for login, state, commit in review_history(prefix, read):
+            if commit == source["head"]["sha"] and login in members and state != "DISMISSED":
+                covered = True
+        return covered
 
     result = {"pr": number, "head": source["head"]["sha"], "team": team, "applied": False}
     if requested() or answered():
         return result
     if not apply:
         return {**result, "missing": True}
+    if requested():
+        return result
     try:
         write(prefix + "/requested_reviewers", "POST", {"team_reviewers": [team]})
     except subprocess.CalledProcessError as error:
-        if re.search(r"\(HTTP (403|404|422)\)", str(error.stderr)):
-            raise Refused(f"GitHub refused the review group request. {APP_HELP}") from None
+        if re.search(r"\(HTTP (404|422)\)", str(error.stderr)) and requested():
+            return result
         raise
     if not requested():
         raise Refused("Review request unconfirmed")
     return {**result, "applied": True}
+
+
+def routing_failure(number, error):
+    # Only controlled categories reach Actions annotations. Never echo API bodies.
+    diagnostic = error.stderr if isinstance(error, subprocess.CalledProcessError) else error
+    match = re.search(r"\bHTTP (\d{3})\b", str(diagnostic))
+    status = int(match[1]) if match else None
+    if (status in (401, 403) or getattr(error, "returncode", None) == 4
+            or getattr(error, "exitcode", None) == 4 or "CLI authentication" in str(error)):
+        kind = "permission"
+    elif status in (404, 422):
+        kind = "unroutable"
+    else:
+        kind = "failed"
+    return {"pr": number, "kind": kind, "http": status}
 
 
 def route_open(head=None, *, apply=False, read=cli_read, read_prs=read_open_prs, read_page=read_file_page, write=None):
@@ -196,16 +240,13 @@ def route_open(head=None, *, apply=False, read=cli_read, read_prs=read_open_prs,
     prs = []
     for page in range(1, MAX_PR_PAGES + 1):
         rows = read_prs(page)
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise Refused("Invalid open pull request inventory")
         prs.extend(rows)
         if len(rows) < 100:
             break
     else:
         raise Refused("Open pull request inventory exceeds routing bounds")
-    selected = [
-        pr for pr in prs
-        if not pr["draft"] and pr["base"]["ref"] in BRANCHES
-        and (pr["head"]["sha"] == head if head else not TEAMS & {team["slug"] for team in pr["requested_teams"]})
-    ]
     roster = []
 
     def teams():
@@ -214,13 +255,24 @@ def route_open(head=None, *, apply=False, read=cli_read, read_prs=read_open_prs,
         return roster[0]
 
     results, failures = [], []
-    for pr in selected:
+    for pr in prs:
+        number = None
         try:
+            if type(pr["number"]) is not int or pr["number"] <= 0 or type(pr["draft"]) is not bool:
+                raise Refused("Invalid pull request metadata")
+            number = pr["number"]
+            if pr["draft"] or pr["base"]["ref"] not in BRANCHES:
+                continue
+            if head:
+                if pr["head"]["sha"] != head:
+                    continue
+            elif TEAMS & {team["slug"] for team in pr["requested_teams"]}:
+                continue
             results.append(route_target(pr, apply=apply, read=read, read_page=read_page, write=write, teams=teams))
-        except Moved as error:
-            print(f"PR #{pr['number']}: {error}")
+        except Moved:
+            results.append({"pr": number, "stale": True, "applied": False})
         except FAILURES as error:
-            failures.append(f"PR #{pr['number']}: {error}")
+            failures.append(routing_failure(number, error))
     return results, failures
 
 
@@ -283,15 +335,12 @@ def route(pr_number, *, apply=False, read=cli_read, write=None, classify=select_
         raise Refused("Unrecognized review Team")
     teams = read_teams(read)
     def approval_current():
-        reviews = read(prefix + "/reviews?per_page=100")
-        if not isinstance(reviews, list) or len(reviews) >= 100:
-            raise Refused("Review inventory unavailable or incomplete")
         latest = {}
-        for review in reviews:
-            if review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
-                latest[review["user"]["login"].lower()] = review
-        eligible = {login.lower() for login in teams[expected]}
-        return any(login in eligible and review["state"] == "APPROVED" and review["commit_id"] == pr["head"]["sha"] for login, review in latest.items())
+        for login, state, commit in review_history(prefix, read):
+            if state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+                latest[login] = (state, commit)
+        return any(latest.get(login.lower()) == ("APPROVED", pr["head"]["sha"])
+                   for login in teams[expected])
 
     approved = approval_current()
     current = {team["slug"] for team in pr["requested_teams"]}
@@ -358,6 +407,28 @@ def write_request(path, method, body):
     subprocess.run(["gh", "api", path, "--method", method, "--input", "-"], input=json.dumps(body), text=True, capture_output=True, check=True, timeout=30)
 
 
+def report_open(results, failures, as_json):
+    counts = dict(requested=0, covered=0, missing=0, stale=0, unroutable=0, permission=0, failed=0)
+    for result in results:
+        outcome = ("stale" if result.get("stale") else "requested" if result["applied"]
+                   else "missing" if result.get("missing") else "covered")
+        counts[outcome] += 1
+        if not as_json:
+            print(f"PR #{result['pr']}: {outcome} {result.get('team', '')}".rstrip())
+    for failure in failures:
+        counts[failure["kind"]] += 1
+        if not as_json:
+            scope = f"PR #{failure['pr']}" if failure["pr"] else "Review routing"
+            detail = f" (HTTP {failure['http']})" if failure["http"] else ""
+            help_text = f" {APP_HELP}" if failure["kind"] == "permission" else ""
+            print(f"::error::{scope}: {failure['kind']}{detail}{help_text}")
+    if as_json:
+        print(json.dumps({"summary": counts, "results": results, "failures": failures}))
+    else:
+        print("Review routing summary", json.dumps(counts))
+    return 1 if failures else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -371,14 +442,13 @@ def main():
     args = parser.parse_args()
     if args.pr is not None and args.pr <= 0:
         parser.error("--pr must be positive")
-    try:
-        if args.open:
+    if args.open:
+        try:
             results, failures = route_open(args.head or None, apply=args.apply, write=write_request)
-            for result in results:
-                print(f"PR #{result['pr']}: {result['team']} · {'requested' if result['applied'] else 'missing' if result.get('missing') else 'already covered'}")
-            for failure in failures:
-                print(f"::error::{failure}")
-            return 1 if failures else 0
+        except FAILURES as error:
+            results, failures = [], [routing_failure(None, error)]
+        return report_open(results, failures, args.json)
+    try:
         result = route(args.pr, apply=args.apply, write=write_request)
         status = "reconciled" if result["applied"] else "no writes"
         if result.get("retained_native_codeowners"):

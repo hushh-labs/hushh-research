@@ -663,6 +663,20 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
     raw_pkm_context = str(forwarded.pop("pkmContext", None) or "")
     if len(raw_pkm_context) > 128_000:
         raise HTTPException(413, detail="Private memory context exceeds the request budget")
+    raw_pkm_memory_end = forwarded.pop("pkmMemoryEnd", None)
+    pkm_memory_end = (
+        raw_pkm_memory_end
+        if type(raw_pkm_memory_end) is int and 0 <= raw_pkm_memory_end <= len(raw_pkm_context)
+        else None
+    )
+    raw_turn_sens = forwarded.pop("pkmPageSensitivity", None)
+    turn_page_sensitivity: dict[str, str] | None = None
+    if isinstance(raw_turn_sens, dict) and len(raw_turn_sens) <= 64:
+        cleaned_sens: dict[str, str] = {}
+        for k, v in raw_turn_sens.items():
+            if isinstance(k, str) and 1 <= len(k.strip()) <= 64 and v in ("private", "standard"):
+                cleaned_sens[k.strip().lower()] = v
+        turn_page_sensitivity = cleaned_sens
     try:
         email_memory = admit_email_memory(
             forwarded, user_id=user_id, admitted=bool(token and user_id)
@@ -745,6 +759,16 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         STATE_PKM_CONTEXT: store_request_secret(raw_pkm_context, preserve_whitespace=True)
         if token
         else "",
+        **(
+            {"temp:hussh:memory_end": pkm_memory_end}
+            if token and pkm_memory_end is not None
+            else {}
+        ),
+        **(
+            {"temp:hussh:page_sensitivity": turn_page_sensitivity}
+            if token and turn_page_sensitivity is not None
+            else {}
+        ),
         **email_memory,
         STATE_NWS_REPORT: admit_nws_report(forwarded, owner_admitted=bool(token and user_id)),
         STATE_ACCOUNT_CONTEXT_ENABLED: account_enabled,

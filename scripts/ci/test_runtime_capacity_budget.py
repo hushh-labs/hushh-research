@@ -574,15 +574,22 @@ class RuntimeCapacityBudgetTest(unittest.TestCase):
             ), self.assertRaises(budget.BudgetError):
                 budget.service_budget(api, settings, service, revisions, CONNECTION)
         production = environments["production"]["services"][api]
-        self.assertNotIn("maintenance_notice_account", production)
+        self.assertEqual(
+            production["maintenance_notice_account"],
+            "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+        )
         connection = "hushh-pda:us-central1:hushh-vault-db"
         app = revision(current)
         app["metadata"]["annotations"]["run.googleapis.com/cloudsql-instances"] = connection
-        spec["serviceAccountName"] = account.replace("-uat", "")
+        spec["serviceAccountName"] = production["maintenance_notice_account"]
         container["image"] = notice["status"]["imageDigest"] = image.replace("-uat", "")
         container["env"][0]["value"] = "production"
+        unpinned = {k: v for k, v in production.items() if k != "maintenance_notice_account"}
         with self.assertRaises(budget.BudgetError):
-            budget.service_budget(api, production, service, [app, notice], connection)
+            budget.service_budget(api, unpinned, service, [app, notice], connection)
+        with mock.patch.dict(spec, {"serviceAccountName": account.replace("-uat", "")}):
+            with self.assertRaises(budget.BudgetError):
+                budget.service_budget(api, production, service, [app, notice], connection)
 
         recovery = budget.production_recovery_profile()
         bridge = recovery.template()
@@ -595,8 +602,7 @@ class RuntimeCapacityBudgetTest(unittest.TestCase):
         service["spec"]["traffic"] = traffic
         older = copy.deepcopy(app)
         older["metadata"]["name"] = rollback
-        pinned = {**production, "maintenance_notice_account": spec["serviceAccountName"]}
-        rows = budget.service_budget(api, pinned, service, [app, older, notice, bridge], connection)
+        rows = budget.service_budget(api, production, service, [app, older, notice, bridge], connection)
         self.assertEqual(
             {row["name"]: row["connections"] for row in rows},
             {current: 70, rollback: 70, name: 0, recovery.REVISION: 0},

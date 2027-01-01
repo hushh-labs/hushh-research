@@ -34,16 +34,17 @@
 .actions { flex: none; display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem; padding-top: .75rem; border-top: 1px solid var(--app-separator); background: var(--app-card-surface-default-solid); }
 .actions button { min-height: 44px; }
 @media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); border-radius: 1rem; padding-bottom: max(1.2rem, env(safe-area-inset-bottom)); } .fields { gap: .85rem; } .timeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; } .timeGrid label:first-child { grid-column: 1 / -1; } .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .actions[data-personal] > :nth-child(3) { grid-column: 1 / -1; } }
+.actions[data-review-footer="true"] { justify-content: flex-end; gap: 8px; padding-right: 6px; overflow-y: auto; scrollbar-gutter: stable; }
+@media (max-width: 480px) { .actions[data-review-footer="true"] { display: flex; justify-content: flex-end; } }
 
 /* A live warning when the typed time overlaps a meeting on any connected calendar. */
 .clash { margin: 0; padding: 8px 10px; border: 1px solid #fde68a; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: var(--one-type-caption-size, 12px); line-height: 1.4; }
 :global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fcd34d; }
 
-/* Asked over this dialog: Calendar's 16 and 14 sizes, and a shade level with the dialog so it dims it. */
+/* Asked over this dialog: Calendar's 16 and 14 sizes. */
 .discard {
   --foundation-title2-size: 16px; --foundation-title2-line: 22px; --foundation-title2-weight: 600;
   --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 600;
   --type-button-label-size: 14px; --type-button-label-line: 20px;
 }
-.discardShade { z-index: var(--z-dialog); }
 .discard button { min-height: 44px; }

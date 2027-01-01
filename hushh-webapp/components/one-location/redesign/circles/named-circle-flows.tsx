@@ -155,7 +155,7 @@ const CIRCLE_CREATE_FIELD_CLASSNAME = "h-[52px] w-full rounded-[14px] border bor
  * which is what this does.
  */
 const CIRCLE_DESTRUCTIVE_ACTION =
-  "ui-text-button-label h-11 min-h-11 w-auto rounded-full px-5 text-destructive hover:bg-destructive/10 hover:text-destructive";
+  "ui-text-button-label h-11 min-h-11 w-auto rounded-full border border-transparent px-5 text-destructive hover:border-[color:var(--app-destructive-border)] hover:bg-[color:var(--app-destructive-tint)] hover:text-[color:var(--app-destructive-deep)] dark:hover:text-[color:var(--app-destructive-bright)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[color:var(--app-destructive-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-destructive-tint)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-destructive-deep)] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-destructive-bright)]";
 
 /**
  * A circle is a group of trusted people, so its glyph carries the PEOPLE role
@@ -263,7 +263,7 @@ function CircleSummaryRow({
           }
         >
           {isSmsCircle ? (
-            <SmsTextIcon className="text-[11px] font-bold tracking-[-0.2px]" />
+            <SmsTextIcon bare className="text-[11px] font-bold tracking-[-0.2px]" />
           ) : showInitials ? (
             initials
           ) : (
@@ -2799,7 +2799,7 @@ export function CircleDetailFlow({
       ...(canInviteMembers ? [{ key: "add", label: "Add people", enabled: !busy, run: openPeopleSheet }] : []),
       ...(canViewInviteCode ? [{ key: "invite-code", label: "Invite code", detail: inviteCode ? "Ready" : "Create", enabled: !busy, run: openInviteCodeSheet }] : []),
     ] });
-    nativeSections.push({ key: "members", title: `Members · ${memberCountLabel}`, rows: filteredMembers.map(member => {
+    nativeSections.push({ key: "members", title: memberCountLabel ? `Members · ${memberCountLabel}` : "Members", rows: filteredMembers.map(member => {
       const self = member.userId === currentUserId;
       const cta = !self && member.relationship && member.relationship !== "self" ? relationshipCta(member.relationship) : null;
       const actions: NonNullable<NativeWorkspaceSurfaceSection["rows"][number]["inlineActions"]> = [
@@ -2935,7 +2935,9 @@ export function CircleDetailFlow({
                     ? undefined
                     : showGroupHeader
                       ? `${visibleMemberCount} ${visibleMemberCount === 1 ? "member" : "members"}`
-                      : visibleMemberSummary
+                      : visibleMemberSummary && visibleMemberSummary !== "Only you"
+                        ? visibleMemberSummary
+                        : undefined
                 }
               />
             </div>
@@ -2958,33 +2960,6 @@ export function CircleDetailFlow({
 
           {systemDetails ? (
             <p className="text-sm text-muted-foreground">{systemDetails.summary}</p>
-          ) : null}
-          {canStartChat || canInviteMembers ? (
-            <div
-              className="flex flex-wrap items-center justify-center gap-3"
-              data-testid="one-location-circle-top-actions"
-            >
-              {canStartChat ? (
-                <Button
-                  type="button"
-                  size="prominent"
-                  className="h-11 min-h-11 min-w-[160px] rounded-full px-6 text-[14px] font-semibold"
-                  onClick={() => onStartChat?.(circle)}
-                  data-testid="one-location-circle-start-chat"
-                >
-                  <MessageCircle className="h-4 w-4 text-white" />
-                  Start Chat
-                </Button>
-              ) : null}
-              {canInviteMembers ? (
-                <AddPeopleAction
-                  onClick={openPeopleSheet}
-                  disabled={busy}
-                  className="h-11 min-h-11 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-foreground hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
-                  data-testid="one-location-circle-add-people-row"
-                />
-              ) : null}
-            </div>
           ) : null}
           <TabsContent value="members" forceMount className="space-y-5">
           {renderDescription?.(circle, updated => {
@@ -3265,6 +3240,34 @@ export function CircleDetailFlow({
                 )}
               </div>
             </SettingsGroup>
+          ) : null}
+
+          {canStartChat || canInviteMembers ? (
+            <div
+              className="flex flex-wrap items-center justify-center gap-3"
+              data-testid="one-location-circle-top-actions"
+            >
+              {canStartChat ? (
+                <Button
+                  type="button"
+                  size="prominent"
+                  className="h-11 min-h-11 min-w-[160px] rounded-full px-6 text-[14px] font-semibold"
+                  onClick={() => onStartChat?.(circle)}
+                  data-testid="one-location-circle-start-chat"
+                >
+                  <MessageCircle className="h-4 w-4 text-white" />
+                  Start Chat
+                </Button>
+              ) : null}
+              {canInviteMembers ? (
+                <AddPeopleAction
+                  onClick={openPeopleSheet}
+                  disabled={busy}
+                  className="h-11 min-h-11 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-foreground hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+                  data-testid="one-location-circle-add-people-row"
+                />
+              ) : null}
+            </div>
           ) : null}
 
           {canViewInviteCode && canRotateInviteCode ? (
@@ -3578,7 +3581,7 @@ export function CircleDetailFlow({
               >
                 {separateSmsOwner ? "Emergency contacts" : "Members"}
               </SectionLabel>
-              {!isSmsCircle ? (
+              {!isSmsCircle && memberCountLabel && (memberSearch.trim().length > 0 || memberCountLabel !== "Only you") ? (
                 <div className="ml-auto whitespace-nowrap">
                   <TrailingValue>{memberCountLabel}</TrailingValue>
                 </div>
@@ -3679,7 +3682,8 @@ export function CircleDetailFlow({
               <AlertDialogTrigger asChild>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="bare"
+                  disableHoverRipple
                   data-connect-role="action"
                   className={cn(CARD_SURFACE, CIRCLE_DESTRUCTIVE_ACTION)}
                 >
@@ -3726,7 +3730,8 @@ export function CircleDetailFlow({
                 <AlertDialogTrigger asChild>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="bare"
+                    disableHoverRipple
                     disabled={busy}
                     className={cn(CARD_SURFACE, CIRCLE_LEAVE_ACTION_CLASSNAME)}
                   >

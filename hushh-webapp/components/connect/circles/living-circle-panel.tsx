@@ -196,7 +196,7 @@ export function LivingCirclePanel({
             ) : owner?.userId && owner.relationship !== "self" ? (
               <button type="button" aria-label={`Open ${connectPersonName(owner)}'s profile`}
                 className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={event => openPersonProfilePreview({ userId: owner.userId }, event.currentTarget)}>{ownerAvatar}</button>
+                onClick={event => openPersonProfilePreview({ userId: owner.userId, presentation: "connect" }, event.currentTarget)}>{ownerAvatar}</button>
             ) : (
               ownerAvatar
             )

@@ -1156,26 +1156,15 @@ describe("Connect — People", () => {
 
 
 
-  it("keeps one search filter selected and updates the field hint", async () => {
+  it("searches by name or mail with no filter chips", async () => {
     render(<ConnectPageClient />);
-    const filters = within(screen.getByRole("group", { name: "Filter people search" }));
+    expect(screen.queryByRole("group", { name: "Filter people search" })).toBeNull();
     const field = screen.getByLabelText("Search people");
-    expect(filters.getByRole("button", { pressed: true })).toHaveTextContent("All");
     expect(field).toHaveAttribute("placeholder", "Search by name or mail");
     fireEvent.change(field, { target: { value: "Avery" } });
-    for (const [label, hint, filter] of [
-      ["Name", "Search by name", { nameOnly: true }],
-      ["Mail", "Search by mail", { mailOnly: true }],
-      ["All", "Search by name or mail", {}],
-    ] as const) {
-      mocks.searchDirectory.mockClear();
-      fireEvent.click(filters.getByRole("button", { name: label }));
-      expect(filters.getByRole("button", { pressed: true })).toHaveTextContent(label);
-      expect(field).toHaveAttribute("placeholder", hint);
-      await waitFor(() => expect(mocks.searchDirectory).toHaveBeenLastCalledWith(
-        expect.objectContaining({ query: "Avery", typedSearch: true, page: 1, ...filter }),
-      ));
-    }
+    await waitFor(() => expect(mocks.searchDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Avery", typedSearch: true, page: 1 })));
+    expect(mocks.searchDirectory.mock.lastCall![0]).not.toHaveProperty("nameOnly");
+    expect(mocks.searchDirectory.mock.lastCall![0]).not.toHaveProperty("mailOnly");
   });
 
   it("keeps discovery and saved queries independent without searching to send", async () => {
@@ -1296,22 +1285,22 @@ describe("Connect — People", () => {
       "Second Contact", "Asha Contact", "Manual Friend", "Legacy Friend",
     ]);
     const avatar = rows[1].querySelector('[data-avatar-size="compact"]') as HTMLElement;
-    const contactBadge = within(avatar).getByRole("button", { name: "Via contacts" });
+    const contactBadge = within(avatar).getByRole("button", { name: "From contacts" });
     const riaBadge = within(avatar).getByRole("button", { name: "Verified Advisor" });
     const profileButton = within(rows[1]).getByRole("button", { name: "Open Asha Contact's profile" });
     expect(profileButton).not.toContainElement(contactBadge);
     expect(profileButton).not.toContainElement(riaBadge);
-    expect(within(rows[0]).getByRole("button", { name: "Via contacts" })).toBeVisible();
+    expect(within(rows[0]).getByRole("button", { name: "From contacts" })).toBeVisible();
     expect(within(rows[0]).queryByRole("button", { name: "Verified Advisor" })).toBeNull();
     for (const row of rows.slice(2, 4)) {
-      expect(within(row).queryByRole("button", { name: "Via contacts" })).toBeNull();
+      expect(within(row).queryByRole("button", { name: "From contacts" })).toBeNull();
       expect(within(row).queryByRole("button", { name: "Verified Advisor" })).toBeNull();
     }
     expect(within(list).queryByText("Connected")).toBeNull();
 
-    expect(within(rows[1]).queryByText("Via contacts")).toBeNull();
+    expect(within(rows[1]).queryByText("From contacts")).toBeNull();
     fireEvent.click(contactBadge);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Matched from your contacts.");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/^From contacts$/);
     fireEvent.blur(contactBadge);
     expect(screen.queryByRole("tooltip")).toBeNull();
 
@@ -1455,8 +1444,8 @@ describe("Connect — People", () => {
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toBeTruthy();
     const rows = within(screen.getByTestId("connect-my-connections-group")).getAllByTestId("connect-person-row");
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]).queryByRole("button", { name: "Via contacts" })).toBeNull();
-    expect(within(rows[1]).getByRole("button", { name: "Via contacts" })).toBeVisible();
+    expect(within(rows[0]).queryByRole("button", { name: "From contacts" })).toBeNull();
+    expect(within(rows[1]).getByRole("button", { name: "From contacts" })).toBeVisible();
     expect(mocks.listConnectionsPage).toHaveBeenCalledWith(
       expect.objectContaining({ page: 2, limit: 50, audience: "all" }),
     );
@@ -4338,6 +4327,10 @@ describe("My connections before the first page answers", () => {
     expect(screen.getByRole("tab", { name: /^Connections/ })).toHaveAttribute("aria-selected", "true");
     const explore = screen.getByRole("button", { name: "Explore the network" });
     expect(explore.closest('[data-connect-surface="all"]')).not.toBeNull();
+    expect(explore.className).toContain("underline");
+    expect(explore.className).toContain("bg-transparent");
+    expect(explore.className).not.toContain("bg-black/[0.05]");
+    expect(explore.querySelector("svg")).not.toBeNull();
     const preview = vi.fn();
     window.addEventListener("hussh:person-profile-preview", preview, { once: true });
     fireEvent.click(explore);

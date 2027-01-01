@@ -19,6 +19,8 @@ async def list_folder(
     entries = []
     for path in keys:
         file_id = path.rsplit("/", 1)[-1].removesuffix(".bin")
+        if await library.is_tombstoned(file_id):
+            continue  # durable erase-wins tombstone blocks replayed snapshot listings
         try:
             entry, _ = await library._read(library._path(file_id))
         except FilesRefused as exc:
@@ -43,7 +45,11 @@ async def rebuild_index_page(library: FilesLibrary, cursor: str = "") -> dict[st
     repaired = 0
     for path in paths:
         file_id = identifier(path.rsplit("/", 1)[-1].removesuffix(".bin"))
+        if await library.is_tombstoned(file_id):
+            continue  # durable erase-wins tombstone blocks backup resurrection during index repair
         entry, _ = await library._read(library._path(file_id))
+        if entry.get("state") == "purging":
+            continue
         if entry.get("id") != file_id:
             raise FilesRefused("FILES_INTEGRITY_FAILURE")
         parent = entry["parent"]
@@ -60,7 +66,15 @@ async def usage_page(library: FilesLibrary, cursor: str = "") -> dict[str, Any]:
     keys, next_cursor = await library.store.list_page("entries", cursor, 100)
     stored_bytes = files = 0
     for path in keys:
+        file_id = path.rsplit("/", 1)[-1].removesuffix(".bin")
+        try:
+            if await library.is_tombstoned(file_id):
+                continue
+        except FilesRefused:
+            pass
         entry, _ = await library._read(path)
+        if entry.get("state") == "purging":
+            continue
         if entry["kind"] == "file":
             stored_bytes += entry["received"]
             files += 1

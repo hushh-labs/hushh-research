@@ -5,7 +5,6 @@ import { openFixture, qaNow, registerCalendarConnectedFixture, screenshotDirecto
 
 registerCalendarConnectedFixture();
 
-/** Find free time opens the list; one opening is one booking to review. */
 async function chooseAccount(page: Page, email: string) {
   await page.getByRole("button", { name: /^Show schedule for/ }).click();
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
@@ -14,11 +13,17 @@ async function openFirstSlot(page: Page) {
   const toggle = page.getByRole("button", { name: "Find free time" });
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   const free = page.getByRole("region", { name: "Free time" });
+  await expect(free.locator('svg[data-calendar-art="quick-pick"]')).toBeVisible();
+  await expect(free.getByRole("combobox", { name: "Duration", exact: true })).toContainText("30 min");
   const slot = free.locator("button[data-opening]").first();
   await slot.click();
+  await expect(slot).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toHaveCount(0);
+  const start = (await slot.getAttribute("data-opening"))!;
   const confirm = free.getByRole("button", { name: "Schedule meeting", exact: true });
-  await expect(confirm).toHaveAttribute("data-book-start", (await slot.getAttribute("data-opening"))!);
+  await expect(confirm).toHaveAttribute("data-book-start", start);
   await confirm.click();
+  return Number(start);
 }
 
 async function chooseBookingOption(page: Page, dialog: Locator, label: string, option: string | RegExp) {
@@ -133,7 +138,7 @@ test("Schedule confirms the selected time for account B and refreshes its event 
   });
 
   await chooseAccount(page, "qa-work@example.com");
-  await openFirstSlot(page);
+  const selectedStart = await openFirstSlot(page);
   const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
   await expect(dialog.getByRole("combobox", { name: "Calendar", exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("combobox", { name: "Time zone" })).toHaveCount(0);
@@ -160,8 +165,14 @@ test("Schedule confirms the selected time for account B and refreshes its event 
   await expect.poll(() => execution).toMatchObject({ proposal_id: "gcal_browser_review", account_id: "work" });
   await expect(dialog).toHaveCount(0);
   // Google confirmed the event, so the day reads again: the booked time is no longer an opening.
-  await expect(page.getByRole("region", { name: "Free time" }).locator("button[data-opening]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Bug Bash/ })).toBeVisible();
+  const free = page.getByRole("region", { name: "Free time" });
+  await expect(free).toBeVisible();
+  await expect(free.locator("button[data-opening], [data-book-start]")).toHaveCount(0);
+  expect(created).toMatchObject({
+    start_at: new Date(selectedStart).toISOString(),
+    end_at: new Date(selectedStart + 30 * 60_000).toISOString(),
+  });
   expect(created).toMatchObject({ account_id: "work", checked_account_ids: ["default", "work", "projects"], title: "Bug Bash", meeting_type: "google_meet", attendees: ["guest@example.com"], send_updates: true });
   expect(unexpectedRequests).toEqual([]);
   expect(errors).toEqual([]);
@@ -231,7 +242,7 @@ for (const width of [320, 393]) {
 
 for (const [width, height, dark] of [[390, 844, false], [1280, 900, true], [390, 844, true], [1280, 900, false]] as const) {
   test(`Calendar meeting and booking at ${width}px in ${dark ? "dark" : "light"} mode`, async ({ page }, testInfo) => {
-    const { errors } = await openFixture(page, width, false, "busy", false, true);
+    const { errors, unexpectedRequests } = await openFixture(page, width, false, "busy", false, true);
     await page.setViewportSize({ width, height });
     await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
     await page.getByTestId("calendar-fixture-authorize").dispatchEvent("click");
@@ -259,5 +270,6 @@ for (const [width, height, dark] of [[390, 844, false], [1280, 900, true], [390,
     await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toBeVisible();
     await shot("booking");
     expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
   });
 }

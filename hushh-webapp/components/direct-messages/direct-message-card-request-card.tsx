@@ -182,10 +182,10 @@ export function DirectMessageCardRequestCard({
   return (
     <div
       data-testid={`dm-card-request-${requestId}`}
-      className="min-w-[230px] max-w-[320px] space-y-2 rounded-xl border border-border bg-card p-3 text-left text-foreground"
+      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold tracking-tight text-muted-foreground">
+      <div className="flex items-center justify-between gap-2.5">
+        <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
           Wallet card request
         </span>
         {badge ? (
@@ -195,7 +195,7 @@ export function DirectMessageCardRequestCard({
         ) : null}
       </div>
 
-      <p className="text-sm leading-snug text-foreground">
+      <p className="text-[16px] font-semibold leading-[1.35] break-words text-foreground">
         {request
           ? isRequester
             ? `Asked ${request.ownerName} to share a Wallet card`
@@ -205,10 +205,10 @@ export function DirectMessageCardRequestCard({
             : "Wallet card requested"}
       </p>
 
-      <p className="text-xs text-muted-foreground">Amount not set · Any Wallet card</p>
+      <p className="text-[13px] leading-[1.45] text-muted-foreground">Amount not set · Any Wallet card</p>
 
       {createdLabel || expiryLabel ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] leading-[1.45] text-muted-foreground">
           {[
             createdLabel ? `Sent ${createdLabel}` : null,
             isPending && expiryLabel ? `Expires ${expiryLabel}` : null,
@@ -224,13 +224,14 @@ export function DirectMessageCardRequestCard({
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+      <div className="flex flex-wrap items-center gap-[9px] pt-2">
         {isPending && isRequester ? (
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="bare"
             disabled={busy}
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal"
             onClick={() => void decide("cancel")}
           >
             {busy ? <span role="status">Withdrawing</span> : "Withdraw request"}
@@ -238,23 +239,26 @@ export function DirectMessageCardRequestCard({
         ) : null}
         {isPending && !isRequester ? (
           <>
-            <Button type="button" size="sm" disabled={!isVaultUnlocked || !vault?.vaultKey}
+            <Button type="button" size="sm" variant="bare" disabled={!isVaultUnlocked || !vault?.vaultKey}
+              className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
               onClick={() => setReviewOpen(true)}>Choose card</Button>
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              variant="bare"
               disabled={busy}
+              className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal"
               onClick={() => void decide("decline")}
             >
               {busy ? <span role="status">Declining</span> : "Decline"}
             </Button>
           </>
         ) : (
-          <Button type="button" size="sm" variant="outline" disabled={!isVaultUnlocked || !vault?.vaultKey}
+          <Button type="button" size="sm" variant="bare" disabled={!isVaultUnlocked || !vault?.vaultKey}
+            className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
             onClick={() => setReviewOpen(true)}>View card request</Button>
         )}
-        <Link className="text-xs underline underline-offset-4" href={href}>Open in Wallet</Link>
+        <Link className="inline-flex min-h-[44px] items-center px-1 text-[13px] font-medium text-[#525660] underline underline-offset-4 dark:text-[#b5bac4]" href={href}>Open in Wallet</Link>
       </div>
       {reviewOpen && user && userId && vault?.vaultKey && vaultOwnerToken && isVaultUnlocked ? (
         <MessagesWalletRequestReview key={`${scope}:${requestId}`} requestId={requestId}

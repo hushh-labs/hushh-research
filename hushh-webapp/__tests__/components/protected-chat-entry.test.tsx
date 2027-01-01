@@ -42,7 +42,7 @@ beforeEach(() => {
   f.cached.mockReturnValue(null);
   f.intent = false;
   f.session.userId = "a";
-  Object.assign(f.state, { setupCompleted: false, phoneVerified: true, hasVault: true, oneRuntimeSetupChoice: "managed", onboardingCallbackState: "none", onboardingJourneyVersion: null, onboardingPhase: null });
+  Object.assign(f.state, { setupCompleted: false, phoneVerified: true, phoneMandateExempt: false, hasVault: true, oneRuntimeSetupChoice: "managed", onboardingCallbackState: "none", onboardingJourneyVersion: null, onboardingPhase: null });
   f.session.isSessionCurrent.mockReturnValue(true);
   f.hasOneCloudProject.mockReturnValue(true);
   f.hasOneRuntimeChoice.mockReturnValue(true);
@@ -75,6 +75,13 @@ it("requires phone first and preserves a child return", async () => {
   mount("/one/setup/cloud");
   await waitFor(() => expect(f.router.replace).toHaveBeenCalledWith(expect.stringContaining("/register-phone?redirect=%2Fone%2Fsetup%2Fcloud&entry=one")));
   expect(f.updatePreVaultState).not.toHaveBeenCalled();
+});
+it("asks a reset account for a new vault, never for its phone again", async () => {
+  Object.assign(f.state, { phoneVerified: false, phoneMandateExempt: true, hasVault: false });
+  f.unlocked = false;
+  mount();
+  await screen.findByText("Create vault");
+  expect(f.router.replace).not.toHaveBeenCalled();
 });
 it("holds for vault creation", async () => {
   f.state.hasVault = f.unlocked = false;

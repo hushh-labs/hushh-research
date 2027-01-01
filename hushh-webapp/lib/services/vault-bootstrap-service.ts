@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  beginDeviceKeyRemoval,
+  claimDeviceKeys,
+  type DeviceKeyRemoval,
+} from "@/lib/services/device-key-fence";
 import { VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { Capacitor } from "@capacitor/core";
 
@@ -249,6 +254,7 @@ export class VaultBootstrapService {
   }
 
   static async preferDeviceBiometricWrapper(userId: string, wrapperId: string): Promise<void> {
+    await claimDeviceKeys(userId, "vault");
     await HushhKeychain.set({ key: deviceWrapperReferenceKey(userId), value: wrapperId });
   }
 
@@ -343,6 +349,8 @@ export class VaultBootstrapService {
     }
 
     if (support.mode === "generated_default_native_biometric") {
+      await claimDeviceKeys(params.userId, "vault");
+      params.signal?.throwIfAborted();
       const generatedSecret = randomSecretHex(32);
       const wrapperId = `device-${crypto.randomUUID()}`;
       try {
@@ -413,22 +421,35 @@ export class VaultBootstrapService {
   /**
    * Remove this device's native quick-unlock secret and wrapper reference for a
    * deleted account. Only for account deletion: the vault they unlock is gone.
-   * Sign-out must keep them so quick unlock keeps working. Never throws.
+   * Sign-out must keep them so quick unlock keeps working. Rejects while a key may
+   * still be here; the reference then stays, because it alone names that key.
    */
-  static async clearDeviceVaultSecretsForDeletedAccount(userId: string): Promise<void> {
+  static async clearDeviceVaultSecretsForDeletedAccount(
+    userId: string,
+    removal: DeviceKeyRemoval = beginDeviceKeyRemoval(userId),
+  ): Promise<void> {
     if (!userId || !Capacitor.isNativePlatform()) return;
     const wrapperIds = new Set<string>(["default"]);
+    let referenceRead = true;
     try {
       wrapperIds.add(await this.getDeviceBiometricWrapperId(userId));
     } catch {
       // The legacy default wrapper is still removed below.
+      referenceRead = false;
     }
-    await Promise.allSettled([
-      ...[...wrapperIds].map((wrapperId) =>
-        HushhKeychain.deleteBiometric({ key: keychainSecretKey(userId, wrapperId) }),
+    const removals = await Promise.allSettled(
+      [...wrapperIds].map((wrapperId) =>
+        removal.remove("vault", () =>
+          HushhKeychain.deleteBiometric({ key: keychainSecretKey(userId, wrapperId) }),
+        ),
       ),
+    );
+    if (!referenceRead || removals.some((result) => result.status === "rejected")) {
+      throw new Error("Device unlock keys could not be removed.");
+    }
+    await removal.remove("vault", () =>
       HushhKeychain.delete({ key: deviceWrapperReferenceKey(userId) }),
-    ]);
+    );
   }
 
   static async clearGeneratedDefaultMaterial(

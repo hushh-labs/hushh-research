@@ -160,6 +160,7 @@ async def test_cleanup_loop_defers_dedicated_connection_capacity_without_error_l
     monkeypatch, caplog
 ):
     from db.connection import DedicatedConnectionCapacityError
+    from hushh_mcp.services import account_reset_cleanup, account_reset_files
 
     woke = asyncio.Event()
 
@@ -169,6 +170,8 @@ async def test_cleanup_loop_defers_dedicated_connection_capacity_without_error_l
 
     monkeypatch.setattr(runtime, "_wake", None)
     monkeypatch.setattr(lifecycle, "drain_account_deletion_cleanup_intents", busy_drain)
+    monkeypatch.setattr(account_reset_cleanup, "drain_agent_storage_purges", busy_drain)
+    monkeypatch.setattr(account_reset_files, "drain_library_purges", busy_drain)
     with caplog.at_level("INFO", logger=runtime.logger.name):
         loop = asyncio.create_task(runtime._account_deletion_cleanup_loop(3600))
         try:

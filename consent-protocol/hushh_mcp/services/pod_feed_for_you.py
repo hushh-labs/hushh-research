@@ -34,7 +34,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -60,10 +60,9 @@ _WRITE_ATTEMPTS = 4
 _DAILY_CHECK_SECONDS = 3_600
 #: Spread owners over the half hour after the morning hour.
 _WAKE_SPREAD_MINUTES = 30
-#: Folders whose pages may stand in for a missing Feed page.
-_INTEREST_FOLDERS = frozenset(
-    {"career", "education", "projects", "preferences", "lifestyle", "notes"}
-)
+#: Folders whose non-sensitive pages may stand in for a missing Feed page.
+#: Notes, career, identity, financial, health, and relationships are excluded fail-closed.
+_INTEREST_FOLDERS = frozenset({"education", "projects", "preferences", "lifestyle"})
 #: The core pages hold identity and every kind of fact, so they never stand in.
 _CORE_PAGES = frozenset({"memory", "identity", "soul", "style"})
 
@@ -117,6 +116,8 @@ class ForYouCard(BaseModel):
     topic: str = Field(default="", max_length=60)
     url: str | None = Field(default=None, max_length=2_048)
     source: str | None = Field(default=None, max_length=80)
+    # The picture the story's own page names for link previews; news only.
+    image: str | None = Field(default=None, max_length=2_048)
 
 
 class _DraftCard(BaseModel):
@@ -144,61 +145,105 @@ Generator = Callable[..., Awaitable[list[ForYouCard]]]
 # --- Reading the Feed page -----------------------------------------------------------
 
 
-def feed_page_text(markdown: str | None) -> str | None:
-    """The Feed page's body, or None when it is missing or holds no bullets."""
+def _sensitivity_blocks_page(
+    slug: str,
+    page_id: str,
+    page_sensitivity: Mapping[str, str] | None,
+) -> bool:
+    if page_sensitivity is None:
+        return False
+    clean_slug = slug.strip().lower()
+    clean_id = page_id.strip().lower()
+    labels = [
+        str(val).strip().lower() if isinstance(val, str) else ""
+        for k, val in page_sensitivity.items()
+        if isinstance(k, str) and k.strip().lower() in (clean_id, clean_slug) and val is not None
+    ]
+    return not labels or any(label != "standard" for label in labels)
+
+
+def feed_page_text(
+    markdown: str | None,
+    *,
+    page_sensitivity: Mapping[str, str] | None = None,
+) -> str | None:
+    """The Feed page's body, scrubbed of sensitive personal lines, or None when empty or private."""
+    from hushh_mcp.one_adk.memory_page_tools import (
+        HARD_PRIVATE_MEMORY_FOLDERS,
+        MemoryDocumentPages,
+        is_sensitive_memory_line,
+        memory_page_id,
+    )
+
     if not markdown:
         return None
-    body: list[str] | None = None
-    for line in markdown.replace("\r\n", "\n").split("\n"):
-        marker = _MARKER_RE.match(line.strip())
-        if marker:
-            if body is not None:
-                break
-            if marker.group(1).lower() == FEED_PAGE_SLUG:
-                body = []
-            continue
-        if body is not None:
-            body.append(line)
-    if body is None or not any(_BULLET_RE.match(line) for line in body):
+    if _sensitivity_blocks_page(FEED_PAGE_SLUG, memory_page_id(FEED_PAGE_SLUG), page_sensitivity):
         return None
-    return "\n".join(body).strip()[:_MAX_FEED_PAGE_CHARS]
+    # Enforce strictest marker metadata & privacy checks (e.g. `feed | folder: health` fails closed).
+    parsed_feed = next(
+        (p for p in MemoryDocumentPages(markdown).pages if p["slug"] == FEED_PAGE_SLUG),
+        None,
+    )
+    if parsed_feed is None:
+        return None
+    if parsed_feed.get("ambiguous_meta"):
+        return None
+    if str(parsed_feed.get("folder") or "").strip().lower() in HARD_PRIVATE_MEMORY_FOLDERS:
+        return None
+    body_lines = [
+        line
+        for line in parsed_feed["body"].replace("\r\n", "\n").split("\n")
+        if not is_sensitive_memory_line(line)
+    ]
+    if not any(_BULLET_RE.match(line) for line in body_lines):
+        return None
+    return "\n".join(body_lines).strip()[:_MAX_FEED_PAGE_CHARS]
 
 
-def interest_pages_text(markdown: str | None) -> str | None:
-    """Until a Feed page exists: the interest-folder pages, or None when there are none.
+def interest_pages_text(
+    markdown: str | None,
+    *,
+    page_sensitivity: Mapping[str, str] | None = None,
+) -> str | None:
+    """Until a Feed page exists: non-sensitive interest-folder lines, or None when none qualify.
 
-    Pages are taken whole, in document order, until the limit; a page holding a
-    credential is skipped. Core, identity, financial, health and relationship pages
-    are never read.
+    Core, notes, career, identity, financial, health, relationship, ambiguous-metadata, and
+    explicitly private pages are never read. Remaining pages are scrubbed fail-closed of credentials
+    and sensitive lines.
     """
+    from hushh_mcp.one_adk.memory_page_tools import (
+        HARD_PRIVATE_MEMORY_FOLDERS,
+        MemoryDocumentPages,
+        is_sensitive_memory_line,
+    )
     from hushh_mcp.services.pod_memory_document import contains_memory_credential
 
     if not markdown:
         return None
-    pages: list[list[str]] = []
-    current: list[str] | None = None
-    for line in markdown.replace("\r\n", "\n").split("\n"):
-        marker = _MARKER_RE.match(line.strip())
-        if marker:
-            folder = _FOLDER_RE.search(marker.group(2) or "")
-            slug = marker.group(1).lower()
-            keep = (
-                slug not in _CORE_PAGES
-                and slug != FEED_PAGE_SLUG
-                and folder is not None
-                and folder.group(1) in _INTEREST_FOLDERS
-            )
-            current = [] if keep else None
-            if current is not None:
-                pages.append(current)
+    pages: list[tuple[str, list[str]]] = []
+    for parsed in MemoryDocumentPages(markdown).pages:
+        slug = parsed["slug"]
+        if slug in _CORE_PAGES or slug == FEED_PAGE_SLUG:
             continue
-        if current is not None:
-            current.append(line)
+        if parsed.get("ambiguous_meta"):
+            continue
+        folder = str(parsed.get("folder") or "").strip().lower()
+        if folder in HARD_PRIVATE_MEMORY_FOLDERS or folder not in _INTEREST_FOLDERS:
+            continue
+        if _sensitivity_blocks_page(slug, str(parsed.get("page_id") or ""), page_sensitivity):
+            continue
+        pages.append((slug, parsed["body"].replace("\r\n", "\n").split("\n")))
     parts: list[str] = []
     used = 0
-    for page in pages:
-        text = "\n".join(page).strip()
-        if not text or contains_memory_credential(text):
+    for _slug, page_lines in pages:
+        raw_text = "\n".join(page_lines).strip()
+        if not raw_text or contains_memory_credential(raw_text):
+            continue
+        safe_lines = [line for line in page_lines if not is_sensitive_memory_line(line)]
+        if not any(line.strip() and not line.lstrip().startswith("#") for line in safe_lines):
+            continue
+        text = "\n".join(safe_lines).strip()
+        if not text:
             continue
         if used + len(text) > _MAX_FEED_PAGE_CHARS:
             break
@@ -484,7 +529,27 @@ async def model_cards(
     )
     draft = ForYouDraft.model_validate(turn.structured_output)
     sources = {ref: (url, titles.get(url, "")) for url, ref in refs.items()}
-    return finish_cards(draft, sources=sources, seen=seen)
+    cards = finish_cards(draft, sources=sources, seen=seen)
+    return await _add_story_images(cards, check)
+
+
+async def _add_story_images(
+    cards: list[ForYouCard], check: Callable[[], Awaitable[None]]
+) -> list[ForYouCard]:
+    """Give news cards the picture their story names; a card without one keeps none."""
+    from hushh_mcp.services.feed_card_images import story_images, with_images
+
+    news = [index for index, card in enumerate(cards) if card.kind == "news" and card.url]
+    if not news:
+        return cards
+    images = await story_images([cards[index].url or "" for index in news])
+    await check()
+    updated = list(cards)
+    for index, card in zip(
+        news, with_images([cards[index] for index in news], images), strict=True
+    ):
+        updated[index] = card
+    return updated
 
 
 def _seen_links(record: dict[str, Any] | None, today: str) -> list[dict[str, str]]:
@@ -554,10 +619,15 @@ async def generate_for_you(
             # Stored, but background reads are off (lockdown or background work off).
             status = "background_off"
         else:
-            page = feed_page_text(document.markdown)
+            page = feed_page_text(document.markdown, page_sensitivity=document.page_sensitivity)
             source = "feed_page"
             if not page or contains_memory_credential(page):
-                page, source = interest_pages_text(document.markdown), "memory_pages"
+                page, source = (
+                    interest_pages_text(
+                        document.markdown, page_sensitivity=document.page_sensitivity
+                    ),
+                    "memory_pages",
+                )
             if not page:
                 status = "no_feed_page"
             else:

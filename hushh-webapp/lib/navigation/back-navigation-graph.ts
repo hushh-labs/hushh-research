@@ -604,13 +604,13 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         return undefined;
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
-        backHref: originHref || ROUTES.ONE_SETUP,
+        backHref: originHref || ROUTES.ONE_SETUP_FINANCE,
         width: "agent",
         align: "center",
         hideBack: false,
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
-          { label: "Setup", href: ROUTES.ONE_SETUP },
+          { label: "Setup", href: ROUTES.ONE_SETUP_FINANCE },
           { label: "Portfolio" },
         ],
       };

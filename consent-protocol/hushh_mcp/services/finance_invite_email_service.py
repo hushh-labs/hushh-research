@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import html
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -13,6 +12,11 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
 from hushh_mcp.runtime_settings import get_app_runtime_settings
+from hushh_mcp.services.one_email_collection_templates import (
+    HUSSH_SITE_URL,
+    attach_rendered_email_bodies,
+    render_transactional_advisor_invite_html,
+)
 from hushh_mcp.services.support_email_service import (
     SupportEmailConfig,
     SupportEmailNotConfiguredError,
@@ -23,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 _GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 _GMAIL_SEND_ENDPOINT = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
-_KAI_PRODUCT_URL = "https://www.hushh.ai/products/kai"
+_ONE_PRODUCT_URL = HUSSH_SITE_URL
 
 
 def _clean_text(value: str | None) -> str:
@@ -94,7 +98,7 @@ class KaiInviteEmailService:
 
     def _build_subject(self, advisor_name: str) -> str:
         prefix = "[TEST] " if self.config.delivery_mode == "test" else ""
-        return f"{prefix}{advisor_name} invited you to Kai"
+        return f"{prefix}{advisor_name} invited you to connect on One"
 
     def _build_plain_text(
         self,
@@ -111,7 +115,7 @@ class KaiInviteEmailService:
         lines = [
             f"Hi {target_display_name or 'there'},",
             "",
-            f"{advisor_name} invited you to join Kai.",
+            f"{advisor_name} invited you to connect on One.",
         ]
         if firm_name:
             lines.append(f"Firm: {firm_name}")
@@ -122,15 +126,22 @@ class KaiInviteEmailService:
                 "",
                 "What happens next:",
                 "1. Open the invite link",
-                "2. Sign in or create your Kai account",
+                "2. Sign in or create your One account",
                 "3. Review the relationship and consent request inside the app",
                 "",
-                f"Open Kai: {invite_url}",
-                f"Learn about Kai: {_KAI_PRODUCT_URL}",
+                f"Open your invite: {invite_url}",
+                f"Learn about One: {_ONE_PRODUCT_URL}",
             ]
         )
         if expires_at:
             lines.append(f"Invite expires: {expires_at}")
+        lines.extend(
+            [
+                "",
+                "hussh · one · super intelligence labs",
+                f"{HUSSH_SITE_URL} · Every person owns their information.",
+            ]
+        )
         if recipient != intended_recipient:
             lines.extend(
                 [
@@ -152,73 +163,17 @@ class KaiInviteEmailService:
         target_display_name: str | None,
         reason: str | None,
     ) -> str:
-        recipient_name = html.escape(target_display_name or "there")
-        advisor = html.escape(advisor_name)
-        firm = html.escape(firm_name or "")
-        expiry = html.escape(expires_at or "Available until the invite is revoked or expires.")
-        note = html.escape(reason or "")
-
-        note_block = (
-            f"""
-              <div style="margin-top:20px;border:1px solid rgba(15,23,42,0.08);border-radius:18px;padding:16px;background:#f8fafc;">
-                <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.18em;text-transform:uppercase;color:#64748b;font-weight:700;">Advisor note</p>
-                <p style="margin:0;font-size:15px;line-height:1.7;color:#0f172a;">{note}</p>
-              </div>
-            """
-            if note
-            else ""
+        rendered = render_transactional_advisor_invite_html(
+            advisor_name=advisor_name,
+            firm_name=firm_name,
+            invite_url=invite_url,
+            expires_at=expires_at,
+            target_display_name=target_display_name,
+            reason=reason,
+            one_origin=_frontend_url(),
+            asset_mode="cid",
         )
-        firm_line = (
-            f'<p style="margin:6px 0 0;font-size:15px;line-height:1.6;color:#334155;">Advisor firm: {firm}</p>'
-            if firm
-            else ""
-        )
-
-        return f"""
-<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7fb;padding:32px 16px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#ffffff;border-radius:28px;overflow:hidden;border:1px solid rgba(15,23,42,0.06);box-shadow:0 24px 80px rgba(15,23,42,0.08);">
-            <tr>
-              <td style="padding:36px 36px 28px;background:linear-gradient(135deg,#eff6ff 0%,#ffffff 45%,#ecfeff 100%);">
-                <p style="margin:0 0 14px;font-size:12px;letter-spacing:0.24em;text-transform:uppercase;color:#2563eb;font-weight:700;">Kai by Hussh</p>
-                <h1 style="margin:0;font-size:34px;line-height:1.05;font-weight:700;letter-spacing:-0.04em;color:#020617;">An advisor invited you to join Kai</h1>
-                <p style="margin:18px 0 0;font-size:17px;line-height:1.75;color:#475569;">
-                  Hi {recipient_name}, {advisor} invited you into Kai so you can connect, review the relationship, and manage any consented access in one place.
-                </p>
-                {firm_line}
-                {note_block}
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:0 36px 36px;">
-                <div style="margin-top:24px;padding:20px 22px;border-radius:22px;background:#f8fafc;border:1px solid rgba(15,23,42,0.06);">
-                  <p style="margin:0;font-size:13px;letter-spacing:0.18em;text-transform:uppercase;color:#64748b;font-weight:700;">What happens next</p>
-                  <ol style="margin:14px 0 0;padding-left:18px;color:#334155;font-size:15px;line-height:1.8;">
-                    <li>Open the invite in Kai.</li>
-                    <li>Sign in or create your account.</li>
-                    <li>Review the relationship and any access requests before approving anything.</li>
-                  </ol>
-                </div>
-                <div style="margin-top:28px;display:flex;flex-wrap:wrap;gap:12px;">
-                  <a href="{html.escape(invite_url)}" style="display:inline-block;border-radius:999px;background:#0f172a;color:#ffffff;text-decoration:none;padding:14px 22px;font-size:15px;font-weight:700;">Open your Kai invite</a>
-                  <a href="{_KAI_PRODUCT_URL}" style="display:inline-block;border-radius:999px;background:#eff6ff;color:#1d4ed8;text-decoration:none;padding:14px 22px;font-size:15px;font-weight:700;">See what Kai is</a>
-                </div>
-                <p style="margin:28px 0 0;font-size:13px;line-height:1.7;color:#64748b;">
-                  Invite expires: {expiry}
-                </p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>
-        """.strip()
+        return rendered.html_body
 
     def send_ria_invite(
         self,
@@ -237,18 +192,20 @@ class KaiInviteEmailService:
 
         cfg = self.config
         recipient = self._effective_recipient(target_email.strip().lower())
-        invite_url = f"{_frontend_url().rstrip('/')}{invite_path}"
+        origin = _frontend_url().rstrip("/")
+        invite_url = f"{origin}{invite_path}"
         expiry_label = _format_expiry(expires_at)
+        clean_advisor = advisor_name.strip() or "Your advisor"
 
         message = EmailMessage()
         message["To"] = recipient
-        message["From"] = f"Kai by Hussh <{cfg.from_email}>"
-        message["Subject"] = self._build_subject(advisor_name.strip() or "Your advisor")
+        message["From"] = f"hussh One <{cfg.from_email}>"
+        message["Subject"] = self._build_subject(clean_advisor)
         if cfg.from_email:
             message["Reply-To"] = cfg.from_email
 
         plain_text = self._build_plain_text(
-            advisor_name=advisor_name.strip() or "Your advisor",
+            advisor_name=clean_advisor,
             firm_name=firm_name,
             invite_url=invite_url,
             expires_at=expiry_label,
@@ -257,17 +214,21 @@ class KaiInviteEmailService:
             target_display_name=target_display_name,
             reason=reason,
         )
-        message.set_content(plain_text)
-        message.add_alternative(
-            self._build_html(
-                advisor_name=advisor_name.strip() or "Your advisor",
-                firm_name=firm_name,
-                invite_url=invite_url,
-                expires_at=expiry_label,
-                target_display_name=target_display_name,
-                reason=reason,
-            ),
-            subtype="html",
+        rendered_html = render_transactional_advisor_invite_html(
+            advisor_name=clean_advisor,
+            firm_name=firm_name,
+            invite_url=invite_url,
+            expires_at=expiry_label,
+            target_display_name=target_display_name,
+            reason=reason,
+            one_origin=origin,
+            asset_mode="cid",
+        )
+        attach_rendered_email_bodies(
+            message,
+            text_body=plain_text,
+            html_body=rendered_html.html_body,
+            inline_assets=rendered_html.inline_assets,
         )
 
         encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")

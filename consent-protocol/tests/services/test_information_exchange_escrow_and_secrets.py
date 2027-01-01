@@ -40,9 +40,9 @@ class _FakeConn:
     def transaction(self) -> _FakeTx:
         return _FakeTx()
 
-    async def execute(self, sql: str, *args: Any) -> str:
+    async def execute(self, sql: str, *args: Any, timeout: float | None = None) -> str:
         norm = " ".join(sql.split())
-        if norm.startswith("SELECT pg_advisory_xact_lock"):
+        if "pg_advisory_xact_lock(" in norm:
             return "OK"
         if norm.startswith("INSERT INTO information_exchange_secret_share_audit"):
             self.audit.append(
@@ -228,6 +228,7 @@ async def test_allow_retry_preserves_original_expiry_and_every_sealed_term(monke
     service = EnvelopeEscrowService()
     now = datetime.now(UTC)
     monkeypatch.setattr(envelope_escrow, "_now", lambda: now)
+    conn.connections.add(frozenset({"owner", "recipient"}))
     payload = EnvelopeAllowRequest(
         request_id="test_request",
         recipient_user_id="recipient",
@@ -267,6 +268,19 @@ async def test_allow_retry_preserves_original_expiry_and_every_sealed_term(monke
     expired = await seal()
     assert expired["status"] == "expired"
     assert expired["expires_at"] == first["expires_at"]
+
+    # Unconnected recipient is refused before inserting an envelope.
+    with pytest.raises(ExchangeError) as unconnected:
+        await service.allow_and_seal(
+            owner_user_id="owner",
+            conn=conn,
+            payload=payload.model_copy(
+                update={"request_id": "test_request_stranger", "recipient_user_id": "stranger"}
+            ),
+        )
+    assert unconnected.value.code == "envelope_connection_required"
+    assert unconnected.value.status == 403
+    assert len(conn.envelopes) == 1
 
 
 @pytest.mark.asyncio
@@ -379,6 +393,12 @@ async def test_secret_share_authority_fragment_link_hash_chain_and_cascade_wipe(
         max_views=2,
         label_hint="Schwab API key",
     )
+    with pytest.raises(ExchangeError, match="fragment_link_recipient_refused"):
+        await authority.create_share(
+            owner_user_id="manish",
+            payload=link_req.model_copy(update={"recipient_user_id": "viewer"}),
+            conn=conn,
+        )
     created = await authority.create_share(owner_user_id="manish", payload=link_req, conn=conn)
     share_id = created["share_id"]
     assert created["scope"] == f"attr.secrets.items.{item_identifier}"
@@ -393,6 +413,8 @@ async def test_secret_share_authority_fragment_link_hash_chain_and_cascade_wipe(
         share_id=share_id, actor_user_id="chris", action="copied", conn=conn
     )
     assert "ciphertext_b64" not in copied
+    assert rev1["audit_entry"]["actor_user_id"] == "fragment_link_recipient"
+    assert copied["audit_entry"]["actor_user_id"] == "fragment_link_recipient"
 
     verify_ok = await authority.verify_audit_chain(
         share_id=share_id, owner_user_id="manish", conn=conn

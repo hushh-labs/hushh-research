@@ -65,6 +65,18 @@ export function classifyRuntimeBackendLane(
   return host;
 }
 
+export function nativeServerLabel(): string | null {
+  if (!Capacitor.isNativePlatform()) return null;
+  const backend = resolveRuntimeBackendUrl();
+  switch (classifyRuntimeBackendLane(backend)) {
+    case "production": return /^stage(?:[.]|---)/.test(extractHost(backend))
+      ? "Production preview" : "Production";
+    case "uat": return "UAT";
+    case "dev": return "Development";
+    default: return backend ? "Custom" : "Not configured";
+  }
+}
+
 export function resolveRuntimeEnvironmentBoundary(options?: {
   firebaseProjectId?: string | null;
   backendUrl?: string | null;

@@ -55,6 +55,8 @@ export interface A2uiInputContext {
   surface: A2uiSurface;
   fieldValues: A2uiSurfaceFieldValues;
   pendingIntent?: string | null;
+  calendarBlocked?: boolean;
+  calendarConfirmBlocked?: boolean;
   setFieldValue: (fieldName: string, value: A2uiFieldValue) => void;
   setSecretRefValue: (secretRef: string, value: string) => void;
   hasSecretRefValue: (secretRef: string) => boolean;
@@ -88,6 +90,8 @@ function renderActionButton(
     uniformSize?: "compact" | "standard" | "prominent";
     fullWidth?: boolean;
     pendingIntent?: string | null;
+    calendarBlocked?: boolean;
+    calendarConfirmBlocked?: boolean;
     hostControls?: A2uiHostControls;
   },
 ) {
@@ -99,7 +103,7 @@ function renderActionButton(
   };
   const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
   const isBusy = Boolean(options?.pendingIntent);
-  const isThisPending = options?.pendingIntent === action.intent;
+  const isThisPending = !action.disabled && options?.pendingIntent === action.intent;
   const symmetryClass = cn(
     "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4 text-[13.5px] font-semibold tabular-nums whitespace-normal leading-[1.2] text-center gap-1.5",
     options?.fullWidth && "w-full min-w-0 justify-center",
@@ -111,7 +115,15 @@ function renderActionButton(
       className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
     />
   ) : null;
-  const isDisabled = Boolean(action.disabled || isBusy);
+  const isConfirmBlocked = Boolean(
+    options?.calendarConfirmBlocked && action.intent.startsWith("calendar.confirm_proposal"),
+  );
+  const isDisabled = Boolean(action.disabled || isBusy || options?.calendarBlocked || isConfirmBlocked);
+  const label = isThisPending && action.intent.startsWith("calendar.dismiss_proposal")
+    ? "Dismissing"
+    : isThisPending && action.intent.startsWith("calendar.confirm_proposal")
+      ? action.label === "Add to Calendar" ? "Adding to Calendar" : "Saving changes"
+      : action.label;
   if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
     return (
       <Button
@@ -127,7 +139,7 @@ function renderActionButton(
         onClick={() => onTrigger(action.intent)}
       >
         {pendingSpinner}
-        <span>{action.label}</span>
+        <span>{label}</span>
       </Button>
     );
   }
@@ -157,7 +169,7 @@ function renderActionButton(
       onClick={() => onTrigger(action.intent)}
     >
       {pendingSpinner}
-      <span>{action.label}</span>
+      <span>{label}</span>
     </Button>
   );
 }
@@ -469,6 +481,8 @@ export function renderA2uiInputPrimitive(
                 uniformSize: resolveStockButtonSize(action.density),
                 fullWidth: false,
                 pendingIntent: ctx.pendingIntent,
+                calendarBlocked: ctx.calendarBlocked,
+                calendarConfirmBlocked: ctx.calendarConfirmBlocked,
                 hostControls: ctx.hostControls,
               },
             ),

@@ -95,7 +95,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "focus:bg-accent focus:text-accent-foreground data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 dark:data-[variant=destructive]:focus:bg-destructive/20 data-[variant=destructive]:focus:text-destructive data-[variant=destructive]:*:[svg]:!text-destructive [&_svg]:text-inherit relative isolate flex cursor-pointer items-center gap-2 overflow-hidden rounded-[8px] px-2.5 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] [&>*:not(.morphy-ripple-host)]:relative [&>*:not(.morphy-ripple-host)]:z-10 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "focus:bg-[color:var(--app-neutral-fill)] focus:text-foreground dark:focus:bg-[color:var(--app-neutral-fill-strong)] data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 dark:data-[variant=destructive]:focus:bg-destructive/20 data-[variant=destructive]:focus:text-destructive data-[variant=destructive]:*:[svg]:!text-destructive [&_svg]:text-inherit relative isolate flex cursor-pointer items-center gap-2 overflow-hidden rounded-[8px] px-2.5 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] [&>*:not(.morphy-ripple-host)]:relative [&>*:not(.morphy-ripple-host)]:z-10 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -115,7 +115,7 @@ function DropdownMenuCheckboxItem({
     <DropdownMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       className={cn(
-        "focus:bg-accent focus:text-accent-foreground relative flex cursor-pointer items-center gap-2 rounded-[8px] py-1.5 pr-2.5 pl-8 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "focus:bg-[color:var(--app-neutral-fill)] focus:text-foreground dark:focus:bg-[color:var(--app-neutral-fill-strong)] relative flex cursor-pointer items-center gap-2 rounded-[8px] py-1.5 pr-2.5 pl-8 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       checked={checked}
@@ -151,7 +151,7 @@ function DropdownMenuRadioItem({
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        "focus:bg-accent focus:text-accent-foreground relative flex cursor-pointer items-center gap-2 rounded-[8px] py-1.5 pr-2.5 pl-8 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "focus:bg-[color:var(--app-neutral-fill)] focus:text-foreground dark:focus:bg-[color:var(--app-neutral-fill-strong)] relative flex cursor-pointer items-center gap-2 rounded-[8px] py-1.5 pr-2.5 pl-8 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -234,7 +234,7 @@ function DropdownMenuSubTrigger({
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&_svg:not([class*='text-'])]:text-muted-foreground flex cursor-pointer items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-hidden select-none data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "focus:bg-[color:var(--app-neutral-fill)] focus:text-foreground dark:focus:bg-[color:var(--app-neutral-fill-strong)] data-[state=open]:bg-[color:var(--app-neutral-fill)] data-[state=open]:text-foreground dark:data-[state=open]:bg-[color:var(--app-neutral-fill-strong)] [&_svg:not([class*='text-'])]:text-muted-foreground flex cursor-pointer items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-hidden select-none data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

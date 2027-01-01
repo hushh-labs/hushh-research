@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -252,6 +253,143 @@ def _core_outputs(
         event, values, tmp_path, override=False, target=target, owner_route=owner_route
     )
     return {name: outputs[name] for name in ("ios", "integration_lane", "mcp_lane")}
+
+
+@pytest.mark.parametrize(
+    "target,lower,upper,expected",
+    [
+        ("dev", "consent-protocol/api/a.py", "hushh-webapp/components/b.tsx", ("true", "true")),
+        ("dev", "hushh-webapp/components/a.tsx", "consent-protocol/api/b.py", ("true", "true")),
+        ("uat", "hushh-webapp/components/a.tsx", "consent-protocol/api/b.py", ("true", "true")),
+        (
+            "main",
+            "hushh-webapp/components/a.tsx",
+            "hushh-webapp/components/b.tsx",
+            ("true", "false"),
+        ),
+        ("landed", "consent-protocol/api/a.py", "hushh-webapp/components/b.tsx", None),
+        ("missing", "consent-protocol/api/a.py", "hushh-webapp/components/b.tsx", None),
+    ],
+)
+def test_merge_group_filters_cover_the_target_stack(
+    target, lower, upper, expected, tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))
+    from gha_workflow import evaluate
+
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def git(*args):
+        return subprocess.check_output(  # noqa: S603
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+            cwd=tmp_path,
+            env=env,
+            text=True,
+        ).strip()
+
+    git("init", "-q")
+    git("commit", "--allow-empty", "-qm", "base")
+    if target != "missing":
+        git("update-ref", f"refs/remotes/origin/{target}", "HEAD")
+    for path in (lower, upper):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("change")
+        git("add", path)
+        git("commit", "-qm", path)
+
+    if target == "landed":
+        git("update-ref", f"refs/remotes/origin/{target}", "HEAD")
+    group = {"base_ref": f"refs/heads/{target}", "base_sha": git("rev-parse", "HEAD^")}
+    github = {
+        "event_name": "merge_group",
+        "event": {"merge_group": group},
+        "sha": git("rev-parse", "HEAD"),
+    }
+    ctx = {"github": github, "steps": {}}
+    jobs = _workflow()["jobs"]
+    steps = jobs["preflight-checks"]["steps"]
+    step = next(s for s in steps if s.get("id") == "queue-base")
+    fetch = next(s for s in steps if s.get("id") == "fetch-history")
+    assert steps.index(fetch) < steps.index(step) < steps.index(_paths_filter_step())
+    assert evaluate(step["if"], ctx)
+    output = tmp_path / "outputs"
+    env.update({name: evaluate(value, ctx) for name, value in step["env"].items()})
+    result = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={**env, "GITHUB_OUTPUT": str(output)},
+        check=False,
+    )
+    if expected is None:
+        assert result.returncode != 0
+        return
+    result.check_returncode()
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    ctx["steps"]["queue-base"] = {"outputs": outputs}
+    inputs = _paths_filter_step()["with"]
+    base, head = (evaluate(inputs[name], ctx) for name in ("base", "ref"))
+    assert base == git("rev-parse", "HEAD^^")
+    paths = git("diff", "--name-only", f"{base}...{head}").splitlines()
+    assert set(paths) == {lower, upper}
+
+    def binding(job, key):
+        return next(s["env"][key] for s in jobs[job]["steps"] if key in s.get("env", {}))
+
+    dco = next(s for s in steps if s.get("id") == "dco-check")
+    assert steps.index(step) < steps.index(dco)
+    assert evaluate(dco["env"]["GITHUB_BASE_SHA"], ctx) == base
+    assert evaluate(binding("preflight-checks", "WEB_CORE_BASE_SHA"), ctx) == base
+    assert evaluate(binding("preflight-checks", "CI_IMPACT_BASE_SHA"), ctx) == base
+    for job in ("preflight-checks", "preflight-gate"):
+        sha = evaluate(jobs[job]["outputs"]["queue_base"], ctx)
+        assert sha == base
+        ctx = {"github": github, "needs": {job: {"outputs": {"queue_base": sha}}}}
+        if job == "preflight-checks":
+            assert evaluate(binding("preflight-gate", "DEPENDENCY_BASE"), ctx) == base
+
+    for job in ("repo-governance", "web-full-suite-check", "web-targeted-check"):
+        assert evaluate(binding(job, "CAPABILITY_GRAPH_BASE_REF"), ctx) == base
+    for job in ("repo-governance", "web-full-suite-check"):
+        assert evaluate(binding(job, "CI_IMPACT_BASE_SHA"), ctx) == base
+    env.update(
+        GITHUB_ACTIONS="true",
+        GITHUB_EVENT_NAME="merge_group",
+        GITHUB_EVENT_PATH=str(tmp_path / "event.json"),
+        WEB_CORE_BASE_SHA=evaluate(binding("web-core-check", "WEB_CORE_BASE_SHA"), ctx),
+        WEB_TARGETED_BASE_SHA=evaluate(binding("web-targeted-check", "WEB_TARGETED_BASE_SHA"), ctx),
+        WEB_TARGETED_HEAD_SHA=evaluate(binding("web-targeted-check", "WEB_TARGETED_HEAD_SHA"), ctx),
+    )
+    assert env["WEB_TARGETED_BASE_SHA"] == env["WEB_CORE_BASE_SHA"] == base
+    assert env["WEB_TARGETED_HEAD_SHA"] == head
+    (tmp_path / "event.json").write_text(json.dumps(github["event"]))
+    ui_base = subprocess.check_output(  # noqa: S603
+        [sys.executable, ROOT / "scripts/ci/resolve-ui-contract-base.py"],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+    )
+    assert ui_base.strip() == base
+    targeted = subprocess.check_output(  # noqa: S603
+        [
+            "bash",
+            "-ec",
+            'source "$1"; web_ci_changed_files',
+            "_",
+            ROOT / "scripts/ci/web-common.sh",
+        ],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+    )
+    assert set(targeted.splitlines()) == {lower, upper}
+    values = {
+        name: str(any(owner.match_file(path) for path in paths)).lower()
+        for name, owner in _filters().items()
+    }
+    lanes = _resolve_path_outputs(
+        "merge_group", values, tmp_path, override=False, target=group["base_ref"]
+    )
+    assert (lanes["frontend"], lanes["backend"]) == expected
 
 
 def test_only_dev_pull_requests_leave_unaffected_lanes_to_the_queue(tmp_path: Path) -> None:

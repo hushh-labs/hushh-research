@@ -55,7 +55,7 @@ def _context(owner="owner-1", **state):
 
 def _long(pages=40):
     return DOCUMENT + "".join(
-        f"\n<!-- PAGE: topic-{i} | folder: notes | updated: 2026-12-01 -->\n# Topic {i}\n\n"
+        f"\n<!-- PAGE: topic-{i} | folder: projects | updated: 2026-12-01 -->\n# Topic {i}\n\n"
         f"- Topic {i} opening fact\n" + f"- Topic {i} detail {'x' * 60}\n" * 12
         for i in range(pages)
     )
@@ -370,3 +370,72 @@ def test_an_old_id_still_finds_its_fact_and_is_never_given_to_the_wrong_one():
 def test_a_symbol_is_read_with_the_word_it_changes():
     text = "Blood type A+, C#, $900, > 20\nTea (well-known), 9.5, **bold** and 20 %"
     assert tools.symbol_words(text) == {"a+", "c#", "$900", ">20", "9.5", "20%"}
+
+
+def test_duplicate_folder_unknown_marker_metadata_and_untrusted_preamble_fail_closed():
+    doc_dup = (
+        "<!-- PAGE: memory | note: Medication VIOLET -->\n# memory.md\n\n## Facts\n- Likes tea\n\n"
+        "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n\n<!-- PAGE: style -->\n# style.md\n\n"
+        "<!-- PAGE: clinic | folder: health | folder: projects -->\n# Clinic\n\n- Clinic detail ZEBRA\n"
+    )
+    turn_out = tools.memory_for_turn(doc_dup)
+    assert "Likes tea" in turn_out
+    assert "VIOLET" not in turn_out
+    assert "ZEBRA" not in turn_out
+
+    doc_preamble = (
+        "<!-- page: Clinic -->\nTakes medication VIOLET daily\n\n"
+        "<!-- PAGE: memory -->\n# memory.md\n\n## Facts\n- Likes tea\n\n"
+        "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n\n<!-- PAGE: style -->\n# style.md\n"
+    )
+    preamble_out = tools.memory_for_turn(doc_preamble)
+    assert "Likes tea" in preamble_out
+    assert "VIOLET" not in preamble_out
+
+
+def test_memory_for_turn_blocks_invalid_folder_and_updated_marker_values():
+    """Invalid folder/updated values (e.g., folder: Medication CANARY) fail closed and never leak."""
+    doc_bad = (
+        "<!-- PAGE: memory | updated: bad-date-CANARY -->\n# memory.md\n\n## Facts\n- Likes tea\n\n"
+        "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n\n<!-- PAGE: style -->\n# style.md\n\n"
+        "<!-- PAGE: roadmap | folder: Medication CANARY | updated: bad-date-CANARY -->\n# Roadmap\n\n- Benign text\n"
+    )
+    out = tools.memory_for_turn(doc_bad, page_sensitivity={"roadmap": "standard"})
+    assert "Medication CANARY" not in out
+    assert "bad-date-CANARY" not in out
+    assert "Benign text" not in out
+    assert "Likes tea" in out
+
+    # Uppercase MEMORY / STYLE markers also validate & strip invalid updated values.
+    doc_upper = (
+        "<!-- PAGE: MEMORY | updated: bad-date-CANARY -->\n# memory.md\n\n- Likes tea\n\n"
+        "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n\n"
+        "<!-- PAGE: STYLE | updated: bad-date-CANARY -->\n# style.md\n\n- Crisp tone\n"
+    )
+    out_upper = tools.memory_for_turn(doc_upper, page_sensitivity={})
+    assert "bad-date-CANARY" not in out_upper
+    assert "Likes tea" in out_upper
+
+    # Indented or lowercase malformed page boundaries after standard `feed` never spill private content.
+    for bad_marker in (
+        "  <!-- PAGE: clinic | folder: health -->",
+        "<!-- page: clinic | folder: health -->",
+    ):
+        doc_spill = (
+            "<!-- PAGE: memory -->\n# memory.md\n\n- Likes tea\n\n"
+            "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n\n<!-- PAGE: style -->\n# style.md\n\n"
+            f"<!-- PAGE: feed | folder: preferences -->\n# Feed\n\n- Likes chess\n{bad_marker}\n# Clinic\n- SPILL_CANARY_42\n"
+        )
+        out_spill = tools.memory_for_turn(
+            doc_spill, page_sensitivity={"feed": "standard", "clinic": "private"}
+        )
+        assert "SPILL_CANARY_42" not in out_spill
+        assert "Likes chess" in out_spill
+
+    # All-lowercase paged document fails closed in memory_for_turn (never falls through as plain text).
+    doc_all_lower = (
+        "<!-- page: memory -->\n# memory.md\n\n- Likes tea\n\n"
+        "<!-- page: clinic | folder: health -->\n# Clinic\n\n- ALL_LOWER_CANARY_77\n"
+    )
+    out_lower = tools.memory_for_turn(doc_all_lower, page_sensitivity={})
+    assert "ALL_LOWER_CANARY_77" not in out_lower

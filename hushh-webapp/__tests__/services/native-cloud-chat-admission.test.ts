@@ -58,10 +58,10 @@ describe("native chat admission", () => {
     ownerPodRequest.mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1, chatMessageMaxChars: 10 })));
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
     expect(seen.mock.calls).toEqual([
-      [{ singleMemory: false, pendingEmailDraft: false, severalEmailDrafts: false, receiptReads: false, accountReads: false, mailChoices: false, messageMaxChars: 8_000 }],
-      [{ singleMemory: true, pendingEmailDraft: true, severalEmailDrafts: true, receiptReads: false, accountReads: true, mailChoices: false, messageMaxChars: 64_000 }],
+      [{ singleMemory: false, pendingEmailDraft: false, severalEmailDrafts: false, receiptReads: false, accountReads: false, mailChoices: false, memoryBoundary: false, messageMaxChars: 8_000 }],
+      [{ singleMemory: true, pendingEmailDraft: true, severalEmailDrafts: true, receiptReads: false, accountReads: true, mailChoices: false, memoryBoundary: false, messageMaxChars: 64_000 }],
       // A limit below what every agent accepts is not believed.
-      [{ singleMemory: false, pendingEmailDraft: false, severalEmailDrafts: false, receiptReads: true, accountReads: false, mailChoices: false, messageMaxChars: 8_000 }],
+      [{ singleMemory: false, pendingEmailDraft: false, severalEmailDrafts: false, receiptReads: true, accountReads: false, mailChoices: false, memoryBoundary: false, messageMaxChars: 8_000 }],
     ]);
   });
 

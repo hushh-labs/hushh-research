@@ -42,6 +42,8 @@ const mocks = vi.hoisted(() => ({
   } as { uid: string; getIdToken: ReturnType<typeof vi.fn> } | null,
 }));
 
+// The row is off for now. Its own rules still have to hold when it returns.
+vi.mock("@/lib/profile/profile-claim-entry", () => ({ PROFILE_CLAIM_ENTRY_SHOWN: true }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
     push: mocks.routerPush,

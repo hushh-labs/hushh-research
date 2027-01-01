@@ -184,5 +184,13 @@ def parse_args(
         action="store_true",
         help="Report an over-budget result without a nonzero exit",
     )
+    parser.add_argument(
+        "--maintenance-continue-notice",
+        help="Locked production maintenance notice revision allowed to serve during maintenance_continue",
+    )
+    parser.add_argument(
+        "--maintenance-continue-image",
+        help="Pinned image digest of the locked production maintenance notice during maintenance_continue",
+    )
     parser.add_argument("--output", choices=("text", "json"), default="text")
     return parser.parse_args()

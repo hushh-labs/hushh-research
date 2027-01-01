@@ -110,7 +110,7 @@ const SEVERITY: Record<SlowNoticeState, number> = {
   unavailable: 3,
 };
 
-const CAPACITY_CODES = new Set(["RESOURCE_EXHAUSTED"]);
+const CAPACITY_CODES = new Set(["RESOURCE_EXHAUSTED", "ONE_HIGH_DEMAND"]);
 const UNAVAILABLE_CODES = new Set(["MODEL_UNAVAILABLE", "SERVER_RESTARTING"]);
 
 /**

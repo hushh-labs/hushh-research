@@ -146,6 +146,7 @@ export function combinedMeetings(account_id: string, archive: unknown[] = [], ac
 export async function openFixture(page: Page, width: number, locked = false, variant: "standard" | "long" | "empty" | "busy" = "standard", replay: false | "future" | "today" = false, boardMode = false, options: {
   workPhoto?: "normal" | "broken" | "transparent";
   workMeetingTitle?: string;
+  coverage?: "fourth" | "over-limit" | "unsupported" | "unavailable";
   beforeOpen?: () => Promise<void>;
 } = {}) {
   const { workPhoto = "normal", workMeetingTitle, beforeOpen } = options;
@@ -232,6 +233,10 @@ export async function openFixture(page: Page, width: number, locked = false, var
         day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes),
         now: qaNow, busy: variant === "busy", instant,
       });
+      for (const account of board.accounts) for (const event of account.events) {
+        const saved = invitationResponses.get(event.id);
+        if (saved) event.attendees[0]!.response_status = saved;
+      }
       if (workMeetingTitle) board.accounts.find(account => account.account_id === "work")!.events[0]!.title = workMeetingTitle;
       return route.fulfill({ json: { ...board, people: { "qa-work@example.com": { userId: "qa-work", displayName: "QA Work", photoUrl: workPhotoUrl } } } });
     }
@@ -363,7 +368,8 @@ export async function openFixture(page: Page, width: number, locked = false, var
     return route.fulfill({ status: 500, json: { detail: "Unexpected fixture request" } });
   });
   await beforeOpen?.();
-  const query = boardMode ? "?board=1" : replay ? "?providerReplay=1" : locked ? "?locked=1" : "";
+  const boardQuery = options.coverage ? `?board=1&coverage=${options.coverage}` : "?board=1";
+  const query = boardMode ? boardQuery : replay ? "?providerReplay=1" : locked ? "?locked=1" : "";
   await page.goto(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   expect(page.url()).toBe(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   await expect(page).toHaveTitle("Connected Calendar QA");

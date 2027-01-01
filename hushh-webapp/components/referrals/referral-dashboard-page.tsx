@@ -410,11 +410,12 @@ function ShellRoot({
     <AppPageShell
       as="div"
       width="agent"
+      headerContentSpacing="compact"
       className={`referral-dashboard${showHowItWorks ? " referral-help-page" : ""}`}
       style={{ color: COLORS.text }}
       nativeTest={{ routeId: ROUTES.ONE_REFERRALS, marker: "native-route-one-referrals", authState: "authenticated", dataState }}
     >
-      <AppPageHeaderRegion>
+      <AppPageHeaderRegion data-top-extension-tight={!showHowItWorks ? "true" : undefined}>
         <PageHeader
           title={showHowItWorks ? "How it works" : "Referrals"}
           titleRole={showHowItWorks ? "page" : "agent"}
@@ -427,7 +428,7 @@ function ShellRoot({
           ) : undefined}
         />
         {!showHowItWorks ? (
-          <TopBarRouteExtension width="agent">
+          <TopBarRouteExtension width="agent" className="pb-0">
             <div data-top-chrome-collapse-consumer="" className="referral-tab-row">
               <SegmentedTabs
                 value={tab}

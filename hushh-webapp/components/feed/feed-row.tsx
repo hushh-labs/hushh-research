@@ -13,7 +13,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { toast } from "sonner";
-import { FeedEntityIcon } from "./feed-entity-icon";
+import { FeedRowLeading } from "./feed-row-leading";
 
 import {
   AlertDialog,
@@ -25,9 +25,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
-import { FeedRowTimestamp } from "./feed-row-metadata";
+import { FeedRowTrailing, FEED_ROW_GRID_CLASSNAME, FEED_ROW_SEPARATOR_CLASSNAME } from "./feed-row-metadata";
+import { formatFeedTimestamp } from "@/lib/feed/feed-timestamp";
 import type { FeedItem } from "@/lib/services/feed-service";
 
 const SWIPE_LIMIT_PX = 132;
@@ -63,6 +63,7 @@ export const FeedRow = memo(function FeedRow({
   removing = false,
   unread,
   openable = false,
+  nested = false,
 }: {
   item: FeedItem;
   onOpen: (item: FeedItem) => void;
@@ -74,9 +75,12 @@ export const FeedRow = memo(function FeedRow({
   unread?: boolean;
   /** A retained operation receipt can open even without a surviving result route. */
   openable?: boolean;
+  /** One time inside a repeated row: the time leads, since the row above says the rest. */
+  nested?: boolean;
 }) {
   const presentation = presentFeedItem(item);
-  const sourceLabel = presentation.domainLabel === "Circle chat" ? "Circle chat" : feedScopeLabel(feedItemScope(item));
+  const scope = feedItemScope(item);
+  const sourceLabel = presentation.domainLabel === "Circle chat" ? "Circle chat" : feedScopeLabel(scope);
   const hasDescription = Boolean(presentation.description);
   const hasMetaLine = Boolean(sourceLabel || hasDescription);
   const read = unread === undefined ? item.read : !unread;
@@ -275,11 +279,13 @@ export const FeedRow = memo(function FeedRow({
     resetGesture();
   };
 
+  const time = nested ? formatFeedTimestamp(item.created_at) : "";
+  const name = time ? `${presentation.label}, ${time}` : presentation.label;
   const surfaceLabel = hasRoute
-    ? `Open ${presentation.label}`
+    ? `Open ${name}`
     : canRemove
-      ? `Remove ${presentation.label} from feed`
-      : presentation.label;
+      ? `Remove ${name} from feed`
+      : name;
 
   return (
     <div
@@ -288,7 +294,7 @@ export const FeedRow = memo(function FeedRow({
       data-feed-history-row=""
       data-no-route-swipe
       data-swipe-direction={removeDirection}
-      className="group/feed-row relative isolate overflow-hidden bg-transparent after:pointer-events-none after:absolute after:bottom-0 after:left-11 after:right-0 after:h-px after:bg-[color:var(--app-separator)] after:content-[''] last:after:hidden"
+      className={`group/feed-row relative isolate overflow-hidden bg-transparent ${FEED_ROW_SEPARATOR_CLASSNAME}`}
     >
       {canRemove && swiping ? (
         <>
@@ -317,7 +323,7 @@ export const FeedRow = memo(function FeedRow({
         type="button"
         disabled={busy || (!hasRoute && !canRemove)}
         aria-label={surfaceLabel}
-        aria-describedby={[presentation.description ? descriptionId : null, canRemove ? hintId : null].filter(Boolean).join(" ") || undefined}
+        aria-describedby={[presentation.description && !nested ? descriptionId : null, canRemove ? hintId : null].filter(Boolean).join(" ") || undefined}
         aria-keyshortcuts={canRemove ? "Delete Backspace" : undefined}
         onClick={(event) => {
           if (suppressClickRef.current) {
@@ -344,24 +350,13 @@ export const FeedRow = memo(function FeedRow({
           setConfirmOpen(true);
         }}
         style={{ transform: swiping ? "translate3d(calc(var(--feed-swipe-x, 0) * 1px),0,0)" : "translateX(0)" }}
-        className={`relative z-[1] grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 border-0 bg-[color:var(--app-card-surface-default-solid)] px-3 py-2 text-left text-[color:var(--app-label)] outline-none transition-transform duration-300 ease-[cubic-bezier(.2,.9,.2,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)] data-[disabled=false]:cursor-pointer [&:not([data-disabled])]:hover:bg-[color:var(--app-accent-tint)] data-[disabled=true]:cursor-default motion-reduce:transition-none max-[360px]:gap-x-[7px] max-[360px]:px-[9px] ${canRemove ? "touch-pan-y" : ""}`}
+        className={`relative z-[1] grid w-full items-center border-0 text-left text-[color:var(--app-label)] outline-none transition-transform duration-300 ease-[cubic-bezier(.2,.9,.2,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)] data-[disabled=false]:cursor-pointer data-[disabled=true]:cursor-default motion-reduce:transition-none ${swiping ? "bg-[color:var(--app-card-surface-default-solid)]" : "[@media(hover:hover)]:[&:not([data-disabled])]:hover:bg-[color:var(--app-neutral-fill)]"} ${nested ? "min-h-[48px]" : "min-h-[64px]"} ${FEED_ROW_GRID_CLASSNAME} ${canRemove ? "touch-pan-y" : ""}`}
       >
-        <span className="grid w-[30px] place-items-center">
-          {presentation.person && presentation.domainLabel !== "Location" ? (
-            <ConnectionPersonAvatar personRef={presentation.person.personRef} minimumHitArea
-              label={presentation.person.displayName}
-              photoUrl={presentation.person.photoUrl}
-              size="compact"
-              className="size-[26px]"
-            />
-          ) : (
-            <FeedEntityIcon icon={presentation.icon} symbol={presentation.symbol} />
-          )}
-        </span>
+        {nested ? <span aria-hidden="true" /> : <FeedRowLeading person={presentation.person ?? presentation.avatar} icon={presentation.icon} symbol={presentation.symbol} scope={scope} />}
         <span data-slot="feed-inline-copy" className="flex min-w-0 items-start gap-1.5 whitespace-normal">
           <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-            <span data-slot="settings-row-title" data-profile-role="name" data-feed-unread={!read ? "true" : undefined} className="block leading-snug break-words [overflow-wrap:anywhere]">{!read ? <span className="sr-only">Unread: </span> : null}{presentation.label}</span>
-            {hasMetaLine ? (
+            <span data-slot="settings-row-title" data-profile-role="name" data-feed-unread={!read ? "true" : undefined} className="block leading-snug break-words [overflow-wrap:anywhere]">{!read ? <span className="sr-only">Unread: </span> : null}<span className={read ? undefined : "font-semibold"}>{time || presentation.label}</span></span>
+            {hasMetaLine && !nested ? (
               <span className="mt-0.5 block text-one-caption leading-snug text-[color:var(--app-secondary-label)]">
                 {sourceLabel ? <span data-slot="feed-source-label" className="font-medium text-[color:var(--app-secondary-label)]">{sourceLabel}</span> : null}
                 {sourceLabel && hasDescription ? <span aria-hidden="true"> · </span> : null}
@@ -374,13 +369,9 @@ export const FeedRow = memo(function FeedRow({
             ) : null}
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-1">
-          {!read ? <span data-slot="feed-unread-marker" data-state="unread" aria-hidden="true" className="size-1.5 rounded-full bg-[color:var(--app-accent)]" /> : null}
-          <FeedRowTimestamp timestamp={item.created_at} />
-        </span>
-        <span aria-hidden="true" className="grid size-[14px] place-items-center text-[color:var(--app-tertiary-label)]">
+        <FeedRowTrailing timestamp={nested ? null : item.created_at} unread={!read}>
           {hasRoute ? <svg viewBox="0 0 24 24" className="size-[14px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg> : null}
-        </span>
+        </FeedRowTrailing>
       </PersonSelectionSurface>
       {canRemove ? <span id={hintId} className="sr-only">Swipe {removeDirection} to remove, swipe {removeDirection === "left" ? "right" : "left"} to keep, or press and hold to confirm removal.</span> : null}
       {canRemove && confirmOpen !== null ? (

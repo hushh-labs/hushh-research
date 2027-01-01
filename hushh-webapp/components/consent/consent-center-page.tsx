@@ -4465,8 +4465,8 @@ export function ConsentCenterPage() {
     <AppPageShell as="main" width="agent" headerContentSpacing="compact" fitContent data-consent-presentation="workspace" data-one-type-scale="16-14-12">
       <div ref={nativeAnchor} hidden aria-hidden="true" />
       {nativePhase === "web" && !presentation.status.held && <>
-      <TopBarRouteExtension width="agent">
-        <div className="w-full space-y-1.5">
+      <TopBarRouteExtension width="agent" className="pb-0">
+        <div className="w-full space-y-1">
           <TopShellTabs tabSet={consentTabSet} />
           <div
             data-testid="consent-toolbar"
@@ -4475,7 +4475,7 @@ export function ConsentCenterPage() {
             <div className="relative min-w-0 flex-1">
               <Search
                 aria-hidden="true"
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
               />
               <Input
                 value={searchValue}
@@ -4490,7 +4490,7 @@ export function ConsentCenterPage() {
                 }}
                 aria-label={searchPlaceholder}
                 placeholder={searchPlaceholder}
-                className="h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[14px]"
+                className="h-9 min-h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-8.5 text-[14px] shadow-none [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:text-[16px]"
                 data-consent-input="true"
                 data-voice-control-id="consent_search"
               />
@@ -4508,13 +4508,13 @@ export function ConsentCenterPage() {
               variant="none"
               effect="fade"
               size="sm"
-              className="size-11 shrink-0 !px-0 sm:w-auto sm:!px-3"
+              className="h-9 w-9 shrink-0 !px-0 sm:w-auto sm:!px-2.5 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-w-10"
               onClick={() => router.push(buildProfileRoute({ panel: "my-data", detail: "sharing" }))}
               aria-label="Memory sharing"
               title="Memory sharing"
               data-testid="consent-memory-sharing"
             >
-              <SlidersHorizontal aria-hidden="true" className="!size-5 sm:mr-2" />
+              <SlidersHorizontal aria-hidden="true" className="!size-4 sm:mr-1.5" />
               <span className="hidden sm:inline">Memory sharing</span>
             </Button>
             <Button data-consent-role="compact-action"
@@ -4522,12 +4522,12 @@ export function ConsentCenterPage() {
               variant="none"
               effect="fade"
               size="sm"
-              className="size-11 shrink-0 !px-0 sm:w-auto sm:!px-3"
+              className="h-9 w-9 shrink-0 !px-0 sm:w-auto sm:!px-2.5 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-w-10"
               onClick={retryConsentCenter}
               aria-label="Refresh Access"
               disabled={isConsentActionRefreshing}
             >
-              <RefreshCcw className="!size-5 sm:mr-2" />
+              <RefreshCcw className="!size-4 sm:mr-1.5" />
               <span className="hidden sm:inline">Refresh</span>
             </Button>
           </div>
@@ -4538,7 +4538,7 @@ export function ConsentCenterPage() {
           {waitingForSheet && isPanelOpen ? (
             waitingForSheet === "loading" ? <p role="status">Loading request details</p> : null
           ) : (
-          <section data-testid="consent-manager-primary" className="min-h-0">
+          <section data-testid="consent-manager-primary" data-top-extension-tight="true" className="min-h-0">
             <AccessibilityStatusAnnouncer message={accessibilityStatusMessage} />
             {/* The pager is the page body, edge to edge and down to the bottom
                 chrome, so a swipe works from the gutters and the empty space
@@ -4571,7 +4571,7 @@ export function ConsentCenterPage() {
                   data-request-direction={
                     sentDocumentRequests ? "sent" : "received"
                   }
-                  className="space-y-3"
+                  className="space-y-2.5"
                 >
                   {tab === "requests" ? listNotice : null}
                   {!riaOutgoingCompatibilityRoute ? (
@@ -4585,7 +4585,7 @@ export function ConsentCenterPage() {
                         onValueChange={(value) =>
                           selectRequestDirection(value === "sent")
                         }
-                        className="h-[50px] w-full sm:w-72 [&>button]:h-full"
+                        className="h-9 w-full sm:w-64 [&>button]:h-full"
                       />
                     </div>
                   ) : null}

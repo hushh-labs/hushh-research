@@ -13,6 +13,8 @@ from hushh_mcp.one_adk.multimodal_attachments import (
 ForwardedKey = Literal[
     "timezone",
     "pkmContext",
+    "pkmMemoryEnd",
+    "pkmPageSensitivity",
     "runtimeCredential",
     "runtimeCredentialTransport",
     "runtimeProvider",

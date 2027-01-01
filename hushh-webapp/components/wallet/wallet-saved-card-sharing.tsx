@@ -363,11 +363,11 @@ export function WalletSavedCardSharing(props: Parameters<typeof useWalletSavedCa
     <Button variant="secondary" size="compact" disabled={busy} onClick={() => setRevision(value => value + 1)}>Retry sharing</Button>
   </div> : !state ? <p role="status" className="text-sm text-muted-foreground">Checking card sharing…</p> : null;
   return <SettingsPresentationProvider separatorInset density="compact">
-    <section className={`${profileStyles.walletContent} ${presentationStyles.walletSurface} space-y-4`} aria-label="Card sharing">
+    <section className={`${showHistory ? profileStyles.walletContent : ""} ${presentationStyles.walletSurface} space-y-4`} aria-label="Card sharing">
       {compact ? <div className={styles.cardActions}>
         <Button className="w-full" size="standard" disabled={disabled || busy} onClick={() => setOpen(true)}><ProfilePaneInviteIcon className="size-4" />Share card</Button>
         <Button ref={manageTrigger} variant="secondary" size="standard" className="w-full" disabled={disabled || busy} onClick={() => setManageOpen(true)}>Manage access{state ? <span className={styles.shareCount}>{state.grants.filter(grant => grant.status === "active").length}{state.nextCursor ? "+" : ""}</span> : null}</Button>
-      </div> : <SettingsGroup title="Sharing">
+      </div> : <SettingsGroup title="Sharing" className="[&>[data-settings-group-header]]:mt-0">
         <SettingsRow icon={ProfilePaneInviteIcon} iconTone="transparent" title="Share card"
           description="Temporary access for your connections."
           chevron onClick={() => setOpen(true)} disabled={disabled || busy} />

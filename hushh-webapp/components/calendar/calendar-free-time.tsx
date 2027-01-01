@@ -1,21 +1,28 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, CheckCircle, ChevronLeft, ChevronRight, Clock, List } from "@/components/icons";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
+import { ArrowRight, CalendarClock, ChevronLeft, ChevronRight, Clock, Globe } from "@/components/icons";
 import {
   clockLabel, dayBounds, eventInterval, isBusyMeeting, occurrenceKey, openingSlots, rangeLabel, shiftDate, sortByStart,
   timeSensitiveMeetings,
 } from "@/lib/calendar/calendar-schedule-model";
+import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import type { CalendarBoardAccount, CalendarEventSummary, CalendarOpening } from "@/lib/services/google-calendar-service";
 import type { CalendarScheduleViewProps } from "./calendar-schedule-view";
 import { meetingProvider } from "./calendar-schedule-presentation";
+import { BookingArt } from "./calendar-booking-art";
 import { OpeningList } from "./calendar-opening-list";
-import { CalendarOrbit } from "./calendar-orbit";
 import styles from "./calendar-free-time.module.css";
 
 const lengths = [[15, "15 min"], [30, "30 min"], [60, "1 hr"], [90, "90 min"], [120, "2 hr"], [180, "3 hr"]] as const;
 const hours = [["Next openings", "First 3"], ["Weekday hours", "9 AM – 6 PM"], ["All hours", "24 hours"]] as const;
 type Hours = (typeof hours)[number][0];
+const durationOptions = lengths.map(([minutes, label]) => ({ value: String(minutes), label, keywords: String(minutes) }));
+const availabilityOptions = hours.map(([label, hint]) => ({
+  value: label, label, icon: <small className={styles.hint} aria-hidden>{hint}</small>,
+}));
+
 type FreeTimeProps = {
   props: Pick<CalendarScheduleViewProps, "date" | "today" | "now" | "zone" | "disabled" | "live" | "error" | "loading" | "onDate" | "onOpenEvent" | "onOpenGroup" | "onBook" | "onRetry">;
   events: CalendarEventSummary[];
@@ -29,7 +36,6 @@ type FreeTimeProps = {
 
 export function FreeTime({ props, events, openings, complete, accountId, scoped, onBack, onNavigate }: FreeTimeProps) {
   const { date, today, now, zone, disabled } = props;
-  const [orbit, setOrbit] = useState(false);
   const [duration, setDuration] = useState<number>(30);
   const [filter, setHours] = useState<Hours>("Weekday hours");
   const [preferred, choose] = useState<{ date: string; start: number } | null>(null);
@@ -37,7 +43,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   const past = date < today;
   const checked = complete && !past && props.live !== false && !props.error;
   // The server's shared windows, including accounts outside the display filter,
-  // are the only source of availability for both views.
+  // are the only source of availability.
   const slots = useMemo(() => {
     if (!checked) return [];
     const day = dayBounds(date, zone);
@@ -83,8 +89,14 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   const day = stamp.toLocaleDateString("en-GB", {
     timeZone: "UTC", weekday: "long", day: "numeric", month: "short",
   });
-  const zoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
+  const shortDay = stamp.toLocaleDateString("en-GB", {
+    timeZone: "UTC", weekday: "short", day: "numeric", month: "short",
+  });
+  const rawZoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
     .formatToParts(slot?.start ?? stamp).find(part => part.type === "timeZoneName")?.value ?? zone;
+  const zoneLabel = calendarTimeZone(zone) === "Asia/Kolkata" && rawZoneLabel === "India Standard Time"
+    ? "Indian Standard Time"
+    : rawZoneLabel;
   const durationLabel = lengths.find(([minutes]) => minutes === duration)?.[1];
   const checking = !checked && !props.error && (props.live === false || props.loading);
 
@@ -100,15 +112,11 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
       <span className={styles.signalState}><i aria-hidden />{signal.phase === "live" ? "Live now" : "In " + signal.startsInMinutes + " min"}</span>
       <strong>{signal.meetings.length === 1 ? signal.meetings[0]!.title : signal.meetings.length + " meetings"}</strong>
     </button>}
-    <div className={styles.sheet} data-view={orbit ? "orbit" : "list"}>
+    <div className={styles.sheet}>
       <div className={styles.when}>
-        <div className={styles.stamp} aria-hidden>
-          <span>{stamp.toLocaleDateString("en-US", { timeZone: "UTC", month: "short" })}</span>
-          {stamp.getUTCDate()}
-        </div>
         <div className={styles.context} aria-live="polite" aria-atomic="true">
-          <h3>{day}</h3>
-          <span>{zoneLabel}</span>
+          <h3 data-one-type-role="title">{day}</h3>
+          <span><Globe size={14} aria-hidden />{zoneLabel}</span>
         </div>
         <div className={styles.dateNav}>
           <button type="button" aria-label="Previous day" disabled={date <= today} onClick={() => navigate(shiftDate(date, -1))}>
@@ -118,53 +126,52 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
             <ChevronRight size={18} aria-hidden />
           </button>
         </div>
+        <BookingArt start={slot?.start} zone={zone} />
       </div>
-      {checked ? <>
-        <div className={styles.layout}>
-          <div className={styles.settings}>
-            <h3>Duration</h3>
-            <div className={styles.lengths} role="group" aria-label="Meeting length">
-              {lengths.map(([minutes, label]) => <button type="button" key={minutes} aria-pressed={minutes === duration}
-                onClick={() => setDuration(minutes)}>{label}</button>)}
-            </div>
-            <h3>Availability</h3>
-            <div className={styles.filters} role="group" aria-label="Available hours">
-              {hours.map(([name, hint]) => <button type="button" key={name} aria-pressed={filter === name}
-                onClick={() => setHours(name)}>
-                {name}<small aria-hidden>{hint}</small>
-              </button>)}
-            </div>
+      {checked && (
+        <div className={styles.settings}>
+          <div className={styles.field}>
+            <span aria-hidden><Clock size={20} />Duration</span>
+            <MorphyCombobox aria-label="Duration" className={styles.choice} disabled={disabled}
+              value={String(duration)} options={durationOptions} searchPlaceholder="Search durations"
+              onValueChange={value => setDuration(Number(value))} />
           </div>
-          <div className={styles.pick}>
-            <div className={styles.label}>
-              <h3>{slots.length} {slots.length === 1 ? "opening" : "openings"}</h3>
-              {slot && <button type="button" onClick={() => setOrbit(!orbit)}>
-                {orbit ? <><List size={16} aria-hidden />View list</> : <><Clock size={16} aria-hidden />View Orbit</>}
-              </button>}
-            </div>
-            {!slot ? <p className={styles.none} role="status">
-              {filter === "Weekday hours" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}
-            </p> : orbit ? <>
-              <div className={styles.instrument}>
-                <CalendarOrbit key={slots.map(item => item.start).join(",")} slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />
-              </div>
-              <div className={styles.stepper}>
-                <button type="button" aria-label="Earlier opening" disabled={disabled || index === 0} onClick={() => select(index - 1)}>
-                  <ChevronLeft size={17} aria-hidden />
-                </button>
-                <span><strong>{index + 1}</strong> of {slots.length}</span>
-                <button type="button" aria-label="Later opening" disabled={disabled || index === slots.length - 1} onClick={() => select(index + 1)}>
-                  <ChevronRight size={17} aria-hidden />
-                </button>
-              </div>
-            </> : <OpeningList slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />}
+          <div className={styles.field}>
+            <span aria-hidden><CalendarClock size={20} />Availability</span>
+            <MorphyCombobox aria-label="Availability" className={styles.choice} disabled={disabled}
+              contentClassName={styles.hoursList} align="end" value={filter} options={availabilityOptions}
+              onValueChange={value => {
+                const next = availabilityOptions.find(option => option.value === value);
+                if (next) setHours(next.value);
+              }} />
           </div>
         </div>
+      )}
+      {(checked || busy.length > 0) && <div className={styles.label}>
+        {checked && <h3>{slots.length} {slots.length === 1 ? "opening" : "openings"}</h3>}
+        {busy.length > 0 && <details className={styles.busy}>
+          <summary>Busy times</summary>
+          <ul>{busy.map(event => {
+            const interval = eventInterval(event);
+            if (!interval) return null;
+            return <li key={occurrenceKey(event)}>
+              <button type="button" onClick={e => props.onOpenEvent(event, e.currentTarget)}>
+                <span>{event.title}<small>{[meetingProvider(event) || event.location, scoped.length > 1 ? event.account_email : ""].filter(Boolean).join(" · ")}</small></span>
+                <span>{rangeLabel(interval.start, interval.end, zone)}</span>
+              </button>
+            </li>;
+          })}</ul>
+        </details>}
+      </div>}
+      {checked ? <>
+        {!slot ? <p className={styles.none} role="status">
+          {filter === "Weekday hours" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}
+        </p> : <OpeningList slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />}
         {slot && <footer className={styles.footer}>
           <div className={styles.selection} aria-live="polite" aria-atomic="true">
-            {changed ? <Clock size={20} aria-hidden /> : <CheckCircle weight="fill" size={20} aria-hidden />}
+            <Clock size={20} aria-hidden />
             <strong>{rangeLabel(slot.start, slot.end, zone).toUpperCase()}</strong>
-            <span>{changed ? "Your previous time isn’t available." : durationLabel + " · " + day}</span>
+            <span>{changed ? "Your previous time isn’t available." : durationLabel + " · " + shortDay}</span>
           </div>
           {changed ? <button type="button" className={styles.book} disabled={disabled} onClick={() => select(index)}>
             Use {clockLabel(slot.start, zone).toUpperCase()}
@@ -179,19 +186,6 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
         {past ? <button type="button" onClick={() => navigate(today)}>Go to today</button> :
           !checking ? <button type="button" onClick={props.onRetry}>Retry check</button> : null}
       </div>}
-      {busy.length > 0 && <details className={styles.busy}>
-        <summary>Busy times</summary>
-        <ul>{busy.map(event => {
-          const interval = eventInterval(event);
-          if (!interval) return null;
-          return <li key={occurrenceKey(event)}>
-            <button type="button" onClick={e => props.onOpenEvent(event, e.currentTarget)}>
-              <span>{event.title}<small>{[meetingProvider(event) || event.location, scoped.length > 1 ? event.account_email : ""].filter(Boolean).join(" · ")}</small></span>
-              <span>{rangeLabel(interval.start, interval.end, zone)}</span>
-            </button>
-          </li>;
-        })}</ul>
-      </details>}
     </div>
   </section>;
 }

@@ -6,6 +6,40 @@ import re
 from collections.abc import Callable
 
 
+def without_maintenance_notice(args, service, revisions):
+    name = f"consent-protocol-notice-{args.expected_run_id}"
+    notices = [row for row in revisions if row.get("metadata", {}).get("name") == name]
+    if args.maintenance_notice != name or len(notices) != 1:
+        raise ValueError("maintenance_notice_unresolved")
+    notice = notices[0]
+    spec = notice.get("spec", {})
+    containers = spec.get("containers", [])
+    if (
+        notice["metadata"].get("labels", {}).get("maintenance-notice")
+        != args.expected_run_id
+        or notice.get("status", {}).get("imageDigest") != args.maintenance_image
+        or spec.get("serviceAccountName") != args.maintenance_account
+        or spec.get("volumes")
+        or len(containers) != 1
+        or any(containers[0].get(key) for key in ("command", "args", "volumeMounts"))
+        or containers[0].get("env")
+        != [{"name": "MAINTENANCE_TARGET", "value": args.maintenance_target}]
+    ):
+        raise ValueError("maintenance_notice_unqualified")
+    status = service["status"]
+    traffic = status["traffic"]
+    if any(
+        row.get("revisionName") == name and int(row.get("percent") or 0) != 0
+        for row in traffic
+    ):
+        raise ValueError("maintenance_notice_still_serves")
+    remaining = [row for row in traffic if row.get("revisionName") != name]
+    return (
+        {**service, "status": {**status, "traffic": remaining}},
+        [row for row in revisions if row is not notice],
+    )
+
+
 def serving_candidate(service, revisions, *, expected_sha, expected_run, supports):
     traffic = [
         row

@@ -16,13 +16,17 @@ writer over ``WikiLibrary``:
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
+import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
+from typing import Any, Protocol
 
 from hushh_mcp.consent.secret_patterns import find_secret_spans
 from hushh_mcp.one_adk.memory_telemetry import record_wiki_projection_event
@@ -41,23 +45,381 @@ from hushh_mcp.services.wiki_memory.library import WikiLibrary
 
 DEFAULT_WORKING_PAGE_ID = "wpg_0000000000000001"
 DEFAULT_WORKING_PAGE_TITLE = "Working Memory"
+RECALLED_SECRET_REDACTED = "[REDACTED_SECRET]"  # noqa: S105 - redaction marker, not a secret
+
+_EXTRA_PROTOCOL_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], int, str | None], ...] = (
+    # Hussh consent tokens and short-lived request secret handles must never surface in recall.
+    (re.compile(r"\bHFG:[A-Za-z0-9_-]+\.[0-9a-fA-F]{32,128}\b"), 0, None),
+    (re.compile(r"\bHFG:[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b"), 0, None),
+    (re.compile(r"\bone_secret_ref:[A-Za-z0-9_-]{16,}\b"), 0, None),
+    # Authorization headers (including shorter synthetic/runtime tokens).
+    (
+        re.compile(r"(?i)\bauthorization[ \t]*:[ \t]*bearer[ \t]+([A-Za-z0-9._~+/-]{8,}=*)"),
+        1,
+        "ref",
+    ),
+    # Shorter OpenAI-style sk- tokens (16+ chars) matching memory-core PR #7.
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), 0, None),
+    # JSON-quoted secret key/value pairs where closing quote sits before `:`.
+    (
+        re.compile(
+            r"""(?i)["'](?:password|passwd|pwd|passphrase|passcode)["']\s*:\s*["']([^"'\r\n]{4,})["']"""
+        ),
+        1,
+        "password",
+    ),
+    (
+        re.compile(
+            r"""(?i)["'](?:api[ _-]?key|apikey|access[ _-]?key|secret[ _-]?key|client[ _-]?secret|private[ _-]?key|secret|(?:(?:access|auth|refresh|bearer|session)[ _-]?)?token)["']\s*:\s*["']([^"'\r\n]{8,})["']"""
+        ),
+        1,
+        "token",
+    ),
+    (re.compile(r"""(?i)["'](?:cvv2|cvv|cvc)["']\s*:\s*["']?(\d{3,4})["']?"""), 1, None),
+    (re.compile(r"""(?i)["']pin(?:_?code)?["']\s*:\s*["']?(\d{4,6})["']?"""), 1, None),
+    # Unclosed/truncated PEM block guard when a multi-MiB file is bounded before END marker.
+    (re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*$"), 0, None),
+)
+_EXTRA_ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
+_EXTRA_MASK_RUN_RE = re.compile(r"^(.)\1*$")
+_EXTRA_DIGIT_RE = re.compile(r"\d")
+_EXTRA_PLACEHOLDER_WORDS = frozenset(
+    {
+        "changeme",
+        "change_me",
+        "empty",
+        "example",
+        "hidden",
+        "none",
+        "null",
+        "optional",
+        "password",
+        "placeholder",
+        "redacted",
+        "required",
+        "secret",
+        "tbd",
+        "todo",
+        "token",
+        "undefined",
+        "unset",
+    }
+)
 
 
-def strip_secret_spans(text: str) -> tuple[str, int]:
+def _is_non_secret_reference(value: str) -> bool:
+    lowered = value.lower().strip()
+    return bool(
+        not lowered
+        or _EXTRA_ENV_NAME_RE.fullmatch(value)
+        or value[:1] in {"$", "%", "<", "{"}
+        or "://" in value
+        or lowered.startswith("projects/")
+        or "/secrets/" in lowered
+        or value.startswith(("/", "./", "../", "~/"))
+        or _EXTRA_MASK_RUN_RE.fullmatch(value)
+        or lowered.startswith(("your_", "your-", "my_", "my-"))
+        or lowered in _EXTRA_PLACEHOLDER_WORDS
+    )
+
+
+def _extra_validator_ok(validator: str | None, value: str) -> bool:
+    if validator is None:
+        return True
+    if _is_non_secret_reference(value):
+        return False
+    if validator == "ref":
+        return True
+    if validator == "password":
+        return len(value) >= 4
+    if validator == "token":
+        mixed_case = any(c.islower() for c in value) and any(c.isupper() for c in value)
+        return len(value) >= 8 and (bool(_EXTRA_DIGIT_RE.search(value)) or mixed_case)
+    return True
+
+
+def _collect_secret_ranges(text: str) -> list[tuple[int, int]]:
+    """Return earliest-first, non-overlapping secret spans from canonical + protocol patterns."""
+    if not text or not text.strip():
+        return []
+    candidates: list[tuple[int, int]] = [(span.start, span.end) for span in find_secret_spans(text)]
+    for pattern, group_idx, validator in _EXTRA_PROTOCOL_SECRET_PATTERNS:
+        for match in pattern.finditer(text):
+            start, end = match.span(group_idx)
+            if start < 0 or end <= start:
+                continue
+            if not _extra_validator_ok(validator, text[start:end]):
+                continue
+            candidates.append((start, end))
+    if not candidates:
+        return []
+    candidates.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    merged: list[tuple[int, int]] = []
+    covered_until = -1
+    for start, end in candidates:
+        if start < covered_until:
+            continue
+        merged.append((start, end))
+        covered_until = end
+    return merged
+
+
+def _replace_ranges_preserve_newlines(
+    text: str,
+    ranges: list[tuple[int, int]],
+    *,
+    replacement: str,
+) -> str:
+    if not ranges:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in ranges:
+        parts.append(text[cursor:start])
+        nl_count = text[start:end].count("\n")
+        if nl_count:
+            parts.append(replacement + ("\n" * nl_count))
+        else:
+            parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def redact_tabular_cell(
+    header: str,
+    cell: str,
+    *,
+    replacement: str = RECALLED_SECRET_REDACTED,
+) -> tuple[str, int]:
+    """Screen a spreadsheet/CSV cell standalone and paired with its column header."""
+    clean_cell, hits = redact_recalled_text(cell, replacement=replacement)
+    if hits > 0:
+        return clean_cell, hits
+    clean_header = str(header or "").strip()
+    if clean_header and cell.strip():
+        pair = f"{clean_header.replace('_', ' ')}: {cell.strip()}"
+        if _collect_secret_ranges(pair):
+            return replacement, 1
+    return cell, 0
+
+
+def _screen_delimited_text(
+    text: str,
+    *,
+    delimiter: str,
+    replacement: str,
+) -> tuple[str, str, int]:
+    """Screen CSV/TSV text with header-column pairing, returning (search_text, display_text, hits)."""
+    lines = text.splitlines()
+    if len(lines) < 2:
+        ranges = _collect_secret_ranges(text)
+        return (
+            _replace_ranges_preserve_newlines(text, ranges, replacement=" "),
+            _replace_ranges_preserve_newlines(text, ranges, replacement=replacement),
+            len(ranges),
+        )
+    try:
+        rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    except csv.Error:
+        ranges = _collect_secret_ranges(text)
+        return (
+            _replace_ranges_preserve_newlines(text, ranges, replacement=" "),
+            _replace_ranges_preserve_newlines(text, ranges, replacement=replacement),
+            len(ranges),
+        )
+    if len(rows) < 2:
+        ranges = _collect_secret_ranges(text)
+        return (
+            _replace_ranges_preserve_newlines(text, ranges, replacement=" "),
+            _replace_ranges_preserve_newlines(text, ranges, replacement=replacement),
+            len(ranges),
+        )
+    headers = [str(col or "").strip() for col in rows[0]]
+    search_rows: list[list[str]] = []
+    display_rows: list[list[str]] = []
+    total_hits = 0
+    for row_idx, row in enumerate(rows):
+        s_row: list[str] = []
+        d_row: list[str] = []
+        for col_idx, cell in enumerate(row):
+            ranges = _collect_secret_ranges(cell)
+            if ranges:
+                s_row.append(_replace_ranges_preserve_newlines(cell, ranges, replacement=" "))
+                d_row.append(
+                    _replace_ranges_preserve_newlines(cell, ranges, replacement=replacement)
+                )
+                total_hits += len(ranges)
+                continue
+            if row_idx > 0 and col_idx < len(headers) and headers[col_idx] and cell.strip():
+                pair = f"{headers[col_idx].replace('_', ' ')}: {cell.strip()}"
+                if _collect_secret_ranges(pair):
+                    s_row.append(" ")
+                    d_row.append(replacement)
+                    total_hits += 1
+                    continue
+            s_row.append(cell)
+            d_row.append(cell)
+        search_rows.append(s_row)
+        display_rows.append(d_row)
+    if total_hits == 0:
+        return text, text, 0
+    s_buf = io.StringIO()
+    d_buf = io.StringIO()
+    csv.writer(s_buf, delimiter=delimiter, lineterminator="\n").writerows(search_rows)
+    csv.writer(d_buf, delimiter=delimiter, lineterminator="\n").writerows(display_rows)
+    trailing = "\n" if text.endswith("\n") else ""
+    s_out = s_buf.getvalue().rstrip("\n") + trailing
+    d_out = d_buf.getvalue().rstrip("\n") + trailing
+    return s_out, d_out, total_hits
+
+
+def strip_secrets_for_search(
+    text: str,
+    *,
+    filename: str = "",
+    replacement: str = RECALLED_SECRET_REDACTED,
+) -> tuple[str, str, int]:
+    """Screen text BEFORE search/tokenization AND emission.
+
+    Returns ``(search_haystack, redacted_display_text, hit_count)`` where:
+    - ``search_haystack`` replaces every secret span with whitespace (so neither the raw secret
+      NOR the redaction placeholder can act as a search oracle!), preserving exact line indices.
+    - ``redacted_display_text`` replaces every secret span with ``replacement``, preserving
+      line indices for snippet extraction.
+    """
+    if not text:
+        return "", "", 0
+    ext = Path(str(filename or "")).suffix.lower() if filename else ""
+    if ext in {".csv", ".tsv"}:
+        s_tab, d_tab, tab_hits = _screen_delimited_text(
+            text,
+            delimiter="\t" if ext == ".tsv" else ",",
+            replacement=replacement,
+        )
+        # Second pass across full text for any cross-cell or multiline secrets (e.g. PEM).
+        extra_s = _collect_secret_ranges(s_tab)
+        extra_d = _collect_secret_ranges(d_tab)
+        if extra_s or extra_d:
+            s_tab = _replace_ranges_preserve_newlines(s_tab, extra_s, replacement=" ")
+            d_tab = _replace_ranges_preserve_newlines(d_tab, extra_d, replacement=replacement)
+            tab_hits += max(len(extra_s), len(extra_d))
+        return s_tab, d_tab, tab_hits
+    ranges = _collect_secret_ranges(text)
+    if not ranges:
+        return text, text, 0
+    return (
+        _replace_ranges_preserve_newlines(text, ranges, replacement=" "),
+        _replace_ranges_preserve_newlines(text, ranges, replacement=replacement),
+        len(ranges),
+    )
+
+
+def redact_recalled_text(
+    text: str,
+    *,
+    filename: str = "",
+    replacement: str = RECALLED_SECRET_REDACTED,
+) -> tuple[str, int]:
+    """Redact all detected credentials, cards, IDs, IBANs, PEMs, HFG:, and one_secret_ref: spans."""
+    if not text:
+        return "", 0
+    _, redacted, hits = strip_secrets_for_search(text, filename=filename, replacement=replacement)
+    return redacted, hits
+
+
+def strip_secret_spans(
+    text: str,
+    *,
+    replacement: str = "[credential omitted]",
+) -> tuple[str, int]:
     """Replace all detected credential/secret spans with neutral omission markers."""
     if not text:
         return "", 0
-    spans = find_secret_spans(text)
-    if not spans:
+    ranges = _collect_secret_ranges(text)
+    if not ranges:
         return text, 0
     parts: list[str] = []
     cursor = 0
-    for span in spans:
-        parts.append(text[cursor : span.start])
-        parts.append("[credential omitted]")
-        cursor = span.end
+    for start, end in ranges:
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
     parts.append(text[cursor:])
-    return "".join(parts), len(spans)
+    return "".join(parts), len(ranges)
+
+
+class DigestRankerPort(Protocol):
+    """Pluggable strategy ordering Personal Wiki page summaries before packing `hot.md.enc`."""
+
+    def rank_summaries(
+        self,
+        summaries: Sequence[dict[str, Any]],
+        *,
+        pinned_folders: frozenset[str] = frozenset(),
+        pinned_page_ids: frozenset[str] = frozenset(),
+    ) -> list[dict[str, Any]]: ...
+
+
+class RecencyPriorityDigestRanker:
+    """Deterministic ranker placing pinned folders/pages ahead of newest-first recency.
+
+    Guarantees critical standing facts (allergies, hard constraints) never evict under
+    the 8,000-character `hot.md.enc` ceiling while avoiding any alphabetical cutoff.
+    """
+
+    def __init__(
+        self,
+        *,
+        pinned_folders: Iterable[str] = (),
+        pinned_page_ids: Iterable[str] = (),
+    ) -> None:
+        self.pinned_folders = frozenset(
+            str(folder).strip().strip("/").lower()
+            for folder in pinned_folders
+            if str(folder or "").strip()
+        )
+        self.pinned_page_ids = frozenset(
+            str(pid).strip() for pid in pinned_page_ids if str(pid or "").strip()
+        )
+
+    @staticmethod
+    def _folder_matches_pin(folder: str, pinned_folders: frozenset[str]) -> bool:
+        if not pinned_folders:
+            return False
+        norm = str(folder or "").strip().strip("/").lower()
+        if not norm:
+            return False
+        return norm in pinned_folders or any(norm.startswith(f"{pin}/") for pin in pinned_folders)
+
+    def rank_summaries(
+        self,
+        summaries: Sequence[dict[str, Any]],
+        *,
+        pinned_folders: frozenset[str] = frozenset(),
+        pinned_page_ids: frozenset[str] = frozenset(),
+    ) -> list[dict[str, Any]]:
+        all_pinned_folders = self.pinned_folders | frozenset(
+            str(folder).strip().strip("/").lower()
+            for folder in pinned_folders
+            if str(folder or "").strip()
+        )
+        all_pinned_pages = self.pinned_page_ids | frozenset(
+            str(pid).strip() for pid in pinned_page_ids if str(pid or "").strip()
+        )
+
+        def _sort_key(item: dict[str, Any]) -> tuple[int, int, str]:
+            page_id = str(item.get("page_id") or "")
+            folder = str(item.get("folder") or "")
+            is_pinned = int(
+                bool(item.get("pinned"))
+                or page_id in all_pinned_pages
+                or self._folder_matches_pin(folder, all_pinned_folders)
+            )
+            updated_at = int(item.get("updated_at") or 0)
+            return (-is_pinned, -updated_at, page_id)
+
+        return sorted(summaries, key=_sort_key)
 
 
 _CREDENTIAL_LABEL_ONLY_RE = (
@@ -118,9 +480,24 @@ class WikiKnowledgeWriter:
         library: WikiLibrary,
         *,
         pod_memory_service: Any = None,
+        pinned_folders: Iterable[str] = (),
+        pinned_page_ids: Iterable[str] = (),
+        digest_ranker: DigestRankerPort | None = None,
     ) -> None:
         self.library = library
         self.pod_memory_service = pod_memory_service
+        self.pinned_folders = frozenset(
+            str(folder).strip().strip("/").lower()
+            for folder in pinned_folders
+            if str(folder or "").strip()
+        )
+        self.pinned_page_ids = frozenset(
+            str(pid).strip() for pid in pinned_page_ids if str(pid or "").strip()
+        )
+        self.digest_ranker: DigestRankerPort = digest_ranker or RecencyPriorityDigestRanker(
+            pinned_folders=self.pinned_folders,
+            pinned_page_ids=self.pinned_page_ids,
+        )
         self._abort_epoch = 0
         self._abort_reason: str | None = None
 
@@ -176,15 +553,49 @@ class WikiKnowledgeWriter:
     def tombstone_id_for_target(self, target_kind: str, target_id: str, gen: int) -> str:
         return f"wtb_{self._opaque_hex(f'tb:{target_kind}:{target_id}:{gen}')}"
 
-    async def refresh_hot_digest(self) -> str:
-        """Rebuild bounded root/hot.md.enc (<= 8,000 chars) from active, non-tombstoned claims."""
+    async def refresh_hot_digest(
+        self,
+        *,
+        pinned_folders: Iterable[str] = (),
+        pinned_page_ids: Iterable[str] = (),
+    ) -> str:
+        """Rebuild bounded root/hot.md.enc (<= 8,000 chars) with pinned priority + newest-first recency."""
         tombstones = await self.library.list_tombstones()
         dead_claims = {tb["target_id"] for tb in tombstones if tb["target_kind"] == "claim"}
         dead_pages = {tb["target_id"] for tb in tombstones if tb["target_kind"] == "page"}
         dead_sources = {tb["target_id"] for tb in tombstones if tb["target_kind"] == "source"}
 
-        summaries = await self.library.list_pages()
-        summaries.sort(key=lambda item: (-int(item["updated_at"]), item["page_id"]))
+        stored_pins: dict[str, list[str]] = {"pinned_folders": [], "pinned_page_ids": []}
+        get_pins = getattr(self.library, "get_hot_digest_pins", None)
+        if callable(get_pins):
+            stored_pins = await get_pins()
+
+        effective_pinned_folders = (
+            self.pinned_folders
+            | frozenset(
+                str(f).strip().strip("/").lower()
+                for f in stored_pins.get("pinned_folders", ())
+                if str(f or "").strip()
+            )
+            | frozenset(
+                str(f).strip().strip("/").lower() for f in pinned_folders if str(f or "").strip()
+            )
+        )
+        effective_pinned_pages = (
+            self.pinned_page_ids
+            | frozenset(
+                str(pid).strip()
+                for pid in stored_pins.get("pinned_page_ids", ())
+                if str(pid or "").strip()
+            )
+            | frozenset(str(pid).strip() for pid in pinned_page_ids if str(pid or "").strip())
+        )
+
+        summaries = self.digest_ranker.rank_summaries(
+            await self.library.list_pages(),
+            pinned_folders=effective_pinned_folders,
+            pinned_page_ids=effective_pinned_pages,
+        )
 
         header = "# Personal Wiki Hot Digest\n"
         lines: list[str] = [header]
@@ -204,13 +615,20 @@ class WikiKnowledgeWriter:
                 and c["claim_id"] not in dead_claims
                 and not any(src in dead_sources for src in c["source_ids"])
             ]
+            active_claims.sort(
+                key=lambda c: (str(c.get("observed_at") or ""), str(c.get("claim_id") or "")),
+                reverse=True,
+            )
             if (page["claims"] and not active_claims) or (not active_claims and not page["tldr"]):
                 continue
-            section_lines = [f"\n## {page['title']} ({page['page_id']}@r{page['revision']})"]
+            clean_title, _ = strip_secret_spans(str(page["title"]))
+            section_lines = [f"\n## {clean_title} ({page['page_id']}@r{page['revision']})"]
             if page["tldr"]:
-                section_lines.append(f"- Summary: {page['tldr']}")
+                clean_tldr, _ = strip_secret_spans(str(page["tldr"]))
+                section_lines.append(f"- Summary: {clean_tldr}")
             for claim in active_claims[:8]:
-                section_lines.append(f"- [{claim['claim_id']}] {claim['statement']}")
+                clean_stmt, _ = strip_secret_spans(str(claim["statement"]))
+                section_lines.append(f"- [{claim['claim_id']}] {clean_stmt}")
             block = "\n".join(section_lines) + "\n"
             if used + len(block) > WIKI_HOT_MAX_CHARS:
                 # Fit individual lines if possible without exceeding WIKI_HOT_MAX_CHARS

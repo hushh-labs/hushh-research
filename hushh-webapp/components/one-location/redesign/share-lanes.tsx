@@ -14,7 +14,8 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { ChevronDown, Siren } from "@/components/icons";
+import { ChevronDown } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 
 import { Button } from "@/components/ui/button";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
@@ -136,10 +137,7 @@ export function ShareLaneRow({
           comparison && isSms && "text-[color:var(--app-destructive)]",
         )}>
           {isSms && !category ? (
-            <Siren
-              className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-destructive)]"
-              aria-hidden="true"
-            />
+            <SmsTextIcon size="xs" />
           ) : null}
           {category && grant.shareKind !== "pin" ? counterpartName : category
             ? `${counterpartName} · ${grantLaneLabel(grant)}` : comparison && isSms ? "SMS" : grantLaneLabel(grant)}
