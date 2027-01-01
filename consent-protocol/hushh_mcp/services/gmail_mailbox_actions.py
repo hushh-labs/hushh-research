@@ -51,7 +51,7 @@ _FIXED_LABEL_CHANGES: dict[str, tuple[list[str], list[str]]] = {
 def label_changes(action: str, label_id: str | None) -> tuple[list[str], list[str]]:
     """``(added, removed)`` labels for one reviewed change. Trash is its own Gmail call."""
     if action == "trash":
-        return [], ["INBOX"]
+        return [], ["INBOX", "SPAM"]
     if action not in LABEL_ACTIONS:
         return _FIXED_LABEL_CHANGES[action]
     if label_id == "SPAM":

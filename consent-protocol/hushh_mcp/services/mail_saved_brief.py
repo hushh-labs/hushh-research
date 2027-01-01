@@ -108,6 +108,8 @@ class _Row:
     reply: bool = False
     # Nothing says it matters now, and it is not due soon.
     calm: bool = False
+    # It matters now, or it is due soon.
+    pressing: bool = False
     # Its conversation has a newer email that is not read yet.
     behind: bool = False
 
@@ -158,17 +160,17 @@ def _followup_asks(item: OpenFollowup) -> set[tuple[str, str, str]]:
     return {(item.connection, source, quote) for source, quote in item.quotes}
 
 
-def _calm(card: dict[str, Any], today: date) -> bool:
+def _soon(due: date | None, today: date) -> bool:
+    return due is not None and -STALE_OVERDUE_DAYS <= (due - today).days <= SOON_DAYS
+
+
+def _pressing(card: dict[str, Any], today: date) -> bool:
     signals = card.get("signals")
-    # An item nobody graded is not one that can wait.
-    if (
-        not card.get("priority")
-        or level_of(card) not in ("routine", "low")
-        or (isinstance(signals, dict) and signals.get("starred"))
-    ):
-        return False
-    due = _day((card.get("due") or {}).get("date"))
-    return not due or not -STALE_OVERDUE_DAYS <= (due - today).days <= SOON_DAYS
+    return (
+        level_of(card) not in ("routine", "low")
+        or bool(isinstance(signals, dict) and signals.get("starred"))
+        or _soon(_day((card.get("due") or {}).get("date")), today)
+    )
 
 
 def _rows(
@@ -210,7 +212,9 @@ def _rows(
             due,
             on,
             reply,
-            calm=_calm(card, today),
+            # An item nobody graded is not one that can wait.
+            calm=bool(card.get("priority")) and not _pressing(card, today),
+            pressing=_pressing(card, today),
             behind=(box.connection, str(card.get("conversation"))) in unread,
         )
 
@@ -226,6 +230,7 @@ def _rows(
             _day(item.due),
             on,
             item.owed,
+            pressing=_soon(_day(item.due), today),
             behind=(item.connection, talks.get(item.thread, "")) in unread,
         )
 
@@ -359,6 +364,7 @@ def saved_brief(
     if scope == "can_wait":
         calm = [row for row in needs if row.calm]
         sooner, needs = len(needs) - len(calm), calm
+        waiting, news = ([row for row in rows if not row.pressing] for rows in (waiting, news))
     owed = len(needs)
     if since:
         needs, waiting, news = (

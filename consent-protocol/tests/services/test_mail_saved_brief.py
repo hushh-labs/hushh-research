@@ -373,8 +373,10 @@ def test_what_can_wait_leaves_out_what_is_due_or_matters():
         {**card("m3", "Pick a logo"), "priority": {"level": "low"}},
         card("m4", "Not graded"),
     ]
-    choices = {**NONE, "followups": [followup("m9", "Read the draft")]}
+    late = {**followup("m8", "Ask about the quote", owed=False), "due": "2026-12-26"}
+    choices = {**NONE, "followups": [followup("m9", "Read the draft"), late]}
     text = brief([box(cards)], choices, scope="can_wait").text
+    assert "Ask about the quote" not in text
     assert text.startswith("1 thing can wait.") and "Pick a logo" in text
     assert "4 other things still need you" in text
     assert not any(

@@ -1000,6 +1000,16 @@ async def test_undo_in_chat_puts_back_exactly_what_changed(gmail, client, action
     assert client.post(path, headers=SESSION).status_code == 409, "Undo works once"
 
 
+def test_undoing_trashed_spam_puts_it_back_in_spam():
+    from hushh_mcp.services.pod_gmail_mailbox import undo_steps
+
+    before = {"a": ["SPAM"], "b": ["INBOX", "UNREAD"], "c": []}
+    assert undo_steps("trash", None, ["a", "b", "c"], before) == [
+        {"ids": ["b"], "add": ["INBOX"], "remove": []},
+        {"ids": ["a"], "add": ["SPAM"], "remove": []},
+    ]
+
+
 async def test_a_clean_up_leaves_out_what_still_matters(gmail, client):
     from hushh_mcp.services import pod_mail_saved_findings as findings
 

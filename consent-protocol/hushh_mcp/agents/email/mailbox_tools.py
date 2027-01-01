@@ -387,11 +387,16 @@ async def propose_gmail_mailbox_change(
     if proposal["status"] == "no_match":
         return {
             "status": "no_match",
-            "message": "No emails matched that description, so nothing was prepared.",
+            "message": (
+                "Every recent email is starred, important or still open in Mail, so nothing was"
+                " prepared. Name a sender or a topic to clean up older ones."
+                if spare
+                else "No emails matched that description, so nothing was prepared."
+            ),
         }
     summary, confirm_label = _summary(resolved_action, resolved_label, preview)
     if spare:
-        summary += " Starred, important and still open emails are left out."
+        summary += " Emails that are starred, important or listed as open in Mail are left out."
     messages = [
         {
             "subject": item.get("subject"),

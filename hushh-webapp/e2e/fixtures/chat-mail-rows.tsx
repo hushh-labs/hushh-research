@@ -50,7 +50,7 @@ createRoot(document.getElementById("root")!).render(
     {/* The sources list shows the same row outside the answer's own text style. */}
     <MailRowsProvider rows={rows} onChatAction={act}><MailRowActions number={4} onAction={act} /></MailRowsProvider>
     <div data-mail-cards="" className="space-y-5 pt-5">
-      <SpecialistDirectiveCard brand="gmail" summary="Archive 2 emails. Starred, important and still open emails are left out."
+      <SpecialistDirectiveCard brand="gmail" summary="Archive 2 emails. Emails that are starred, important or listed as open in Mail are left out."
         items={gmailMailboxDetails(CHANGE)} confirmLabel="Archive" onConfirm={nothing} onCancel={nothing} />
       <CalendarUndoButton undo={UNDO as never} onUndo={async () => {}} />
       <EmailDraftCard initialInstruction="Draft a reply. Don't send it." initialDraft={DRAFT} primaryAction="save_draft"

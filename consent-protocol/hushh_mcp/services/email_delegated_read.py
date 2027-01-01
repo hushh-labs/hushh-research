@@ -1242,8 +1242,8 @@ async def run_delegated_mail_read(
             if plan.operation == "list_can_wait":
                 return _result(
                     conversation_id,
-                    "I can't tell what can wait until Mail has read your inbox. "
-                    "Open [Mail](/one/gmail) to start that.",
+                    "I couldn't work out what can wait just now. "
+                    "[Mail](/one/gmail) shows what still needs you.",
                     "ok",
                 )
             if plan.operation == "mail_brief":
