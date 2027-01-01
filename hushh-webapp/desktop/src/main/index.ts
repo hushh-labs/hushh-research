@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
+import type { Session } from "electron";
 import path from "node:path";
 
 import { addAccount } from "./account/account";
@@ -18,7 +19,7 @@ import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
-import { lastPlace, rememberPlace } from "./window-place";
+import { lastPlace, measureShift, rememberPlace } from "./window-place";
 import { keepOnOne, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
@@ -56,12 +57,19 @@ function start() {
 
   void app.whenReady().then(() => {
     addLocation(desktop, limitPermissions(desktop, session.defaultSession));
+    if (process.platform !== "darwin") turnOffSpelling(session.defaultSession);
     limitRequests(session.defaultSession, account);
     servePages(pages, (request) => answerApi(account, request));
     addParts();
     addMenus();
     openWindow();
   });
+}
+
+/** Chromium fetches its dictionary from Google, even with spelling off in the window. The Mac has its own. */
+function turnOffSpelling(pages: Session) {
+  pages.setSpellCheckerLanguages([]);
+  pages.setSpellCheckerEnabled(false);
 }
 
 /** Each part of the app plugs into `desktop`, one line each. */
@@ -85,6 +93,7 @@ function openWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e10" : "#f2f2f7",
     webPreferences: buildHardenedWebPreferences(path.join(root, "out/preload.cjs")),
   });
+  measureShift(window, place);
   if (maximized) window.maximize();
   desktop.window = window;
   recover(window);

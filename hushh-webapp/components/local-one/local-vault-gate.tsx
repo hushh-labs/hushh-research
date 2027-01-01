@@ -32,8 +32,29 @@ export function LocalVaultGate({
 }) {
   const [forgot, setForgot] = useState(false);
 
+  /** A recovery key that was never confirmed as saved may be lost, so a new one takes its place. */
+  async function open(password: string) {
+    if (await vault.needsRecoveryKey()) {
+      const made = await vault.renewRecoveryKey(password);
+      if (!made) return false;
+      onRecoveryKey(made.recoveryKey);
+    }
+    return vault.unlock(password);
+  }
+
   if (recoveryKey)
-    return <RecoveryKeyDialog open recoveryKey={recoveryKey} onContinue={() => onRecoveryKey("")} />;
+    return <RecoveryKeyDialog open recoveryKey={recoveryKey} onContinue={() => void vault.confirmRecoveryKey().then(() => onRecoveryKey(""))} />;
+
+  if (state === "newer")
+    return (
+      <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-2 px-6 py-10">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Update One</h1>
+        <p className="text-[15px] leading-6 text-muted-foreground">
+          A newer version of One made the vault on this computer. Install that version to open it.
+          Your chats and files are still there.
+        </p>
+      </main>
+    );
 
   if (state === "none")
     return (
@@ -76,7 +97,7 @@ export function LocalVaultGate({
       fields={["password"]}
       action="Unlock"
       onSubmit={async ({ password }) =>
-        (await vault.unlock(password)) ? "" : "That password doesn't open this vault."
+        (await open(password)) ? "" : "That password doesn't open this vault."
       }
     >
       <Button variant="link" type="button" onClick={() => setForgot(true)}>

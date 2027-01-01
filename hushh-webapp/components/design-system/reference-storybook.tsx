@@ -64,15 +64,6 @@ const STREAM_SPECIMENS: OneStreamEventItem[] = [
     href: "/one/feed",
     status: "pending",
   },
-  {
-    id: "spec-connection",
-    eventKind: "incoming_connection",
-    actorLabel: "Ankit Kumar Singh",
-    headline: "Ankit Kumar Singh wants to connect",
-    detail: "Direct encrypted sharing · Ask first by default",
-    href: "/one/connect",
-    status: "pending",
-  },
 ];
 
 function SpecimenSection({
@@ -933,8 +924,6 @@ export function ReferenceStorybook() {
                     key={specimen.id}
                     item={specimen}
                     onOpen={(item) => setLastAction(`Opened ${item.headline}`)}
-                    onAccept={(item) => setLastAction(`Accepted ${item.actorLabel}`)}
-                    onDecline={(item) => setLastAction(`Declined ${item.actorLabel}`)}
                   />
                 ))}
                 <SharedWithYouCardView

@@ -24,6 +24,7 @@ test("hardened BrowserWindow webPreferences enforce sandbox and contextIsolation
   assert.equal(prefs.webSecurity, true);
   assert.equal(prefs.allowRunningInsecureContent, false);
   assert.equal(prefs.webviewTag, false);
+  assert.equal(prefs.spellcheck, process.platform === "darwin");
   assert.throws(() => buildHardenedWebPreferences("   "));
 });
 

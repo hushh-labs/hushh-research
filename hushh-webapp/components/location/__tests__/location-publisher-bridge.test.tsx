@@ -961,37 +961,68 @@ describe("LocationPublisherBridge: Save My Soul", () => {
     expect(loadSosIncident("u1")).toBeNull();
   });
 
-  it("clears the incident on sos_stopped and keeps only the unresolved shares on sos_partially_stopped", async () => {
-    await mountBridge();
-    saveSosIncident({
-      grantIds: ["sos-a", "sos-b"],
-      startedAt: "2026-09-15T10:00:00.000Z",
-      ownerUserId: "u1",
-    });
-    await act(async () => {
-      useVoiceSessionStore
-        .getState()
-        .emitPendingResolved("pa-stop", "executed", {
-          status: "sos_partially_stopped",
-          stopped: [{ grant_id: "sos-a", user_id: "alice", display_name: "Alice" }],
-          unresolved: [{ grant_id: "sos-b", user_id: "bob", display_name: "Bob" }],
-          unresolved_grant_ids: ["sos-b"],
-        });
-    });
-    expect(loadSosIncident("u1")).toEqual({
-      grantIds: ["sos-b"],
-      startedAt: "2026-09-15T10:00:00.000Z",
-      ownerUserId: "u1",
-    });
-    await act(async () => {
-      useVoiceSessionStore
-        .getState()
-        .emitToolResult("stop_save_my_soul", {
-          status: "sos_stopped",
-          stopped_count: 1,
-        });
-    });
-    expect(loadSosIncident("u1")).toBeNull();
-    expect(mocks.service.revokeGrant).not.toHaveBeenCalled();
+  it("clears the incident, patches cached SOS grants revoked, and broadcasts workspace refresh on sos_stopped", async () => {
+    const { OneLocationStateResource } = await import("@/lib/one-location/one-location-state-resource");
+    const { subscribeToOneLocationStateChanges } = await import("@/lib/one-location/one-location-state-events");
+    OneLocationStateResource.write("u1", {
+      ...(mocks.state.value as Record<string, unknown>),
+      ownerGrants: [
+        { id: "sos-a", ownerUserId: "u1", recipientUserId: "alice", recipientKeyId: "k-alice", status: "active", shareKind: "sos", consentScope: "location.live", capabilityScopes: [], durationHours: 8, expiresAt: null },
+        { id: "sos-b", ownerUserId: "u1", recipientUserId: "bob", recipientKeyId: "k-bob", status: "active", shareKind: "sos", consentScope: "location.live", capabilityScopes: [], durationHours: 8, expiresAt: null },
+      ],
+    } as never);
+    const changes: Array<{ userId: string; domains: string[]; notificationType?: string }> = [];
+    const unsubscribe = subscribeToOneLocationStateChanges((detail) => changes.push(detail));
+    try {
+      await mountBridge();
+      saveSosIncident({
+        grantIds: ["sos-a", "sos-b"],
+        startedAt: "2026-09-15T10:00:00.000Z",
+        ownerUserId: "u1",
+      });
+      await act(async () => {
+        useVoiceSessionStore
+          .getState()
+          .emitPendingResolved("pa-stop", "executed", {
+            status: "sos_partially_stopped",
+            stopped: [{ grant_id: "sos-a", user_id: "alice", display_name: "Alice" }],
+            unresolved: [{ grant_id: "sos-b", user_id: "bob", display_name: "Bob" }],
+            unresolved_grant_ids: ["sos-b"],
+          });
+      });
+      expect(loadSosIncident("u1")).toEqual({
+        grantIds: ["sos-b"],
+        startedAt: "2026-09-15T10:00:00.000Z",
+        ownerUserId: "u1",
+      });
+      expect(
+        OneLocationStateResource.readPresentation("u1")?.ownerGrants.map((g) => [g.id, g.status]),
+      ).toEqual([
+        ["sos-a", "revoked"],
+        ["sos-b", "active"],
+      ]);
+      await act(async () => {
+        useVoiceSessionStore
+          .getState()
+          .emitToolResult("stop_save_my_soul", {
+            status: "sos_stopped",
+            stopped_count: 1,
+          });
+      });
+      expect(loadSosIncident("u1")).toBeNull();
+      expect(
+        OneLocationStateResource.readPresentation("u1")?.ownerGrants.map((g) => [g.id, g.status]),
+      ).toEqual([
+        ["sos-a", "revoked"],
+        ["sos-b", "revoked"],
+      ]);
+      expect(
+        changes.some((event) => event.userId === "u1" && event.notificationType === "location_share_revoked"),
+      ).toBe(true);
+      expect(mocks.service.revokeGrant).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      OneLocationStateResource.discardAll();
+    }
   });
 });

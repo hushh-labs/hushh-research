@@ -23,13 +23,15 @@ export function useConnectedPeopleSearch({ user, userId, query, enabled }: {
   }, [authGeneration, userId]);
   const scope = enabled && user && sessionOwner && query && !tooLong ? JSON.stringify([sessionOwner.userId, sessionOwner.generation, query]) : null;
   const currentScope = useRef(scope); currentScope.current = scope;
+  const userRef = useRef(user); userRef.current = user;
   const generation = useRef(0);
   const pending = useRef<{ scope: string } | null>(null);
   const retireSearch = useCallback(() => { ++generation.current; pending.current = null; }, []);
   const [stored, setStored] = useState<Snapshot | null>(null);
   const snapshot = scope && stored?.scope === scope ? stored : null;
   const loadPage = useCallback(async (page: number) => {
-    if (!scope || !user || !userId || !sessionOwner || !isValidatedAuthSessionOwnerCurrent(sessionOwner) || currentScope.current !== scope || pending.current?.scope === scope) return;
+    const activeUser = userRef.current;
+    if (!scope || !activeUser || !userId || !sessionOwner || !isValidatedAuthSessionOwnerCurrent(sessionOwner) || currentScope.current !== scope || pending.current?.scope === scope) return;
     const lease = { scope };
     pending.current = lease;
     const revision = ++generation.current;
@@ -37,7 +39,7 @@ export function useConnectedPeopleSearch({ user, userId, query, enabled }: {
     const isCurrent = () => isCurrentSession() && pending.current === lease;
     setStored(current => ({ ...(current?.scope === scope ? current : { scope, items: [], page: 0, hasMore: false }), loading: true, error: false }));
     try {
-      const idToken = await user.getIdToken();
+      const idToken = await activeUser.getIdToken();
       if (!isCurrent()) return;
       const result = await ConnectionsService.listConnectionsPage({ idToken, query, page, limit: PAGE_SIZE });
       if (!isCurrent()) return;
@@ -60,7 +62,7 @@ export function useConnectedPeopleSearch({ user, userId, query, enabled }: {
     } finally {
       if (pending.current === lease) pending.current = null;
     }
-  }, [sessionOwner, scope, query, user, userId]);
+  }, [sessionOwner, scope, query, userId]);
   useEffect(() => {
     if (!scope) return;
     const timer = window.setTimeout(() => void loadPage(1), 180);

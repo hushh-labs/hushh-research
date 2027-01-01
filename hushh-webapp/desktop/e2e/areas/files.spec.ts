@@ -3,6 +3,7 @@
 
 import type { Page } from "@playwright/test";
 
+import { newWord } from "../harness/one";
 import type { One } from "../harness/one";
 import { area, expect, test } from "../harness/test";
 
@@ -15,7 +16,7 @@ async function openFile(one: One, page: Page, name: string) {
 
 area("no", () => {
   test("a personal file is saved and still there afterwards", async ({ one, page, metric }) => {
-    const words = `I live in Oslo. ${Date.now()}`;
+    const words = `I live in Oslo. ${newWord()}`;
     const { sheet, text, save } = await openFile(one, page, "Identity");
     await text.fill(words);
     const started = Date.now();

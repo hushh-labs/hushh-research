@@ -2592,6 +2592,8 @@ export class OneLocationService {
     includePublicLinks?: boolean;
     includeNearbyCheckIn?: boolean;
   }): Promise<RevokeAllGrantsResponse> {
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
     const response = await apiJson<RevokeAllGrantsResponse>(
       "/api/one/location/grants/revoke-all",
       {
@@ -2605,7 +2607,19 @@ export class OneLocationService {
         }),
       },
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch)) {
+      for (const id of response.revokedGrantIds ?? []) {
+        OneLocationStateResource.mergeOwnerGrant(actor.userId, { id, status: "revoked" });
+      }
+      if (Array.isArray(response.revokedLinkIds) && response.revokedLinkIds.length > 0) {
+        OneLocationStateResource.mergeRevokedPublicInvites(actor.userId, response.revokedLinkIds);
+      }
+      CacheSyncService.onConsentMutated(actor.userId);
+      dispatchConsentStateChanged({ reconcile: true, source: "location_stop" });
+      announceFeedActivity();
+    } else if (!actor) {
+      announceFeedActivity();
+    }
     return response;
   }
 

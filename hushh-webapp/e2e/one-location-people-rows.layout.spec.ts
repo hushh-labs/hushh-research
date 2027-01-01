@@ -367,8 +367,8 @@ for (const dark of [false, true]) {
             "[data-circle-overflow-count]",
           ).length,
           summaryIconCount: circlesSummary.querySelectorAll("svg").length,
-          previewChipCount: circlesSummary.querySelectorAll(
-            "[data-circle-preview-chip]",
+          avatarCount: circlesSummary.querySelectorAll(
+            "[data-circle-avatar]",
           ).length,
           pageOverflow:
             document.documentElement.scrollWidth > window.innerWidth + 1,
@@ -377,10 +377,10 @@ for (const dark of [false, true]) {
 
       expect(measurements.rows).toHaveLength(3);
       expect(measurements.pageOverflow).toBe(false);
-      expect(measurements.identityStackCount).toBe(0);
-      expect(measurements.overflowCount).toBe(0);
+      expect(measurements.identityStackCount).toBe(1);
+      expect(measurements.overflowCount).toBe(1);
       expect(measurements.summaryIconCount).toBe(2);
-      expect(measurements.previewChipCount).toBe(3);
+      expect(measurements.avatarCount).toBe(3);
       for (const row of measurements.rows) {
         expect(row.nameHeight).toBeLessThanOrEqual(22);
         expect(row.nameWhiteSpace).toBe("nowrap");

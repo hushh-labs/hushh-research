@@ -4,13 +4,13 @@
 /** Quits the app and opens it again. The only area that opens it a second time. */
 
 import { closeApp, connect, openApp } from "../harness/app";
-import { One, PASSWORD } from "../harness/one";
+import { newWord, One, PASSWORD } from "../harness/one";
 import { reportStart } from "../harness/start";
 import { area, expect, test } from "../harness/test";
 
 area("no", () => {
   test("everything is still there after quitting, and locked", async ({ one, metric }) => {
-    const words = `Kept at ${Date.now()}`;
+    const words = `Kept ${newWord()}`;
     const [, , , style] = await one.call("agent", "listFiles");
     await one.call("agent", "saveFile", "style.md", words, style.version);
 

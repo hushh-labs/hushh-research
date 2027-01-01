@@ -6,10 +6,13 @@ import type { SQLInputValue } from "node:sqlite";
 
 import { decryptData, encryptData } from "@/lib/vault/encrypt";
 
+/** Goes up when saved data changes shape, so an older One never writes into a newer vault. */
+const FORMAT = 1;
+
 export interface Entry {
   /** Unique in the whole vault. */
   id: string;
-  kind: "chat" | "message" | "file" | "task" | "schedule";
+  kind: "chat" | "message" | "file" | "task" | "schedule" | "draft";
   /** What it belongs to, such as the chat of a message. */
   parent?: string;
   value: unknown;
@@ -30,10 +33,15 @@ interface Row {
  * One's own vault encryption, and each entry carries its own id inside, so entries can't be swapped.
  */
 export class VaultStore {
+  /** Made by a newer One. Nothing in it is read or changed. */
+  readonly tooNew: boolean;
   private readonly db: DatabaseSync;
 
   constructor(file: string) {
     this.db = new DatabaseSync(file);
+    const { user_version: format } = this.db.prepare("PRAGMA user_version").get() as { user_version: number };
+    this.tooNew = format > FORMAT;
+    if (this.tooNew) return;
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
@@ -52,6 +60,7 @@ export class VaultStore {
         data TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS entries_by_parent ON entries (kind, parent, place);
+      PRAGMA user_version = ${FORMAT};
     `);
   }
 

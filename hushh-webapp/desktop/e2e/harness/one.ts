@@ -14,6 +14,12 @@ type AnyCalls = Record<string, Record<string, (...args: unknown[]) => unknown>>;
 /** With --profile, the one of that account. It never goes into a file or a log. */
 export const PASSWORD = process.env.ONE_E2E_VAULT_PASSWORD ?? "a password for tests";
 
+/** New each time. Only letters, because One refuses to save what could be a card number. */
+export const newWord = () => String(Date.now()).replace(/\d/g, (digit) => "abcdefghij"[Number(digit)]);
+
+/** How long the chat may take to react before the app goes back to its first page. */
+const COVERED_LIMIT = 3_000;
+
 export interface Answer extends LocalChatMessage {
   /** All from the press of Enter. */
   questionShownMs: number;
@@ -58,14 +64,28 @@ export class One {
       return !localProfileId;
     });
     if (isNew) await this.page.reload();
-    const vault = await this.call("vault", "status");
-    if (vault === "none") await this.call("vault", "create", PASSWORD);
-    if (vault === "locked") expect(await this.call("vault", "unlock", PASSWORD)).toBe(true);
-    await this.newChat();
+    await this.openVault();
+    try {
+      await this.newChat(COVERED_LIMIT);
+    } catch {
+      // An earlier test left the app on another page, or something open over the chat.
+      await this.page.goto(new URL("/", this.page.url()).href);
+      await this.openVault();
+      await this.newChat();
+    }
   }
 
-  async newChat() {
-    await this.button("Create new chat").click();
+  private async openVault() {
+    const vault = await this.call("vault", "status");
+    if (vault === "locked") expect(await this.call("vault", "unlock", PASSWORD)).toBe(true);
+    if (vault !== "none") return;
+    await this.call("vault", "create", PASSWORD);
+    // Otherwise the app shows a new recovery key after the next unlock.
+    await this.call("vault", "confirmRecoveryKey");
+  }
+
+  async newChat(timeout?: number) {
+    await this.button("Create new chat").click({ timeout });
     await expect(this.page.getByRole("heading", { name: "What can I do for you?" })).toBeVisible();
   }
 

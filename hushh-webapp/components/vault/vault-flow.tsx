@@ -581,6 +581,14 @@ function OwnerVaultFlow({
   const shouldShowPassphraseUnlock =
     !hasActiveGeneratedWrapper || unlockWithPassphraseFallback;
 
+  // A filled password leaves the cursor in front of it. Typing should carry on after it, so a cursor
+  // still at the very start moves to the end. One the person placed or a selection is left alone.
+  const moveCursorAfterPassword = useCallback((field: HTMLInputElement) => {
+    const end = field.value.length;
+    if (!end || document.activeElement !== field || field.selectionStart !== 0 || field.selectionEnd !== 0) return;
+    field.setSelectionRange(end, end);
+  }, []);
+
   // Password managers can autofill the vault password without firing React's
   // onChange or CSS animationstart on initial paint. Probe the DOM input on
   // mount and briefly after so the Unlock button activates immediately.
@@ -594,6 +602,7 @@ function OwnerVaultFlow({
       if (el.value) {
         setPassphrase(el.value);
         setPasswordAutofilled(true);
+        moveCursorAfterPassword(el);
         return;
       }
       const matchesAutofillSelector = (selector: string): boolean => {
@@ -621,7 +630,7 @@ function OwnerVaultFlow({
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, [step, shouldShowPassphraseUnlock]);
+  }, [step, shouldShowPassphraseUnlock, moveCursorAfterPassword]);
   const createPassphraseTooShort =
     step === "create" && passphrase.length > 0 && passphrase.length < 8;
   const createPassphraseMismatch =
@@ -2463,7 +2472,9 @@ function OwnerVaultFlow({
                         if (nextValue !== passphrase) setPassphrase(nextValue);
                         if (nextValue) setPasswordAutofilled(true);
                         else setPasswordAutofilled(false);
+                        if (!passphrase) moveCursorAfterPassword(e.currentTarget);
                       }}
+                      onFocus={(event) => moveCursorAfterPassword(event.currentTarget)}
                       onCompositionStart={() => {
                         passphraseComposingRef.current = true;
                         setPassphraseComposing(true);
@@ -2474,6 +2485,8 @@ function OwnerVaultFlow({
                         setPassphraseComposing(false);
                       }}
                       onKeyDown={(event) => {
+                        // The browser may hand over a filled password only now, before this key is typed.
+                        if (!passphrase) moveCursorAfterPassword(event.currentTarget);
                         if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                         event.preventDefault();
                         void handleUnlockPassphrase();
@@ -2482,11 +2495,14 @@ function OwnerVaultFlow({
                         if (event.animationName === "vault-password-autofilled") {
                           setPasswordAutofilled(true);
                           if (event.currentTarget.value) setPassphrase(event.currentTarget.value);
+                          moveCursorAfterPassword(event.currentTarget);
                         } else if (event.animationName === "vault-password-autofill-cleared") {
                           setPasswordAutofilled(false);
                         }
                       }}
                       data-vault-password=""
+                      // While the browser shows the dots but withholds the text, a cursor can only sit in front of them.
+                      style={passwordAutofilled && !passphrase ? { caretColor: "transparent" } : undefined}
                       autoFocus
                       autoComplete="current-password"
                       autoCorrect="off"

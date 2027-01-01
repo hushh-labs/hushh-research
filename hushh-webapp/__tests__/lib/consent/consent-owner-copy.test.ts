@@ -15,6 +15,8 @@ import {
   formatDecideBy,
   formatRequestedAt,
   parseConsentInstant,
+  plainEnglishConsentAccessExplanation,
+  plainEnglishConsentTrailLabel,
 } from "@/lib/consent/consent-owner-copy";
 import {
   mergeConsentSharePreviews,
@@ -141,6 +143,42 @@ describe("the request's own labels", () => {
       metadata: { request_source: "one_person_profile" } })).toBe("Food preferences");
     expect(consentEntryInformationLabel({ scope: "attr.food.preferences.kind", scope_description: "Preferences" }))
       .toBe(consentInformationLabel({ scope: "attr.food.preferences.kind" }));
+  });
+
+  it("replaces raw nested portfolio scope slugs with plain-English wording and explanations", () => {
+    const scope = "attr.financial.portfolio.account_summary.investment_gain_loss";
+    expect(
+      consentEntryInformationLabel({
+        scope,
+        scope_description: "Account summary investment gain loss",
+        metadata: { request_source: "one_person_profile" },
+      }),
+    ).toBe("Portfolio investment gain or loss");
+    expect(
+      plainEnglishConsentAccessExplanation({
+        scope,
+        scope_description: "Account summary investment gain loss",
+      }),
+    ).toBe(
+      "Your overall investment gain or loss from your portfolio account summary.",
+    );
+    expect(
+      plainEnglishConsentTrailLabel({
+        scope,
+        label: null,
+      }),
+    ).toBe("Portfolio investment gain or loss");
+    expect(
+      plainEnglishConsentTrailLabel({
+        scope: "attr.shopping.receipts",
+        label: "Receipts",
+      }),
+    ).toBe("Receipts");
+    expect(
+      consentInformationLabel({
+        scope: "attr.financial.portfolio.account_summary.realized_short_term_gain",
+      }),
+    ).toBe("Realized short term gain (Portfolio)");
   });
 });
 

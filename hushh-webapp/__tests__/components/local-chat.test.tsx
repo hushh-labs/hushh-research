@@ -1,15 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const place = vi.hoisted(() => ({ pathname: "/" }));
+const place = vi.hoisted(() => ({ pathname: "/", search: "" }));
 vi.mock("next/navigation", async (original) => ({
   ...(await original<typeof import("next/navigation")>()),
   usePathname: () => place.pathname,
+  useSearchParams: () => new URLSearchParams(place.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
 import { LocalChat } from "@/components/local-one/local-chat";
-import type { LocalAgentBridge, LocalChatMessage } from "@/lib/desktop/agent";
+import type { LocalAgentBridge, LocalChatMessage, LocalDraft } from "@/lib/desktop/agent";
 
 const at = "2026-12-31T10:00:00.000Z";
 const message = (id: string, role: "user" | "assistant", text: string): LocalChatMessage => ({
@@ -26,6 +27,14 @@ const agent = {
   rateReply: vi.fn(async () => {}),
   renameChat: vi.fn(async () => {}),
   searchChats: vi.fn(async () => []),
+  listDrafts: vi.fn(async (): Promise<LocalDraft[]> => []),
+  saveDraft: vi.fn(async () => {}),
+  stop: vi.fn(async () => {}),
+  listFiles: vi.fn(async () => [{ name: "memory.md", text: "- Likes tea\n- Has a cat" }]),
+  listPlans: vi.fn(async () => ({
+    tasks: [{ id: "t1", title: "Pay rent", dueAt: "2026-12-30T10:00:00.000Z", completed: false }],
+    schedules: [],
+  })),
   onNotice: () => () => {},
   onMessage: () => () => {},
 };
@@ -47,6 +56,8 @@ describe("the offline chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     place.pathname = "/";
+    place.search = "";
+    window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     saved = [
       message("q1", "user", "First"), message("a1", "assistant", "Uno"),
@@ -103,27 +114,114 @@ describe("the offline chat", () => {
     expect(agent.send).toHaveBeenCalledWith("> One: Uno\n\nWhy?", "chat:1", []);
   });
 
+  it("shows the quoted words of a reply as a quote", async () => {
+    saved = [message("q1", "user", "> One: Uno\n\nWhy?"), message("a1", "assistant", "Dos")];
+    await show();
+    expect(screen.getByText("Uno")).toBeTruthy();
+    expect(screen.queryByText(/> One/)).toBeNull();
+  });
+
+  it("follows new messages at the end, and offers the way back from further up", async () => {
+    await show();
+    const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    const box = screen.getByText("Dos").closest<HTMLElement>(".overflow-y-auto")!;
+    Object.defineProperties(box, { scrollHeight: { value: 2_000 }, clientHeight: { value: 500 } });
+    const field = screen.getByRole("textbox", { name: "Message One" });
+    const send = async () => {
+      fireEvent.change(field, { target: { value: "More" } });
+      scrolled.mockClear();
+      await act(async () => void fireEvent.submit(field.closest("form")!));
+    };
+    await send();
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+
+    box.scrollTop = 100;
+    fireEvent.scroll(box);
+    scrolled.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(scrolled).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+
+  it("asks again after Stop without adding the question twice", async () => {
+    saved = [message("q1", "user", "Second"), { ...message("a1", "assistant", "Dos"), status: "stopped" }];
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Better");
+    expect(agent.regenerate).toHaveBeenCalledWith("a1");
+    expect(screen.getAllByText("Second")).toHaveLength(1);
+  });
+
+  it("brings back an unsent message, and keeps it with its chat", async () => {
+    agent.listDrafts.mockResolvedValueOnce([{ chatId: "chat:1", text: "Half a thought" }]);
+    const onLock = vi.fn();
+    render(<LocalChat agent={agent as unknown as LocalAgentBridge} onChangeModel={() => {}} onLock={onLock} />);
+    await screen.findByText("Dos");
+    const field = () => screen.getByRole("textbox", { name: "Message One" }) as HTMLTextAreaElement;
+    expect(field().value).toBe("Half a thought");
+    fireEvent.click(screen.getAllByRole("button", { name: /new chat/i })[0]!);
+    expect(field().value).toBe("");
+    fireEvent.change(field(), { target: { value: "Something new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+    await waitFor(() => expect(onLock).toHaveBeenCalled());
+    expect(agent.saveDraft).toHaveBeenCalledWith(null, "Something new");
+  });
+
   it("opens Dashboard, Connect and Feed, and keeps the draft", async () => {
     const pushed = vi.spyOn(window.history, "pushState");
     const view = await show();
     const field = () => screen.getByRole("textbox", { name: "Message One" }) as HTMLTextAreaElement;
     fireEvent.change(field(), { target: { value: "Half a thought" } });
-    const pages = { Dashboard: "/one", Connect: "/one/connect", Feed: "/one/feed" };
+    const pages = [
+      ["Dashboard", "/one", /^Agents/],
+      ["Connect", "/one/connect", "Connect"],
+      ["Feed", "/one/feed", "Feed"],
+    ] as const;
     const again = () =>
       view.rerender(
         <LocalChat agent={agent as unknown as LocalAgentBridge} onChangeModel={() => {}} onLock={() => {}} />,
       );
-    for (const [label, address] of Object.entries(pages)) {
+    for (const [label, address, heading] of pages) {
       fireEvent.click(screen.getByRole("button", { name: label }));
       expect(pushed).toHaveBeenLastCalledWith(null, "", address);
       place.pathname = address;
       again();
-      expect(screen.getByRole("heading", { name: label })).toBeTruthy();
-      expect(screen.getByText(/needs an account/)).toBeTruthy();
+      expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
     }
     place.pathname = "/";
     again();
     expect(field().value).toBe("Half a thought");
     window.history.replaceState(null, "", "/");
+  });
+
+  it("counts what is saved here, and says which agents need an account", async () => {
+    const pushed = vi.spyOn(window.history, "pushState");
+    const view = await show();
+    const open = (search: string) => {
+      Object.assign(place, { pathname: "/one", search });
+      view.rerender(
+        <LocalChat agent={agent as unknown as LocalAgentBridge} onChangeModel={() => {}} onLock={() => {}} />,
+      );
+    };
+    open("");
+    expect((await screen.findByText("saved")).parentElement?.textContent).toContain("2");
+    // The app's page-wide link handler would load the web's page, which locks the vault.
+    for (const tile of screen.getAllByRole("link")) expect(tile.dataset.noRouteTransition).toBe("true");
+    fireEvent.click(screen.getByRole("link", { name: "Open Mail" }));
+    expect(pushed).toHaveBeenLastCalledWith(null, "", "/one?open=gmail");
+    open("open=gmail");
+    expect(screen.getByRole("heading", { name: "Mail" })).toBeTruthy();
+    expect(screen.getByText(/needs an account/)).toBeTruthy();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("closes the sidebar, and keeps it closed the next time", async () => {
+    const view = await show();
+    fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
+    view.unmount();
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+    expect(screen.queryByRole("button", { name: "Open sidebar" })).toBeNull();
   });
 });
