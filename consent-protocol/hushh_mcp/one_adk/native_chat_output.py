@@ -2112,7 +2112,9 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
     return value.strip()[:limit]
 
 
-_OPAQUE_MAIL_REV_RE = re.compile(r"^(?:off|drf)_[A-Za-z0-9_-]{8,64}$")
+_OPAQUE_MAIL_REV_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
+)
 
 
 def _mail_revision_value(raw: Any) -> str | int | None:
@@ -2122,7 +2124,11 @@ def _mail_revision_value(raw: Any) -> str | int | None:
         return raw
     if isinstance(raw, str):
         cleaned = raw.strip()
-        if _OPAQUE_MAIL_REV_RE.fullmatch(cleaned):
+        if (
+            (cleaned.startswith("off_") or cleaned.startswith("drf_"))
+            and 12 <= len(cleaned) <= 68
+            and all(ch in _OPAQUE_MAIL_REV_CHARS for ch in cleaned)
+        ):
             return cleaned
     return None
 
