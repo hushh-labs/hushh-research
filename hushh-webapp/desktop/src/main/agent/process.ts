@@ -3,31 +3,171 @@
 
 /**
  * The agent's own process. It alone holds the vault key and readable text, and it ends when the vault
- * is locked, so the system clears that memory. Started by index.ts in this folder.
+ * is locked, so the system clears that memory. Model inference is proxied to the dedicated model
+ * process via the main process supervisor so locking the vault never kills an active phone relay.
  */
 import type { LocalAttachment } from "../../../../lib/desktop/agent";
 import type { DesktopCalls, DesktopEvents } from "../../../../lib/desktop/calls";
-import type { LocalEngineStatus } from "../../../../lib/desktop/models";
-import { createLocalEngine } from "../models/engine";
+import type {
+  LocalChatRequest,
+  LocalChatStreamChunk,
+  LocalInferenceCapacity,
+  LocalInferenceEngine,
+  LocalInferenceHealth,
+  LocalModelSummary,
+} from "../../../../lib/desktop/local-inference-engine";
+import {
+  deserializeEngineError,
+  type EngineBridgeFromMain,
+  type EngineBridgeToMain,
+  type ModelRpcMethod,
+} from "../models/model-protocol";
 import { LocalVault } from "../vault/vault";
 import { LocalAgent } from "./agent";
 import { Planner } from "./planner";
 
-export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`> | "engine:stop";
+export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`>;
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
-  | { engine: LocalEngineStatus }
+  | EngineBridgeToMain
   | { [Name in keyof DesktopEvents]: { event: Name; message: DesktopEvents[Name] } }[keyof DesktopEvents];
 
-const [vaultFile, dataDir, engineDir] = process.argv.slice(2);
+export type ToAgent =
+  | { id: number; name: AgentCall; args: unknown[] }
+  | EngineBridgeFromMain;
+
+const [vaultFile] = process.argv.slice(2);
 const post = (message: FromAgent) => process.parentPort.postMessage(message);
 
-const engine = createLocalEngine({
-  dataDir,
-  engineDir,
-  onStatus: (status) => post({ engine: status }),
-});
+class RemoteEngine implements LocalInferenceEngine {
+  readonly kind = "llama_server" as const;
+  private lastId = 0;
+  private lastStreamId = 0;
+  private readonly waiting = new Map<
+    number,
+    { resolve(value: unknown): void; reject(error: Error): void }
+  >();
+  private readonly streams = new Map<
+    number,
+    { push(chunk: LocalChatStreamChunk): void; finish(): void; fail(error: Error): void }
+  >();
+
+  handle(message: EngineBridgeFromMain) {
+    if ("engineReply" in message) {
+      const reply = message.engineReply;
+      const call = this.waiting.get(reply.id);
+      if (!call) return;
+      this.waiting.delete(reply.id);
+      if ("error" in reply) call.reject(deserializeEngineError(reply.error));
+      else call.resolve(reply.value);
+      return;
+    }
+    if ("engineChunk" in message) {
+      this.streams.get(message.engineChunk.streamId)?.push(message.engineChunk.chunk);
+      return;
+    }
+    if ("engineDone" in message) {
+      const stream = this.streams.get(message.engineDone.streamId);
+      this.streams.delete(message.engineDone.streamId);
+      stream?.finish();
+      return;
+    }
+    const stream = this.streams.get(message.engineError.streamId);
+    this.streams.delete(message.engineError.streamId);
+    stream?.fail(deserializeEngineError(message.engineError.error));
+  }
+
+  private rpc<Result>(method: Exclude<ModelRpcMethod, "model:stop">, args: unknown[]) {
+    const id = (this.lastId += 1);
+    return new Promise<Result>((resolve, reject) => {
+      this.waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      post({ engineRpc: { id, method, args } });
+    });
+  }
+
+  listModels() {
+    return this.rpc<LocalModelSummary[]>("model:list", []);
+  }
+  loadModel(id: string) {
+    return this.rpc<void>("model:load", [id]);
+  }
+  unloadModel(id: string) {
+    return this.rpc<void>("model:unload", [id]);
+  }
+  getCapacity() {
+    return this.rpc<LocalInferenceCapacity>("model:capacity", []);
+  }
+  healthCheck() {
+    return this.rpc<LocalInferenceHealth>("model:health", []);
+  }
+
+  async *streamChat({ signal, ...request }: LocalChatRequest): AsyncGenerator<LocalChatStreamChunk> {
+    signal?.throwIfAborted();
+    const streamId = (this.lastStreamId += 1);
+    const queue: LocalChatStreamChunk[] = [];
+    let ended = false;
+    let failure: unknown = null;
+    let wake: (() => void) | null = null;
+    const notify = () => {
+      const fn = wake;
+      wake = null;
+      fn?.();
+    };
+
+    this.streams.set(streamId, {
+      push(chunk) {
+        queue.push(chunk);
+        notify();
+      },
+      finish() {
+        ended = true;
+        notify();
+      },
+      fail(error) {
+        failure = error;
+        ended = true;
+        notify();
+      },
+    });
+
+    const onAbort = () => {
+      if (this.streams.has(streamId)) {
+        this.streams.delete(streamId);
+        post({ engineStream: { streamId, op: "cancel" } });
+      }
+      failure = signal?.reason ?? new Error("CANCELLED");
+      ended = true;
+      notify();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      post({ engineStream: { streamId, op: "start", request } });
+      for (;;) {
+        if (queue.length > 0) {
+          yield queue.shift()!;
+          continue;
+        }
+        if (ended) {
+          if (failure !== null) throw failure;
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+      if (this.streams.has(streamId)) {
+        this.streams.delete(streamId);
+        post({ engineStream: { streamId, op: "cancel" } });
+      }
+    }
+  }
+}
+
+const engine = new RemoteEngine();
 const vault = new LocalVault(vaultFile);
 const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }));
 
@@ -62,9 +202,7 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     planner.stop();
     await agent.stop();
     vault.close();
-    await engine.stop();
   },
-  "engine:stop": () => engine.stop(),
   "agent:list-chats": () => agent.listChats(),
   "agent:open-chat": (chatId) => agent.openChat(text(chatId)),
   "agent:rename-chat": (chatId, title) => agent.renameChat(text(chatId), text(title)),
@@ -88,7 +226,17 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
 };
 
 process.parentPort.on("message", async ({ data }) => {
-  const { id, name, args } = data as { id: number; name: AgentCall; args: unknown[] };
+  const message = data as ToAgent;
+  if (
+    "engineReply" in message ||
+    "engineChunk" in message ||
+    "engineDone" in message ||
+    "engineError" in message
+  ) {
+    engine.handle(message);
+    return;
+  }
+  const { id, name, args } = message;
   try {
     post({ id, value: await answers[name](...args) });
   } catch (error) {

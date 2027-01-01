@@ -9,11 +9,11 @@ import path from "node:path";
 import type { LocalNotice } from "../../../../lib/desktop/agent";
 import type { DesktopCalls } from "../../../../lib/desktop/calls";
 import type { Desktop } from "../desktop";
-import { modelFolders } from "../models";
-import type { LocalModels } from "../models/local-models";
+import type { ModelHost } from "../models/model-host";
+import { serializeEngineError, type EngineBridgeFromMain, type EngineBridgeToMain } from "../models/model-protocol";
 import type { AgentCall, FromAgent } from "./process";
 
-const CALLS: Exclude<AgentCall, "engine:stop">[] = [
+const CALLS: AgentCall[] = [
   "vault:status",
   "vault:create",
   "vault:unlock",
@@ -44,24 +44,89 @@ const NOTICES: Record<LocalNotice, string> = {
 };
 
 /** Starts the agent's process when it is needed, and ends it to lock the vault. */
-export function addAgent(desktop: Desktop, models: LocalModels) {
+export function addAgent(desktop: Desktop, modelHost: ModelHost) {
   let running: UtilityProcess | null = null;
   let locking: Promise<void> | null = null;
   let lastId = 0;
   const vault = { unlocked: false };
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  const agentStreams = new Map<number, AbortController>();
+  const agentEngine = modelHost.engineFor("agent");
+
+  function postToAgent(agent: UtilityProcess, message: EngineBridgeFromMain) {
+    if (running === agent) agent.postMessage(message);
+  }
+
+  function handleEngineBridge(agent: UtilityProcess, message: EngineBridgeToMain) {
+    if ("engineRpc" in message) {
+      const { id, method, args } = message.engineRpc;
+      const run = async () => {
+        if (method === "model:list") return agentEngine.listModels();
+        if (method === "model:load") return agentEngine.loadModel(String(args[0] ?? ""));
+        if (method === "model:unload") return agentEngine.unloadModel(String(args[0] ?? ""));
+        if (method === "model:capacity") return agentEngine.getCapacity();
+        return agentEngine.healthCheck();
+      };
+      void run().then(
+        (value) => postToAgent(agent, { engineReply: { id, value } }),
+        (error) => postToAgent(agent, { engineReply: { id, error: serializeEngineError(error) } }),
+      );
+      return;
+    }
+    const { streamId, op } = message.engineStream;
+    if (op === "cancel") {
+      const controller = agentStreams.get(streamId);
+      if (controller) {
+        agentStreams.delete(streamId);
+        controller.abort(new Error("CANCELLED"));
+      }
+      return;
+    }
+    const { request } = message.engineStream;
+    const controller = new AbortController();
+    agentStreams.set(streamId, controller);
+    void (async () => {
+      try {
+        for await (const chunk of agentEngine.streamChat({
+          ...request,
+          signal: controller.signal,
+        })) {
+          if (controller.signal.aborted || running !== agent) break;
+          postToAgent(agent, { engineChunk: { streamId, chunk } });
+        }
+        if (!controller.signal.aborted && running === agent) {
+          postToAgent(agent, { engineDone: { streamId } });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && running === agent) {
+          postToAgent(agent, { engineError: { streamId, error: serializeEngineError(error) } });
+        }
+      } finally {
+        if (agentStreams.get(streamId) === controller) agentStreams.delete(streamId);
+      }
+    })();
+  }
+
+  function abortAgentStreams() {
+    for (const controller of agentStreams.values()) {
+      controller.abort(new Error("AGENT_STOPPED"));
+    }
+    agentStreams.clear();
+    modelHost.cancelOwner("agent");
+  }
 
   function start() {
     const folder = path.join(app.getPath("userData"), "vault");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const { dataDir, engineDir } = modelFolders();
     const agent = utilityProcess.fork(
       path.join(app.getAppPath(), "out/agent.mjs"),
-      [path.join(folder, "one.db"), dataDir, engineDir],
+      [path.join(folder, "one.db")],
       { serviceName: "One agent" },
     );
     agent.on("message", (message: FromAgent) => {
-      if ("engine" in message) return models.setEngine(message.engine);
+      if ("engineRpc" in message || "engineStream" in message) {
+        return handleEngineBridge(agent, message);
+      }
       if ("event" in message) {
         if (message.event === "vault:state") vault.unlocked = message.message === "unlocked";
         if (message.event === "agent:notice") notify(message.message);
@@ -75,9 +140,9 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
     agent.on("exit", () => {
       running = null;
       vault.unlocked = false;
+      abortAgentStreams();
       for (const call of waiting.values()) call.reject(new Error("AGENT_STOPPED"));
       waiting.clear();
-      models.setEngine({ state: "off", processor: null });
       desktop.tell("vault:state", "locked");
     });
     return agent;
@@ -108,13 +173,15 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
 
   function lock() {
     const agent = running;
-    if (!agent) return locking ?? Promise.resolve();
+    if (!agent) return locking ?? modelHost.releaseForVaultLock();
     locking ??= (async () => {
+      abortAgentStreams();
       const ended = new Promise((resolve) => agent.once("exit", resolve));
       const late = new Promise((resolve) => setTimeout(resolve, LOCK_LIMIT));
       await Promise.race([send(agent, "vault:lock", []).catch(() => {}), late]);
       agent.kill();
       await ended;
+      await modelHost.releaseForVaultLock();
       locking = null;
     })();
     return locking;
@@ -124,10 +191,6 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
     desktop.answer(name, ((...args: unknown[]) => ask(name, args)) as never);
   desktop.answer("vault:lock", lock as DesktopCalls["vault:lock"]);
 
-  models.releaseEngine = async () => {
-    if (running) await send(running, "engine:stop", []);
-  };
-
   powerMonitor.on("suspend", lock);
   powerMonitor.on("lock-screen", lock);
   // A page that loads again starts locked, as on the web.
@@ -136,6 +199,9 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
       if (contents === desktop.window?.webContents) void lock();
     }),
   );
-  desktop.onQuit(() => running?.kill());
+  desktop.onQuit(() => {
+    abortAgentStreams();
+    running?.kill();
+  });
   return vault;
 }

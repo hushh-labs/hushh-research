@@ -15,7 +15,8 @@ type Answer<Name extends keyof DesktopCalls> = (
 /** The running app. Every part gets this one object and plugs in through it. */
 export class Desktop {
   window: BrowserWindow | null = null;
-  private readonly quitHooks: (() => void)[] = [];
+  private readonly quitHooks: (() => void | Promise<void>)[] = [];
+  private quitting: Promise<void> | null = null;
 
   /** Answers a call, only ever from One's own top page. Check the arguments: a page can send anything. */
   answer<Name extends keyof DesktopCalls>(name: Name, answer: Answer<Name>) {
@@ -39,11 +40,18 @@ export class Desktop {
   }
 
   /** Stop what you started, such as a server, before the app ends. */
-  onQuit(hook: () => void) {
+  onQuit(hook: () => void | Promise<void>) {
     this.quitHooks.push(hook);
   }
   quit() {
-    this.quitHooks.forEach((hook) => hook());
+    void this.quitAsync();
+  }
+  quitAsync(timeoutMs = 3_500): Promise<void> {
+    this.quitting ??= Promise.race([
+      Promise.allSettled(this.quitHooks.map((hook) => Promise.resolve().then(hook))).then(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+    return this.quitting;
   }
 
   private senderOf({ sender, senderFrame }: IpcMainInvokeEvent) {

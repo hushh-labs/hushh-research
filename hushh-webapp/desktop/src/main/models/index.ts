@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import { app, net } from "electron";
+import { app, net, utilityProcess } from "electron";
 import { freemem } from "node:os";
 import path from "node:path";
 
@@ -9,6 +9,7 @@ import type { Desktop } from "../desktop";
 import { readCatalog } from "./catalog";
 import { readGraphics } from "./computer";
 import { LocalModels } from "./local-models";
+import { ModelHost } from "./model-host";
 
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   darwin: "mac",
@@ -59,3 +60,22 @@ export function addModels(desktop: Desktop) {
   desktop.onQuit(() => void models.cancelDownload());
   return models;
 }
+
+/** Starts the dedicated model process on demand and always terminates it on quit. */
+export function addModelHost(desktop: Desktop, models: LocalModels) {
+  const { dataDir, engineDir } = modelFolders();
+  const host = new ModelHost({
+    fork: () =>
+      utilityProcess.fork(
+        path.join(app.getAppPath(), "out/model.mjs"),
+        [dataDir, engineDir],
+        { serviceName: "One model" },
+      ),
+    onStatus: (status) => models.setEngine(status),
+  });
+  models.releaseEngine = () => host.stop();
+  desktop.onQuit(() => host.shutdown());
+  return host;
+}
+
+export type { ModelHost } from "./model-host";

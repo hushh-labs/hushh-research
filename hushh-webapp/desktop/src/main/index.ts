@@ -10,7 +10,7 @@ import { answerApi, limitRequests } from "./account/cloud";
 import { addAgent } from "./agent";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
-import { addModels } from "./models";
+import { addModelHost, addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
 import { addProfile } from "./profile/profile";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
@@ -32,6 +32,7 @@ const account = addAccount(desktop);
 const returns = addReturns(desktop);
 let tray: Tray; // A tray that is garbage collected disappears.
 let quitting = false;
+let quitFinished = false;
 
 app.enableSandbox();
 registerPageScheme();
@@ -46,8 +47,15 @@ else app.quit();
 function start() {
   app.on("second-instance", () => desktop.show());
   app.on("activate", () => desktop.show());
-  app.on("before-quit", () => (quitting = true));
-  app.on("will-quit", () => desktop.quit());
+  app.on("before-quit", (event) => {
+    quitting = true;
+    if (quitFinished) return;
+    event.preventDefault();
+    void desktop.quitAsync().finally(() => {
+      quitFinished = true;
+      app.quit();
+    });
+  });
   app.on("window-all-closed", () => app.quit());
 
   void app.whenReady().then(() => {
@@ -63,7 +71,9 @@ function start() {
 /** Each part of the app plugs into `desktop`, one line each. */
 function addParts() {
   addKeyring(desktop);
-  const vault = addAgent(desktop, addModels(desktop));
+  const models = addModels(desktop);
+  const modelHost = addModelHost(desktop, models);
+  const vault = addAgent(desktop, modelHost);
   addProfile(desktop, vault);
 }
 
