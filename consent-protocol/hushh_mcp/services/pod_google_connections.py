@@ -267,6 +267,13 @@ class PodGoogleConnections:
                 "Google Calendar accounts unavailable", status_code=503
             ) from exc
         accounts = [a for a in (body.get("accounts") or []) if isinstance(a, dict)]
+        # A delayed broker response must not revive a disconnected local default.
+        # Additional accounts have independent identities and remain available.
+        try:
+            if "calendar" in credentials.known_connector_ids():
+                accounts = [a for a in accounts if a.get("account_id") != "default"]
+        except credentials.ConnectorCredentialsUnavailable:
+            raise GoogleConnectionError("Calendar inventory unavailable", status_code=503) from None
         default_acc = next((a for a in accounts if a.get("account_id") == "default"), None)
         return {
             "configured": True,

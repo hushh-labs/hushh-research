@@ -15,6 +15,9 @@ from sqlalchemy import text
 from hushh_mcp.services.compute_backend import is_owner_cloud_target
 
 METADATA_KEY = "googleConnectorTransition"
+# Old hubs interpret any value under METADATA_KEY as a custody change.
+# Sign-in receipts have no authority over a legacy credential.
+SIGN_IN_KEY = "googleConnectorSignIn"
 REVOCATIONS_KEY = "googleLegacyRevocations"
 _FAMILIES = ("google_provider_connections", "kai_gmail_connections")
 _SELECT_FAMILY = {
@@ -76,10 +79,6 @@ def _rows(connection: Any, owner: str) -> list[LegacyCredential]:
     return records
 
 
-def _snapshots(records: list[LegacyCredential]) -> dict[str, str]:
-    return {record.family: record.revision for record in records}
-
-
 def has_credential(row: dict) -> bool:
     return bool(row.get("refresh_token_ciphertext") or row.get("access_token_ciphertext"))
 
@@ -121,46 +120,28 @@ def _registry(connection: Any, owner: str, profile: str = "") -> dict:
     return _private(dict(row) if row else None, profile)
 
 
-def _write_state(connection: Any, owner: str, state: dict) -> None:
+def sign_in_receipt(row: dict) -> dict:
+    metadata = row.get("backend_metadata") or {}
+    value = metadata.get(SIGN_IN_KEY) if isinstance(metadata, dict) else None
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def write_sign_in_receipt(connection: Any, owner: str, state: dict) -> None:
     connection.execute(
         text("""UPDATE personal_agent_registry SET backend_metadata=jsonb_set(
-        COALESCE(backend_metadata,'{}'::jsonb),'{googleConnectorTransition}',CAST(:state AS jsonb),true)
+        COALESCE(backend_metadata,'{}'::jsonb),'{googleConnectorSignIn}',CAST(:state AS jsonb),true)
         WHERE user_id=:owner"""),
         {"owner": owner, "state": json.dumps(state)},
     )
 
 
-def _fence(connection: Any, owner: str) -> None:
-    params = {"owner": owner}
+def invalidate_google_sign_in(connection: Any, owner: str) -> None:
+    """A disconnect wins over pending sign-in under the same Google owner lock."""
     connection.execute(
-        text("""UPDATE google_service_grants SET status='disconnected',
-        disconnected_at=clock_timestamp(),updated_at=clock_timestamp() WHERE user_id=:owner"""),
-        params,
-    )
-    connection.execute(
-        text("""UPDATE google_provider_connections SET status='disconnected',
-        revoked_at=clock_timestamp(),updated_at=clock_timestamp() WHERE user_id=:owner"""),
-        params,
-    )
-    connection.execute(
-        text("""UPDATE kai_gmail_connections SET status='disconnected',revoked=true,
-        auto_sync_enabled=false,send_enabled=false,disconnected_at=clock_timestamp(),
-        updated_at=clock_timestamp() WHERE user_id=:owner"""),
-        params,
-    )
-    connection.execute(
-        text("""UPDATE google_oauth_attempts SET consumed_at=COALESCE(consumed_at,clock_timestamp()),
-        expires_at=clock_timestamp() WHERE user_id=:owner"""),
-        params,
-    )
-    connection.execute(
-        text("""UPDATE kai_gmail_sync_runs SET status='canceled',
-        completed_at=COALESCE(completed_at,clock_timestamp()),updated_at=clock_timestamp()
-        WHERE user_id=:owner AND status IN ('queued','running')"""),
-        params,
-    )
-    connection.execute(
-        text("DELETE FROM google_calendar_action_proposals WHERE user_id=:owner"), params
+        text("""UPDATE personal_agent_registry
+        SET backend_metadata = backend_metadata - 'googleConnectorSignIn'
+        WHERE user_id=:owner AND backend_metadata ? 'googleConnectorSignIn'"""),
+        {"owner": owner},
     )
 
 
@@ -352,7 +333,7 @@ def begin_gmail_disconnect(
     db: Any,
     sql: str,
     params: dict,
-    row: dict,
+    row: dict | None,
     *,
     cleanup_sql: str | None = None,
 ) -> dict | None:
@@ -371,8 +352,13 @@ def begin_gmail_disconnect(
             .mappings()
             .first()
         )
-        if not current or _revision(dict(current)) != _revision(row):
+        if not current and not row:
+            # An explicit disconnect can precede the first successful sign-in.
+            invalidate_google_sign_in(connection, owner)
+            return None
+        if not current or not row or _revision(dict(current)) != _revision(row):
             raise TransitionRefused("GOOGLE_TRANSITION_CONNECTION_CHANGED")
+        invalidate_google_sign_in(connection, owner)
         claim = begin_legacy_revocation(
             connection, owner=owner, family=_FAMILIES[1], row=dict(current)
         )
@@ -387,18 +373,3 @@ def begin_gmail_disconnect(
         ):
             connection.execute(text(cleanup_sql), params)
         return claim
-
-
-def admit_revocation_recovery(row: dict, records: list[LegacyCredential], now: int) -> None:
-    for family, claim in pending_revocations(row).items():
-        if claim["phase"] == "pending" and claim["expiresAtMs"] > now:
-            raise TransitionRefused("GOOGLE_TRANSITION_BUSY")
-        record = next((r for r in records if r.family == family), None)
-        if not record or not has_credential(record.row) or record.revision != claim["revision"]:
-            raise TransitionRefused("GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED", 503)
-
-
-def settle_revocation_recovery(connection: Any, owner: str, row: dict) -> None:
-    """Only called after confirming every retained snapshot's provider revocation."""
-    if pending_revocations(row):
-        _write_revocations(connection, owner, {})

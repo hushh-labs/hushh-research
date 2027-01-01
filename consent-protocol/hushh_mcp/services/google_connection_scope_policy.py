@@ -22,21 +22,14 @@ def selected_grant_scopes(
 ) -> tuple[str, set[str], bool]:
     """Persist only proven optional authority; retain mandatory scope validation."""
     granted = set(token_scope.split())
-    # Calendar advertises optional meeting-file authority, so only the
-    # provider's returned scopes can prove that grant. Preserve the existing
-    # fallback for the other Google service connectors.
-    scopes = (
-        token_scope
-        if service == "calendar"
-        else token_scope
-        or " ".join(scope for scope in requested_scopes if scope != CALENDAR_GUEST_PHOTO_SCOPE)
-    )
+    # An authorization request does not prove what the owner granted. A missing
+    # scope response must leave any existing credential untouched.
     guest_photos = (
         service == "calendar"
         and CALENDAR_GUEST_PHOTO_SCOPE in requested_scopes
         and CALENDAR_GUEST_PHOTO_SCOPE in granted
     )
-    return scopes, granted, guest_photos
+    return token_scope, granted, guest_photos
 
 
 async def require_previous_google_scopes(

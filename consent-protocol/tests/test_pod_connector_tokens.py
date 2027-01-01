@@ -11,13 +11,11 @@ code ever reaches a log line.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 from typing import Any
 
 import pytest
 
-from hushh_mcp.services import google_connector_transition as transition
 from hushh_mcp.services import pod_connector_credentials as store
 from hushh_mcp.services import pod_google_oauth as google
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
@@ -144,9 +142,7 @@ async def test_account_scoped_refresh_cache_and_late_refresh_cannot_cross_mailbo
 
 
 @pytest.mark.parametrize("outcome", ["revoked", "fresh", "unavailable"])
-async def test_transition_validates_provider_grants_without_cached_or_time_authority(
-    log, monkeypatch, outcome
-):
+async def test_explicit_revocation_rechecks_a_sibling_without_cached_authority(log, outcome):
     held = await _connect(log)
     answer = {
         "revoked": (400, {"error": "invalid_grant"}),
@@ -161,25 +157,21 @@ async def test_transition_validates_provider_grants_without_cached_or_time_autho
         "cached-old-bearer",
         10_000,
     )
-    monkeypatch.setattr(
-        "hushh_mcp.services.pod_connector_tokens.google_token_source", lambda: source
-    )
-    admission = {
-        "reauthAccounts": [hashlib.sha256(held.account_subject.encode()).hexdigest()],
-        "revokedAtMs": 999_999_999_999,
-    }
-    if outcome == "unavailable":
-        with pytest.raises(transition.TransitionRefused):
-            await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission=admission)
+    if outcome == "fresh":
+        await source.validate_current(held)
     else:
-        await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission=admission)
+        with pytest.raises(ConnectorTokenError) as refused:
+            await source.validate_current(held)
+        assert refused.value.code == (
+            NEEDS_REAUTH if outcome == "revoked" else "PROVIDER_UNREACHABLE"
+        )
     assert len(fake.forms) == 1, "even a cached bearer must be checked at Google"
     current = store.active_connector_credential("gmail")
     assert current.status == (
         store.STATUS_NEEDS_REAUTH if outcome == "revoked" else store.STATUS_CONNECTED
     )
     if outcome == "fresh":
-        await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission=admission)
+        await source.validate_current(held)
         assert store.active_connector_credential("gmail") == held, (
             "a fresh sibling survives every retry"
         )
@@ -568,13 +560,17 @@ async def test_connector_recovery_fallback_and_fence_do_not_publish_credentials(
     assert store.credentials_from_records(await log.replay(), hushh_id=OWNER) == ({}, {"gmail": 7})
 
 
-async def test_empty_reauthorization_does_not_read_the_log(log, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    read = AsyncMock(side_effect=AssertionError("unexpected credential scan"))
-    monkeypatch.setattr(store, "read_connector_credentials", read)
-    await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission={"reauthAccounts": []})
-    read.assert_not_awaited()
+async def test_client_configuration_failure_preserves_the_saved_login(log):
+    """A client error cannot destroy a refresh token that works after configuration repair."""
+    held = await _connect(log)
+    fake = _Google((401, {"error": "unauthorized_client"}), _ok())
+    source = _source(log, fake)
+    with pytest.raises(ConnectorTokenError) as refusal:
+        await source.access_token("gmail")
+    assert refusal.value.code == "PROVIDER_UNREACHABLE"
+    saved, _ = await store.read_connector_credentials(log, hushh_id=OWNER)
+    assert saved["gmail"] == held
+    assert await source.access_token("gmail") == "ya29.access-secret"
 
 
 async def test_competing_clear_invalidates_projected_rotation(log, monkeypatch):
