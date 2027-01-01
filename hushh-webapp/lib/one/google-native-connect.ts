@@ -237,7 +237,10 @@ export async function sendConnectorCredentialToAgent(
   }
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (response.ok && body?.status === "connected") {
-    if (body.connectorId !== connector) return { ok: false, code: "SIGN_IN_INCOMPLETE" };
+    if (body.connectorId !== connector ||
+        (plaintext.mailAccount?.mode === 'reconnect' && body.accountId !== plaintext.mailAccount.accountId)) {
+      return { ok: false, code: "SIGN_IN_INCOMPLETE" };
+    }
     return {
       ok: true, status: "connected",
       ...(typeof body.accountId === 'string' && /^[a-f0-9]{32}$/.test(body.accountId) ? { accountId: body.accountId } : {}),
@@ -391,7 +394,8 @@ export async function connectGoogleConnector(
     }, firebaseUid, operationIsCurrent, allowNativePrincipalFallback);
     if (!operationIsCurrent()) return { ok: false, code: changedCode() };
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
-      notifyPrivateGoogleConnectorChanged(connector, delivered.ok ? 'signed_in' : 'recheck');
+      const confirmed = delivered.ok && delivered.legacyCleanup !== 'unconfirmed';
+      notifyPrivateGoogleConnectorChanged(connector, confirmed ? 'signed_in' : 'recheck');
     }
     return delivered;
   }

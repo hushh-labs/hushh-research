@@ -178,14 +178,18 @@ describe("google native connect", () => {
         .mockResolvedValueOnce(Response.json(connected))
         .mockResolvedValueOnce(Response.json({ code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) }, { status: 409 }))
         .mockResolvedValueOnce(Response.json(connected))
-        .mockResolvedValueOnce(Response.json(connected));
+        .mockResolvedValueOnce(Response.json({ ...connected, legacyCleanup: "unconfirmed" }))
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "b".repeat(32) }));
       const add = () => connectGoogleConnector("calendar", {
         platform: "ios", vaultOwnerCapability: CAPABILITY, mailAccount: { mode: "add" },
         openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
       });
       await expect(add()).resolves.toMatchObject({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED" });
+      await expect(add()).resolves.toMatchObject({ ok: true, legacyCleanup: "unconfirmed" });
       await expect(add()).resolves.toMatchObject({ ok: true });
       expect(changed.mock.calls.map(([event]) => event.detail)).toEqual([
+        { connector: "calendar", reason: "recheck" },
         { connector: "calendar", reason: "recheck" },
         { connector: "calendar", reason: "changed", signedIn: true },
       ]);
@@ -244,11 +248,13 @@ describe("google native connect", () => {
     expect(sent.codeVerifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
   });
 
-  it('keeps reconnect identity inside the credential sent to the owner pod', async () => {
+  it.each(['a'.repeat(32), 'b'.repeat(32), undefined])('matches a reconnect receipt to the requested account (%s)', async (accountId) => {
     const mailAccount = { mode: 'reconnect' as const, accountId: 'a'.repeat(32), credentialId: '11111111-2222-4333-8444-555555555555' };
+    ownerPodRequest.mockImplementation(async () => Response.json({ connectorId: "gmail", status: "connected", accountId }));
     const outcome = await connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, mailAccount,
       openAuthSession: async url => `${nativeGoogleClient('ios')!.redirectUri}?code=synthetic&state=${new URL(url).searchParams.get('state')}` });
-    expect(outcome.ok).toBe(true);
+    expect(outcome.ok).toBe(accountId === mailAccount.accountId);
+    if (!outcome.ok) expect(outcome.code).toBe("SIGN_IN_INCOMPLETE");
     const [, init] = ownerPodRequest.mock.calls.find(([, options]) => options.method === 'PUT')!;
     expect(JSON.parse(init.body).mailAccount).toEqual(mailAccount);
     expect(JSON.stringify(apiFetch.mock.calls)).not.toContain(mailAccount.accountId);
