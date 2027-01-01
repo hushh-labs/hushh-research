@@ -14,6 +14,7 @@ import { Desktop } from "./desktop";
 import { addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
 import { addProfile } from "./profile/profile";
+import { releaseMenu } from "./release/menu";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
 import { lastPlace, measureShift, rememberPlace } from "./window-place";
@@ -57,8 +58,8 @@ function start() {
     limitRequests(session.defaultSession, account);
     servePages(pages, (request) => answerApi(account, request));
     addParts();
-    addMenus();
     openWindow();
+    addMenus();
   });
 }
 
@@ -141,6 +142,7 @@ function addMenus() {
         ],
       },
       { role: "windowMenu" as const },
+      releaseMenu(desktop),
     ]),
   );
 }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import { release, version, updateKey } from "./scripts/release.mjs";
 import { assertProductionElectronFuses } from "./src/main/security-policy.mjs";
 
 const electronFuses = {
@@ -14,7 +15,7 @@ const electronFuses = {
 };
 assertProductionElectronFuses(electronFuses);
 
-/** Unsigned builds for the team. Signing and updates come in Phase 4. */
+/** A separate identity keeps team builds out of the release profile. */
 const config = {
   appId: "ai.hussh.one.desktop.dev",
   productName: "One Dev",
@@ -60,5 +61,20 @@ const config = {
     ],
   },
 };
+
+if (release) {
+  updateKey();
+  config.appId = "ai.hussh.one.desktop";
+  config.productName = "One";
+  config.artifactName = "one-${version}-${platform}-${arch}.${ext}";
+  config.extraMetadata = { version, desktopName: "one.desktop", productName: "One" };
+  config.linux.executableName = "one";
+  config.linux.target = ["deb"];
+  config.forceCodeSigning = process.platform !== "linux";
+  delete config.mac.identity;
+  config.mac.notarize = true;
+  if (process.platform === "darwin" && !(process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER))
+    throw new Error("Apple notarization credentials are required.");
+}
 
 export default config;
