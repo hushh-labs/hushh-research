@@ -245,7 +245,7 @@ vi.mock("@/lib/contacts/use-contact-discoverability-consent", () => ({
       loading: false,
       savingChoice: null,
       error: null,
-      actionLabel: "Find contacts",
+      actionLabel: "Sync contacts",
       onOpenChange: vi.fn(),
       onChoose: vi.fn(),
       onRetry: vi.fn(),
@@ -887,7 +887,7 @@ function resumeReadyScreen(mode: "setup" | "workspace" = "workspace") {
 
 async function openReadyContactsPanel() {
   const disclosure = await screen.findByRole("button", {
-    name: "Find contacts",
+    name: "Sync contacts",
   });
   fireEvent.click(disclosure);
   return screen.findByTestId("one-location-onboarding-contacts-surface");
@@ -8236,7 +8236,7 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "People" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /^Find contacts$/i }),
+      await screen.findByRole("button", { name: /^Sync contacts$/i }),
     );
 
     expect(mockRequestContactCheck).toHaveBeenCalledTimes(1);
@@ -8345,7 +8345,7 @@ describe("OneLocationAgentPage", () => {
       await screen.findByRole("button", { name: /^Invite to One$/i }),
     ).toBeTruthy();
     fireEvent.click(
-      await screen.findByRole("button", { name: /^Find contacts$/i }),
+      await screen.findByRole("button", { name: /^Sync contacts$/i }),
     );
 
     await waitFor(() =>
@@ -8434,7 +8434,7 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "People" }));
     const findContacts = await screen.findByRole("button", {
-      name: /^Find contacts$/i,
+      name: /^Sync contacts$/i,
     });
     await act(async () => {
       fireEvent.click(findContacts);
@@ -8506,7 +8506,7 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "People" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /^Find contacts$/i }),
+      await screen.findByRole("button", { name: /^Sync contacts$/i }),
     );
 
     await waitFor(() => expect(graphMutation).toHaveBeenCalledWith("user_a"));
@@ -8531,7 +8531,7 @@ describe("OneLocationAgentPage", () => {
       await skipLocationEntryFlow();
       fireEvent.click(screen.getByRole("button", { name: "People" }));
       fireEvent.click(
-        await screen.findByRole("button", { name: /^Find contacts$/i }),
+        await screen.findByRole("button", { name: /^Sync contacts$/i }),
       );
     } else {
       await expectLocationInviteStep();
@@ -8586,7 +8586,7 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "People" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /^Find contacts$/i }),
+      await screen.findByRole("button", { name: /^Sync contacts$/i }),
     );
 
     await waitFor(() =>
@@ -8608,7 +8608,7 @@ describe("OneLocationAgentPage", () => {
     );
     // And the button is usable again rather than stuck mid-scan.
     expect(
-      screen.getByRole("button", { name: /^Find contacts$/i }),
+      screen.getByRole("button", { name: /^Sync contacts$/i }),
     ).toBeEnabled();
   });
 
@@ -8716,7 +8716,7 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "People" }));
     const findContacts = await screen.findByRole("button", {
-      name: /^Find contacts$/i,
+      name: /^Sync contacts$/i,
     });
     fireEvent.click(findContacts);
 
@@ -8724,7 +8724,7 @@ describe("OneLocationAgentPage", () => {
       expect(mockSyncOneLocationContactSignals).toHaveBeenCalledTimes(1),
     );
     const busyFindContacts = screen.getByRole("button", {
-      name: /Finding contacts/i,
+      name: /Syncing contacts/i,
     });
     expect(busyFindContacts).toHaveAttribute("aria-busy", "true");
     fireEvent.click(busyFindContacts);
@@ -8844,7 +8844,7 @@ describe("OneLocationAgentPage", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /^Find contacts$/i }),
+      screen.getByRole("button", { name: /^Sync contacts$/i }),
     ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /^Manage connections$/i }),
@@ -8887,7 +8887,7 @@ describe("OneLocationAgentPage", () => {
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(
-        screen.getByRole("button", { name: /^Find contacts$/i }),
+        screen.getByRole("button", { name: /^Sync contacts$/i }),
       ).toBeTruthy();
       expect(
         screen.getByRole("button", { name: /^Manage connections$/i }),
@@ -9033,7 +9033,7 @@ describe("OneLocationAgentPage", () => {
     expect(addPeopleCta).toBeTruthy();
     expect(invitePeople).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /^Find contacts$/i }),
+      screen.getByRole("button", { name: /^Sync contacts$/i }),
     ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /^Manage connections$/i }),
@@ -9090,7 +9090,7 @@ describe("OneLocationAgentPage", () => {
       resumeReadyScreen();
       render(<OneLocationAgentPage />);
       await expectLocationInviteStep();
-      const disclosure = screen.getByRole("button", { name: "Find contacts" });
+      const disclosure = screen.getByRole("button", { name: "Sync contacts" });
       expect(disclosure).toHaveAttribute("aria-expanded", "false");
       expect(
         screen.queryByTestId("one-location-onboarding-contacts-surface"),

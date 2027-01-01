@@ -15,7 +15,29 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await add.click();
     const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
+    await expect.poll(() => booking.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
     const save = booking.getByRole("button", { name: "Review", exact: true });
+    const cancel = booking.getByRole("button", { name: "Cancel", exact: true });
+    const actions = booking.locator("[data-calendar-booking-actions]");
+    const description = booking.getByRole("textbox", { name: "Description" });
+    await expect(actions).toHaveCSS("justify-content", "flex-end");
+    await expect(actions).toHaveCSS("gap", "8px");
+    const [actionsBox, cancelBox, reviewBox, descBox] = await Promise.all([
+      actions.boundingBox(),
+      cancel.boundingBox(),
+      save.boundingBox(),
+      description.boundingBox(),
+    ]);
+    expect(cancelBox!.height).toBeGreaterThanOrEqual(44);
+    expect(reviewBox!.height).toBeGreaterThanOrEqual(44);
+    expect(cancelBox!.y).toBeGreaterThanOrEqual(actionsBox!.y);
+    expect(reviewBox!.y).toBeGreaterThanOrEqual(actionsBox!.y);
+    expect(Math.abs(cancelBox!.y - reviewBox!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs((reviewBox!.x - (cancelBox!.x + cancelBox!.width)) - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs((reviewBox!.x + reviewBox!.width) - (descBox!.x + descBox!.width))).toBeLessThanOrEqual(1);
+    expect(await booking.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    expect(await actions.evaluate(element => element.scrollWidth <= element.clientWidth + 1 && element.scrollHeight <= element.clientHeight + 1)).toBe(true);
+    await shot("review-footer");
     await expect(save).toBeDisabled();
     await expect(booking.getByText("Enter a meeting title.", { exact: true })).toHaveCount(0);
     await expect(booking.getByText("Times are in India Standard Time.", { exact: true })).toBeVisible();

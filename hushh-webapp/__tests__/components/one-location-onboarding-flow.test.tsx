@@ -302,7 +302,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       screen.getByRole("button", { name: "Join a circle with a code" }),
     ).toHaveAttribute("aria-expanded", "false");
     expect(
-      screen.getByRole("button", { name: "Find contacts" }),
+      screen.getByRole("button", { name: "Sync contacts" }),
     ).toHaveAttribute("aria-expanded", "false");
     expect(
       screen.getByRole("button", { name: "Open One Location" }),
@@ -330,7 +330,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Join a circle with a code" }));
     expect(screen.getByLabelText("Circle code")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
 
     expect(screen.queryByLabelText("Circle code")).toBeNull();
     expect(
@@ -338,12 +338,12 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
     ).toBeTruthy();
   });
 
-  it("keeps Find contacts concise with an explicit contact-check action", async () => {
+  it("keeps Sync contacts concise with an explicit contact-check action", async () => {
     await renderReady({
       contactsStepAvailable: true,
       onSyncOnboardingContacts: vi.fn(),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
 
     expect(screen.queryByText(/Phone numbers are standardized/)).toBeNull();
     expect(screen.getByRole("button", { name: "Check my contacts" })).toBeEnabled();
@@ -366,7 +366,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       onSyncOnboardingContacts,
       onAddOnboardingContact,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     expect(onSyncOnboardingContacts).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
@@ -389,7 +389,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
         partial: false,
       }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
     expect(
@@ -413,7 +413,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       onSyncOnboardingContacts,
       showGoogleAccountSwitcher: true,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
     const switcher = await screen.findByRole("button", {
@@ -439,7 +439,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
         partial: false,
       }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
     expect(
@@ -462,7 +462,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       onSyncOnboardingContacts,
       showGoogleAccountSwitcher: true,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
     expect(
@@ -498,7 +498,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
         partial: true,
       }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
     expect(
@@ -540,7 +540,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       onSyncOnboardingContacts,
       onAddOnboardingContact,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
     expect(await screen.findByText(summary)).toBeInTheDocument();
@@ -577,7 +577,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       })
       .mockResolvedValueOnce({ status: "none", partial: false });
     await renderReady({ contactsSource: "device", onSyncOnboardingContacts });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(
@@ -606,7 +606,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
         ],
       });
     await renderReady({ onSyncOnboardingContacts, onOpenContactSettings });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open Settings" }));
 
@@ -628,7 +628,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       }),
       onOpenContactSettings,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync contacts" }));
     fireEvent.click(screen.getByRole("button", { name: "Check my contacts" }));
 
     expect(await screen.findByText("Contacts access is off.")).toBeTruthy();
