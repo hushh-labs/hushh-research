@@ -802,11 +802,14 @@ import {
   canJoinAgentTurn,
   combineQueuedPromptText,
   composerSendRoute,
+  connectorRetryFor,
   editQueuedAgentPrompt,
   offerQueuedPromptsInOrder,
+  promptDraftText,
   removeQueuedAgentPrompt,
   sendsAsNextTurn,
   SerialAgentOperationQueue,
+  type ConnectorRetry,
   type QueuedAgentPrompt,
 } from "@/lib/agent/agent-chat-prompt-queue";
 import { LiveTurnQueue } from "@/lib/agent/agent-chat-live-turn-queue";
@@ -2435,7 +2438,9 @@ export function AgentChatWorkspace({
     conversationId: string | null;
     title: string;
   } | null>(null);
+  const connectorRetryRef = useRef<ConnectorRetry | null>(null);
   const chatSessionRef = useRef(new AgentChatSessionEpoch(() => {
+    connectorRetryRef.current = null;
     draftTitleRef.current = null;
     // Release only this retired session's local wait. Provider outcomes remain
     // owned by its queue; an unknown receipt is never reported as delivery.
@@ -10425,9 +10430,11 @@ export function AgentChatWorkspace({
     const turnOwner = snapshotValidatedAuthSessionOwner();
     const turnDraftContext = composerDraft.context;
     const turnDraftGeneration = composerEditGeneration.current;
+    const connectorConversation = options.connectorContinuation ? conversationIdRef.current : null;
+    if (options.connectorContinuation && !connectorConversation) return;
     const meetingOrigin = options.calendarMeeting && applicationOwnerId ? { ownerId: applicationOwnerId, conversationId: conversationIdRef.current } : undefined;
     let slotContext: string | null = null;
-    if (!options.calendarMeeting && pendingSlot) {
+    if (!options.connectorContinuation && !options.calendarMeeting && pendingSlot) {
       const selection = pendingSlot !== "expired" && isVaultSessionEpochCurrent(pendingSlot.epoch) &&
         conversationId === conversationIdRef.current && pendingSlot.selection.ownerId === applicationOwnerId
         ? pendingSlot.selection : null;
@@ -10445,7 +10452,7 @@ export function AgentChatWorkspace({
       }
       setCalendarSlot({ selection, conversationId });
     }
-    const invitationContext = !options.calendarMeeting && calendarInvitationContext?.needsContext && calendarInvitationContext.selection.ownerId === applicationOwnerId &&
+    const invitationContext = !options.connectorContinuation && !options.calendarMeeting && calendarInvitationContext?.needsContext && calendarInvitationContext.selection.ownerId === applicationOwnerId &&
       calendarInvitationContext.conversationId === conversationIdRef.current
       ? calendarInvitationInstruction(calendarInvitationContext.selection) : null;
     let meetingAttachment: AgentTextAttachment | null = null;
@@ -12149,6 +12156,17 @@ export function AgentChatWorkspace({
         : {}),
     };
 
+    if (appendUserMessage && !options.replaceAssistantMessageId) {
+      connectorRetryRef.current = options.connectorContinuation && connectorConversation
+        ? {
+            ownerId: userId,
+            conversationId: connectorConversation,
+            messageId: userMessage.id,
+            unlock: vaultUnlock,
+            continuation: options.connectorContinuation,
+          }
+        : null;
+    }
     const settledPriorMessages = settleStaleStreamingMessages(messagesRef.current);
     const nextInitialMessages = options.replaceAssistantMessageId
       ? replaceAssistantResponse(
@@ -14004,13 +14022,16 @@ export function AgentChatWorkspace({
         // Preserve the current owner's draft and offer unlock. Only a confirmed
         // unexecuted request may resume automatically; a streamed refusal leaves
         // its outcome uncertain and requires a fresh explicit request.
+        const draftText = promptDraftText({ text, connectorContinuation: options.connectorContinuation });
         const unchangedIntent = !!turnOwner && isValidatedAuthSessionOwnerCurrent(turnOwner) &&
           composerEditGeneration.current === turnDraftGeneration &&
-          (!currentDraftRef.current.input.trim() || currentDraftRef.current.input.trim() === text);
-        if (unchangedIntent && !currentDraftRef.current.input.trim() && isWorkspaceMountedRef.current) setInput(text);
+          (!currentDraftRef.current.input.trim() || currentDraftRef.current.input.trim() === draftText) &&
+          (!options.connectorContinuation || !currentDraftRef.current.attachment);
+        if (draftText && unchangedIntent && !currentDraftRef.current.input.trim() && isWorkspaceMountedRef.current) setInput(draftText);
         // Preserve the person's paste, never a generated Calendar window across unlock.
         const recoverable = slotContext ? options.attachments ?? [] : attachments;
-        if (unchangedIntent && !options.calendarMeeting && recoverable.length && !currentDraftRef.current.attachment && isWorkspaceMountedRef.current) {
+        if (unchangedIntent && !options.connectorContinuation && !options.calendarMeeting &&
+            recoverable.length && !currentDraftRef.current.attachment && isWorkspaceMountedRef.current) {
           setLongPromptAttachment(
             createPendingTextAttachment(recoverable.map((item) => item.text).join("\n\n")),
           );
@@ -14019,7 +14040,7 @@ export function AgentChatWorkspace({
         if (error.recovery === "unlock" && turnOwner && isValidatedAuthSessionOwnerCurrent(turnOwner) && isWorkspaceMountedRef.current) {
           pendingChatKeyRetryRef.current = error.retrySafe && unchangedIntent && !slotContext ? {
             text, options, owner: turnOwner,
-            conversationId: meetingOrigin ? meetingOrigin.conversationId : conversationIdRef.current,
+            conversationId: meetingOrigin ? meetingOrigin.conversationId : connectorConversation ?? conversationIdRef.current,
             draftContext: turnDraftContext,
             observedLock: !pkmCaptureReadinessRef.current.isVaultUnlocked,
           } : null;
@@ -14103,7 +14124,10 @@ export function AgentChatWorkspace({
       composerDraft.context !== pending.draftContext &&
       currentDraftRef.current.input === "" && currentDraftRef.current.attachment === null;
     pendingChatKeyRetryRef.current = null;
-    if (!freshEmptyDraft && currentDraftRef.current.input.trim() !== pending.text) return;
+    const resume = pending.options.connectorContinuation;
+    if (resume && currentDraftRef.current.attachment) return;
+    if (!freshEmptyDraft && currentDraftRef.current.input.trim() !==
+        promptDraftText({ text: pending.text, connectorContinuation: resume })) return;
     const pendingAttachments = pending.options.attachments ?? [];
     if (pendingAttachments.length) {
       // Retry only the paste the person left untouched in the composer.
@@ -14111,7 +14135,7 @@ export function AgentChatWorkspace({
       if (!freshEmptyDraft && currentDraftRef.current.attachment?.text !== pendingAttachmentText) return;
       setLongPromptAttachment(null);
     }
-    setInput("");
+    if (!resume) setInput("");
     void runAgentTurnRef.current(pending.text, pending.options);
   }, [hasChatAccess, isVaultUnlocked, conversationId, applicationOwnerId, composerDraft.ready,
     composerDraft.context, setInput, setLongPromptAttachment]);
@@ -17462,9 +17486,10 @@ export function AgentChatWorkspace({
       toast.error("No previous message found to retry.");
       return;
     }
+    const hiddenResume = isHiddenContinuationMessage(previousUserMessage);
     // History restores the visible request but not the selected IANA zone.
     // A retry in the device zone could search the wrong civil day at DST.
-    if (isCalendarDaySearchRequest(retryText)) {
+    if (!hiddenResume && isCalendarDaySearchRequest(retryText)) {
       toast.info("Open Calendar and choose the day again.");
       return;
     }
@@ -17539,7 +17564,7 @@ export function AgentChatWorkspace({
       run: async () => {
         if (!stillInSameChat() || !canRetry()) return;
         if (!hasChatAccess) {
-          if (!retireResponse()) return;
+          if (hiddenResume || !retireResponse()) return;
           await runIntroTurn(composeTurnSourceText(retryText, retryAttachments), messageId);
           return;
         }
@@ -17579,9 +17604,20 @@ export function AgentChatWorkspace({
           });
           return;
         }
+        // Restore or reattach first. A resend must keep the original connector's authority.
+        const connectorContinuation = hiddenResume && retryOwner && retryFromConversation
+          ? connectorRetryFor(connectorRetryRef.current, {
+              ownerId: retryOwner, conversationId: retryFromConversation,
+              messageId: previousUserMessage.id, unlock: snapshotVaultUnlockGeneration(),
+            })
+          : undefined;
+        if (hiddenResume && !connectorContinuation) {
+          toast.info("Open the connection card to continue.");
+          return;
+        }
         if (!retireResponse()) return;
         const directLocationRetry =
-          retryAttachments.length === 0 && !retryMeeting;
+          !connectorContinuation && retryAttachments.length === 0 && !retryMeeting;
         const locationShareSubmission = directLocationRetry
           ? Symbol("location-composer")
           : undefined;
@@ -17593,6 +17629,7 @@ export function AgentChatWorkspace({
           appendUserMessage: false,
           reactionUserMessageId: previousUserMessage.id,
           replaceAssistantMessageId: messageId,
+          connectorContinuation,
           attachments: retryAttachments,
           calendarMeeting: retryMeeting,
           directLocationComposer: directLocationRetry,
