@@ -13,7 +13,7 @@ import { registerPageScheme, servePages } from "./pages";
 import { addProfile } from "./profile/profile";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
-import { lastPlace, rememberPlace } from "./window-place";
+import { lastPlace, measureShift, rememberPlace } from "./window-place";
 import { keepOnOne, limitPermissions, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
@@ -82,6 +82,7 @@ function openWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e10" : "#f2f2f7",
     webPreferences: buildHardenedWebPreferences(path.join(root, "out/preload.cjs")),
   });
+  measureShift(window, place);
   if (maximized) window.maximize();
   desktop.window = window;
   recover(window);
