@@ -1144,10 +1144,6 @@ const FLOW_STEP_CONFIRM_CLASSNAME =
 const STICKY_FLOW_ACTION_CLASSNAME =
   "sticky bottom-0 z-20 -mx-1 bg-[linear-gradient(to_bottom,transparent,rgba(242,242,247,0.92)_24%,rgba(242,242,247,0.98))] px-1 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)] pt-3 dark:bg-[linear-gradient(to_bottom,transparent,color-mix(in_srgb,var(--background)_92%,transparent)_24%,var(--background))]";
 
-/** Opaque frosted sticky bar scoped to ShareFlow so scrolled controls never bleed behind Start sharing + Cancel while leaving AskFlow's bar unchanged. */
-const SHARE_FLOW_STICKY_ACTION_CLASSNAME =
-  "sticky bottom-0 z-20 -mx-4 bg-[color:var(--app-grouped-background)]/95 px-4 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)] pt-2.5 shadow-[0_-1px_0_var(--app-separator)] backdrop-blur-md dark:bg-[color:var(--background)]/95 sm:-mx-1 sm:px-1";
-
 const PLAIN_STEP_EYEBROW_WRAPPER =
   "[&_.ui-text-eyebrow]:!text-[14px] [&_.ui-text-eyebrow]:!font-medium [&_.ui-text-eyebrow]:!normal-case [&_.ui-text-eyebrow]:!tracking-normal [&_.ui-text-eyebrow]:!text-[color:var(--app-secondary-label)]";
 
@@ -7814,6 +7810,13 @@ function ShareFlow({
       : shareEndsHint
         ? `${shareEndsHint}. You can stop anytime.`
         : "You can stop anytime.";
+  const shareActionDisabled =
+    !selectedReady.length ||
+    Boolean(vm.pendingShareCircleIds.length) ||
+    vm.shareDeliveryPending ||
+    !vm.canShare ||
+    shareNoteLimitExceeded ||
+    vm.busy === "share";
   return (
     renderNative(<>
       <header className="sr-only">
@@ -8154,6 +8157,7 @@ function ShareFlow({
           {vm.shareCircleNotice}
         </p>
       ) : null}
+      <div className="space-y-3">
       <SectionCard className="p-3.5 sm:p-4">
         <div className="flex min-w-0 flex-col gap-3.5">
           <DurationSelector
@@ -8253,7 +8257,10 @@ function ShareFlow({
           </div>
         </div>
       </SectionCard>
-      <div className={cn(SHARE_FLOW_STICKY_ACTION_CLASSNAME, "flex flex-row items-center gap-3")}>
+      <div
+        data-testid="one-location-share-send-bar"
+        className="pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)]"
+      >
         {!selectedReady.length &&
         !vm.pendingShareCircleIds.length &&
         !vm.shareDeliveryPending ? (
@@ -8264,57 +8271,46 @@ function ShareFlow({
             Choose at least one person or circle.
           </p>
         ) : null}
-        <button
-          type="button"
-          onClick={() => onClose()}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full px-3 text-[15px] font-medium text-[color:var(--app-secondary-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)] hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-        >
-          Cancel
-        </button>
-        <Button
-          type="button"
-          size="prominent"
-          onClick={() => {
-            if (shareReplacementRows.length) {
-              setShareReplacementConfirmOpen(true);
-              return;
-            }
-            vm.onConfirmShare();
-          }}
-          disabled={
-            !selectedReady.length ||
-            Boolean(vm.pendingShareCircleIds.length) ||
-            vm.shareDeliveryPending ||
-            !vm.canShare ||
-            shareNoteLimitExceeded ||
-            vm.busy === "share"
+        <FlowActionGroup
+          stacked
+          separateSecondary={false}
+          className="mx-auto max-w-[244px] [&>div]:gap-2"
+          primary={
+            <Button
+              type="button"
+              size="prominent"
+              onClick={() => {
+                if (shareReplacementRows.length) {
+                  setShareReplacementConfirmOpen(true);
+                  return;
+                }
+                vm.onConfirmShare();
+              }}
+              disabled={shareActionDisabled}
+              aria-disabled={shareActionDisabled}
+              isLoading={vm.busy === "share"}
+              data-voice-control-id="one-location-confirm-share"
+              className="text-[color:var(--app-accent-fg)] disabled:pointer-events-none disabled:bg-black/10 disabled:text-black/35 disabled:opacity-100 dark:disabled:bg-white/10 dark:disabled:text-white/35"
+            >
+              {vm.shareDeliveryPending
+                ? "Sharing"
+                : vm.pendingShareCircleIds.length
+                  ? "Adding Circle"
+                  : "Start sharing"}
+            </Button>
           }
-          data-voice-control-id="one-location-confirm-share"
-          className="min-h-11 flex-1 rounded-full px-5 text-[color:var(--app-accent-fg)] disabled:bg-black/10 disabled:text-black/35 disabled:opacity-100 dark:disabled:bg-white/10 dark:disabled:text-white/35"
-        >
-          {vm.busy === "share" ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-              Starting sharing
-            </>
-          ) : vm.shareDeliveryPending ? (
-            "Sharing"
-          ) : vm.pendingShareCircleIds.length ? (
-            "Adding Circle"
-          ) : (
-            <>
-              Start sharing
-              {selectedReady.length > 0 ? (
-                <span
-                  aria-hidden="true"
-                  className="ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-white/20 px-1.5 text-[12px] font-semibold leading-none tabular-nums"
-                >
-                  {selectedReady.length}
-                </span>
-              ) : null}
-            </>
-          )}
-        </Button>
+          secondary={
+            <Button
+              variant="text"
+              size="standard"
+              onClick={() => onClose()}
+              className="h-9 min-h-9 w-full justify-center bg-transparent px-4 text-center text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
+            >
+              Cancel
+            </Button>
+          }
+        />
+      </div>
       </div>
       <ShareReplacementConfirmDialog
         open={shareReplacementConfirmOpen && !nativeEnabled}
