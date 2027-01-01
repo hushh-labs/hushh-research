@@ -28,8 +28,7 @@ area("no", () => {
     await page.goBack();
     await expect(page.getByRole("heading", { name: /^Agents/ })).toBeVisible();
     await page.getByRole("link", { name: "Open Memory" }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await page.keyboard.press("Escape");
+    await expect(page.getByRole("textbox", { name: "Memory" })).toBeVisible();
     expect(await one.call("vault", "status")).toBe("unlocked");
   });
 });

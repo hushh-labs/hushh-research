@@ -9,6 +9,8 @@ export interface LocalModelSummary {
   state: "loaded" | "loading" | "unloaded";
   contextTokens?: number;
   sizeBytes?: number;
+  /** Whether it can see pictures. */
+  vision?: boolean;
 }
 
 export interface LocalInferenceCapacity {
@@ -94,6 +96,8 @@ export interface LlamaServerConfig {
   modelPath: string;
   /** The other parts of the model, if it comes in several files. */
   extraPaths?: string[];
+  /** Lets the model see pictures. */
+  visionPath?: string;
   /** The name the server answers with, instead of the path. */
   modelId: string;
   contextTokens?: number;
@@ -170,6 +174,7 @@ export function buildLlamaServerLaunchSpec(config: LlamaServerConfig): LlamaServ
     ["--model", config.modelPath],
     // A list with commas in it, so a path has to be quoted.
     (config.extraPaths ?? []).flatMap((file) => ["--shard", `"${file.replaceAll('"', '""')}"`]),
+    config.visionPath ? ["--mmproj", config.visionPath] : [],
     ["--alias", config.modelId],
     ["--ctx-size", String(contextTokens)],
     ["--parallel", "1"],

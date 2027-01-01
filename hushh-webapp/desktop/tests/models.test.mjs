@@ -272,6 +272,26 @@ test("a model in several files is downloaded, selected and removed as one", asyn
   assert.deepEqual(await readdir(dataDir), []);
 });
 
+test("what a model needs to see pictures is a download of its own", async () => {
+  const eyes = randomBytes(500_000);
+  const vision = createHash("sha256").update(eyes).digest("hex");
+  answer = (request, response) =>
+    sendFrom(request.url === "/vision" ? eyes : bytes)(request, response);
+  const file = { bytes: eyes.length, sha256: vision, primaryUrl: `${address}/vision`, mirrorUrls: [] };
+  const { models, finished } = open({ visionFile: file });
+  await assert.rejects(models.downloadVision("small"));
+  await models.download("small");
+  const model = await finished();
+  assert.deepEqual([model.bytes, model.vision.state], [bytes.length, "not_downloaded"]);
+  assert.equal(readSelection(dataDir).vision, vision);
+  await models.downloadVision("small");
+  while ((await models.status()).models[0].vision.state !== "ready")
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(await readFile(path.join(dataDir, `${vision}.gguf`)), eyes);
+  await models.remove("small");
+  assert.deepEqual(await readdir(dataDir), []);
+});
+
 test("models that failed the tests are left out, and all come from the signed list", async () => {
   const file = path.resolve(import.meta.dirname, "../models/signed-test-list.json");
   const { envelope, trustedKeyPem } = JSON.parse(await readFile(file, "utf8"));

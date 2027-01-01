@@ -11,6 +11,8 @@ export interface SelectedModel {
   bytes: number;
   /** Checksums of the model's other files. */
   extra?: string[];
+  /** Checksum of the file that lets it see pictures. It can be missing on this computer. */
+  vision?: string;
   reasoningEffort?: string;
 }
 
@@ -24,7 +26,8 @@ export const filesOf = ({ sha256, extra = [] }: SelectedModel) => [sha256, ...ex
 export function readSelection(dataDir: string): SelectedModel | null {
   try {
     const selected = JSON.parse(readFileSync(selectionFile(dataDir), "utf8")) as SelectedModel;
-    return filesOf(selected).every((sha256) => /^[a-f0-9]{64}$/.test(sha256)) ? selected : null;
+    const { vision } = selected;
+    return [...filesOf(selected), ...(vision ? [vision] : [])].every((sha256) => /^[a-f0-9]{64}$/.test(sha256)) ? selected : null;
   } catch {
     return null;
   }

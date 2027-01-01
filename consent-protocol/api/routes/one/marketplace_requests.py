@@ -8,7 +8,7 @@ marketplace chat, the marketplace page, and Agent One over A2A.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,12 +39,26 @@ class CreateRequestBody(BaseModel):
     message: str | None = Field(default=None, max_length=2000)
 
 
+class EncryptedPrivateKeyBody(BaseModel):
+    """The private half, sealed on the device with the vault key."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ciphertext: str = Field(min_length=1, max_length=4096)
+    iv: str = Field(min_length=1, max_length=64)
+    tag: str = Field(min_length=1, max_length=64)
+    algorithm: Literal["aes-256-gcm"]
+
+
 class RegisterRecipientKeyBody(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     key_id: str | None = Field(default=None, alias="keyId", max_length=160)
     public_key_jwk: dict[str, Any] = Field(alias="publicKeyJwk")
     algorithm: str = Field(default="ECDH-P256-AES256-GCM", max_length=80)
+    encrypted_private_key: EncryptedPrivateKeyBody | None = Field(
+        default=None, alias="encryptedPrivateKey"
+    )
 
 
 class ApproveRequestBody(BaseModel):
@@ -83,6 +97,9 @@ async def register_marketplace_recipient_key(
             public_key_jwk=body.public_key_jwk,
             key_id=body.key_id,
             algorithm=body.algorithm,
+            encrypted_private_key=(
+                body.encrypted_private_key.model_dump() if body.encrypted_private_key else None
+            ),
         )
         return {"recipientKey": recipient}
     except ValueError as exc:
@@ -90,6 +107,19 @@ async def register_marketplace_recipient_key(
     except Exception:
         logger.exception("marketplace.register_recipient_key_failed")
         raise HTTPException(status_code=500, detail="Could not register recipient key")
+
+
+@router.get("/recipient-keys")
+async def get_marketplace_recipient_key_backup(
+    token_data: dict = Depends(require_vault_owner_token),
+) -> dict[str, Any]:
+    """The caller's own sealed key, so their other devices can receive too."""
+    try:
+        backup = await _service().get_recipient_key_backup(user_id=token_data["user_id"])
+    except Exception:
+        logger.exception("marketplace.get_recipient_key_backup_failed")
+        raise HTTPException(status_code=500, detail="Could not load the recipient key")
+    return {"recipientKey": backup}
 
 
 @router.post("/requests")
