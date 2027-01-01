@@ -191,6 +191,7 @@ _BACKEND_RUNTIME_ENV_MAP: dict[str, str] = {
     "one_calendar_enabled": "ONE_CALENDAR_ENABLED",
     "one_main_chat_location_enabled": "ONE_MAIN_CHAT_LOCATION_ENABLED",
     "workos_sso_enabled": "WORKOS_SSO_ENABLED",
+    "desktop_sign_in_enabled": "DESKTOP_SIGN_IN_ENABLED",
     "one_career_enabled": "ONE_CAREER_ENABLED",
     "wallet_pass_team_identifier": "WALLET_PASS_TEAM_IDENTIFIER",
     "wallet_pass_type_identifier": "WALLET_PASS_TYPE_IDENTIFIER",
@@ -1251,6 +1252,13 @@ def workos_sso_enabled() -> bool:
     ``/api/webhooks/workos``). Defaults off; while off every one of those routes
     answers as if it did not exist, and Firebase sign-in is untouched."""
     return _bool_from_value(_clean_env("WORKOS_SSO_ENABLED"), default=False)
+
+
+def desktop_sign_in_enabled() -> bool:
+    """Feature flag: desktop app sign-in through the browser
+    (``/api/auth/desktop/*``). Defaults off; while off both routes answer as if
+    they did not exist."""
+    return _bool_from_value(_clean_env("DESKTOP_SIGN_IN_ENABLED"), default=False)
 
 
 def one_career_enabled() -> bool:

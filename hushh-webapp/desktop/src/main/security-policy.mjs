@@ -88,6 +88,26 @@ export function isSafeToOpenOutside(address) {
   return OPENS_OUTSIDE.has(protocol) && !username && !password;
 }
 
+/** Google's sign-in service for One accounts. A page only calls it with a stored session. */
+const SIGN_IN_SOURCES = [
+  "https://identitytoolkit.googleapis.com",
+  "https://securetoken.googleapis.com",
+];
+/** Where a person's private agent can run, the same places as on One's website. */
+const AGENT_SOURCES = [
+  "hushh.ai",
+  "hussh.ai",
+  "hussh.si",
+  "hushh.si",
+  "run.app",
+  "azurecontainerapps.io",
+].flatMap((domain) => [`https://*.${domain}`, `wss://*.${domain}`]);
+
+/** Everything else a page asks the internet for waits until someone is signed in. */
+export function mayLeaveWithoutAccount(address) {
+  return URL.canParse(address) && SIGN_IN_SOURCES.includes(new URL(address).origin);
+}
+
 /**
  * `scriptHashes` names the inline scripts Next.js writes into the page being served.
  * @param {{ connectOrigins?: string[], scriptHashes?: string[] }} [options]
@@ -97,7 +117,7 @@ export function buildDesktopCsp({ connectOrigins = [], scriptHashes = [] } = {})
     throw new Error("Inline scripts are only allowed by their sha256 hash.");
   }
   const validatedConnect = connectOrigins.map((origin) => validateConnectOrigin(origin));
-  const uniqueConnect = [...new Set(["'self'", DEFAULT_LOCAL_APP_ORIGIN, ...validatedConnect])];
+  const uniqueConnect = [...new Set(["'self'", DEFAULT_LOCAL_APP_ORIGIN, ...validatedConnect, ...SIGN_IN_SOURCES, ...AGENT_SOURCES])];
   return [
     "default-src 'self'",
     "base-uri 'none'",

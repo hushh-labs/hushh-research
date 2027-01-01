@@ -62,6 +62,7 @@ import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { startLastCopies, stopLastCopies } from "@/lib/cache/last-copy-store";
 import { HushhConsent } from "@/lib/capacitor";
+import { desktopAccount } from "@/lib/desktop/account";
 import { trackGrowthFunnelStepCompleted } from "@/lib/observability/growth";
 import { AuthService } from "@/lib/services/auth-service";
 import { ConsentExportRefreshOrchestrator } from "@/lib/services/consent-export-refresh-orchestrator";
@@ -429,6 +430,8 @@ export function VaultProvider({ children }: VaultProviderProps) {
     storedVaultOwnerToken,
     vaultUserId,
   ]);
+
+  useEffect(() => desktopAccount()?.onLock(lockVault), [lockVault]);
 
   const publishNativeSession = useCallback(
     async (

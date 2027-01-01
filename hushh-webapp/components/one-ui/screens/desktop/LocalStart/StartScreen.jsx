@@ -1,7 +1,7 @@
 import Paper, { Key } from './Paper';
 
-/** The first step in the desktop app: use One on this computer. */
-export default function StartScreen({ busy, failed, termsHref, privacyHref, onStartLocal, onBack }) {
+/** The first step in the desktop app: start on this computer, or sign in. */
+export default function StartScreen({ busy, failed, termsHref, privacyHref, onStartLocal, onSignIn, onBack }) {
   return (
     <Paper title="Start with One" onBack={onBack}>
       <p className="s">
@@ -11,6 +11,9 @@ export default function StartScreen({ busy, failed, termsHref, privacyHref, onSt
         <Key disabled={busy} onClick={onStartLocal}>
           Start Local
         </Key>
+        <button type="button" className="plain" disabled={busy} onClick={onSignIn}>
+          Sign in to your One account
+        </button>
       </div>
       {failed ? (
         <p className="b" role="alert">

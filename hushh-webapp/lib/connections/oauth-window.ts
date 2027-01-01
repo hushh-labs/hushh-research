@@ -1,5 +1,7 @@
 "use client";
 
+import { oneWebOrigin } from "@/lib/desktop/account";
+
 /** A consent window sized for Google's account chooser on a desktop screen. */
 export const OAUTH_POPUP_FEATURES =
   "popup=yes,width=520,height=720,resizable=yes,scrollbars=yes";
@@ -24,7 +26,7 @@ export function assertOAuthReturnOrigin(authorizeUrl: string): void {
     // Malformed provider metadata must not navigate the retained popup.
   }
   if (
-    !callback || callback.origin !== window.location.origin ||
+    !callback || callback.origin !== oneWebOrigin() ||
     callback.username || callback.password || callback.hash
   ) {
     throw new Error(

@@ -320,11 +320,14 @@ _MAIL_PART_TWO_SWITCHES = (
 )
 
 
-@pytest.mark.parametrize(("key", "env_name"), _MAIL_PART_TWO_SWITCHES)
-def test_mail_part_two_switches_are_generated_off_unless_a_lane_turns_them_on(
+@pytest.mark.parametrize(
+    ("key", "env_name"),
+    (*_MAIL_PART_TWO_SWITCHES, ("desktop_sign_in_enabled", "DESKTOP_SIGN_IN_ENABLED")),
+)
+def test_optional_switches_are_generated_off_unless_a_lane_turns_them_on(
     monkeypatch, key, env_name
 ):
-    """Scheduled send, drafts and the drain survive the deploy hop, only where asked.
+    """Mail switches and desktop sign-in survive the deploy hop, only where asked.
 
     A key the generator emits but the runtime map forgets leaves the capability
     dark in UAT while the deploy said it was on; a generator default of on ships

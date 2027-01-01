@@ -569,6 +569,9 @@ jobs:
           if grep -q -- '--consent-center-summary-v2-enabled' <<<"${backend_sync_help}"; then
             backend_sync_args+=(--consent-center-summary-v2-enabled "${{ vars.CONSENT_CENTER_SUMMARY_V2_ENABLED || 'true' }}")
           fi
+          if grep -q -- '--desktop-sign-in-enabled' <<<"${backend_sync_help}"; then
+            backend_sync_args+=(--desktop-sign-in-enabled "true")
+          fi
           drive_group_args=()
           if grep -q -- '--drive-four-group-index' scripts/ops/sync_backend_runtime_secrets.py; then
             drive_group_args=(--drive-four-group-index "false")

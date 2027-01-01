@@ -1,4 +1,5 @@
 "use client";
+import { oneWebOrigin } from "@/lib/desktop/account";
 import { ConnectorRow } from "./connector-list-row";
 import { GOOGLE_APPS_CLEARANCE_NOTE, isProductionVisitorPostureEnabled } from "@/lib/agent/production-visitor-posture";
 
@@ -1356,7 +1357,7 @@ function OwnerConnectorsPanel({
         const start = await ExternalConnectorService.startOAuthConnect({
           vaultOwnerToken: token,
           connectorId: "google_drive",
-          redirectUri: `${window.location.origin}${ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN}`,
+          redirectUri: `${oneWebOrigin()}${ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN}`,
           flow: "web",
           profile,
           signal,
@@ -1424,7 +1425,7 @@ function OwnerConnectorsPanel({
           start = await ExternalConnectorService.startOAuthConnect({
             vaultOwnerToken: token,
             connectorId: "google_drive",
-            redirectUri: `${window.location.origin}${ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN}`,
+            redirectUri: `${oneWebOrigin()}${ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN}`,
             flow: "web",
             profile,
             signal: startController.signal,
@@ -1947,7 +1948,7 @@ function OwnerConnectorsPanel({
           start = await ExternalConnectorService.startOAuthConnect({
             vaultOwnerToken: token,
             connectorId,
-            redirectUri: `${window.location.origin}${ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN}`,
+            redirectUri: `${oneWebOrigin()}${ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN}`,
             flow: "web",
             signal: session.signal,
           });

@@ -30,6 +30,14 @@ export class Desktop {
     if (this.window && !this.window.isDestroyed()) this.window.webContents.send(name, message);
   }
 
+  show() {
+    const { window } = this;
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
+
   /** Stop what you started, such as a server, before the app ends. */
   onQuit(hook: () => void) {
     this.quitHooks.push(hook);

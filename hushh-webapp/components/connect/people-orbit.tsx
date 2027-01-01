@@ -5,6 +5,7 @@ import { PersonProfileLink as Link } from "@/components/connections/person-profi
 import { openPersonProfilePreview } from "@/lib/connections/person-profile-preview";
 import { User } from "@/components/icons";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
+import { connectAvatarFallbackClassName } from "@/lib/connections/avatar-tone";
 
 export type OrbitPerson = {
   id: string;
@@ -84,6 +85,7 @@ function OrbitLayout({
             <ConnectionPersonAvatar
               size="list"
               className="!size-9 sm:!size-10"
+              fallbackClassName={connectAvatarFallbackClassName(person.id)}
               photoUrl={person.photoUrl}
               label={person.name}
               verified={person.verified}

@@ -1,3 +1,4 @@
+import { oneWebOrigin } from "@/lib/desktop/account";
 import { requireSharedGoogleExchange } from './private-google-connections';
 import { ApiService } from "@/lib/services/api-service";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
@@ -67,7 +68,7 @@ export class GoogleConnectionService {
           code: params.code,
           state: params.state,
           redirect_uri: typeof window === "undefined" ? undefined
-            : `${window.location.origin}/one/profile/google/oauth/return`,
+            : `${oneWebOrigin()}/one/profile/google/oauth/return`,
         }),
         isEffectCurrent,
       },

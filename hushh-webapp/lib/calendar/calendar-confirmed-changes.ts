@@ -16,10 +16,11 @@ type Action = "cancel" | "decline";
 let session = "";
 const held = new Map<string, { action: Action; until: number }>();
 
-function within(current: string): void {
-  if (session === current) return;
+/** Another session drops everything, and what has run out is not kept either. */
+function within(current: string, now = Date.now()): void {
+  if (session !== current) held.clear();
   session = current;
-  held.clear();
+  for (const [mark, change] of held) if (change.until <= now) held.delete(mark);
 }
 
 /** One copy at one time. A meeting that moved asks again, so its old answer no longer counts. */
@@ -29,7 +30,7 @@ function markOf(event: CalendarEventSummary, accountId = event.account_id): stri
 }
 
 export function recordConfirmedChange(current: string, event: CalendarEventSummary, action: Action, now = Date.now()): void {
-  within(current);
+  within(current, now);
   const mark = markOf(event);
   held.delete(mark);
   held.set(mark, { action, until: now + HOLD_MS });
@@ -42,8 +43,8 @@ export function forgetConfirmedChange(current: string, event: CalendarEventSumma
 }
 
 export function isChangeConfirmed(current: string, event: CalendarEventSummary, now = Date.now()): boolean {
-  within(current);
-  return (held.get(markOf(event))?.until ?? 0) > now;
+  within(current, now);
+  return held.has(markOf(event));
 }
 
 /** A read that already shows the decline settles it, so a later change made in Google is believed. */
@@ -58,12 +59,12 @@ export function settleConfirmedChanges(current: string, day: CalendarBoardDay): 
 
 /** The day with every confirmed change on it. The same object when there is nothing to add. */
 export function withConfirmedChanges(current: string, day: CalendarBoardDay, now = Date.now()): CalendarBoardDay {
-  within(current);
+  within(current, now);
   if (!held.size) return day;
   let shown = day;
   for (const account of day.accounts) for (const event of account.events) {
     const change = held.get(markOf(event, account.account_id));
-    if (!change || change.until <= now) continue;
+    if (!change) continue;
     if (change.action === "cancel") shown = applyConfirmedChange(shown, { action: "cancel", accountId: account.account_id, event });
     else if (calendarResponse(event, account.google_email) !== "declined")
       shown = applyReply(shown, { accountId: account.account_id, calendarId: event.calendar_id || "primary", eventId: event.id || "", email: account.google_email || event.account_email || "", answer: "declined" });
@@ -71,7 +72,7 @@ export function withConfirmedChanges(current: string, day: CalendarBoardDay, now
   return shown;
 }
 
-/** Signing out, or a new start in a test, leaves nothing behind. */
+/** Locking the vault or signing out leaves nothing behind (CalendarReminderHost). */
 export function clearConfirmedChanges(): void {
   session = "";
   held.clear();

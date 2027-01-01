@@ -76,19 +76,25 @@ class _Log:
 
 
 def _calendar(events, writes):
+    answered = {}
+
     async def provider(**kw):
         target = kw["path"].split("/")[-1]
+        if target == "events":  # The series alone: no date was ever answered on its own.
+            return {"items": [{"id": kw["params"]["iCalUID"]}]}
         if kw["method"] == "GET":
             series = target.startswith("s")
+            mine = answered.get(target if series else "s1", "needsAction")
             return {
                 "id": target,
                 "etag": "v1",
-                "attendees": [{"email": EMAIL, "responseStatus": "needsAction"}],
-                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {}),
+                "attendees": [{"email": EMAIL, "responseStatus": mine}],
+                **({"recurrence": ["RRULE:FREQ=DAILY"], "iCalUID": target} if series else {}),
                 **({} if series or target == "once" else {"recurringEventId": "s1"}),
             }
         await kw["before_write"]()
         writes.append(target)
+        answered[target] = kw["payload"]["attendees"][0]["responseStatus"]
         return {"id": target, "attendees": kw["payload"]["attendees"]}
 
     return SimpleNamespace(
@@ -142,6 +148,8 @@ class _Google:
 
     async def __call__(self, **kw):
         target = kw["path"].split("/")[-1]
+        if target == "events":  # The series alone: no date was ever answered on its own.
+            return {"items": [{"id": kw["params"]["iCalUID"]}]}
         if kw["method"] == "PATCH":
             assert kw["headers"] == {"If-Match": f"v{self.etag}"}
             await kw["before_write"]()
@@ -170,7 +178,7 @@ class _Google:
                 }
             ],
             **(
-                {"recurrence": ["RRULE:FREQ=DAILY"]}
+                {"recurrence": ["RRULE:FREQ=DAILY"], "iCalUID": target}
                 if target.startswith("s")
                 else {"recurringEventId": "s1"}
             ),

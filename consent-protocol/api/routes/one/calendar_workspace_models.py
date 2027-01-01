@@ -202,6 +202,8 @@ class CalendarRsvpReview(BaseModel):
     allow_change: StrictBool = False
     # Optional, and kept with a decline only: the organizer sees it on the Calendar response.
     decline_reason: str = Field(default="", max_length=500)
+    # This date, this and the later ones, or the whole repeating meeting.
+    scope: Literal["instance", "following", "series"] = "instance"
 
 
 class CalendarRsvpConfirm(CalendarAttendanceConfirm):

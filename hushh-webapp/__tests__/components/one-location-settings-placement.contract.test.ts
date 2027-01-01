@@ -56,6 +56,8 @@ describe("One Location settings placement", () => {
     expect(nowSource).toContain('title: "Map"');
     expect(nowSource).toContain('title: "Settings"');
     expect(nowSource).not.toContain('title: "Active shares"');
+    expect(nowSource).not.toContain('title: "Sharing with you"');
+    expect(nowSource).not.toContain('title: "Needs review"');
     expect(nowSource).not.toContain("LocationNowGroupLabel");
 
     // Reuses the existing ask flow rather than introducing a second one, so

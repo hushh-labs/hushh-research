@@ -158,17 +158,20 @@ function statusPillMeta(status: string): { label: string; variant: "secondary" |
 function RequestStatusHeader({
   state,
   effectiveStatus,
+  fallbackRequesterName,
 }: {
   state: AnswerRequestState | null;
   effectiveStatus: string;
+  fallbackRequesterName?: string | null;
 }) {
   if (!state) return null;
   const pill = statusPillMeta(effectiveStatus);
   const kindLabel = state.formatPreference === "pdf" ? "Document request" : "Question request";
+  const resolvedRequesterName = state.requesterDisplayName?.trim() || fallbackRequesterName?.trim() || null;
   const counterpart =
     state.role === "owner"
-      ? state.requesterDisplayName
-        ? `From ${state.requesterDisplayName}`
+      ? resolvedRequesterName
+        ? `From ${resolvedRequesterName}`
         : null
       : state.ownerDisplayName
         ? `Asked ${state.ownerDisplayName}`
@@ -488,11 +491,15 @@ export function AnswerRequestCard({
   };
   const currentManualRefresh = manualRefresh?.lease.current() ? manualRefresh : null;
   const refreshing = currentManualRefresh?.pending === true;
+  const refreshLabel = state?.formatPreference === "pdf" ? "Refresh request" : "Refresh question";
   const refreshControl = <div className="min-w-0 space-y-1">
     <Button data-consent-role="compact-action" type="button" size="standard" variant="none"
-      data-consent-quiet-action="true" className="w-full rounded-full border border-border/80"
+      data-consent-quiet-action="true"
+      className={messagesLane
+        ? "min-h-[44px] w-full rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal [@media(hover:hover)_and_(pointer:fine)]:hover:text-white"
+        : "w-full rounded-full border border-border/80"}
       disabled={busy || refreshing} aria-busy={refreshing} onClick={refreshQuestion}>
-      {refreshing ? "Refreshing" : "Refresh question"}
+      {refreshing ? "Refreshing" : refreshLabel}
     </Button>
     {currentManualRefresh?.notice ? <HelperText role="status">{currentManualRefresh.notice}</HelperText> : null}
   </div>;
@@ -837,11 +844,21 @@ export function AnswerRequestCard({
       vaultFileMode;
     if (isOpenEndedVaultLane) {
       return (
-        <div className="space-y-3">
-          {state ? <RequestStatusHeader state={state} effectiveStatus={state.requestStatus} /> : null}
+        <div className="w-full min-w-0 space-y-3">
+          {state ? (
+            <RequestStatusHeader
+              state={state}
+              effectiveStatus={state.requestStatus}
+              fallbackRequesterName={pending.requesterDisplayName}
+            />
+          ) : null}
           <OpenEndedOwnerFulfillmentCard
             key={pending.requestId}
             request={pending}
+            presentation="dialog"
+            paymentsEnabled={
+              payments === "on" ? true : payments === "off" ? false : undefined
+            }
             onLaunchBrowserPrompt={(prompt) => {
               queuePendingChatLaunch({ prompt, requestId: pending.requestId, openBrowser: true });
               router.push("/");
@@ -1085,6 +1102,18 @@ export function AnswerRequestCard({
         {state?.negotiationState === "countered_by_owner" &&
         typeof state.offeredAmountCents === "number" &&
         !["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(payment.requestStatus) ? (
+          payments === "off" ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.025] px-3.5 py-2.5 text-xs dark:bg-white/[0.035]"
+              data-testid="requester-paid-coming-soon"
+              role="status"
+            >
+              <span className="font-medium text-foreground">Paid answers</span>
+              <Badge variant="secondary" className="rounded-full text-[11px]">
+                Coming soon
+              </Badge>
+            </div>
+          ) : (
           <div
             className="space-y-2.5 rounded-[14px] border border-[color:var(--app-separator)]/65 bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
             data-testid="requester-counter-offer-banner"
@@ -1192,6 +1221,7 @@ export function AnswerRequestCard({
               </div>
             ) : null}
           </div>
+          )
         ) : null}
 
         {state?.negotiationState === "accepted" &&
@@ -1553,13 +1583,15 @@ export function AnswerRequestCard({
         payment.requestStatus !== "expired" &&
         payment.requestStatus !== "revoked" &&
         payment.requestStatus !== "not_found" ? (
-          <div className="grid w-full grid-cols-2 gap-2" data-symmetric-pair="true">
+          <div className={messagesLane ? "flex flex-wrap items-center gap-[9px] pt-2" : "grid w-full grid-cols-2 gap-2"} data-symmetric-pair="true">
             <Button
               data-consent-role="compact-action"
               type="button"
               size="standard"
               variant="none"
-              className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
+              className={messagesLane
+                ? "min-h-[44px] flex-auto rounded-full border-0 bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal"
+                : "h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"}
               disabled={busy}
               onClick={() =>
                 void run(async (token, _epoch, current) => {

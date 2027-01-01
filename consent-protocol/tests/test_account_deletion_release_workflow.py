@@ -375,6 +375,9 @@ def test_v201_rollout_keeps_deletion_available_only_for_safe_changes() -> None:
     assert not decision.eligible_for_unfenced_release(v201, None)
     assert decision.changed_paths("a" * 40, "b" * 40) is None
     for changed_path in (
+        *decision.ERASURE_ADOPTION_FILES,
+        *decision.ERASURE_RUNTIME_FILES,
+        "consent-protocol/hushh_mcp/services/account_reset_future.py",
         "consent-protocol/api/routes/account.py",
         "consent-protocol/hushh_mcp/services/account_service.py",
         "consent-protocol/db/migrate.py",
@@ -447,6 +450,8 @@ def test_dark_stage_508_requires_exact_raw_delta_and_reviewed_pin(
 ) -> None:
     decision = _fence_decision_module()
     git, write = _release_git_fixture(tmp_path, monkeypatch)
+    route = decision.REVIEWED_ACCOUNT_ROUTE
+    write(route, b"prior account route")
     write(decision.READ_ONLY_VERIFIER, b"previous verifier")
     write(decision.MIGRATION_MANIFEST, b"prior manifest")
     git("add", ".")
@@ -454,24 +459,71 @@ def test_dark_stage_508_requires_exact_raw_delta_and_reviewed_pin(
     base = git("rev-parse", "HEAD")
     monkeypatch.setattr(decision, "DARK_STAGE_508_BASE", base)
     files = sorted(decision.DARK_STAGE_508_FILES)
-    assert len(files) == 36
-    assert decision.ERASURE_ADOPTION_FILES <= set(files)
-    service = "consent-protocol/hushh_mcp/services/account_service.py"
-    assert service in files
-    for migration in (
-        "505_connection_request_budgets",
-        "506_one_owner_preference_budget",
-        "507_information_subscriptions",
-        "508_mixed_writer_erasure_hooks",
-    ):
-        assert f"consent-protocol/db/migrations/{migration}.sql" in files
-        assert f"consent-protocol/db/migrations/rollback/{migration}.rollback.sql" in files
-    push = "consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql"
-    assert push in files
-    assert (
-        push.replace("migrations/", "migrations/rollback/").replace(".sql", ".rollback.sql")
-        in files
+    services = "consent-protocol/hushh_mcp/services/"
+    db = "consent-protocol/db/"
+    migrations = db + "migrations/"
+    runtime = {
+        services + name + ".py"
+        for name in (
+            "account_cleanup_runtime",
+            "account_connection_sharing_erasure",
+            "account_erasure_policy",
+            "account_external_connector_erasure",
+            "account_personal_agent_erasure",
+            "information_exchange/envelope_escrow",
+            "information_exchange/secret_share_authority",
+            "information_exchange/secret_share_connections",
+            "one_location_circle_service",
+            "phone_holder_release",
+            "phone_linked_deletion",
+            "pod_crypto_erase",
+            "pooled_sandbox_cutover",
+            "shared_files/erasure",
+            "shared_files/registry",
+            "vault_keys_service",
+        )
+    }
+    assert decision.ERASURE_RUNTIME_FILES == runtime
+    assert decision.ERASURE_ADOPTION_FILES == {
+        db + "private_agent_adoption.py",
+        db + "mixed_writer_erasure_adoption.py",
+    }
+    names = {
+        sql.stem
+        for sql in (ROOT / migrations).glob("*.sql")
+        if "495" <= sql.name.split("_")[0] <= "508"
+    }
+    deletion_tools = {
+        "deploy/account-deletion/activate_release.py",
+        "deploy/account-deletion/activation_retirement.py",
+        "deploy/account-deletion/release_target.py",
+        "deploy/account-deletion/setup_cleanup_scheduler.sh",
+    }
+    assert decision.REHEARSED_DELETION_TOOLS == deletion_tools
+    assert len(names) == 14
+    assert len(files) == 60
+    assert set(files) == {
+        *runtime,
+        *decision.ERASURE_ADOPTION_FILES,
+        *deletion_tools,
+        services + "account_service.py",
+        services + "account_reset_cleanup.py",
+        services + "account_reset_erasure.py",
+        services + "account_reset_files.py",
+        services + "account_reset_proof.py",
+        db + "migration_authority.py",
+        db + "release_migration_manifest.json",
+        db + "contracts/dev_minimum_schema.json",
+        db + "contracts/prod_core_schema.json",
+        db + "contracts/uat_integrated_schema.json",
+        *(migrations + name + ".sql" for name in names),
+        *(migrations + "rollback/" + name + ".rollback.sql" for name in names),
+    }
+    reviewed = b"reviewed account route"
+    monkeypatch.setattr(
+        decision, "REVIEWED_ACCOUNT_ROUTE_SHA256", hashlib.sha256(reviewed).hexdigest()
     )
+    write(route, reviewed)
     for path in files:
         write(path, path.encode())
     git("add", ".")
@@ -592,7 +644,20 @@ def test_dark_stage_508_requires_exact_raw_delta_and_reviewed_pin(
             context.setenv(key, value)
             assert not eligible(v201, base, target)
 
-    for missing in (push, *(path for path in files if "/508_" in path)):
+    push = migrations + "504_omnichannel_push_preferences_and_telemetry.sql"
+    assert push in files
+    reset = services + "account_reset_proof.py"
+    writer = services + "shared_files/registry.py"
+    adoption = db + "mixed_writer_erasure_adoption.py"
+    for missing in (
+        route,
+        writer,
+        reset,
+        adoption,
+        push,
+        *sorted(deletion_tools),
+        *(p for p in files if "/508_" in p),
+    ):
         git("rm", "-q", missing)
         git("commit", "-qm", f"missing {missing}")
         assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
@@ -613,34 +678,37 @@ def test_dark_stage_508_requires_exact_raw_delta_and_reviewed_pin(
     git("commit", "-qm", "normally exempt verifier")
     assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
 
-    # 26.12.12: the one reviewed account route may ride along. Nothing else may.
     git("checkout", "-q", target)
-    route = decision.REVIEWED_ACCOUNT_ROUTE
-    reviewed = b"reviewed account route"
-    monkeypatch.setattr(
-        decision, "REVIEWED_ACCOUNT_ROUTE_SHA256", hashlib.sha256(reviewed).hexdigest()
-    )
-    write(route, reviewed)
-    git("add", route)
-    git("commit", "-qm", "reviewed route")
-    routed = git("rev-parse", "HEAD")
-    assert decision.dark_stage_508_digest(base, routed) == pin
-    monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, "sha": routed}))
-    assert eligible(v201, base, routed)
-    assert not decision.eligible_for_unfenced_release(v201, decision.changed_paths(base, routed))
-    git("update-index", "--chmod=+x", route)
-    git("commit", "-qm", "route mode")
+    git("restore", "--source", base, "--staged", "--worktree", route)
+    git("commit", "-qm", "reverted route")
     assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
-    git("checkout", "-qf", routed)
-    write(service, b"unreviewed erasure change")
-    git("add", service)
-    git("commit", "-qm", "changed cleanup")
-    updated = git("rev-parse", "HEAD")
-    assert decision.dark_stage_508_digest(base, updated) not in (None, pin)
-    monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, "sha": updated}))
-    assert not eligible(v201, base, updated)
-    for path in (route, "consent-protocol/config/account-deletion-authority.json"):
-        git("checkout", "-qf", routed)
+    for changed in (route, writer, *sorted(deletion_tools)):
+        git("checkout", "-qf", target)
+        git("update-index", "--chmod=+x", changed)
+        git("commit", "-qm", "changed mode")
+        assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
+    for changed in (
+        services + "account_service.py",
+        writer,
+        reset,
+        adoption,
+        *sorted(deletion_tools),
+    ):
+        git("checkout", "-qf", target)
+        write(changed, b"unreviewed erasure change")
+        git("add", changed)
+        git("commit", "-qm", "changed cleanup")
+        updated = git("rev-parse", "HEAD")
+        assert decision.dark_stage_508_digest(base, updated) not in (None, pin)
+        monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, "sha": updated}))
+        assert not eligible(v201, base, updated)
+    for path in (
+        route,
+        services + "account_reset_future.py",
+        "deploy/account-deletion/unreviewed_fifth_tool.py",
+        "consent-protocol/config/account-deletion-authority.json",
+    ):
+        git("checkout", "-qf", target)
         write(path, reviewed + b" and more")
         git("add", path)
         git("commit", "-qm", "unreviewed lifecycle edit")

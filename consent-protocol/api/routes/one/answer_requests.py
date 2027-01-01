@@ -546,6 +546,18 @@ async def release_vault_blob_for_answer_request(
 ) -> dict[str, Any]:
     """Bind an encrypted artifact or unified reply for $0 free or priced release."""
     _require_requests_enabled()
+    raw_price = body.get("releasePriceCents", 0)
+    if (
+        not isinstance(raw_price, bool)
+        and isinstance(raw_price, (int, float))
+        and raw_price > 0
+        and not answer_payments_enabled()
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Paid answers are coming soon.",
+            headers={"Cache-Control": "no-store"},
+        )
     response.headers["Cache-Control"] = "private, no-store"
     try:
         release_kwargs: dict[str, Any] = {
@@ -580,6 +592,18 @@ async def counter_offer_answer_request(
 ) -> dict[str, Any]:
     """Propose a multi-round hussh Coin counter-offer (0 or $1..$500 whole dollars)."""
     _require_requests_enabled()
+    raw_amount = body.get("amountCents")
+    if (
+        not isinstance(raw_amount, bool)
+        and isinstance(raw_amount, (int, float))
+        and raw_amount > 0
+        and not answer_payments_enabled()
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Paid answers are coming soon.",
+            headers={"Cache-Control": "no-store"},
+        )
     response.headers["Cache-Control"] = "private, no-store"
     try:
         return dict(

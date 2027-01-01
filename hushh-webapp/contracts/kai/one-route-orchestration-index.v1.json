@@ -589,6 +589,49 @@
       "native_surface_id": null
     },
     {
+      "route_pattern": "/desktop/sign-in",
+      "page_file": "app/desktop/sign-in/page.tsx",
+      "route_mode": "hidden",
+      "orchestration_class": "transitional",
+      "instruction_id": "route.desktop.sign.in",
+      "context_policy": "suppress",
+      "voice_playbook": {
+        "playbook_id": "route.desktop.sign.in",
+        "purpose": "Let the person approve or leave a desktop app sign-in themselves.",
+        "screen": "app",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain that the approval cannot continue and return to the One desktop app.",
+          "cancelled": "Respect the cancellation. Nothing was approved.",
+          "failed": "Stay on this page and offer one safe retry.",
+          "timeout": "Return to the One desktop app and start sign-in again.",
+          "callback_error": "Return to the One desktop app without exposing the one-time code.",
+          "route_mismatch": "Use only the desktop sign-in route."
+        },
+        "completion_boundary": "The approval completes only after the signed-in person presses Approve and the browser opens the desktop app's listener on this computer.",
+        "next_route": null,
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "app",
+      "voice_contract_file": null,
+      "action_ids": [],
+      "action_coverage": "none",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": null
+    },
+    {
       "route_pattern": "/developers",
       "page_file": "app/developers/page.tsx",
       "route_mode": "redirect",

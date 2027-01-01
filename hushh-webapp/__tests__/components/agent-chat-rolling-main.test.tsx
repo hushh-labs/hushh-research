@@ -114,8 +114,9 @@ it("skips Drive inspection without a return and shows loading until Main resolve
   expect(screen.queryByRole("status", { name: /Opening conversation/i })).toBeNull();
 });
 
-it.each([200, 503])("says so while the chat loads behind a connection invite, then after a %s", async (status) => {
-  vi.spyOn(ConnectionsService, "listRequests").mockResolvedValue([
+// Guards the owner's rule: a connection request shows in Feed and Connect, never in chat.
+it.each([200, 503])("never shows a waiting connection request, and says the chat is loading, then after a %s", async (status) => {
+  const requests = vi.spyOn(ConnectionsService, "listRequests").mockResolvedValue([
     { id: "invite", status: "pending", counterpartDisplayName: "Maya" },
   ] as unknown as Awaited<ReturnType<typeof ConnectionsService.listRequests>>);
   let finish!: () => void;
@@ -125,7 +126,6 @@ it.each([200, 503])("says so while the chat loads behind a connection invite, th
     return status === 200 ? transcript(conversationId) : Response.json({}, { status });
   });
   render(workspace());
-  await screen.findByText("Maya wants to connect");
   await waitFor(() => expect(load).toHaveBeenCalled());
   expect(screen.getByRole("status", { name: /Opening conversation/i })).toBeVisible();
 
@@ -136,7 +136,8 @@ it.each([200, 503])("says so while the chat loads behind a connection invite, th
     fireEvent.click(retry);
   }
   await screen.findByText("Saved answer from main");
-  expect(screen.getByText("Maya wants to connect")).toBeInTheDocument();
+  expect(screen.queryByText(/wants to connect/)).toBeNull();
+  expect(requests).not.toHaveBeenCalled();
   expect(screen.queryByRole("status", { name: /Opening conversation/i })).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry conversation" })).toBeNull();
 });
