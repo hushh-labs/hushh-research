@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from hushh_mcp.services.google_connection_service import (
 from hushh_mcp.services.google_connector_transition_store import (
     METADATA_KEY,
     REVOCATIONS_KEY,
+    legacy_publication_closed,
     publish_legacy_credential,
 )
 from hushh_mcp.services.pod_request_signing import VerifiedPod
@@ -28,11 +30,11 @@ from tests.helpers.google_connection_binding import _Db, _service, _store
 
 
 @pytest.mark.parametrize("service", ["gmail", "contacts", "drive"])
-def test_non_calendar_google_scope_fallback_is_unchanged(service):
+def test_requested_scopes_do_not_prove_a_google_grant(service):
     scopes, granted, guest_photos = selected_grant_scopes(
         "", ("synthetic.required", "synthetic.optional"), service
     )
-    assert scopes == "synthetic.required synthetic.optional"
+    assert scopes == ""
     assert granted == set()
     assert guest_photos is False
 
@@ -244,6 +246,9 @@ async def test_complete_read_and_manage_permissions_remain_supported(monkeypatch
     }
 
 
+_SIGN_IN_KEY = "googleConnectorSignIn"
+
+
 class _TransitionDb:
     def __init__(self, *, legacy=True):
         self.registry = {
@@ -271,6 +276,7 @@ class _TransitionDb:
             )
             for family in ("google_provider_connections", "kai_gmail_connections")
         }
+        self.sibling = False
         self.calls = []
         self.engine = TransactionEngine(self)
 
@@ -281,10 +287,20 @@ class _TransitionDb:
         if sql.startswith("SELECT") and "FROM personal_agent_registry" in sql:
             rows = [self.registry] if self.registry else []
         elif sql.startswith("SELECT") and "FROM google_service_grants" in sql:
-            rows = [] if "SELECT 1" in sql else [{"service": "calendar"}]
-        elif sql.startswith("UPDATE personal_agent_registry"):
-            key = REVOCATIONS_KEY if "'{googleLegacyRevocations}'" in sql else METADATA_KEY
-            self.registry["backend_metadata"][key] = json.loads(params["state"])
+            rows = [] if "SELECT 1" in sql and not self.sibling else [{"service": "calendar"}]
+        elif sql.startswith("SELECT * FROM google_calendar_additional_accounts"):
+            rows = [{"status": "needs_reauth"}]
+        elif sql.startswith("UPDATE google_calendar_additional_accounts"):
+            rows = [{"account_id": "second"}]
+        elif sql.startswith("UPDATE personal_agent_registry") and self.registry:
+            metadata = self.registry["backend_metadata"]
+            if "backend_metadata - 'googleConnectorSignIn'" in sql:
+                metadata.pop(_SIGN_IN_KEY, None)
+            elif "'{googleConnectorSignIn}'" in sql:
+                metadata[_SIGN_IN_KEY] = json.loads(params["state"])
+            else:
+                key = REVOCATIONS_KEY if "'{googleLegacyRevocations}'" in sql else METADATA_KEY
+                metadata[key] = json.loads(params["state"])
         else:
             for family, row in self.legacy.items():
                 if sql.startswith("SELECT * FROM " + family):
@@ -301,17 +317,9 @@ class _TransitionDb:
 
 @pytest.fixture
 def custody_transition(monkeypatch):
-    from hushh_mcp.services import gmail_receipts_service, google_connection_service
-
     monkeypatch.setenv(
         "GOOGLE_IOS_CONNECTOR_CLIENT_ID", "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
     )
-    google = SimpleNamespace(
-        refresh_token_for_erasure=lambda row, **_: row["refresh_token_ciphertext"]
-    )
-    gmail = SimpleNamespace(_decrypt_token=lambda ciphertext, *_: ciphertext)
-    monkeypatch.setattr(google_connection_service, "get_google_connection_service", lambda: google)
-    monkeypatch.setattr(gmail_receipts_service, "get_gmail_receipts_service", lambda: gmail)
     db = _TransitionDb()
     return db, transition.GoogleConnectorTransitionService(db=db, clock=lambda: 10)
 
@@ -319,6 +327,7 @@ def custody_transition(monkeypatch):
 def _transition_mutation(receipt, **changes):
     return transition.TransitionMutation(
         operation="admit",
+        connectFirst=True,
         transition=receipt,
         connectorId="gmail",
         credentialId="11111111-2222-4333-8444-555555555555",
@@ -330,70 +339,48 @@ def _transition_mutation(receipt, **changes):
     )
 
 
-async def test_legacy_transition_requires_exact_confirmation_before_any_mutation(
-    custody_transition,
+@pytest.mark.parametrize("confirmed", [False, True])
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_cancelled_google_sign_in_keeps_every_grant_and_legacy_access(
+    custody_transition, monkeypatch, confirmed, legacy
 ):
-    db, service = custody_transition
-    provider = AsyncMock()
-    assert await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=False, post=provider
-    ) == {
-        "status": "confirmation_required",
-        "services": ["calendar", "gmail"],
-        "scope": "all_google_project_grants",
-    }
-    provider.assert_not_awaited()
-    assert not any(sql.startswith(("UPDATE", "DELETE")) for sql, _ in db.calls)
+    from hushh_mcp.services import pod_google_oauth
 
-
-async def test_a_new_owner_gets_a_noop_transition_without_a_revoke_warning(custody_transition):
     _, configured = custody_transition
-    db = _TransitionDb(legacy=False)
+    db = _TransitionDb(legacy=legacy)
     service = transition.GoogleConnectorTransitionService(db=db, clock=configured._clock)
-    provider = AsyncMock()
-    result = await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=False, post=provider
-    )
-    assert result["status"] == "ready" and set(result["transition"]) == {"id", "nonce"}
+    before = deepcopy(db.legacy)
+    provider = AsyncMock(return_value=(200, {}))
+    monkeypatch.setattr(pod_google_oauth, "revoke", provider)
+    ready = await service.prepare(owner="owner", profile="hussh_ios", confirmed=confirmed)
+    assert set(ready) == {"status", "transition"} and ready["status"] == "ready"
+    assert set(ready["transition"]) == {"id", "nonce"}
     provider.assert_not_awaited()
+    assert before == db.legacy and not legacy_publication_closed(db.registry)
+    assert set(db.registry["backend_metadata"]) == {_SIGN_IN_KEY}
+    assert all("personal_agent_registry" in sql or "pg_advisory" in sql for sql, _ in db.calls), (
+        "Preparing a sign-in must not read or change any legacy credentials or operations."
+    )
+    service._clock = lambda: 610
+    with pytest.raises(transition.TransitionRefused, match="GOOGLE_TRANSITION_EXPIRED"):
+        await service.mutate(
+            VerifiedPod("hushh-owner", key_id="pods_fixture"),
+            _transition_mutation(ready["transition"]),
+        )
+    assert before == db.legacy and not legacy_publication_closed(db.registry)
 
 
 @pytest.mark.parametrize("changed", ["pod_key_id", "pod_signing_key_id", "placement_epoch"])
-async def test_prepare_rechecks_pod_incarnation_after_provider_await(custody_transition, changed):
+async def test_sign_in_rechecks_pod_incarnation_after_prepare(custody_transition, changed):
     db, service = custody_transition
-
-    async def provider(_url, _form):
-        db.registry[changed] = 1 if changed == "placement_epoch" else "replacement-key"
-        return 200, {}
-
-    with pytest.raises(transition.TransitionRefused) as refusal:
-        await service.prepare(owner="owner", profile="hussh_ios", confirmed=True, post=provider)
-    assert refusal.value.code == "GOOGLE_TRANSITION_CONNECTION_CHANGED"
-    assert db.registry["backend_metadata"][METADATA_KEY]["phase"] != "ready"
-
-
-async def test_unreadable_legacy_token_retains_envelopes_and_blocks_fresh_authorization(
-    custody_transition, monkeypatch
-):
-    from hushh_mcp.services import google_connection_service
-
-    db, service = custody_transition
-
-    def unreadable(*args, **kwargs):
-        raise ValueError("synthetic sensitive diagnostics")
-
-    monkeypatch.setattr(
-        google_connection_service,
-        "get_google_connection_service",
-        lambda: SimpleNamespace(refresh_token_for_erasure=unreadable),
-    )
-    provider = AsyncMock()
-    with pytest.raises(transition.TransitionRefused) as refusal:
-        await service.prepare(owner="owner", profile="hussh_ios", confirmed=True, post=provider)
-    assert refusal.value.code == "GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED"
-    assert db.registry["backend_metadata"][METADATA_KEY]["phase"] == "blocked"
-    assert all(db.legacy.values())
-    provider.assert_not_awaited()
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
+    db.registry[changed] = 1 if changed == "placement_epoch" else "replacement-key"
+    with pytest.raises(transition.TransitionRefused, match="GOOGLE_TRANSITION_POD_MISMATCH"):
+        await service.mutate(
+            VerifiedPod("hushh-owner", key_id="pods_fixture"),
+            _transition_mutation(ready["transition"]),
+        )
+    assert db.registry["backend_metadata"][_SIGN_IN_KEY]["phase"] == "ready"
 
 
 @pytest.mark.parametrize("family", ["google_provider_connections", "kai_gmail_connections"])
@@ -437,26 +424,19 @@ async def test_prepare_cannot_open_fresh_authorization_during_an_actual_legacy_r
         db.registry["deployment_target"] = "user_azure"
         assert db.legacy[family]["status"] == "disconnected"
         assert db.legacy[family]["refresh_token_ciphertext"], "the last recovery envelope survives"
-        prepare_provider = AsyncMock(return_value=(200, {}))
         with pytest.raises(transition.TransitionRefused) as refusal:
-            await service.prepare(
-                owner="owner", profile="hussh_ios", confirmed=True, post=prepare_provider
-            )
+            await service.prepare(owner="owner", profile="hussh_ios", confirmed=True)
         assert refusal.value.code == "GOOGLE_TRANSITION_BUSY"
-        prepare_provider.assert_not_awaited()
     finally:
         finish.set()
         await task
     assert db.registry["backend_metadata"][REVOCATIONS_KEY][family]["phase"] == "unconfirmed"
-    warning = await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=False, post=prepare_provider
-    )
-    assert warning["status"] == "confirmation_required"
-    prepare_provider.assert_not_awaited()
-    recovered = await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=True, post=prepare_provider
-    )
-    assert recovered["status"] == "ready" and db.registry["backend_metadata"][REVOCATIONS_KEY] == {}
+    retained = deepcopy(db.registry["backend_metadata"])
+    with pytest.raises(
+        transition.TransitionRefused, match="GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED"
+    ):
+        await service.prepare(owner="owner", profile="hussh_ios", confirmed=True)
+    assert db.registry["backend_metadata"] == retained
 
 
 async def test_expired_pending_revoke_requires_retained_material_and_provider_confirmation(
@@ -475,16 +455,13 @@ async def test_expired_pending_revoke_requires_retained_material_and_provider_co
     db.registry["backend_metadata"][REVOCATIONS_KEY]["google_provider_connections"][
         "expiresAtMs"
     ] = 1
-    provider = AsyncMock(return_value=(503, {}))
-    assert (
-        await service.prepare(owner="owner", profile="hussh_ios", confirmed=False, post=provider)
-    )["status"] == "confirmation_required"
-    provider.assert_not_awaited()
-    with pytest.raises(transition.TransitionRefused) as refusal:
-        await service.prepare(owner="owner", profile="hussh_ios", confirmed=True, post=provider)
-    assert refusal.value.code == "GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED"
+    retained = deepcopy(db.registry["backend_metadata"])
+    with pytest.raises(
+        transition.TransitionRefused, match="GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED"
+    ):
+        await service.prepare(owner="owner", profile="hussh_ios", confirmed=True)
     assert db.legacy["google_provider_connections"]["refresh_token_ciphertext"]
-    assert db.registry["backend_metadata"][METADATA_KEY]["phase"] == "blocked"
+    assert db.registry["backend_metadata"] == retained
 
 
 async def test_absent_registry_never_creates_assignment_or_discards_recovery_envelope(
@@ -585,54 +562,109 @@ async def test_gmail_revoke_redirect_retains_recovery_and_blocks_fresh_admission
     with pytest.raises(transition.TransitionRefused) as refusal:
         await service.prepare(owner="owner", profile="hussh_ios", confirmed=True)
     assert refusal.value.code == "GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED"
-    assert db.registry["backend_metadata"][METADATA_KEY]["phase"] == "blocked"
+    assert len(requests) == 1 and _SIGN_IN_KEY not in db.registry["backend_metadata"]
 
 
-@pytest.mark.parametrize("provider_status", [200, 503])
-async def test_legacy_readers_are_fenced_before_revoke_and_outage_keeps_existing_envelopes(
-    custody_transition, provider_status
+@pytest.mark.parametrize("admitted", [False, True])
+@pytest.mark.parametrize(
+    "connector,account",
+    [("calendar", "default"), ("calendar", "second"), ("gmail", "second")],
+)
+async def test_explicit_disconnect_invalidates_pending_sign_in(
+    custody_transition, admitted, connector, account
 ):
     db, service = custody_transition
+    db.sibling = True  # Local-only disconnect must also retire a stale sign-in.
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
+    principal = VerifiedPod("hushh-owner", key_id="pods_fixture")
+    body = _transition_mutation(ready["transition"]).model_copy(update={"connectorId": connector})
+    if admitted:
+        await service.mutate(principal, body)
+    legacy = GoogleConnectionService(db=db)
+    legacy._forget_calendar_sync = AsyncMock()
+    legacy.calendar_accounts_status = AsyncMock(return_value={})
+    legacy.status = AsyncMock(return_value={})
+    await legacy.disconnect_service(user_id="owner", service=connector, account_id=account)
+    assert _SIGN_IN_KEY not in db.registry["backend_metadata"]
+    for operation in ("admit", "complete"):
+        with pytest.raises(transition.TransitionRefused):
+            await service.mutate(principal, body.model_copy(update={"operation": operation}))
 
-    async def revoke(_url, form):
-        assert all(row["status"] == "disconnected" for row in db.legacy.values())
-        assert form["token"].endswith("-encrypted")
-        return provider_status, {}
 
-    if provider_status == 503:
-        with pytest.raises(transition.TransitionRefused) as error:
-            await service.prepare(owner="owner", profile="hussh_ios", confirmed=True, post=revoke)
-        assert error.value.code == "GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED"
-        assert db.registry["backend_metadata"][METADATA_KEY]["phase"] == "blocked"
-    else:
-        assert (
-            await service.prepare(owner="owner", profile="hussh_ios", confirmed=True, post=revoke)
-        )["status"] == "ready"
-    assert all(row["refresh_token_ciphertext"] for row in db.legacy.values())
+async def test_gmail_disconnect_before_first_save_cancels_pending_sign_in(custody_transition):
+    from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+
+    db, service = custody_transition
+    db.legacy["kai_gmail_connections"] = None
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
+    legacy = GmailReceiptsService()
+    legacy._db = db
+    legacy._fetch_connection_row = lambda **_: None
+    legacy.get_status = AsyncMock(return_value={"connected": False})
+    await legacy.disconnect(user_id="owner")
+    assert _SIGN_IN_KEY not in db.registry["backend_metadata"]
+    with pytest.raises(transition.TransitionRefused, match="GOOGLE_TRANSITION_EXPIRED"):
+        await service.mutate(
+            VerifiedPod("hushh-owner", key_id="pods_fixture"),
+            _transition_mutation(ready["transition"]),
+        )
 
 
-async def test_verified_pod_connection_cleanup_never_revokes_fresh_google_grants(
+async def test_google_sign_in_cannot_supersede_an_explicit_gmail_disconnect(custody_transition):
+    from hushh_mcp.services.google_connector_transition_store import (
+        begin_gmail_disconnect,
+        finish_legacy_revocation,
+    )
+
+    db, service = custody_transition
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
+    family = "kai_gmail_connections"
+    claim = begin_gmail_disconnect(
+        db,
+        "UPDATE kai_gmail_connections SET status='disconnected' WHERE user_id=:user_id",
+        {"user_id": "owner"},
+        db.legacy[family],
+    )
+    finish_legacy_revocation(db, owner="owner", family=family, claim=claim, confirmed=True)
+    assert not db.registry["backend_metadata"][REVOCATIONS_KEY]
+    with pytest.raises(transition.TransitionRefused):
+        await service.mutate(
+            VerifiedPod("hushh-owner", key_id="pods_fixture"),
+            _transition_mutation(ready["transition"]),
+        )
+
+
+async def test_verified_pod_sign_in_preserves_legacy_grants_and_only_completes_its_receipt(
     custody_transition,
 ):
     db, service = custody_transition
-    provider = AsyncMock(return_value=(200, {}))
-    ready = await service.prepare(owner="owner", profile="hussh_ios", confirmed=True, post=provider)
+    before = deepcopy(db.legacy)
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
     principal = VerifiedPod("hushh-owner", key_id="pods_fixture")
     body = _transition_mutation(ready["transition"])
-    admitted = await service.mutate(principal, body)
-    assert admitted["status"] == "admitted" and len(admitted["reauthAccounts"]) == 2
-    assert all(db.legacy.values()), "admission alone is no proof of a pod login"
     completed = body.model_copy(update={"operation": "complete"})
+    with pytest.raises(transition.TransitionRefused, match="GOOGLE_TRANSITION_NOT_ADMITTED"):
+        await service.mutate(principal, completed)
+    admitted = await service.mutate(principal, body)
+    assert admitted == {"status": "admitted", "preparedAtMs": 10000, "expiresAtMs": 610000}
+    assert await service.mutate(principal, body) == admitted
+    for replacement in (
+        {"credentialId": "22222222-2222-4333-8444-555555555555"},
+        {"issuedAtMs": 10002},
+        {"connectorId": "calendar"},
+    ):
+        for request in (body, completed):
+            with pytest.raises(transition.TransitionRefused):
+                await service.mutate(principal, request.model_copy(update=replacement))
     assert await service.mutate(principal, completed) == {"status": "completed"}
     assert await service.mutate(principal, completed) == {"status": "completed"}
-    assert all(row is None for row in db.legacy.values())
-    assert provider.await_count == 2, "only the preparation revoked legacy tokens"
+    with pytest.raises(transition.TransitionRefused, match="GOOGLE_TRANSITION_ALREADY_ADMITTED"):
+        await service.mutate(principal, body)
+    assert db.legacy == before and not legacy_publication_closed(db.registry)
+    assert all("personal_agent_registry" in sql or "pg_advisory" in sql for sql, _ in db.calls)
     state = json.dumps(db.registry["backend_metadata"])
-    assert (
-        "-encrypted" not in state
-        and "123456" not in state
-        and ready["transition"]["nonce"] not in state
-    )
+    assert "-encrypted" not in state and '"123456"' not in state
+    assert ready["transition"]["nonce"] not in state
 
 
 @pytest.mark.parametrize("failure", ["nonce", "profile", "key", "epoch", "cutoff", "expiry"])
@@ -640,9 +672,7 @@ async def test_transition_admission_rejects_changed_authority_and_replay(
     custody_transition, failure
 ):
     db, service = custody_transition
-    ready = await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=True, post=AsyncMock(return_value=(200, {}))
-    )
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
     principal = VerifiedPod("hushh-owner", key_id="pods_fixture")
     body = _transition_mutation(ready["transition"])
     if failure == "nonce":
@@ -666,40 +696,85 @@ async def test_transition_admission_rejects_changed_authority_and_replay(
     assert all(db.legacy.values())
 
 
-async def test_cleanup_preserves_a_concurrent_replacement_hub_login(custody_transition):
+async def test_sign_in_preserves_a_concurrent_replacement_hub_login(custody_transition):
     db, service = custody_transition
-    ready = await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=True, post=AsyncMock(return_value=(200, {}))
-    )
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
     principal = VerifiedPod("hushh-owner", key_id="pods_fixture")
     body = _transition_mutation(ready["transition"])
     await service.mutate(principal, body)
     db.legacy["kai_gmail_connections"].update(
         {"status": "connected", "refresh_token_ciphertext": "replacement-encrypted"}
     )
-    with pytest.raises(transition.TransitionRefused):
-        await service.mutate(principal, body.model_copy(update={"operation": "complete"}))
+    assert await service.mutate(principal, body.model_copy(update={"operation": "complete"})) == {
+        "status": "completed"
+    }
     assert db.legacy["kai_gmail_connections"]["refresh_token_ciphertext"] == "replacement-encrypted"
 
 
-async def test_prepare_retry_after_authorization_begins_never_revokes_an_old_snapshot_again(
+async def test_restarting_sign_in_supersedes_only_the_previous_receipt(
     custody_transition,
 ):
     db, service = custody_transition
-    provider = AsyncMock(return_value=(200, {}))
-    first = await service.prepare(owner="owner", profile="hussh_ios", confirmed=True, post=provider)
+    first = await service.prepare(owner="owner", profile="hussh_ios")
     await service.mutate(
         VerifiedPod("hushh-owner", key_id="pods_fixture"), _transition_mutation(first["transition"])
     )
-    second = await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=False, post=provider
-    )
-    assert second["status"] == "ready" and provider.await_count == 2
+    second = await service.prepare(owner="owner", profile="hussh_ios")
+    assert second["status"] == "ready" and second["transition"] != first["transition"]
     with pytest.raises(transition.TransitionRefused):
         await service.mutate(
             VerifiedPod("hushh-owner", key_id="pods_fixture"),
             _transition_mutation(first["transition"]),
         )
+
+
+async def test_sign_in_leaves_legacy_custody_metadata_unchanged(custody_transition):
+    db, service = custody_transition
+    legacy_state = {"phase": "preparing", "expiresAtMs": 20000, "profile": "hussh_ios"}
+    db.registry["backend_metadata"][METADATA_KEY] = deepcopy(legacy_state)
+    with pytest.raises(transition.TransitionRefused, match="GOOGLE_TRANSITION_BUSY"):
+        await service.prepare(owner="owner", profile="hussh_ios")
+    assert db.registry["backend_metadata"] == {METADATA_KEY: legacy_state}
+    service._clock = lambda: 30
+    assert (await service.prepare(owner="owner", profile="hussh_ios"))["status"] == "ready"
+    assert db.registry["backend_metadata"][METADATA_KEY] == legacy_state
+    assert legacy_publication_closed(db.registry)
+
+
+async def test_pod_rejects_an_old_hub_admission_with_revocation_instructions(monkeypatch):
+    from hushh_mcp.services import pod_hub_client
+
+    monkeypatch.setattr(pod_hub_client, "_resolve_request_signing_epoch", lambda _: 0)
+    requests = []
+
+    def post(_path, *, json):
+        requests.append(json)
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "status": "admitted",
+                "preparedAtMs": 10000,
+                "expiresAtMs": 610000,
+                "reauthAccounts": [None],
+                "revokedAtMs": 10000,
+            },
+        )
+
+    opened = SimpleNamespace(
+        connector_id="calendar",
+        client_profile="hussh_ios",
+        issued_at_ms=10_001,
+        credential_id="11111111-2222-4333-8444-555555555555",
+    )
+    with pytest.raises(transition.TransitionRefused, match="GOOGLE_TRANSITION_UNAVAILABLE"):
+        await transition.pod_transition(
+            "admit",
+            {"id": "gct_" + "a" * 32, "nonce": "b" * 43},
+            opened,
+            pod_key_id="pod-key",
+            client=SimpleNamespace(post=post),
+        )
+    assert len(requests) == 1 and requests[0]["connectFirst"] is True
 
 
 def test_legacy_callback_cannot_publish_after_transition(custody_transition):
@@ -902,9 +977,7 @@ async def test_calendar_transition_uses_signed_sandbox_placement(
         pod_signing_pubkey=public,
         pod_signing_key_id=pod_request_signing.signing_key_id(public),
     )
-    ready = await service.prepare(
-        owner="owner", profile="hussh_ios", confirmed=True, post=AsyncMock(return_value=(200, {}))
-    )
+    ready = await service.prepare(owner="owner", profile="hussh_ios")
     audience = "https://hub.example.test"
     monkeypatch.setenv("HUSSH_ID", db.registry["hushh_id"])
     monkeypatch.setenv("HUSSH_POD_PLACEMENT_EPOCH", str(lease_epoch))
@@ -927,6 +1000,7 @@ async def test_calendar_transition_uses_signed_sandbox_placement(
     observed = []
 
     def post(url, *, headers, data, timeout):
+        assert json.loads(data)["connectFirst"] is True
         response = hub.post(url, headers=headers, content=data)
         observed.append(
             (
@@ -955,7 +1029,7 @@ async def test_calendar_transition_uses_signed_sandbox_placement(
             await send("admit")
         assert refused.value.status == 503
         assert observed == [(1, 1, 403)]
-        assert db.registry["backend_metadata"][METADATA_KEY]["phase"] == "ready"
+        assert db.registry["backend_metadata"][_SIGN_IN_KEY]["phase"] == "ready"
         assert all(db.legacy.values())
         return
 

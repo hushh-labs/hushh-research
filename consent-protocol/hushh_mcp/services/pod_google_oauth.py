@@ -313,7 +313,8 @@ async def _call(post: Optional[Post], url: str, form: Mapping[str, str]) -> tupl
 
 
 def _grant(status: int, body: Mapping[str, Any]) -> TokenGrant:
-    if status in (400, 401) and body.get("error") in {"invalid_grant", "unauthorized_client"}:
+    # A client configuration failure says nothing about a saved owner grant.
+    if status in (400, 401) and body.get("error") == "invalid_grant":
         raise GoogleOAuthError(INVALID_GRANT)
     if status >= 500:
         raise GoogleOAuthError(PROVIDER_UNREACHABLE)

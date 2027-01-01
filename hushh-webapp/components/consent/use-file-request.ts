@@ -4,7 +4,7 @@ import { observeDocumentRequestOperation } from "@/lib/observability/one-owner-o
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
 import { useVault } from "@/lib/vault/vault-context";
-import { DocumentHostingService } from "@/lib/services/document-hosting-service";
+import { DocumentHostingError, DocumentHostingService } from "@/lib/services/document-hosting-service";
 import { OneKycClientZkService } from "@/lib/services/one-kyc-client-zk-service";
 import { connectorKeyFingerprint } from "@/lib/consent/export-envelope-v2";
 import { DriveSharingError, DriveSharingService } from "@/lib/services/drive-sharing-service";
@@ -174,7 +174,7 @@ export function useFileRequest({
             ? cause.message
             : "request_failed";
       if (IDENTITY_REQUIRED.has(code)) setNeedsGoogle(true);
-      setError(fileRequestError(code));
+      setError(cause instanceof DocumentHostingError && cause.detailMessage ? cause.detailMessage : fileRequestError(code));
       if (code === "price_changed") onQuoteChanged?.();
       return null;
     } finally {

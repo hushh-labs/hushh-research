@@ -4,8 +4,8 @@
 (``pod_connector_credential_seal``), opens it with this pod's own key, redeems a
 Google code with Google itself (PKCE, no secret for Hussh's native clients), checks
 who signed in and what they granted, and records the login in the pod's sealed log
-(``pod_connector_connect``). ``DELETE`` revokes it at Google (see below), then clears
-it. ``GET`` answers one status word: ``connected``, ``needs_reauth`` or ``absent``.
+(``pod_connector_connect``). ``DELETE`` clears the login before any provider
+revocation. ``GET`` answers one status word: ``connected``, ``needs_reauth`` or ``absent``.
 
 Only the owner's own door opens these (``pod_owner_door``): this pod's app-role
 session, never a hub-relayed consent token, because anyone holding the pod's public
@@ -72,12 +72,9 @@ router.include_router(mail_receipts_router)
 _MAX_BODY_BYTES = 32 * 1024
 
 
-def _refused(code: str, *, provider_revoked: Optional[bool] = None) -> JSONResponse:
+def _refused(code: str) -> JSONResponse:
     """The typed 422 the app explains. Nothing about the envelope rides along."""
-    content: dict[str, Any] = {"code": code}
-    if provider_revoked is False:
-        content["providerRevoked"] = False
-    return JSONResponse(status_code=422, content=content)
+    return JSONResponse(status_code=422, content={"code": code})
 
 
 def _log() -> Any:
@@ -108,54 +105,23 @@ async def _admit(consent_token: str, verifier: Any, session: Optional[dict], sco
     await admit_owner_local(consent_token, verifier=verifier, session=session, scope=scope)
 
 
-async def _complete_native(
-    transition: Any, opened: Any, recorded: Any, *, key_id: str, authority: dict
-) -> bool:
-    from hushh_mcp.services import pod_connector_credentials as store  # noqa: PLC0415
-    from hushh_mcp.services.google_connector_transition import (  # noqa: PLC0415
-        TransitionRefused,
-        pod_transition,
-    )
-
-    await _admit(**authority)
-    current = await store.read_login(
-        store.active_connector_credential, recorded.connector_id, account_id=recorded.account_id
-    )
-    if current is None or (current.credential_id, current.generation, current.status) != (
-        recorded.credential_id,
-        recorded.generation,
-        store.STATUS_CONNECTED,
-    ):
-        raise TransitionRefused("GOOGLE_TRANSITION_CONNECTION_CHANGED")
-    try:
-        await pod_transition("complete", transition, opened, pod_key_id=key_id)
-    except TransitionRefused:
-        return False  # Repeating this exact sealed request retries cleanup only.
-    await _admit(**authority)
-    current = await store.read_login(
-        store.active_connector_credential, recorded.connector_id, account_id=recorded.account_id
-    )
-    if current is None or (current.credential_id, current.generation, current.status) != (
-        recorded.credential_id,
-        recorded.generation,
-        store.STATUS_CONNECTED,
-    ):
-        raise TransitionRefused("GOOGLE_TRANSITION_CONNECTION_CHANGED")
-    return True
-
-
-async def _native_admission(
-    transition: Any, opened: Any, *, key_id: str, log: Any, hushh_id: str, authority: dict
+async def _verify_google_save(
+    log: Any, hushh_id: str, opened: Any, recorded: Any, authority: dict
 ) -> None:
-    from hushh_mcp.services.google_connector_transition import (  # noqa: PLC0415
-        invalidate_pod_grants,
-        pod_transition,
-    )
+    """Prove the exact login is still durable, including on a cleanup retry."""
+    from hushh_mcp.services import pod_connector_credentials as store
+    from hushh_mcp.services.google_connector_transition import TransitionRefused
+    from hushh_mcp.services.pod_mail_accounts import public_account_id
 
-    admission = await pod_transition("admit", transition, opened, pod_key_id=key_id)
     await _admit(**authority)
-    await invalidate_pod_grants(log, hushh_id=hushh_id, admission=admission)
-    await _admit(**authority)
+    target = (opened.mail_account or {}).get("accountId")
+    if (
+        (target and public_account_id(recorded) != target)
+        or (opened.mail_account is None and recorded.account_id)
+        or not await store.google_login_is_current(log, hushh_id=hushh_id, recorded=recorded)
+    ):
+        raise TransitionRefused("GOOGLE_TRANSITION_CONNECTION_CHANGED")
+    store.verified_google_scopes(opened, recorded.granted_scopes, recorded)
 
 
 async def run_connector_put(
@@ -175,8 +141,10 @@ async def run_connector_put(
     from hushh_mcp.services import pod_connector_credentials as store  # noqa: PLC0415
     from hushh_mcp.services.google_connector_transition import (  # noqa: PLC0415
         TransitionRefused,
+        pod_transition,
     )
     from hushh_mcp.services.pod_connector_credential_seal import (  # noqa: PLC0415
+        KIND_AUTHORIZATION_CODE,
         STALE_CREDENTIAL,
         ConnectorCredentialRefused,
         open_connector_credential,
@@ -202,7 +170,9 @@ async def run_connector_put(
     hushh_id = _hushh_id()
     keypair = pod_keypair()
     try:
-        held, floors = await store.read_connector_credentials(log, hushh_id=hushh_id)
+        held, floors, disconnected_at_ms = await store.read_sign_in_snapshot(
+            log, hushh_id=hushh_id, connector_id=connector_id
+        )
         opened = open_connector_credential(
             envelope,
             pod_private_key=keypair.private_key,
@@ -212,7 +182,7 @@ async def run_connector_put(
             now_ms=now_ms if now_ms is not None else int(time.time() * 1000),
             floor_issued_at_ms=0,
         )
-        native = opened.kind == "authorization_code" and opened.client_profile in {
+        native = opened.kind == KIND_AUTHORIZATION_CODE and opened.client_profile in {
             "hussh_ios",
             "hussh_android",
             "hussh_web",
@@ -240,31 +210,60 @@ async def run_connector_put(
         )
         if opened.issued_at_ms <= floors.get(connector_id, 0) and not cleanup_only:
             raise ConnectorCredentialRefused(STALE_CREDENTIAL)
+
+        prepared_at_ms: int | None = None
+
+        async def check_authority() -> None:
+            nonlocal prepared_at_ms
+            if native:
+                admission = await pod_transition(
+                    "admit", transition, opened, pod_key_id=keypair.key_id
+                )
+                started = admission["preparedAtMs"]
+                if started <= disconnected_at_ms or prepared_at_ms not in (None, started):
+                    raise ConnectorCredentialRefused(STALE_CREDENTIAL)
+                prepared_at_ms = started
+            if opened.kind == KIND_AUTHORIZATION_CODE and not await store.ensure_loaded(log):
+                raise _no_store()
+            await _admit(**authority)
+
         if cleanup_only and current is not None:
             recorded = current
         else:
             if native:
-                await _native_admission(
-                    transition,
-                    opened,
-                    key_id=keypair.key_id,
-                    log=log,
-                    hushh_id=hushh_id,
-                    authority=authority,
-                )
-            recorded = await connect.connect(log, hushh_id=hushh_id, opened=opened, post=post)
+                await check_authority()
+            elif opened.kind == KIND_AUTHORIZATION_CODE:
+                prepared_at_ms = opened.issued_at_ms
+                if prepared_at_ms <= disconnected_at_ms:
+                    raise ConnectorCredentialRefused(STALE_CREDENTIAL)
+            recorded = await connect.connect(
+                log,
+                hushh_id=hushh_id,
+                opened=opened,
+                post=post,
+                before_save=check_authority,
+                held=held,
+                prepared_at_ms=prepared_at_ms,
+            )
         cleanup_confirmed = True
         if native:
-            cleanup_confirmed = await _complete_native(
-                transition, opened, recorded, key_id=keypair.key_id, authority=authority
-            )
+            await _verify_google_save(log, hushh_id, opened, recorded, authority)
+            try:
+                await pod_transition("complete", transition, opened, pod_key_id=keypair.key_id)
+            except TransitionRefused:
+                # Retry with this envelope without consuming a second authorization code.
+                cleanup_confirmed = False
+        if opened.kind == KIND_AUTHORIZATION_CODE:
+            await _verify_google_save(log, hushh_id, opened, recorded, authority)
+        result = await _connection_result(recorded, opened, cleanup_confirmed)
+        if cleanup_confirmed and connector_id == "gmail":
+            # Starting the watch may have refreshed, rejected or replaced the login.
+            await _verify_google_save(log, hushh_id, opened, recorded, authority)
     except TransitionRefused as exc:
         return JSONResponse(status_code=exc.status, content={"code": exc.code})
     except store.MailAccountAlreadyConnected as exc:
         # The slot was matched against Google's verified subject in the owner's sealed log.
         duplicate: dict[str, Any] = {"code": exc.code, "accountId": exc.account_id}
-        if getattr(exc, "provider_revoked", None) is False:
-            duplicate["providerRevoked"] = False
         return JSONResponse(
             status_code=422,
             content=duplicate,
@@ -272,14 +271,13 @@ async def run_connector_put(
         )
     except (ConnectorCredentialRefused, connect.ConnectRefused) as exc:
         logger.info("pod_connectors.refused code=%s", exc.code)
-        return _refused(exc.code, provider_revoked=getattr(exc, "provider_revoked", None))
-    except (PodLogConflict, PodLogFenced) as exc:
-        detail: dict[str, Any] = {"code": "CONNECTOR_NOT_RECORDED"}
-        if getattr(exc, "provider_revoked", None) is False:
-            detail["providerRevoked"] = False
-        raise HTTPException(status_code=409, detail=detail) from None
+        return _refused(exc.code)
+    except (PodLogConflict, PodLogFenced):
+        raise HTTPException(status_code=409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
+    except store.ConnectorCredentialsUnavailable:
+        raise _no_store() from None
     logger.info("pod_connectors.connected connector=%s", recorded.connector_id)
-    return await _connection_result(recorded, opened, cleanup_confirmed)
+    return result
 
 
 async def _connection_result(recorded: Any, opened: Any, cleanup_confirmed: bool) -> dict:
@@ -310,7 +308,7 @@ async def run_connector_delete(
     log: Any = None,
     post: Any = None,
 ) -> dict:
-    """Revoke at Google unless the grant is shared, then clear. Says what Google confirmed."""
+    """Clear local access, then revoke an unshared grant and report confirmation."""
     from hushh_mcp.services import pod_connector_connect as connect  # noqa: PLC0415
     from hushh_mcp.services import pod_connector_credentials as store  # noqa: PLC0415
     from hushh_mcp.services.pod_session_authority import SCOPE_POD_CONFIG  # noqa: PLC0415

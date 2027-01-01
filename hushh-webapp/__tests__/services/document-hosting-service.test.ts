@@ -91,6 +91,21 @@ describe("hosted document transport and consent projection boundaries", () => {
     vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: { code: "denied" } }), { status: 403 }));
     await expect(DocumentHostingService.approve(session, requestId, { phase: "prepare" })).rejects.toThrow("denied");
     expect(currentFeedInvalidationEpoch(userId)).toBe(before);
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: {
+            code: "drive_delivery_unavailable",
+            message: "Google Drive delivery is currently unavailable. Choose One in-app delivery instead.",
+          },
+        }),
+        { status: 409 },
+      ),
+    );
+    await expect(DocumentHostingService.approve(session, requestId, { phase: "prepare" })).rejects.toMatchObject({
+      code: "drive_delivery_unavailable",
+      detailMessage: "Google Drive delivery is currently unavailable. Choose One in-app delivery instead.",
+    });
     vi.mocked(ApiService.apiFetch).mockImplementationOnce(async () => { current = false; return new Response("{}", { status: 200 }); });
     await expect(DocumentHostingService.revoke(session, requestId, 1, "one")).rejects.toMatchObject({ name: "AbortError" });
     expect(currentFeedInvalidationEpoch(userId)).toBe(before);

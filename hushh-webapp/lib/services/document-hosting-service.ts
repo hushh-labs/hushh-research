@@ -45,7 +45,7 @@ export type PrivateDocumentManifest = { version: 1; files: Array<{ fileRef: stri
   sourceSha256: string; originalArtifactId: string; watermarkedArtifactId: string; watermarkedSha256: string }> };
 export type HostedDocumentActivity = { sequence: number; kind: string; createdAt: string; actorUserId?: string; country?: string | null; provenance?: string; interactionId?: string };
 export type HostedDocumentActivityPage = { items: HostedDocumentActivity[]; nextCursor: string | null };
-export class DocumentHostingError extends Error { constructor(readonly code: string) { super(code); this.name = "DocumentHostingError"; } }
+export class DocumentHostingError extends Error { constructor(readonly code: string, readonly detailMessage?: string) { super(code); this.name = "DocumentHostingError"; } }
 export function requireDocumentSession(session: DocumentSession, signal?: AbortSignal): void {
   signal?.throwIfAborted();
   if (!session.isCurrent()) throw new DOMException("Session changed", "AbortError");
@@ -64,7 +64,10 @@ async function send<T>(session: DocumentSession, path: string, signal?: AbortSig
   if (!response.ok) {
     const value = await response.json().catch(() => null);
     const code = value?.detail?.code;
-    throw new DocumentHostingError(typeof code === "string" && /^[A-Za-z_]{1,90}$/.test(code) ? code : "document_unavailable");
+    const normalizedCode = typeof code === "string" && /^[A-Za-z_]{1,90}$/.test(code) ? code : "document_unavailable";
+    const message = value?.detail?.message;
+    const detailMessage = normalizedCode === "drive_delivery_unavailable" && typeof message === "string" && message.trim() ? message.trim() : undefined;
+    throw new DocumentHostingError(normalizedCode, detailMessage);
   }
   const result = await response.json() as T;
   requireDocumentSession(session, signal);

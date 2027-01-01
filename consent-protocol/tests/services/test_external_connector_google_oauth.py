@@ -288,6 +288,113 @@ def test_live_consent_accepts_drive_with_optional_prior_selected_scope(service, 
     assert oauth.LIVE_DRIVE_SCOPE in credential["grantedScopes"]
 
 
+@pytest.mark.parametrize("flow", ["web", "native"])
+@pytest.mark.parametrize(
+    ("prior", "subject", "profile", "reason"),
+    [
+        ("live", "other", "live", "account_mismatch"),
+        ("selected", "other", "live", "account_mismatch"),
+        ("live", "original", "selected", "insufficient_scope"),
+    ],
+)
+async def test_drive_activation_cannot_replace_account_or_reduce_access(
+    service, monkeypatch, flow, prior, subject, profile, reason
+):
+    """A fresh refresh token cannot displace the grant locked at finalization."""
+    monkeypatch.setattr(oauth, "connector_feature_enabled", lambda *_: True)
+    redirect = "https://example.invalid/return"
+    attempt = dict(
+        flow=flow,
+        attempt_id="id",
+        user_id="owner",
+        connector_id=oauth.CONNECTOR_ID,
+        connection_generation=1,
+        oauth_client_id="client",
+        redirect_uri=redirect,
+        pending_credential_ciphertext="pending",
+        pending_credential_iv="iv",
+    )
+    current = dict(
+        status="connected",
+        credential_ciphertext="sealed",
+        envelope_version=2,
+        connection_generation=1,
+        credential_version=1,
+    )
+    credential = dict(
+        subject=subject,
+        profile=profile,
+        oauthClientId="client",
+        refreshToken="fresh",
+        expiresAt=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        grantedScopes=list(oauth.LIVE_SCOPES if profile == "live" else oauth.SCOPES),
+    )
+    service._configuration = AsyncMock(
+        return_value=(SimpleNamespace(registered_redirect_uris=(redirect,)), "client", "secret")
+    )
+    service._exchange = AsyncMock(return_value=(attempt, credential))
+    service.credentials = SimpleNamespace(
+        decrypt_secret=Mock(return_value=json.dumps(credential)),
+        open_credential=Mock(return_value=dict(subject="original", profile=prior)),
+        seal_credential=Mock(side_effect=AssertionError("attempted to replace grant")),
+    )
+
+    async def finalize(*, attempt_id, user_id, seal):
+        return seal(attempt, current)
+
+    service.lifecycle.finalize = finalize
+    with pytest.raises(oauth.DriveOAuthError, match=reason) as caught:
+        if flow == "web":
+            await service.complete(state="state", code="code", expected_user_id="owner")
+        else:
+            await service.finalize_native(attempt_id="id", user_id="owner")
+    assert caught.value.status_code == 409
+    service.credentials.seal_credential.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("prior", "profile", "fresh"),
+    [(None, "selected", "fresh"), ("selected", "live", "fresh"), ("live", "live", None)],
+)
+def test_drive_activation_allows_first_login_upgrade_and_same_grant_reuse(
+    service, monkeypatch, prior, profile, fresh
+):
+    """Only the same identity and profile may inherit an offline credential."""
+    monkeypatch.setattr(oauth, "connector_feature_enabled", lambda *_: True)
+    service.credentials = SimpleNamespace(
+        open_credential=Mock(
+            return_value=dict(
+                subject="original",
+                profile=prior,
+                refreshToken="existing",
+                oauthClientId="client",
+            )
+        ),
+        seal_credential=Mock(),
+    )
+    service._seal_activation(
+        dict(user_id="owner", connection_generation=2),
+        dict(
+            status="connected" if prior else "revoked",
+            credential_ciphertext="sealed" if prior else None,
+            envelope_version=2,
+            connection_generation=2,
+            credential_version=3,
+        ),
+        dict(
+            subject="original",
+            profile=profile,
+            refreshToken=fresh,
+            oauthClientId="client",
+            expiresAt=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        ),
+    )
+    sealed = service.credentials.seal_credential.call_args.kwargs
+    assert sealed["secret"]["refreshToken"] == (fresh or "existing")
+    assert sealed["secret"]["profile"] == profile
+    assert sealed["generation"] == 3 and sealed["version"] == 4
+
+
 @pytest.mark.asyncio
 async def test_live_verification_requires_a_drive_search_then_resumes_waiting_requests(
     service, monkeypatch, caplog

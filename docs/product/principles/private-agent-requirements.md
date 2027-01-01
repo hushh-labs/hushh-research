@@ -178,19 +178,25 @@ It grants no authority. `google-native-connect.ts`, `google-connector-intent.ts`
 and `pod_connectors.py` own this contract; native provider and device acceptance
 remain separate evidence.
 
-Google revocation affects every client on the same OAuth project/account grant.
-The legacy-to-private native transition now fences the existing credential rows,
-requires owner confirmation of that impact, and confirms old-grant revocation
-before opening fresh authorization. The pod admits the signed transition against
-the current pod key/placement epoch, drops affected token caches and refreshes
-each exact credential ID/generation before redeeming the new code. Only Google's
-`invalid_grant` retires that old grant; a provider outage blocks fresh redemption,
-and timestamps do not establish grant loss. Completion clears only the unchanged
-legacy snapshot.
-`google_connector_transition.py`, its store, `pod_connectors.py`,
-`pod_connector_tokens.py`, `pod_connector_connect.py` and `google-native-connect.ts`
-establish this source ordering. Provider revocation,
-native callbacks and live recovery remain separate acceptance gates.
+Connecting Google must leave existing access intact. The private agent verifies
+the new account, required permissions and prior permissions before saving the
+new login. Cancelling sign-in leaves the old login in place. Only an explicit
+Disconnect can revoke a connection. Account erasure has its own consent flow.
+
+The web client requests incremental authorization. A combined grant can cover
+several clients, so sign-in never calls Google's revoke endpoint, even on
+failure or after a successful save. The Pod limits authority to the verified
+permissions for the selected connector. It prefers a saved login for the
+matching account. Shared credentials can still serve other accounts and
+services and must not be deleted on a sign-in receipt alone.
+
+The Hub issues a short-lived receipt without reading credentials. The Pod
+checks its owner, placement and key binding before exchange and again before
+saving, then verifies the stored credential before reporting success.
+Mixed-version peers refuse incompatible receipts. Deploy compatible Hub and
+Pod code before the new client. Old clients reaching an old Hub still follow
+the old flow until that API is drained. Live Google and device acceptance
+remain separate checks.
 
 Gmail watch topics belong to the configured `GOOGLE_CONNECTOR_OAUTH_PROJECT`;
 the owner notification project holds the direct push subscription, push identity

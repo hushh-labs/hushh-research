@@ -2,8 +2,8 @@
 
 A login is kept only after the envelope opened, Google redeemed the code with PKCE,
 the account was verified, the read scope was granted and a refresh token came back.
-Every refusal says one code, keeps nothing, and revokes at Google anything Google
-already issued. The hub's consent token never opens these doors, admission settles
+A refusal keeps earlier grants intact. The hub's consent token never opens these doors.
+Admission settles
 before the body is read, and no code, verifier or token reaches a response or a log.
 """
 
@@ -150,15 +150,14 @@ def pod(monkeypatch, tmp_path):
 
     def transition_post(_client, path, *, json):
         assert path == "/api/one/google/connect/transition/complete"
+        assert json["connectFirst"] is True
         assert not any(key in json for key in ("code", "codeVerifier", "refreshToken"))
         payload = {"status": "completed"}
         if json["operation"] == "admit":
             payload = {
                 "status": "admitted",
-                "preparedAtMs": 1,
+                "preparedAtMs": json["issuedAtMs"],
                 "expiresAtMs": _now_ms() + 600_000,
-                "revokedAtMs": 1,
-                "reauthAccounts": [],
             }
         return SimpleNamespace(status_code=200, json=lambda: payload)
 
@@ -272,20 +271,19 @@ async def test_admission_is_settled_before_the_envelope_is_read(pod, monkeypatch
 
 
 @pytest.mark.parametrize(
-    ("answer", "code", "revokes"),
+    ("answer", "code"),
     [
-        ({"refresh_token": None}, "REFRESH_TOKEN_MISSING", ACCESS),
-        ({"scope": "openid email"}, "SCOPE_NOT_GRANTED", REFRESH),
+        ({"refresh_token": None}, "REFRESH_TOKEN_MISSING"),
+        ({"scope": "openid email"}, "SCOPE_NOT_GRANTED"),
         (
             {"id_token": _id_token(aud="999-other.apps.googleusercontent.com")},
             "ACCOUNT_UNVERIFIED",
-            REFRESH,
         ),
-        ({"id_token": None}, "ACCOUNT_UNVERIFIED", REFRESH),
+        ({"id_token": None}, "ACCOUNT_UNVERIFIED"),
     ],
     ids=["no_refresh_token", "scope_not_granted", "other_audience", "no_id_token"],
 )
-async def test_a_login_the_agent_cannot_keep_is_refused_and_revoked(pod, answer, code, revokes):
+async def test_a_refused_login_never_revokes_provider_access(pod, answer, code):
     log, google = pod
     status, body = google.token_answer
     google.token_answer = (status, {k: v for k, v in {**body, **answer}.items() if v is not None})
@@ -294,7 +292,7 @@ async def test_a_login_the_agent_cannot_keep_is_refused_and_revoked(pod, answer,
 
     assert put.status_code == 422 and put.json() == {"code": code}
     assert await _records(log) == []
-    assert google.revoked() == [revokes], "nothing Google issued is left live"
+    assert google.revoked() == []
 
 
 async def test_a_refused_code_and_exact_cleanup_retry_never_exchange_again(pod):
@@ -321,6 +319,133 @@ async def test_native_login_requires_transition_before_google_exchange(pod):
     assert google.calls == [] and await _records(log) == []
 
 
+@pytest.mark.parametrize("recovered", [False, True])
+async def test_failed_startup_projection_heals_or_refuses_before_google_exchange(
+    pod, monkeypatch, recovered
+):
+    """A failed startup read cannot turn a later durable save into a failed sign-in."""
+    log, google = pod
+
+    class BrokenLog:
+        async def replay(self):
+            raise OSError("store unavailable")
+
+    broken = BrokenLog()
+    await pod_connector_credentials.load_connector_credentials(broken)
+    assert pod_connector_credentials.connector_states() is None
+    if not recovered:
+        monkeypatch.setattr(pod_memory_service, "_resolve_log", lambda: broken)
+    response = _client().put(PATH, json=_envelope(), headers=OWNER_SESSION)
+    if recovered:
+        assert response.status_code == 200 and response.json()["status"] == "connected"
+        assert len(await _records(log)) == 1 and len(google.calls) == 1
+        assert pod_connector_credentials.active_connector_credential("gmail") is not None
+    else:
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "CONNECTOR_STORE_UNAVAILABLE"
+        assert not google.calls and not await _records(log)
+
+
+@pytest.mark.parametrize("connected", [False, True])
+async def test_disconnect_after_prepare_blocks_late_callback_even_after_reload(
+    pod, monkeypatch, connected
+):
+    """The signed prepare time precedes the disconnect even when the envelope comes later."""
+    log, google = pod
+    client = _client()
+    now = _now_ms()
+    monkeypatch.setattr(pod_connector_credentials, "_now_ms", lambda: now)
+    if connected:
+        assert client.put(PATH, json=_envelope(now - 100), headers=OWNER_SESSION).status_code == 200
+    prepared = now - 50
+
+    def post(_client, _path, *, json):
+        reply = {"status": "completed"}
+        if json["operation"] == "admit":
+            reply = {"status": "admitted", "preparedAtMs": prepared, "expiresAtMs": now + 600000}
+        return SimpleNamespace(status_code=200, json=lambda: reply)
+
+    monkeypatch.setattr(pod_hub_client.PodHubClient, "post", post)
+    assert client.delete(PATH, headers=OWNER_SESSION).status_code == 200
+    calls = list(google.calls)
+    await pod_connector_credentials.load_connector_credentials(log, records=await log.replay())
+    late = client.put(PATH, json=_envelope(now + 1), headers=OWNER_SESSION)
+    assert late.status_code == 422 and late.json() == {"code": "STALE_CREDENTIAL"}
+    assert google.calls == calls
+    assert pod_connector_credentials.active_connector_credential("gmail") is None
+    prepared = now + 2
+    fresh = client.put(PATH, json=_envelope(now + 3), headers=OWNER_SESSION)
+    assert fresh.status_code == 200 and fresh.json()["status"] == "connected"
+    assert len(google.calls) == len(calls) + 1
+
+
+async def test_disconnect_wins_first_login_append_race(pod, monkeypatch):
+    """An empty slot must remember a concurrent disconnect through an append retry."""
+    log, google = pod
+    append = log.append
+
+    async def competing_clear(kind, payload, *, expected_seq):
+        monkeypatch.setattr(log, "append", append)
+        await pod_connector_credentials.clear_connector_credential(
+            log, hushh_id=OWNER, connector_id="gmail"
+        )
+        return await append(kind, payload, expected_seq=expected_seq)
+
+    monkeypatch.setattr(log, "append", competing_clear)
+    response = _client().put(PATH, json=_envelope(_now_ms() - 100), headers=OWNER_SESSION)
+    assert response.status_code == 422 and response.json() == {"code": "STALE_CREDENTIAL"}
+    held, _ = await pod_connector_credentials.read_connector_credentials(log, hushh_id=OWNER)
+    assert not held and not google.revoked()
+    assert [row["kind"] for row in await _records(log)] == [pod_connector_credentials.CLEARED_KIND]
+
+
+async def test_local_disconnect_cannot_reactivate_the_default_hub_grant(pod, monkeypatch):
+    """Losing local access must not silently select an older grant after a restart."""
+    log, _ = pod
+    store = pod_connector_credentials
+    calls = []
+
+    def broker(*, service, action, account_id):
+        calls.append((service, action, account_id))
+        return {"status": "connected", "credentialId": "older-hub-login"}
+
+    monkeypatch.setattr(store, "_hub_bridge_active", lambda: True)
+    monkeypatch.setattr(
+        pod_hub_client,
+        "get_pod_hub_client",
+        lambda: SimpleNamespace(broker_google_connector_token=broker),
+    )
+    monkeypatch.setenv("HUSHH_POD_HUB_GRANT_TTL_S", "60")
+    assert store.active_connector_credential("gmail").credential_id == "older-hub-login"
+
+    class LateReload:
+        async def replay(self):
+            prior = await log.replay()
+            await store.clear_connector_credential(log, hushh_id=OWNER, connector_id="gmail")
+            return prior
+
+    await store.load_connector_credentials(LateReload())
+    assert store.active_connector_credential("gmail") is None
+    await log.append(
+        store.ACCOUNT_CLEARED_KIND,
+        {
+            "hushh_id": OWNER,
+            "connectorId": "calendar",
+            "accountId": "c" * 32,
+            "issuedAtMs": 1,
+            "clearedAtMs": _now_ms(),
+        },
+    )
+    await store.load_connector_credentials(log, records=await log.replay())
+    assert store.active_connector_credential("gmail", account_id="default") is None
+    assert store.active_connector_account("gmail", "default", include_hub_bridge=True) is None
+    assert store.connector_account_credentials("gmail", include_hub_bridge=True) == ()
+    assert calls == [("gmail", "grant", "default")]
+    assert store.active_connector_credential("calendar").credential_id == "older-hub-login"
+    other = store.active_connector_credential("gmail", account_id="b" * 32)
+    assert other.account_id == "b" * 32
+
+
 async def test_cleanup_outage_retries_exact_sealed_request_without_new_authorization(
     pod, monkeypatch
 ):
@@ -343,8 +468,6 @@ async def test_cleanup_outage_retries_exact_sealed_request_without_new_authoriza
                 "status": "admitted",
                 "preparedAtMs": 1,
                 "expiresAtMs": _now_ms() + 600_000,
-                "revokedAtMs": 1,
-                "reauthAccounts": [],
             }
             return SimpleNamespace(status_code=200, json=lambda: payload)
         status = 503 if operations.count("complete") == 1 else 200
@@ -361,24 +484,84 @@ async def test_cleanup_outage_retries_exact_sealed_request_without_new_authoriza
     assert armed == [], "unconfirmed legacy custody must not start direct notifications"
     retried = _client().put(PATH, json=sealed, headers=OWNER_SESSION)
     assert retried.json() == {"connectorId": "gmail", "status": "connected"}
-    assert operations == ["admit", "complete", "complete"]
+    assert operations == ["admit", "admit", "complete", "complete"]
     assert len(armed) == 1
     assert len(google.calls) == 1 and len(await _records(log)) == 1
 
 
-async def test_an_unconfirmed_cleanup_of_a_refused_login_is_reported_explicitly(pod):
-    _log, google = pod
-    status, body = google.token_answer
-    google.token_answer = status, {**body, "scope": "openid email"}
-    google.revoke_status = 503
-    refused = _client().put(PATH, json=_envelope(), headers=OWNER_SESSION)
-    assert refused.status_code == 422
-    assert refused.json() == {"code": "SCOPE_NOT_GRANTED", "providerRevoked": False}
+async def test_authority_lost_during_exchange_prevents_the_save(pod, monkeypatch):
+    """Only a still-authorized session can publish a redeemed login."""
+    log, google = pod
+    from hushh_mcp.services import google_connector_transition as transition
+
+    async def revoke_admission(operation, *_args, **_kwargs):
+        assert operation == "admit"
+        if google.calls:
+            raise transition.TransitionRefused("GOOGLE_TRANSITION_CONNECTION_CHANGED")
+        return {"preparedAtMs": 1}
+
+    monkeypatch.setattr(transition, "pod_transition", revoke_admission)
+    response = _client().put(PATH, json=_envelope(), headers=OWNER_SESSION)
+    assert response.status_code == 409
+    assert len(google.calls) == 1 and not google.revoked() and not await _records(log)
 
 
-async def test_a_lost_record_race_reports_failed_provider_cleanup_without_masking_the_conflict(
-    pod, monkeypatch
+@pytest.mark.parametrize("cleanup_error", [False, True])
+async def test_concurrent_disconnect_cannot_return_connected(pod, monkeypatch, cleanup_error):
+    """A stale in-memory projection cannot certify a removed login."""
+    from hushh_mcp.services import google_connector_transition as transition
+
+    log, google = pod
+
+    async def disconnect_before_reply(operation, *_args, **_kwargs):
+        if operation == "admit":
+            return {"preparedAtMs": 1}
+        if operation == "complete":
+            # Simulate another process changing the sealed log after the initial check.
+            prior = pod_connector_credentials.active_connector_credential("gmail")
+            await pod_connector_credentials.clear_connector_credential(
+                log, hushh_id=OWNER, connector_id="gmail"
+            )
+            pod_connector_credentials.set_active_connector_credentials({"gmail": prior})
+            if cleanup_error:
+                raise transition.TransitionRefused("GOOGLE_TRANSITION_UNAVAILABLE")
+
+    monkeypatch.setattr(transition, "pod_transition", disconnect_before_reply)
+    response = _client().put(PATH, json=_envelope(), headers=OWNER_SESSION)
+    assert response.status_code == 409
+    assert response.json() == {"code": "GOOGLE_TRANSITION_CONNECTION_CHANGED"}
+    assert google.revoked() == []
+    assert pod_connector_credentials.active_connector_credential("gmail") is None
+
+
+@pytest.mark.parametrize("rejected", [True, False])
+async def test_watch_refresh_cannot_report_a_rejected_login_as_connected(
+    pod, monkeypatch, rejected
 ):
+    """A token rotation stays usable and a rejected grant cannot produce a success receipt."""
+    from hushh_mcp.services import pod_gmail_doorbell
+
+    log, google = pod
+
+    async def arm_watch(*, account_id):
+        held = pod_connector_credentials.active_connector_credential("gmail")
+        await pod_connector_credentials.advance_credential(
+            log,
+            hushh_id=OWNER,
+            connector_id="gmail",
+            expected_generation=held.generation,
+            expected_credential_id=held.credential_id,
+            needs_reauth=rejected,
+            refresh_token=None if rejected else "rotated",
+        )
+
+    monkeypatch.setattr(pod_gmail_doorbell, "arm_watch_after_connect", arm_watch)
+    response = _client().put(PATH, json=_envelope(), headers=OWNER_SESSION)
+    assert response.status_code == (409 if rejected else 200)
+    assert google.revoked() == []
+
+
+async def test_a_lost_record_race_is_reported_without_revocation(pod, monkeypatch):
     from hushh_mcp.services.pod_commit_log import PodLogConflict
 
     _log, google = pod
@@ -387,15 +570,13 @@ async def test_a_lost_record_race_reports_failed_provider_cleanup_without_maskin
         raise PodLogConflict("synthetic conflict")
 
     monkeypatch.setattr(pod_connector_credentials, "record_connector_credential", conflict)
-    google.revoke_status = 503
     refused = _client().put(PATH, json=_envelope(), headers=OWNER_SESSION)
     assert refused.status_code == 409
-    assert refused.json() == {
-        "detail": {"code": "CONNECTOR_NOT_RECORDED", "providerRevoked": False}
-    }
+    assert refused.json() == {"detail": {"code": "CONNECTOR_NOT_RECORDED"}}
+    assert google.revoked() == []
 
 
-async def test_disconnect_revokes_at_google_then_clears(pod):
+async def test_disconnect_clears_and_revokes_at_google(pod):
     log, google = pod
     client = _client()
     client.put(PATH, json=_envelope(), headers=OWNER_SESSION)
