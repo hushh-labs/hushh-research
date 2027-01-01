@@ -2075,6 +2075,7 @@ tests/services/test_pkm_preparation_batch_contract.py
 # expired reads, deletion on both sides and the subscriber deletion guard.
 tests/test_information_subscriptions.py
 tests/test_information_subscriptions_postgres.py
+tests/test_consent_audit_owner_history_index_postgres.py
 tests/test_mixed_writer_erasure_postgres.py
 
 # Added or changed since the 26.12.13 cut and missing here, so CI never ran them.

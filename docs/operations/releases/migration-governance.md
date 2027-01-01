@@ -327,6 +327,31 @@ migrations must check index validity and document explicit rebuild instructions.
 The Feed 203–204 sequence and its recovery are documented in
 [Feed notification model](../../architecture/one/feed-notification-model.md).
 
+### Consent audit history index (509–510)
+
+Migration 509 builds `public.idx_consent_audit_owner_issued_id` concurrently on
+`public.consent_audit (user_id, issued_at DESC, id DESC)`. Migration 510 checks
+the installed B-tree definition and the valid, ready and live flags. A same-name
+index can cause 509 to succeed as a no-op after an interrupted build. Keep the
+shopping surface disabled until 510 succeeds and the index is verified in the
+target database. An unusable index can block both the initial activity report
+and the Stop action.
+
+```sql
+SELECT indisvalid, indisready, indislive, pg_get_indexdef(indexrelid)
+FROM pg_index
+WHERE indexrelid = to_regclass('public.idx_consent_audit_owner_issued_id');
+```
+
+If 510 fails, inspect the object and its dependencies. A database owner must
+resolve any name collision before removing an existing object. For a confirmed
+failed build, an authorized operator runs the 509 rollback and then the 509
+forward SQL, each outside a transaction. Resume the normal migration runner to
+retry 510. In ledger mode, a recorded 509 is skipped on retry, so dropping the
+index alone cannot repair it. Preserve the existing receipts. The 510 rollback
+is a no-op because the validator owns no persistent objects. The held 508
+production train continues to use its reviewed deployment SHA.
+
 ### Replay and table locks
 
 Because `replay` re-runs every file on every deploy, a statement that is a no-op
