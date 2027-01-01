@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   readInvitations: vi.fn(), readInvitationCheck: vi.fn(), readInvitationHolds: vi.fn(), readInvitationOpenings: vi.fn(), readInvitationDayView: vi.fn(),
   answerPrivately: vi.fn(), declineWithoutEmail: vi.fn(), prepare: vi.fn(), deliver: vi.fn(), readEmailMeetings: vi.fn(),
-  submit: vi.fn(), toast: { success: vi.fn(), error: vi.fn() },
+  submit: vi.fn(), answerMeeting: vi.fn(), toast: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/lib/calendar/calendar-invitation-reads", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-reads")>()),
@@ -31,6 +31,9 @@ vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
 }));
 vi.mock("@/lib/calendar/invitation-review", async original => ({
   ...(await original<typeof import("@/lib/calendar/invitation-review")>()), submitInvitations: mock.submit,
+}));
+vi.mock("@/lib/calendar/calendar-meeting-reply", async original => ({
+  ...(await original<typeof import("@/lib/calendar/calendar-meeting-reply")>()), answerMeeting: mock.answerMeeting,
 }));
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
 import { reviewProposal } from "@/lib/calendar/calendar-proposal-mail";
@@ -128,8 +131,53 @@ describe("a repeating invitation on the Invitations tab", () => {
     expect(names).toEqual(["This event", "All events"]);
   });
 
-  it("does not accept a series while some calendars are unread, but still takes the one date", async () => {
-    load(series(), { review: signed(), complete: false });
+  it.each([
+    ["Accept", "accepted", "Yes"], ["Decline Standup", "declined", "No"], ["Maybe Standup", "tentative", "Maybe"],
+  ] as const)("%s gives the same three choices with a calendar unread, and answers every date in one Send", async (button, answer, label) => {
+    mock.answerMeeting.mockResolvedValue({ ok: true, text: `${label} saved for all events.` });
+    load(series({ conflict_summary: "Some calendars unchecked" }), { review: signed(), complete: false });
+    const dialog = await open(button);
+    const choices = within(dialog).getAllByRole("radio");
+    expect(choices.map(option => option.textContent)).toEqual(["This event", "This and following", "All events"]);
+    for (const option of choices) expect(option).toBeEnabled();
+    expect(choices[2]).toBeChecked();
+    expect(Boolean(within(dialog).queryByText("I couldn’t check every calendar."))).toBe(answer === "accepted");
+    await send(dialog);
+    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith(`${label} saved for all events. Reply sent to Maya.`, expect.anything()));
+    // A Yes goes through the Schedule's door, which the signed list refuses while a calendar is unread.
+    if (answer === "accepted") expect(mock.answerMeeting).toHaveBeenCalledWith(expect.objectContaining({ date: "2030-10-14", accountEmail: "me@example.test" }), "accepted", "series");
+    else expect(sent()[1]).toMatchObject([{ choice: { response: answer, scope: "series" } }]);
+    expect(mock.answerMeeting.mock.calls.length + mock.submit.mock.calls.length).toBe(1);
+    expect(mock.deliver).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers every date from a later date of a Maybe series, and emails nobody when Calendar refuses", async () => {
+    const maybe = { response_status: "tentative" as const };
+    const later = series({ ...maybe, id: "c".repeat(64), title: "Standup later", review_ref: undefined, review_revision: undefined, series_available: false, following_available: false, conflict_summary: undefined,
+      start: { dateTime: "2030-10-14T15:00:00Z" }, end: { dateTime: "2030-10-14T15:30:00Z" } });
+    load(series(maybe), { review: signed(), events: [series(maybe), later] });
+    fireEvent.click(await screen.findByRole("button", { name: "Standup later" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "No" }));
+    const dialog = await screen.findByRole("dialog", { name: "Decline invitation" });
+    expect(within(dialog).getByRole("radio", { name: "All events" })).toBeChecked();
+    mock.answerMeeting.mockRejectedValueOnce(new Error("You already answered some dates, so nothing was saved. Choose This and following."));
+    await send(dialog);
+    await waitFor(() => expect(mock.toast.error).toHaveBeenCalledWith(expect.stringContaining("Choose This and following"), expect.anything()));
+    expect(mock.deliver).not.toHaveBeenCalled();
+    mock.answerMeeting.mockResolvedValue({ ok: true, text: "No saved for 4 dates." });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "This and following" }));
+    await send(dialog);
+    await waitFor(() => expect(mock.deliver).toHaveBeenCalledTimes(1));
+    expect(mock.answerMeeting).toHaveBeenLastCalledWith(expect.objectContaining({ event: expect.objectContaining({ id: "c".repeat(64) }) }), "declined", "following");
+  });
+
+  it("asks which dates only when the meeting repeats", async () => {
+    load(single(), { review: signed() });
+    expect(within(await open("Accept")).queryByRole("radio")).toBeNull();
+  });
+
+  it("does not accept a series on an older agent while some calendars are unread, but still takes the one date", async () => {
+    load(series({ following_available: undefined }), { review: signed(), complete: false });
     const dialog = await open("Accept");
     expect(within(dialog).getByRole("radio", { name: "All events" })).toBeDisabled();
     await send(dialog);
