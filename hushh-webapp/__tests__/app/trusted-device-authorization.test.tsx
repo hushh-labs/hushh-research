@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
@@ -99,4 +99,21 @@ it.each([
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
   expect(new URL(mocks.navigate.mock.calls[0][0]).searchParams.get("error")).toBe("account_setup_required");
   expect(mocks.approve).not.toHaveBeenCalled();
+});
+it.each([
+  ["windows", "your Windows computer"],
+  ["linux", "your Linux computer"],
+  ["macos", "your Mac"],
+])("names the %s computer and asks for an agent update when it is too old", async (platform, name) => {
+  mocks.params.set("platform", platform);
+  mocks.user = { uid: "owner" };
+  mocks.bootstrap.mockResolvedValue({ userId: "owner", hasVault: true, phoneVerified: true, setupCompleted: true });
+  mocks.approve.mockResolvedValue(Response.json(
+    { detail: { code: "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM", message: "server words" } }, { status: 409 },
+  ));
+  render(<Page />);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve device" }));
+  expect(await screen.findByText("Update your private agent before using a Windows or Linux computer.")).toBeTruthy();
+  expect(screen.getByText(`Approve this computer to use One. Your password stays on ${name}.`)).toBeTruthy();
+  expect(mocks.navigate).not.toHaveBeenCalled();
 });

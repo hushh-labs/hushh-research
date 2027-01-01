@@ -466,7 +466,9 @@ def test_windows_and_linux_authorization_requires_pod_capability(platform: str) 
     # Spoofed string capability -> fails closed.
     spoofed_row = {
         "hushh_id": "ha1_spoofed",
-        "backend_metadata": {"podCapabilities": {"desktop_device_platforms_v1": "true"}},
+        "backend_metadata": {
+            "observed": {"podCapabilities": {"desktop_device_platforms_v1": "true"}}
+        },
     }
     with pytest.raises(TrustedDeviceError, match="Update your private agent"):
         service.create_authorization(
@@ -483,7 +485,9 @@ def test_windows_and_linux_authorization_requires_pod_capability(platform: str) 
     # Upgraded pod advertising desktop_device_platforms_v1 -> allowed.
     upgraded_row = {
         "hushh_id": "ha1_upgraded",
-        "backend_metadata": {"podCapabilities": {"desktop_device_platforms_v1": True}},
+        "backend_metadata": {
+            "observed": {"podCapabilities": {"desktop_device_platforms_v1": True}}
+        },
     }
     auth = service.create_authorization(
         user_id="user-1",

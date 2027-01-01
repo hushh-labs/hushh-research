@@ -16,6 +16,7 @@ import { nativePrivacyObservation } from "@/lib/capacitor/session-privacy";
 import {
   defaultDesktopDeviceName,
   isDesktopDevicePlatform,
+  UPDATE_AGENT_FIRST,
 } from "@/lib/trusted-device/desktop-platform";
 import { puppyAccessError } from "@/lib/trusted-device/puppy-access-error";
 import { useVault } from "@/lib/vault/vault-context";
@@ -151,7 +152,9 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
         : "No response from the local model. Check Hermes and try again." });
     } catch (error) {
       if (canAct()) patch({ puppyNotice: error instanceof Error && error.message === "LOCAL_MODEL_OVERLOADED"
-        ? `${deviceLabel.charAt(0).toUpperCase()}${deviceLabel.slice(1)} is busy. Try again when it finishes.` : `Couldn’t reach Puppy. Check that ${deviceLabel} is awake, Hermes is running and a local model is selected.` });
+        ? `${deviceLabel.charAt(0).toUpperCase()}${deviceLabel.slice(1)} is busy. Try again when it finishes.`
+        : error instanceof Error && error.message === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM" ? UPDATE_AGENT_FIRST
+        : `Couldn’t reach Puppy. Check that ${deviceLabel} is awake, Hermes is running and a local model is selected.` });
     } finally {
       deadline.clear();
       scope.probe = null;

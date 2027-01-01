@@ -28,6 +28,15 @@ describe("Puppy activation after owner grant restoration", () => {
     expect(status).toHaveBeenCalledTimes(1);
   });
 
+  it("says when the private agent is too old for a Windows or Linux computer", async () => {
+    const status = vi.fn().mockResolvedValue({ inference_ready: false, state: "offline" });
+    const refuse = (code: string) => activatePuppyWhenIdle("tdv_win_1", "synthetic-owner", undefined, {
+      status, isCurrent: () => true, hub: async () => Response.json({ detail: { code } }, { status: 409 }),
+    });
+    await expect(refuse("TRUSTED_DEVICE_UNSUPPORTED_PLATFORM")).rejects.toThrow("TRUSTED_DEVICE_UNSUPPORTED_PLATFORM");
+    await expect(refuse("POD_ASSIGNMENT_CHANGED")).rejects.toThrow("PUPPY_ACTIVATION_UNAVAILABLE:409");
+  });
+
   it("still refuses when the hub rejects the owner grant", async () => {
     const status = vi.fn().mockResolvedValue({ inference_ready: false, state: "revoked" });
     const hub = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));

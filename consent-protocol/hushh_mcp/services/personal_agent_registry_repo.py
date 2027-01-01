@@ -1266,19 +1266,8 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         rows = list(response.data or [])
         row = rows[0] if rows else None
         if row is not None:
-            from hushh_mcp.services.pod_binding_contract import sanitize_pod_capabilities
-
-            meta = dict(row.get("backend_metadata") or {})
-            current = meta.get("observed")
-            current_caps = meta.get("podCapabilities")
-            observed_fields: Optional[dict[str, Any]] = None
-            reported_caps: Optional[dict[str, bool]] = None
-            if isinstance(observed, dict):
-                observed_fields = {
-                    key: value for key, value in observed.items() if key != "podCapabilities"
-                } or None
-                reported_caps = sanitize_pod_capabilities(observed.get("podCapabilities"))
-            if not observed_fields and current:
+            current = (row.get("backend_metadata") or {}).get("observed")
+            if not observed and current:
                 # A bodyless beat from a row that carries a self-report: the process
                 # beating now is one that does not report (an older image), so the
                 # old report is no longer what the pod says it is. Seen live
@@ -1294,9 +1283,10 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                     """,
                     {"hushh_id": normalized},
                 )
+                meta = dict(row.get("backend_metadata") or {})
                 meta.pop("observed", None)
                 row = {**row, "backend_metadata": meta}
-            elif observed_fields and current != observed_fields:
+            elif observed and current != observed:
                 await asyncio.to_thread(
                     self._db().execute_raw,
                     """
@@ -1309,42 +1299,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                         )
                     WHERE hushh_id = :hushh_id
                     """,
-                    {"hushh_id": normalized, "observed": json.dumps(observed_fields)},
+                    {"hushh_id": normalized, "observed": json.dumps(observed)},
                 )
-                meta["observed"] = observed_fields
-                row = {**row, "backend_metadata": meta}
-            if not reported_caps and current_caps:
-                await asyncio.to_thread(
-                    self._db().execute_raw,
-                    """
-                    UPDATE personal_agent_registry
-                    SET backend_metadata = coalesce(backend_metadata, '{}'::jsonb) - 'podCapabilities'
-                    WHERE hushh_id = :hushh_id
-                    """,
-                    {"hushh_id": normalized},
-                )
-                meta.pop("podCapabilities", None)
-                row = {**row, "backend_metadata": meta}
-            elif reported_caps and current_caps != reported_caps:
-                await asyncio.to_thread(
-                    self._db().execute_raw,
-                    """
-                    UPDATE personal_agent_registry
-                    SET backend_metadata = jsonb_set(
-                            coalesce(backend_metadata, '{}'::jsonb),
-                            '{podCapabilities}',
-                            CAST(:pod_capabilities AS jsonb),
-                            true
-                        )
-                    WHERE hushh_id = :hushh_id
-                    """,
-                    {
-                        "hushh_id": normalized,
-                        "pod_capabilities": json.dumps(reported_caps),
+                row = {
+                    **row,
+                    "backend_metadata": {
+                        **(row.get("backend_metadata") or {}),
+                        "observed": observed,
                     },
-                )
-                meta["podCapabilities"] = reported_caps
-                row = {**row, "backend_metadata": meta}
+                }
         return row
 
     # -- owner-direct admission records (Lane A) --------------------------------------
@@ -1430,16 +1393,8 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                   AND (
                       NOT :enabled
                       OR d.platform = 'macos'
-                      OR (
-                          jsonb_typeof(personal_agent_registry.backend_metadata->'podCapabilities') = 'array'
-                          AND personal_agent_registry.backend_metadata->'podCapabilities'
-                              @> jsonb_build_array(CAST(:desktop_platforms_cap AS text))
-                      )
-                      OR (
-                          jsonb_typeof(personal_agent_registry.backend_metadata->'podCapabilities') = 'object'
-                          AND personal_agent_registry.backend_metadata->'podCapabilities'->:desktop_platforms_cap
-                              = 'true'::jsonb
-                      )
+                      OR personal_agent_registry.backend_metadata->'observed'->'podCapabilities'
+                          ->:desktop_platforms_cap = 'true'::jsonb
                   ))
               AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
                 OR (deployment_target = 'ace' AND backend = 'ace'

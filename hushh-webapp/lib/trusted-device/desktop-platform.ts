@@ -12,6 +12,10 @@ const DEFAULT_DESKTOP_DEVICE_NAMES: Record<DesktopDevicePlatform, string> = {
   linux: "your Linux computer",
 };
 
+/** For TRUSTED_DEVICE_UNSUPPORTED_PLATFORM: the private agent is too old for this computer. */
+export const UPDATE_AGENT_FIRST =
+  "Update your private agent before using a Windows or Linux computer.";
+
 export function isDesktopDevicePlatform(
   platform: string | null | undefined,
 ): platform is DesktopDevicePlatform {

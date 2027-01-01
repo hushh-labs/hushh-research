@@ -145,7 +145,9 @@ async def test_request_activation_gates_windows_and_linux_on_pod_capability(
         assert exc.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
         assert exc.value.status == 409
         assert captured == []
-        row["backend_metadata"]["podCapabilities"] = {"desktop_device_platforms_v1": True}
+        row["backend_metadata"]["observed"] = {
+            "podCapabilities": {"desktop_device_platforms_v1": True}
+        }
 
     hint = await puppy_activation.request_activation("owner", "device")
     assert hint["deviceId"] == "device"

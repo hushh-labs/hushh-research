@@ -68,7 +68,7 @@ describe("TrustedDevicesPage Puppy pairing guidance", () => {
     expect(screen.getByText("No trusted devices are connected.")).toBeInTheDocument();
     expect(screen.getByTestId("puppy-pairing-card")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Get Puppy One on GitHub" })).toBeInTheDocument();
-    expect(screen.getByTestId("puppy-pairing-card")).toHaveTextContent("Choose a local model on your Mac");
+    expect(screen.getByTestId("puppy-pairing-card")).toHaveTextContent("Choose a local model on your computer");
     expect(screen.getByText("hermes model")).toBeInTheDocument();
     expect(window.sessionStorage.length).toBe(0);
 
