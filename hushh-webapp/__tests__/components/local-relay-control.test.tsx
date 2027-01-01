@@ -106,6 +106,23 @@ describe("LocalRelayControl", () => {
     ).toBeTruthy();
   });
 
+  it("says why pairing failed without the names Electron adds", async () => {
+    const { bridge } = makeBridge(makeStatus());
+    const refuse = (message: string) =>
+      vi.mocked(bridge.pair).mockRejectedValueOnce(new Error(`Error invoking remote method 'relay:pair': ${message}`));
+    render(<LocalRelayControl relay={bridge} />);
+    const pair = await screen.findByRole("button", { name: "Pair computer" });
+
+    refuse("Error: One can’t be reached. Check your connection and try again.");
+    fireEvent.click(pair);
+    expect(await screen.findByText("One can’t be reached. Check your connection and try again.")).toBeTruthy();
+
+    refuse("RelayKeyringError: Refusing plaintext keyring storage (basic_text).");
+    fireEvent.click(pair);
+    expect(await screen.findByText(/^One saves a pairing only in an encrypted keyring/)).toBeTruthy();
+    expect(screen.queryByText(/remote method|basic_text/)).toBeNull();
+  });
+
   it("toggles relay, disconnects, and offers open at login once", async () => {
     const pairedStatus = makeStatus({
       paired: true,

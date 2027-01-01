@@ -35,6 +35,14 @@ const ELIGIBILITY_MESSAGES: Record<RelayIneligibilityReason, string> = {
   keyring_locked: "Unlock your system keyring to pair.",
 };
 
+/** Electron puts the call's and the error's name in front of every message from the app. */
+function plainMessage(error: unknown) {
+  if (!(error instanceof Error)) return "Could not update phone AI.";
+  if (error.message.includes("RelayKeyringError"))
+    return "One saves a pairing only in an encrypted keyring, such as GNOME Keyring or KWallet. Set one up or unlock it, then open One again.";
+  return error.message.replace(/^Error invoking remote method '[^']*': (\w*Error: )?/, "");
+}
+
 /** Compact desktop control for sharing this computer's local model with your phone. */
 export function LocalRelayControl({
   relay: injectedRelay,
@@ -82,7 +90,7 @@ export function LocalRelayControl({
       const next = await work();
       if (next) setStatus(next);
     } catch (error) {
-      setPairNotice(error instanceof Error ? error.message : "Could not update phone AI.");
+      setPairNotice(plainMessage(error));
     } finally {
       setPending(false);
     }
