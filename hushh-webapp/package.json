@@ -111,7 +111,7 @@
     "precap:build": "node ./scripts/native/prepare-ios-google-maps.mjs --web && node ./scripts/native/verify-calling-native-build.mjs",
     "precap:build:profile": "npm run precap:build",
     "cap:build": "node ./scripts/native/clear-webpack-cache.mjs && node ./scripts/native/with-ios-native-env.mjs npx cross-env CAPACITOR_BUILD=true next build --webpack --debug-build-paths \"app/**/page.tsx,!app/api/**\"",
-    "desktop:build": "node ./scripts/native/clear-webpack-cache.mjs && npx cross-env CAPACITOR_BUILD=true DESKTOP_BUILD=true next build --webpack --debug-build-paths \"app/**/page.tsx,!app/api/**\"",
+    "desktop:build": "node ./scripts/native/clear-webpack-cache.mjs && node ./scripts/native/build-desktop-pages.cjs",
     "desktop:test": "node --test ./desktop/tests/*.test.mjs",
     "cap:build:profile": "node ./scripts/native/clear-webpack-cache.mjs && node ./scripts/native/with-ios-native-env.mjs npx cross-env CAPACITOR_BUILD=true next build --webpack --profile --debug-build-paths \"app/**/page.tsx,!app/api/**\"",
     "cap:sync:android": "node ./scripts/native/with-android-native-env.mjs node ./scripts/native/sync-native-firebase-configs.mjs --platform android && node ./scripts/native/with-android-native-env.mjs npx cross-env CAPACITOR_PLATFORM=android npx cap sync android",

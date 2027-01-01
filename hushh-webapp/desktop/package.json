@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Native desktop shell and hardened supervisor contracts for Puppy by hussh (macOS, Windows, Linux).",
+  "description": "One on your computer",
   "scripts": {
     "start": "npm run build && electron .",
     "build": "node scripts/build.mjs",

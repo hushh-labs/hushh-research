@@ -26,7 +26,7 @@ npm run e2e -- --compare             the last two runs side by side, or name two
 --online         also allow tests that need the internet
 --profile DIR    only tests that need an account, with a folder where a test account signed in before
 --repeat N       every test N times, for steadier numbers
---window X,Y     where to open the window, for example on a second screen`;
+--window=X,Y     where to open the window, for example on a second screen`;
 
 const here = import.meta.dirname;
 const desktop = path.dirname(here);

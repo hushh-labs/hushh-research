@@ -16,7 +16,7 @@ It needs `npm ci` in `hushh-webapp` and in `desktop`, and One's pages from `npm 
 
 1. Run the areas you changed, not everything. Run everything once, at the end.
 2. Never open the app by hand to check something this can check. If a check is missing, add it to its area.
-3. On a person's computer, run once. For steadier numbers use `--repeat 5` on another computer. `--window 1920,0` opens the window on a second screen.
+3. On a person's computer, run once. For steadier numbers use `--repeat 5` on another computer. `--window=1920,0` opens the window on a second screen.
 4. Report the table as it is. Compare only runs on the same computer with the same model.
 
 | You changed | Run |
