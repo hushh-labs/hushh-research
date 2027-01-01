@@ -724,3 +724,52 @@ async def test_a_prior_name_cannot_trigger_a_new_standing_send(chat):
     )
     directive = chat.state.get(people_offers.CONNECT_DIRECTIVE, {})
     assert not directive.get("payload", {}).get("alwaysAllowed")
+
+
+async def test_address_review_clears_stale_directive_and_never_hallucinates_tap_button(
+    chat, monkeypatch
+):
+    from hushh_mcp.one_adk import address_review as review
+    from hushh_mcp.one_adk import person_history as history
+
+    person = {"name": "Neelesh", "email": "neelesh@team.example", "source": history.PAST_MEETING}
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.people_context.past_addresses",
+        AsyncMock(return_value={"Neelesh": [person]}),
+    )
+    # Turn 1: valid grant -> Review address directive emitted.
+    monkeypatch.setattr(review, "grant", AsyncMock(return_value=("acct", "grant")))
+    first = await action_tools.list_my_connections(chat.context("Find Neelesh"), query="Neelesh")
+    assert first["address_review_emitted"] is True
+    assert "Tap Review address." in first["next_step"]
+    assert chat.state[review.DIRECTIVE] is not None
+
+    # Turn 2: grant unavailable -> offer() clears stale DIRECTIVE and returns False!
+    monkeypatch.setattr(review, "grant", AsyncMock(return_value=()))
+    second = await action_tools.list_my_connections(
+        chat.context("Connect with Neelesh"), query="Neelesh", request_connection=True
+    )
+    assert second["address_review_emitted"] is False
+    assert chat.state[review.DIRECTIVE] is None
+    assert "Tap Review address." not in second["next_step"]
+    assert second.get("next_steps")
+
+
+async def test_request_connection_lifts_stale_sticky_connections_scope_on_later_turn(chat):
+    # Turn 1 narrows people_scope to connections only.
+    await action_tools.list_my_connections(
+        chat.context("only in my connections, do you know Menasri"),
+        query="Menasri",
+        people_scope="connections",
+    )
+    assert cards(chat) is None
+    assert person_lookup.search_scope(chat.context("check")) == "connections"
+
+    # Turn 2 explicitly requests a connection -> stale sticky scope must not wedge it.
+    result = await action_tools.list_my_connections(
+        chat.context("Connect with Menasri"),
+        query="Menasri",
+        request_connection=True,
+    )
+    assert result["people"][0]["status"] == "discoverable_unconnected"
+    assert [p["name"] for p in cards(chat)["people"]] == ["Menasri Vale"]

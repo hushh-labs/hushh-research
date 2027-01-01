@@ -15,10 +15,32 @@ vi.mock("@/components/agent/chat-markdown-link", async (importOriginal) => {
   };
 });
 
-import { splitAssistantReplyBlocks } from "@/lib/agent/muse-reply-blocks";
+import { splitAssistantReplyBlocks, wholeAssistantReplyBlock } from "@/lib/agent/muse-reply-blocks";
 import { AgentBubble } from "@/components/agent/workspace/agent-bubble";
 import { MuseReplyBlocks } from "@/components/agent/workspace/muse-reply-blocks";
 import { AgentFollowUpSuggestions } from "@/components/agent/agent-follow-up-suggestions";
+
+describe("wholeAssistantReplyBlock", () => {
+  it("keeps plain multi-paragraph replies in one compact bubble", () => {
+    const markdown = "Opening sentence.\n\n- First item\n- Second item\n\nClosing line.";
+    const blocks = wholeAssistantReplyBlock(markdown);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.id).toBe("reply");
+    expect(blocks[0]?.label).toBe("this answer");
+    expect(blocks[0]?.wide).toBe(false);
+  });
+
+  it("marks single-bubble replies with tables or fenced code blocks as wide", () => {
+    const withTable = [
+      "Summary:",
+      "| Column | Value |\n| --- | --- |\n| Status | Ready |",
+    ].join("\n\n");
+    expect(wholeAssistantReplyBlock(withTable)[0]?.wide).toBe(true);
+
+    const withCode = "Run this:\n\n```ts\nconsole.log('ok');\n```";
+    expect(wholeAssistantReplyBlock(withCode)[0]?.wide).toBe(true);
+  });
+});
 
 describe("splitAssistantReplyBlocks", () => {
   it("splits opening, colon lead-in + bullet list, and closing question into separate Muse blocks", () => {
@@ -58,7 +80,7 @@ describe("AgentBubble Muse reply interactions", () => {
     copyTextToClipboardMock.mockClear();
   });
 
-  it("renders separate Muse bubbles with center-aligned per-block menus containing Copy, Reply, Like, Dislike, Regenerate, and Delete", async () => {
+  it("renders a single unified Muse bubble by default with a center-aligned action menu containing Copy, Reply, Like, Dislike, Regenerate, and Delete", async () => {
     const reply = [
       "Opening sentence.",
       "Here are two options:",
@@ -88,17 +110,18 @@ describe("AgentBubble Muse reply interactions", () => {
     );
 
     const blocks = document.querySelectorAll("[data-one-muse-block]");
-    expect(blocks).toHaveLength(3);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.getAttribute("data-one-muse-block")).toBe("reply");
     expect(blocks[0]?.className).toContain("items-center");
 
-    const firstMenuBtn = screen.getByRole("button", { name: "More actions for section 1" });
+    const firstMenuBtn = screen.getByRole("button", { name: "More actions for this answer" });
     expect(firstMenuBtn).toHaveAttribute("aria-expanded", "false");
 
     fireEvent.click(firstMenuBtn);
     expect(firstMenuBtn).toHaveAttribute("aria-expanded", "true");
-    const group = screen.getByRole("group", { name: "Actions for section 1" });
+    const group = screen.getByRole("group", { name: "Actions for this answer" });
     expect(group).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reply to section 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reply to this answer" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
     expect(screen.getByRole("button", { name: "Like" })).toBeInTheDocument();
@@ -117,15 +140,15 @@ describe("AgentBubble Muse reply interactions", () => {
 
     // Outside click closes menu
     fireEvent.pointerDown(document.body);
-    expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Actions for this answer" })).toBeNull();
 
     // Reopen and copy
     fireEvent.click(firstMenuBtn);
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith("Opening sentence.");
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(reply);
     });
-    expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Actions for this answer" })).toBeNull();
 
     // Like, Dislike, Regenerate, Delete wire cleanly
     fireEvent.click(firstMenuBtn);
@@ -141,25 +164,16 @@ describe("AgentBubble Muse reply interactions", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
 
     fireEvent.click(firstMenuBtn);
-    const deleteMenu = screen.getByRole("group", { name: "Actions for section 1" });
+    const deleteMenu = screen.getByRole("group", { name: "Actions for this answer" });
     fireEvent.click(within(deleteMenu).getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledWith("muse-1");
 
     // Reopen and Escape closes menu
     fireEvent.click(firstMenuBtn);
-    expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy whole message" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Actions for this answer" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Copy whole message" }));
-    await waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith(reply);
-    });
-    expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
-
-    fireEvent.click(firstMenuBtn);
-    expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Actions for this answer" })).toBeNull();
   });
 
   it("unifies desktop ... menu and desktop right-click into one anchored popover and enforces single-open", () => {
@@ -188,31 +202,23 @@ describe("AgentBubble Muse reply interactions", () => {
         />,
       );
 
-      const firstMore = screen.getByRole("button", { name: "More actions for section 1" });
-      const secondMore = screen.getByRole("button", { name: "More actions for section 2" });
-      fireEvent.click(firstMore);
-      const moreMenuLabels = within(screen.getByRole("group", { name: "Actions for section 1" }))
+      const more = screen.getByRole("button", { name: "More actions for this answer" });
+      fireEvent.click(more);
+      const moreMenuLabels = within(screen.getByRole("group", { name: "Actions for this answer" }))
         .getAllByRole("button")
         .map((btn) => btn.textContent);
       expect(moreMenuLabels).toEqual([
         "Copy",
-        "Copy whole message",
         "Like",
         "Dislike",
         "Regenerate",
         "Delete",
       ]);
 
-      // Opening a second block's menu closes the first (single-open invariant).
-      fireEvent.click(secondMore);
-      expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
-      expect(screen.getByRole("group", { name: "Actions for section 2" })).toBeInTheDocument();
-      expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(1);
-
-      // Right-clicking block 1 on desktop opens the same anchored popover mode (no dimmed sheet, no preview bubble, no Select/Cancel, no white focus outline).
+      // Right-clicking the bubble on desktop opens the same anchored popover mode (no dimmed sheet, no preview bubble, no Select/Cancel, no white focus outline).
       const firstBlockText = screen.getByText("First paragraph.");
       fireEvent.contextMenu(firstBlockText, { clientX: 240, clientY: 180 });
-      expect(screen.queryByRole("group", { name: "Actions for section 2" })).toBeNull();
+      expect(screen.queryByRole("group", { name: "Actions for this answer" })).toBeNull();
       const layer = screen.getByTestId("one-message-long-press-sheet");
       expect(layer).toHaveAttribute("data-message-menu-mode", "popover");
       expect(layer.className).toContain("bg-transparent");
@@ -227,6 +233,37 @@ describe("AgentBubble Muse reply interactions", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("supports explicit multi-block mode with single-open popover enforcement when oneBubble is false", () => {
+    const reply = "First paragraph.\n\nSecond paragraph.";
+    render(
+      <MuseReplyBlocks
+        text={reply}
+        fullText={reply}
+        messageId="muse-split"
+        conversationId="conv-split"
+        isStreaming={false}
+        showCursor={false}
+        showBlockMenus
+        oneBubble={false}
+        onReplyMessage={vi.fn()}
+        onRate={vi.fn()}
+        onRetry={vi.fn()}
+        onDeleteMessage={vi.fn()}
+      />,
+    );
+
+    const firstMore = screen.getByRole("button", { name: "More actions for section 1" });
+    const secondMore = screen.getByRole("button", { name: "More actions for section 2" });
+    fireEvent.click(firstMore);
+    expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy whole message" })).toBeInTheDocument();
+
+    fireEvent.click(secondMore);
+    expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Actions for section 2" })).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(1);
   });
 
   it.each([
@@ -244,7 +281,7 @@ describe("AgentBubble Muse reply interactions", () => {
     const shown = () => [...document.querySelectorAll("[data-one-muse-block]")].map((node) => node.textContent);
     const { rerender } = render(<MuseReplyBlocks text={text} messageId="m" isStreaming showCursor showBlockMenus={false} />);
     const writing = shown();
-    expect(writing).toHaveLength(2);
+    expect(writing).toHaveLength(1);
     expect(document.querySelectorAll('[data-agent-streaming-cursor="true"]')).toHaveLength(1);
     rerender(<MuseReplyBlocks text={text} messageId="m" isStreaming={false} showCursor={false} showBlockMenus={false} />);
     expect(shown()).toEqual(writing);

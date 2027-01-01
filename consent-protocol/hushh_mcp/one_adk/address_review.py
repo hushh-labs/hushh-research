@@ -87,10 +87,13 @@ def valid(slots: Any) -> bool:
 
 
 async def offer(context: Any, owner: str, people: list[Any]) -> bool:
-    chat = context.state.get("hussh:conversation_id")
-    if not chat or context.state.get("temp:one_execution_surface") != "typed_chat":
+    state = getattr(context, "state", None)
+    if state is not None:
+        state[DIRECTIVE] = None
+    chat = state.get("hussh:conversation_id") if state is not None else None
+    if not chat or state.get("temp:one_execution_surface") != "typed_chat":
         return False
-    write_private(context.state, ACTION, None)
+    write_private(state, ACTION, None)
     rows = [
         (p.name, row) for p in people if p.status == "address_from_history" for row in p.history
     ]
@@ -123,8 +126,8 @@ async def offer(context: Any, owner: str, people: list[Any]) -> bool:
     slots = {"choices": choices, "expires": expires}
     if not valid(slots):
         return False
-    write_private(context.state, ACTION, records)
-    context.state[DIRECTIVE] = {
+    write_private(state, ACTION, records)
+    state[DIRECTIVE] = {
         "kind": "action",
         "payload": {"actionId": ACTION, "slots": slots, "needsConfirmation": True},
     }

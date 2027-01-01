@@ -15,8 +15,10 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.agents.calendar.guest_review import saved_rosters, with_past_addresses
 from hushh_mcp.one_adk.account_context_contract import (
@@ -35,11 +37,105 @@ from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 logger = logging.getLogger(__name__)
 
 _CHAT_TASK = "chat_task_state"
+_HELD_TASK = "held_task"
 STATE_CHAT_TRACE = "temp:hussh:chat_trace"
 STATE_REVIEW_WITHDRAWN = "temp:hussh:calendar_review_withdrawn"
 _TTL_SECONDS = 24 * 60 * 60
 _MAX_PEOPLE = 12
 _MAX_CHOICES = 10
+
+_STAGED_PROPOSAL_STATUSES = frozenset(
+    {
+        "confirmation_required",
+        "proposal_ready",
+        "review_required",
+        "staged",
+        "pending_confirmation",
+    }
+)
+_ACTIONABLE_TASK_STATUSES = frozenset(
+    {
+        *_STAGED_PROPOSAL_STATUSES,
+        "input_required",
+        "draft_opened",
+        "connection_required",
+        "person_selection_required",
+        "needs_person_selection",
+        "disambiguation_required",
+    }
+)
+_COMPLETION_STATUSES = frozenset(
+    {
+        "executed",
+        "sent",
+        "already_sent",
+        "completed",
+        "cancelled",
+        "canceled",
+        "withdrawn",
+        "deleted",
+    }
+)
+_CANCELLED_STATUSES = frozenset({"cancelled", "canceled", "withdrawn", "deleted"})
+_ERROR_STATUSES = frozenset(
+    {"blocked", "error", "failed", "unavailable", "invalid", "invalid_argument"}
+)
+_NON_PRIMARY_TOOLS = frozenset(
+    {
+        "get_current_time",
+        "list_skills",
+        "load_skill",
+        "load_skill_resource",
+        "load_tools",
+        "suggest_follow_ups",
+        "react_to_message",
+        "offer_file_download",
+        "send_a2ui_json_to_client",
+        "discover_workspace_tools",
+        "manage_connector",
+        "list_app_actions",
+        "read_core_file",
+        "search_wiki",
+        "read_wiki_page",
+        "trace_claim",
+        "calendar_calendars",
+        ACCOUNT_CONTEXT_TOOL,
+    }
+)
+_PEOPLE_BRIDGE_TOOLS = frozenset({"list_my_connections", "search_my_contacts"})
+_ANNOUNCEMENT_DISPATCH_TOOLS = frozenset(
+    {
+        "open_gmail_email_draft",
+        "open_gmail_reply_draft",
+        "open_gmail_forward_draft",
+        "open_gmail_information_request_reply",
+        "gmail_manage_drafts",
+        "propose_send_message",
+        "propose_send_circle_message",
+    }
+)
+_SETTLED_PERSON_STATUSES = frozenset({"settled", "matched_unique"})
+
+
+class HeldTask(BaseModel):
+    """One typed active task per (owner_id, conversation_id) in private_chat_state.
+
+    Survives reloads and transient errors (never invalidated by single failed-turn
+    invocation_id or temp: loss). Never stores raw email addresses.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    connector: str = ""
+    goal: str = ""
+    people: list[dict[str, Any]] = Field(default_factory=list, max_length=_MAX_PEOPLE)
+    event: dict[str, Any] = Field(default_factory=dict)
+    missing_field: str = ""
+    pending_prerequisite: dict[str, Any] = Field(default_factory=dict)
+    deferred_followup: dict[str, Any] = Field(default_factory=dict)
+    expires_at: float = 0.0
+    revision: int = 0
+
 
 # Tools that search one source. It counts as searched only when the read completed.
 _SOURCE_TOOLS = {
@@ -132,8 +228,768 @@ def record_account_read(state: Any) -> None:
     _count(state, ["account.read"])
 
 
-def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
-    """Keep the person statuses a tool returned. Never raises into the turn."""
+def _sanitize_task_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        out: dict[str, Any] = {}
+        for raw_key, raw_val in value.items():
+            key = str(raw_key)
+            if key == "email":
+                hint = mailbox_hint(str(raw_val or ""))
+                if hint:
+                    out["mailbox_hint"] = hint
+                continue
+            cleaned = _sanitize_task_value(raw_val)
+            if cleaned not in (None, "", [], {}):
+                out[key] = cleaned
+        return out
+    if isinstance(value, list):
+        return [_sanitize_task_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_task_value(item) for item in value]
+    return without_raw_addresses(value, instead=mailbox_hint)
+
+
+def _sanitize_task_people(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sanitized: list[dict[str, Any]] = []
+    seen: dict[str, int] = {}
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        raw_name = str(row.get("name") or row.get("matched_name") or "").strip()
+        if not raw_name:
+            continue
+        safe_name = mailbox_hint(raw_name) if "@" in raw_name else raw_name
+        entry: dict[str, Any] = {"name": safe_name}
+        status = str(row.get("status") or "").strip()
+        if status:
+            entry["status"] = status
+        matched = str(row.get("matched_name") or "").strip()
+        if matched and "@" not in matched and matched != safe_name:
+            entry["matched_name"] = matched
+        if row.get("email") and not row.get("mailbox_hint"):
+            if hint := mailbox_hint(str(row["email"])):
+                entry["mailbox_hint"] = hint
+        elif row.get("mailbox_hint"):
+            entry["mailbox_hint"] = str(row["mailbox_hint"])
+        key = normalize_spoken_name(matched or safe_name) or safe_name.casefold()
+        if key in seen:
+            sanitized[seen[key]] = entry
+        else:
+            seen[key] = len(sanitized)
+            sanitized.append(entry)
+    return sanitized[-_MAX_PEOPLE:]
+
+
+def _read_held_task_entry(
+    state_getter: Callable[[str], Any],
+) -> tuple[HeldTask | None, str]:
+    raw = read_private(state_getter, _HELD_TASK)
+    if (
+        not isinstance(raw, dict)
+        or raw.get("binding") != _binding(state_getter)
+        or not raw["binding"][0]
+    ):
+        return None, ""
+    try:
+        task = HeldTask.model_validate(raw.get("task"))
+    except ValidationError:
+        return None, ""
+    if task.expires_at <= time.time():
+        return None, ""
+    return task, str(raw.get("last_invocation_id") or "")
+
+
+def get_held_task(state_getter: Callable[[str], Any]) -> HeldTask | None:
+    """Return the active, unexpired HeldTask for this (owner_id, conversation_id), if any."""
+    task, _ = _read_held_task_entry(state_getter)
+    return task
+
+
+def save_held_task(
+    state: Any,
+    task: HeldTask | None,
+    *,
+    invocation_id: str = "",
+) -> HeldTask | None:
+    """Persist or clear the conversation's single typed HeldTask in private_chat_state."""
+    if task is None:
+        write_private(state, _HELD_TASK, None)
+        return None
+    binding = _binding(state.get)
+    if not binding[0]:
+        return None
+    existing, prev_inv = _read_held_task_entry(state.get)
+    next_revision = max(task.revision, existing.revision if existing is not None else 0) + 1
+    expires_at = task.expires_at if task.expires_at > time.time() else time.time() + _TTL_SECONDS
+    cleaned = HeldTask(
+        connector=str(task.connector or "").strip().lower(),
+        goal=str(task.goal or "").strip(),
+        people=_sanitize_task_people(list(task.people)),
+        event=_sanitize_task_value(dict(task.event)) if task.event else {},
+        missing_field=str(without_raw_addresses(task.missing_field, instead=mailbox_hint) or "")[
+            :200
+        ],
+        pending_prerequisite=(
+            _sanitize_task_value(dict(task.pending_prerequisite))
+            if task.pending_prerequisite
+            else {}
+        ),
+        deferred_followup=(
+            _sanitize_task_value(dict(task.deferred_followup)) if task.deferred_followup else {}
+        ),
+        expires_at=expires_at,
+        revision=next_revision,
+    )
+    write_private(
+        state,
+        _HELD_TASK,
+        {
+            "binding": binding,
+            "task": cleaned.model_dump(mode="json"),
+            "last_invocation_id": invocation_id or prev_inv,
+        },
+    )
+    return cleaned
+
+
+def clear_held_task(state: Any) -> None:
+    """Clear any active HeldTask for this conversation."""
+    write_private(state, _HELD_TASK, None)
+
+
+def _tool_connector_and_goal(
+    tool_name: str, args: Mapping[str, Any] | None = None
+) -> tuple[str, str]:
+    clean = str(tool_name or "").strip()
+    arg_map = args if isinstance(args, Mapping) else {}
+    if clean == "propose_calendar_event":
+        return "calendar", "create_calendar_event"
+    if clean == "propose_calendar_reschedule":
+        return "calendar", "reschedule_calendar_event"
+    if clean == "propose_calendar_cancellation":
+        return "calendar", "cancel_calendar_event"
+    if clean == "confirm_prepared_calendar_proposal":
+        return "calendar", "confirm_calendar_event"
+    if clean == "open_calendar_invitation":
+        return "calendar", "respond_calendar_invitation"
+    if clean == "propose_calendar_booking_link":
+        return "calendar", "create_booking_link"
+    if clean.startswith("calendar_"):
+        return "calendar", clean
+    if clean == "open_gmail_email_draft":
+        return "gmail", "draft_email"
+    if clean == "open_gmail_reply_draft":
+        return "gmail", "reply_email"
+    if clean == "open_gmail_forward_draft":
+        return "gmail", "forward_email"
+    if clean == "open_gmail_information_request_reply":
+        return "gmail", "reply_information_request"
+    if clean == "gmail_manage_drafts":
+        act = str(arg_map.get("action") or "manage").strip().lower()
+        return "gmail", f"gmail_draft_{act}"
+    if clean.startswith("gmail_") or clean == "ask_email_agent":
+        return "gmail", clean
+    if clean in {"propose_send_message", "propose_send_circle_message"}:
+        return "connections", clean.removeprefix("propose_")
+    if clean == "list_my_connections":
+        return (
+            "connections",
+            "connect_person" if arg_map.get("request_connection") is True else "lookup_connections",
+        )
+    if clean in {"run_app_action", "propose_app_action"}:
+        action_id = str(arg_map.get("action_id") or arg_map.get("actionId") or "").strip().lower()
+        if action_id.startswith("connect."):
+            return "connections", action_id
+        if action_id.startswith("location."):
+            return "location", action_id
+        if action_id.startswith("calendar."):
+            return "calendar", action_id
+        if action_id.startswith("tasks."):
+            return "goals", action_id
+        return "", action_id
+    if clean == "propose_location_action":
+        act = str(arg_map.get("action") or "action").strip().lower()
+        return "location", f"location_{act}"
+    if clean in {
+        "get_my_location",
+        "list_my_location_circles",
+        "get_location_circle_members",
+        "get_my_location_live_summary",
+        "list_my_public_location_links",
+        "get_location_setup_status",
+        "get_location_sharing_history",
+        "get_location_checkin_history",
+        "get_last_sos_summary",
+        "list_eligible_location_recipients",
+    }:
+        return "location", clean
+    if clean == "search_my_contacts":
+        return "contacts", "search_contacts"
+    if clean in {
+        "review_saved_goal_workspace",
+        "create_task",
+        "complete_task",
+        "reschedule_task",
+        "remove_task",
+        "list_tasks",
+    }:
+        return "goals", clean
+    if clean.startswith(
+        ("propose_drive_", "create_drive_", "copy_drive_", "move_drive_")
+    ) or clean in {
+        "read_google_drive",
+        "ask_documents_agent",
+        "trash_drive_file",
+        "propose_document_request",
+    }:
+        return "drive", clean
+    if clean in {
+        "get_market_quotes",
+        "get_market_movers",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
+        "get_stock_verdict",
+        "run_stock_debate",
+        "read_portfolio_context",
+        "read_portfolio_snapshot",
+        "run_portfolio_optimizer",
+        "read_plaid_mirror",
+        "read_plaid_financial_posture",
+        "sync_plaid_connector",
+        "search_verified_advisors",
+        "list_verified_advisors",
+        "prepare_advisor_review_brief",
+        "prepare_advisor_brief",
+        "finance",
+    }:
+        return "finance", clean
+    return "", clean
+
+
+def _resolve_tool_capability_for_call(tool: Any, args: Mapping[str, Any] | None = None) -> Any:
+    from hushh_mcp.one_adk.capability_contract import (
+        get_attached_capability,
+        resolve_tool_capability,
+    )
+
+    action_arg: str | None = None
+    if isinstance(args, Mapping):
+        raw_action = (
+            args.get("action")
+            or args.get("operation")
+            or args.get("action_id")
+            or args.get("actionId")
+        )
+        if isinstance(raw_action, str) and raw_action.strip():
+            action_arg = raw_action.strip()
+    attached = get_attached_capability(tool)
+    if attached is not None:
+        return attached.for_action(action_arg)
+    name = str(getattr(tool, "name", "") or "").strip()
+    if name:
+        return resolve_tool_capability(name, action=action_arg)
+    return resolve_tool_capability(tool, action=action_arg)
+
+
+def _extract_event_from_tool(
+    args: Mapping[str, Any] | None, response: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    event: dict[str, Any] = {}
+    sources: list[Mapping[str, Any]] = []
+    if isinstance(args, Mapping):
+        sources.append(args)
+    if isinstance(response, Mapping):
+        sources.append(response)
+        for nested_key in ("plan", "event", "draft"):
+            nested = response.get(nested_key)
+            if isinstance(nested, Mapping):
+                sources.append(nested)
+        directive = response.get("directive")
+        if isinstance(directive, Mapping) and isinstance(directive.get("payload"), Mapping):
+            sources.append(directive["payload"])
+    field_aliases = (
+        ("proposal_id", ("proposal_id", "proposalId")),
+        ("event_id", ("event_id", "eventId", "target_event_id")),
+        ("title", ("title", "summary", "subject")),
+        ("start_at", ("start_at", "startAt")),
+        ("end_at", ("end_at", "endAt")),
+        ("time_zone", ("time_zone", "timeZone")),
+    )
+    for canonical, candidates in field_aliases:
+        for src in sources:
+            for key in candidates:
+                val = src.get(key)
+                if isinstance(val, str) and val.strip():
+                    event[canonical] = val.strip()[:200]
+                    break
+            if canonical in event:
+                break
+    return _sanitize_task_value(event) if event else {}
+
+
+def _extract_people_names(
+    rows: list[dict[str, Any]], args: Mapping[str, Any] | None = None
+) -> set[str]:
+    names: set[str] = set()
+    for row in rows:
+        for key in ("name", "matched_name"):
+            if norm := normalize_spoken_name(str(row.get(key) or "")):
+                names.add(norm)
+    if isinstance(args, Mapping):
+        for arg_key in ("attendee_names", "recipient_names", "recipients", "person", "query"):
+            raw = args.get(arg_key)
+            if isinstance(raw, str) and "@" not in raw:
+                if norm := normalize_spoken_name(raw):
+                    names.add(norm)
+            elif isinstance(raw, list):
+                for item in raw:
+                    if isinstance(item, str) and "@" not in item:
+                        if norm := normalize_spoken_name(item):
+                            names.add(norm)
+    return names
+
+
+def _events_overlap(
+    incoming: Mapping[str, Any], existing: Mapping[str, Any], proposal_id: str = ""
+) -> bool:
+    if proposal_id and proposal_id == str(existing.get("proposal_id") or ""):
+        return True
+    for key in ("proposal_id", "event_id"):
+        a = str(incoming.get(key) or "").strip()
+        b = str(existing.get(key) or "").strip()
+        if a and b and a == b:
+            return True
+    title_a = normalize_spoken_name(str(incoming.get("title") or ""))
+    title_b = normalize_spoken_name(str(existing.get("title") or ""))
+    return bool(title_a and title_b and title_a == title_b)
+
+
+def _merge_task_people(
+    existing: list[dict[str, Any]], incoming: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    merged = list(existing)
+    index_by_key: dict[str, int] = {}
+    for idx, row in enumerate(merged):
+        for key_field in ("name", "matched_name"):
+            if norm := normalize_spoken_name(str(row.get(key_field) or "")):
+                index_by_key[norm] = idx
+    for row in incoming:
+        keys = [
+            norm
+            for key_field in ("name", "matched_name")
+            if (norm := normalize_spoken_name(str(row.get(key_field) or "")))
+        ]
+        found_idx = next((index_by_key[k] for k in keys if k in index_by_key), None)
+        if found_idx is not None:
+            merged[found_idx] = row
+            for k in keys:
+                index_by_key[k] = found_idx
+        else:
+            new_idx = len(merged)
+            merged.append(row)
+            for k in keys:
+                index_by_key[k] = new_idx
+    return _sanitize_task_people(merged)
+
+
+def _compute_missing_field(response: Mapping[str, Any], people: list[dict[str, Any]]) -> str:
+    explicit = str(response.get("missing_field") or "").strip()
+    if explicit:
+        return explicit
+    unresolved_names = [
+        str(p.get("name") or "")
+        for p in people
+        if str(p.get("status") or "") not in _SETTLED_PERSON_STATUSES and p.get("name")
+    ]
+    if unresolved_names:
+        return f"guests: {', '.join(dict.fromkeys(unresolved_names))}"
+    for key in ("waiting", "unlisted_names"):
+        items = response.get(key)
+        if isinstance(items, list) and items:
+            clean = [str(item).strip() for item in items if str(item or "").strip()]
+            if clean:
+                return f"guests: {', '.join(dict.fromkeys(clean))}"
+    reason = str(response.get("reason_code") or "").strip()
+    if reason == "calendar_guests_required":
+        return "guests"
+    if str(response.get("status") or "").strip().lower() == "input_required" and reason:
+        return reason
+    return ""
+
+
+def _is_auto_executing_response(response: Mapping[str, Any]) -> bool:
+    if str(response.get("status") or "").strip().lower() == "running_after_reply":
+        return True
+    directive = response.get("directive")
+    if isinstance(directive, Mapping):
+        payload = directive.get("payload")
+        if isinstance(payload, Mapping) and (
+            payload.get("autoExecute") is True or payload.get("alwaysAllowed") is True
+        ):
+            return True
+    return False
+
+
+def _is_staged_unexecuted_proposal(cap: Any, response: Mapping[str, Any]) -> bool:
+    from hushh_mcp.one_adk.capability_contract import ConfirmationPolicy
+
+    if cap.confirmation_policy is ConfirmationPolicy.AUTO:
+        return False
+    if response.get("executed") is True or _is_auto_executing_response(response):
+        return False
+    status = str(response.get("status") or "").strip().lower()
+    if status in _STAGED_PROPOSAL_STATUSES:
+        return True
+    if (
+        response.get("executed") is False
+        and status not in _ERROR_STATUSES
+        and status != "prerequisite_pending"
+    ):
+        return True
+    return False
+
+
+def check_prerequisite_gate(
+    tool: Any, args: dict[str, Any] | None, tool_context: Any
+) -> dict[str, Any] | None:
+    """Block dependent external dispatch/announcement drafts in the same turn as an unconfirmed proposal.
+
+    Enforces P0 #2 strictly from typed ToolCapability + HeldTask.pending_prerequisite
+    metadata (zero English keyword heuristics) and records deferred_followup on HeldTask.
+    """
+    from hushh_mcp.one_adk.capability_contract import (
+        ConfirmationPolicy,
+        ExternalDispatchClass,
+    )
+
+    state = getattr(tool_context, "state", None)
+    if state is None or state.get("temp:one_execution_surface") != "typed_chat":
+        return None
+    tool_name = str(getattr(tool, "name", "") or "").strip()
+    if not tool_name or tool_name in _NON_PRIMARY_TOOLS or tool_name in _PEOPLE_BRIDGE_TOOLS:
+        return None
+
+    task = get_held_task(state.get)
+    if task is None or not task.pending_prerequisite:
+        return None
+    prereq = task.pending_prerequisite
+    cur_inv = str(getattr(tool_context, "invocation_id", "") or "")
+    prereq_inv = str(prereq.get("invocation_id") or "")
+    if not (cur_inv and prereq_inv and cur_inv == prereq_inv):
+        return None
+
+    prereq_tool = str(prereq.get("tool") or "")
+    prereq_connector = str(prereq.get("connector") or "")
+    next_connector, next_goal = _tool_connector_and_goal(tool_name, args)
+    if tool_name == prereq_tool or (prereq_connector and next_connector == prereq_connector):
+        return None
+
+    cap = _resolve_tool_capability_for_call(tool, args)
+    is_announcement_draft = tool_name in _ANNOUNCEMENT_DISPATCH_TOOLS
+    is_external_dispatch = (
+        cap.external_dispatch_class
+        in {ExternalDispatchClass.EXTERNAL, ExternalDispatchClass.INTERNAL_CIRCLE}
+        and cap.confirmation_policy is not ConfirmationPolicy.AUTO
+    )
+    if not (is_announcement_draft or is_external_dispatch):
+        return None
+
+    summary: dict[str, Any] = {}
+    if isinstance(args, Mapping):
+        for field_key in (
+            "recipient_names",
+            "recipients",
+            "to",
+            "subject",
+            "title",
+            "circle_name",
+        ):
+            raw_val = args.get(field_key)
+            if raw_val:
+                summary[field_key] = _sanitize_task_value(raw_val)
+    followup: dict[str, Any] = {
+        "tool": tool_name,
+        "connector": next_connector or "external",
+        "goal": next_goal or tool_name,
+        **({"summary": summary} if summary else {}),
+    }
+    save_held_task(
+        state,
+        task.model_copy(update={"deferred_followup": followup}),
+        invocation_id=cur_inv,
+    )
+    public_prereq = {k: v for k, v in prereq.items() if k != "invocation_id"}
+    return {
+        "status": "prerequisite_pending",
+        "reason_code": "prerequisite_confirmation_required",
+        "pending_prerequisite": public_prereq,
+        "deferred_followup": followup,
+        "message": (
+            f"The pending {prereq_connector or 'prerequisite'} change has not been confirmed yet. "
+            "Do not draft or send a follow-up announcement until the owner confirms it. "
+            "Show only the pending approval card now and note you can prepare the follow-up right after."
+        ),
+    }
+
+
+def sync_calendar_held_task(context: Any, roster: Any) -> HeldTask | None:
+    """Persist settled and open Calendar guests plus draft details into HeldTask."""
+    try:
+        state = getattr(context, "state", None)
+        if state is None or state.get("temp:one_execution_surface") != "typed_chat":
+            return None
+        existing = get_held_task(state.get)
+        people: list[dict[str, Any]] = []
+        open_names: list[str] = []
+        for guest in getattr(roster, "guests", ()) or ():
+            if getattr(guest, "open", True):
+                status = str((getattr(guest, "lookup", None) or {}).get("status") or "not_found")
+                people.append({"name": guest.name, "status": status})
+                open_names.append(guest.name)
+            else:
+                people.append(
+                    {
+                        "name": guest.matched_name or guest.name,
+                        "status": "settled",
+                        **(
+                            {"matched_name": guest.matched_name}
+                            if guest.matched_name and guest.matched_name != guest.name
+                            else {}
+                        ),
+                    }
+                )
+        for unplaced in getattr(roster, "unplaced", ()) or ():
+            people.append({"name": unplaced, "status": "unplaced"})
+            open_names.append(unplaced)
+        event = _sanitize_task_value(dict(getattr(roster, "draft", None) or {}))
+        proposal_id = str(getattr(roster, "proposal_id", "") or "").strip()
+        if proposal_id:
+            event["proposal_id"] = proposal_id
+        action = str(getattr(roster, "action", "create") or "create")
+        goal = "reschedule_calendar_event" if action == "reschedule" else "create_calendar_event"
+        missing_field = f"guests: {', '.join(dict.fromkeys(open_names))}" if open_names else ""
+        if not people and not event and not proposal_id:
+            return existing
+        cur_inv = str(getattr(context, "invocation_id", "") or "")
+        keep_prereq = (
+            existing.pending_prerequisite
+            if existing is not None and existing.connector == "calendar"
+            else {}
+        )
+        keep_followup = (
+            existing.deferred_followup
+            if existing is not None and existing.connector == "calendar"
+            else {}
+        )
+        task = HeldTask(
+            connector="calendar",
+            goal=goal,
+            people=people,
+            event=event,
+            missing_field=missing_field,
+            pending_prerequisite=keep_prereq,
+            deferred_followup=keep_followup,
+            expires_at=time.time() + _TTL_SECONDS,
+            revision=existing.revision if existing is not None else 0,
+        )
+        return save_held_task(state, task, invocation_id=cur_inv)
+    except Exception as exc:  # noqa: BLE001 - task sync must never fail guest review
+        logger.info("one.held_task.sync_calendar outcome=skipped error=%s", type(exc).__name__)
+        return None
+
+
+def _update_held_task_from_tool(
+    tool: Any,
+    args: Mapping[str, Any] | None,
+    context: Any,
+    response: Any,
+) -> HeldTask | None:
+    state = getattr(context, "state", None)
+    if state is None or state.get("temp:one_execution_surface") != "typed_chat":
+        return None
+    if not isinstance(response, Mapping):
+        return None
+    tool_name = str(getattr(tool, "name", "") or "").strip()
+    if not tool_name or tool_name in _NON_PRIMARY_TOOLS:
+        return None
+    status_str = str(response.get("status") or "").strip().lower()
+    if status_str == "prerequisite_pending":
+        return get_held_task(state.get)
+
+    existing, last_inv = _read_held_task_entry(state.get)
+    cur_inv = str(getattr(context, "invocation_id", "") or "")
+    connector, goal = _tool_connector_and_goal(tool_name, args)
+    event_info = _extract_event_from_tool(args, response)
+    proposal_id = str(event_info.get("proposal_id") or "").strip()
+    raw_people = response.get("people")
+    people_rows = (
+        _sanitize_task_people([r for r in raw_people if isinstance(r, Mapping)])
+        if isinstance(raw_people, list)
+        else []
+    )
+    executed_flag = response.get("executed") is True
+
+    # 1. Deterministic completion / cancellation handling.
+    if existing is not None and (executed_flag or status_str in _COMPLETION_STATUSES):
+        prereq = existing.pending_prerequisite
+        followup = existing.deferred_followup
+        matches_prereq = bool(
+            prereq
+            and (
+                (proposal_id and proposal_id == str(prereq.get("proposal_id") or ""))
+                or (connector and connector == str(prereq.get("connector") or ""))
+                or tool_name == str(prereq.get("tool") or "")
+            )
+        )
+        matches_followup = bool(
+            followup
+            and (
+                (connector and connector == str(followup.get("connector") or ""))
+                or tool_name == str(followup.get("tool") or "")
+            )
+        )
+        matches_main = bool(
+            (connector and connector == existing.connector)
+            or (proposal_id and proposal_id == str(existing.event.get("proposal_id") or ""))
+        )
+        if matches_prereq:
+            if status_str in _CANCELLED_STATUSES or not followup:
+                clear_held_task(state)
+                return None
+            promoted = existing.model_copy(
+                update={
+                    "connector": str(followup.get("connector") or existing.connector),
+                    "goal": str(followup.get("goal") or existing.goal),
+                    "pending_prerequisite": {},
+                }
+            )
+            return save_held_task(state, promoted, invocation_id=cur_inv)
+        if matches_followup:
+            if not prereq:
+                clear_held_task(state)
+                return None
+            return save_held_task(
+                state,
+                existing.model_copy(update={"deferred_followup": {}}),
+                invocation_id=cur_inv,
+            )
+        if matches_main:
+            if status_str in _CANCELLED_STATUSES or not followup:
+                clear_held_task(state)
+                return None
+            return save_held_task(
+                state,
+                existing.model_copy(update={"pending_prerequisite": {}}),
+                invocation_id=cur_inv,
+            )
+
+    # 2. Deterministic topic-change clearing (strictly typed overlap, zero English parsing).
+    if (
+        existing is not None
+        and tool_name not in _PEOPLE_BRIDGE_TOOLS
+        and connector
+        and (not cur_inv or cur_inv != last_inv)
+    ):
+        same_connector = connector == existing.connector
+        matches_deferred = bool(
+            existing.deferred_followup
+            and (
+                connector == str(existing.deferred_followup.get("connector") or "")
+                or tool_name == str(existing.deferred_followup.get("tool") or "")
+            )
+        )
+        incoming_names = _extract_people_names(people_rows, args)
+        existing_names = _extract_people_names(existing.people)
+        people_overlap = bool(
+            incoming_names and existing_names and (incoming_names & existing_names)
+        )
+        event_overlap = _events_overlap(event_info, existing.event, proposal_id)
+        if not (same_connector or matches_deferred or people_overlap or event_overlap):
+            clear_held_task(state)
+            existing = None
+
+    cap = _resolve_tool_capability_for_call(tool, args)
+    staged_prereq = _is_staged_unexecuted_proposal(cap, response)
+    is_actionable_connect = tool_name == "list_my_connections" and (
+        bool((args or {}).get("request_connection"))
+        or bool(response.get("profile_card"))
+        or response.get("address_review_emitted") is True
+    )
+    is_actionable = (
+        staged_prereq or status_str in _ACTIONABLE_TASK_STATUSES or is_actionable_connect
+    )
+
+    if not is_actionable:
+        # Supporting people lookup bridges newly resolved people into an active HeldTask.
+        if existing is not None and tool_name in _PEOPLE_BRIDGE_TOOLS and people_rows:
+            merged_people = _merge_task_people(existing.people, people_rows)
+            return save_held_task(
+                state,
+                existing.model_copy(update={"people": merged_people}),
+                invocation_id=cur_inv,
+            )
+        return existing
+
+    # Bridge lookup into an existing waiting primary-domain task without clobbering its connector/goal.
+    preserve_primary = (
+        existing is not None
+        and tool_name in _PEOPLE_BRIDGE_TOOLS
+        and existing.connector not in {"", "connections", "contacts"}
+    )
+    next_connector = (
+        existing.connector
+        if preserve_primary
+        else (connector or (existing.connector if existing else ""))
+    )
+    next_goal = existing.goal if preserve_primary else (goal or (existing.goal if existing else ""))
+    merged_people = _merge_task_people(existing.people if existing else [], people_rows)
+    merged_event = {**(existing.event if existing else {}), **event_info}
+    missing_field = (
+        existing.missing_field
+        if preserve_primary and not _compute_missing_field(response, merged_people)
+        else _compute_missing_field(response, merged_people)
+    )
+    pending_prerequisite = dict(existing.pending_prerequisite) if existing else {}
+    if staged_prereq:
+        pending_prerequisite = {
+            "tool": tool_name,
+            "connector": next_connector,
+            "goal": next_goal,
+            **({"proposal_id": proposal_id} if proposal_id else {}),
+            **({"status": status_str} if status_str else {}),
+            "executed": False,
+            **({"invocation_id": cur_inv} if cur_inv else {}),
+        }
+    deferred_followup = dict(existing.deferred_followup) if existing else {}
+    if (
+        deferred_followup
+        and not staged_prereq
+        and (
+            tool_name == str(deferred_followup.get("tool") or "")
+            or (connector and connector == str(deferred_followup.get("connector") or ""))
+        )
+    ):
+        # The deferred follow-up has now been staged/opened.
+        deferred_followup = {}
+
+    updated = HeldTask(
+        connector=next_connector,
+        goal=next_goal,
+        people=merged_people,
+        event=merged_event,
+        missing_field=missing_field,
+        pending_prerequisite=pending_prerequisite,
+        deferred_followup=deferred_followup,
+        expires_at=time.time() + _TTL_SECONDS,
+        revision=existing.revision if existing is not None else 0,
+    )
+    return save_held_task(state, updated, invocation_id=cur_inv)
+
+
+def record_chat_task_facts(
+    tool: Any, context: Any, response: Any, *, args: Mapping[str, Any] | None = None
+) -> None:
+    """Keep the person statuses and typed HeldTask a tool returned. Never raises into the turn."""
     try:
         state = context.state
         if state.get("temp:one_execution_surface") != "typed_chat":
@@ -144,6 +1000,7 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
             if not (state.get(STATE_CHAT_TRACE) or {}).get("account.read"):
                 _count(state, ["account.unavailable"])
             return
+        _update_held_task_from_tool(tool, args, context, response)
         source = _SOURCE_TOOLS.get(name)
         found = response.get("people") if isinstance(response, dict) else None
         rows = [
@@ -247,6 +1104,29 @@ def _calendar(state_getter: Callable[[str], Any]) -> list[dict[str, Any]]:
     return views
 
 
+def _compact_active_task(task: HeldTask) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if task.connector:
+        out["connector"] = task.connector
+    if task.goal:
+        out["goal"] = task.goal
+    if task.people:
+        out["people"] = task.people
+    if task.event:
+        out["event"] = task.event
+    if task.missing_field:
+        out["missing_field"] = task.missing_field
+    if task.pending_prerequisite:
+        prereq = {k: v for k, v in task.pending_prerequisite.items() if k != "invocation_id"}
+        if prereq:
+            out["pending_prerequisite"] = prereq
+    if task.deferred_followup:
+        out["deferred_followup"] = task.deferred_followup
+    if task.revision:
+        out["revision"] = task.revision
+    return out
+
+
 def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
     """The facts as data for this turn's request, or nothing when there are none."""
     if state_getter is None or state_getter("temp:one_execution_surface") != "typed_chat":
@@ -258,7 +1138,10 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         if view["guests"] or view.get("named_not_placed") or view["left_out_by_owner"]
     ]
     withdrawn = state_getter(STATE_REVIEW_WITHDRAWN)
-    if held is None and not calendar and not withdrawn:
+    active_task = get_held_task(state_getter)
+    if withdrawn == "withdrawn" and active_task is not None and active_task.connector == "calendar":
+        active_task = None
+    if held is None and not calendar and not withdrawn and active_task is None:
         return ""
     in_review = {normalize_spoken_name(g["name"]) for view in calendar for g in view["guests"]}
     facts: dict[str, Any] = {}
@@ -268,6 +1151,10 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
             "not_pending": "it was no longer waiting; check its status before saying what happened",
             "failed": "it could not be cancelled and may still be open; say so and offer to retry",
         }.get(str(withdrawn), "unknown")
+    if active_task is not None:
+        compact = _compact_active_task(active_task)
+        if compact:
+            facts["active_task"] = compact
     if calendar:
         facts["calendar"] = calendar
     if held is not None:
@@ -286,7 +1173,8 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         "title in draft_not_booked. When the owner takes a removal back, call the tool with those "
         "people again and never ask whether to add them. When the owner says yes to an address in "
         "past_addresses, call the tool with that person's name: it fills in the full address, so "
-        "never ask for it. Statuses "
+        "never ask for it. When active_task holds a pending_prerequisite, wait for confirmation "
+        "before preparing deferred_followup. Statuses "
         "can change, so call the tool again before acting. Say these facts in everyday words."
     )
 
@@ -348,10 +1236,16 @@ def log_turn_trace(callback_context: Any) -> None:
 
 
 __all__ = [
+    "HeldTask",
     "STATE_CHAT_TRACE",
     "STATE_REVIEW_WITHDRAWN",
     "chat_task_instruction",
+    "check_prerequisite_gate",
+    "clear_held_task",
+    "get_held_task",
     "log_turn_trace",
     "record_account_read",
     "record_chat_task_facts",
+    "save_held_task",
+    "sync_calendar_held_task",
 ]

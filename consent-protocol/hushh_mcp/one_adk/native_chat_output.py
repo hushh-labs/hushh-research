@@ -27,6 +27,7 @@ from hushh_mcp.one_adk.action_card_history import (
     action_card,
 )
 from hushh_mcp.one_adk.approval_policy import CHAT_CONNECTION_ACTIONS
+from hushh_mcp.one_adk.capability_contract import CardAffordances
 from hushh_mcp.one_adk.card_answer import ACTION_ID as CARD_ANSWER_ACTION
 from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
 from hushh_mcp.one_adk.file_offer import FILE_OFFER_TOOL_NAME, offers_file
@@ -63,6 +64,11 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_vault_blob_release_surface,
     build_verified_advisors_surface,
     validate_surface_message,
+)
+from hushh_mcp.one_adk.reply_card_reconciler import (
+    collect_event_emitted_actions,
+    has_blocking_review_card_in_event,
+    reconcile_reply_text,
 )
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.calendar_event_facts import clashes
@@ -2317,6 +2323,8 @@ def encode_native_chat_output(
     *,
     location_chat_review: bool = False,
     held_schedules: list[HeldSchedule] | None = None,
+    emitted_actions: Collection[str] | None = None,
+    affordances: Sequence[CardAffordances] = (),
 ) -> bytes:
     """Project an admitted One event without exposing provider or session state.
 
@@ -2329,6 +2337,11 @@ def encode_native_chat_output(
     parts: list[dict[str, Any]] = []
     frames: list[str] = []
     content = getattr(event, "content", None)
+    event_directives = [] if event.partial else client_directives(event)
+    blocking_in_event = (
+        False if event.partial else has_blocking_review_card_in_event(event, event_directives)
+    )
+    has_tool_responses = False
     for part in (content.parts or []) if content is not None else []:
         if part.thought:
             continue
@@ -2337,8 +2350,9 @@ def encode_native_chat_output(
         response = part.function_response
         if event.partial or response is None:
             continue
+        has_tool_responses = True
         if response.name == FOLLOW_UP_TOOL_NAME:
-            if shown := shown_next_steps(response.response):
+            if not blocking_in_event and (shown := shown_next_steps(response.response)):
                 parts.append({"functionResponse": {"name": FOLLOW_UP_TOOL_NAME, "response": shown}})
             continue
         if response.name == FILE_OFFER_TOOL_NAME:
@@ -2476,6 +2490,35 @@ def encode_native_chat_output(
         parts.append(
             {"functionResponse": {"name": unshown, "response": {"status": CARD_UNAVAILABLE}}}
         )
+    if not event.partial and parts:
+        event_has_follow_ups = any(
+            isinstance(item.get("functionResponse"), dict)
+            and item["functionResponse"].get("name") == FOLLOW_UP_TOOL_NAME
+            for item in parts
+        )
+        should_reconcile_actions = (
+            emitted_actions is not None
+            or bool(affordances)
+            or bool(event_directives)
+            or bool(unshown)
+            or has_tool_responses
+        )
+        reconcile_actions: frozenset[str] | None = None
+        if should_reconcile_actions:
+            combined_actions = set(
+                collect_event_emitted_actions(event, event_directives, affordances)
+            )
+            if emitted_actions is not None:
+                combined_actions.update(emitted_actions)
+            reconcile_actions = frozenset(combined_actions)
+        if event_has_follow_ups or reconcile_actions is not None:
+            for item in parts:
+                if isinstance(item.get("text"), str):
+                    item["text"] = reconcile_reply_text(
+                        item["text"],
+                        emitted_actions=reconcile_actions,
+                        has_follow_ups=event_has_follow_ups,
+                    )
     if parts:
         frames.append(_output_frame(event, parts))
     frames.extend(_client_directive_frames(event))

@@ -491,9 +491,24 @@ def search_scope(context: Any) -> SearchScope:
     return "connections"
 
 
-def apply_people_scope(context: Any, people_scope: PeopleScope) -> None:
-    """Narrow before any lookup. Only a later direct owner turn may lift a restriction."""
+def apply_people_scope(
+    context: Any,
+    people_scope: PeopleScope,
+    *,
+    request_connection: bool = False,
+) -> None:
+    """Narrow before any lookup. Only a later direct owner turn may lift a restriction.
+
+    When ``request_connection=True`` and ``people_scope="inherit"`` on a later,
+    untainted direct owner turn, lift a stale sticky ``"connections"`` restriction so
+    connection requests do not remain wedged across turns.
+    """
     if people_scope == "inherit":
+        if request_connection:
+            held = _held_scope(context)
+            turn = getattr(context, "invocation_id", None)
+            if held.get("scope") == "connections" and held.get("turn") != turn:
+                apply_people_scope(context, "anywhere")
         return
     from hushh_mcp.agents.calendar.request_scope import current_user_messages
     from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION

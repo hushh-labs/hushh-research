@@ -3503,7 +3503,7 @@ def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any
 
     if getattr(tool, "name", None) == "get_cached_stock_verdict":
         _reconcile_cached_verdict_with_owner_analysis(tool_context, tool_response)
-    record_chat_task_facts(tool, tool_context, tool_response)
+    record_chat_task_facts(tool, tool_context, tool_response, args=args)
     if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
         note_direct_mail_read(tool_context, tool_response)
     return after_external_read_tool(tool, args, tool_context, tool_response)
@@ -3562,6 +3562,11 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     # Presentation metadata reads nothing; consent/feed blocks still apply.
     if blocked or follow_ups or reaction:
         return blocked
+    from hushh_mcp.one_adk.chat_task_state import check_prerequisite_gate
+
+    prereq_guard = check_prerequisite_gate(tool, args, tool_context)
+    if prereq_guard:
+        return prereq_guard
     boundary = before_external_read_tool(tool, args, tool_context)
     if boundary:
         return boundary

@@ -488,11 +488,16 @@ def test_every_workspace_toolset_tool_in_root_roster_has_explicit_capability(
 # ---------------------------------------------------------------------------
 
 
-def test_allow_undo_enforces_three_state_dispatch_and_fail_closed_unknown() -> None:
-    # SettledExecutionState defaults to fail-closed DispatchState.UNKNOWN and validates values.
+def test_allow_undo_enforces_four_state_dispatch_and_fail_closed_unknown() -> None:
+    # SettledExecutionState defaults to DispatchState.NOT_ATTEMPTED (distinct from UNKNOWN timeout)
+    # and validates values strictly.
     default_state = SettledExecutionState()
-    assert default_state.dispatch_state is DispatchState.UNKNOWN
+    assert default_state.dispatch_state is DispatchState.NOT_ATTEMPTED
     assert SettledExecutionState(dispatch_state="held").dispatch_state is DispatchState.HELD  # type: ignore[arg-type]
+    assert (
+        SettledExecutionState(dispatch_state="not_attempted").dispatch_state
+        is DispatchState.NOT_ATTEMPTED
+    )  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         SettledExecutionState(dispatch_state="bogus")  # type: ignore[arg-type]
 
@@ -514,8 +519,9 @@ def test_allow_undo_enforces_three_state_dispatch_and_fail_closed_unknown() -> N
     assert held_after.allow_send is False
     assert held_after.rendered_actions == ("undo",)
     assert held_after.primary_action_label == "Undo"
+    assert held_after.status_message is None
 
-    # External action with dispatch_state=SENT -> allow_undo MUST be False, zero Undo button.
+    # External action with dispatch_state=SENT -> allow_undo and allow_send MUST be False.
     sent_after = resolve_card_affordances(
         cal_cap,
         SettledExecutionState(
@@ -530,20 +536,62 @@ def test_allow_undo_enforces_three_state_dispatch_and_fail_closed_unknown() -> N
     assert sent_after.rendered_actions == ()
     assert sent_after.primary_action_label is None
 
-    # External action with dispatch_state=UNKNOWN (default!) -> MUST FAIL CLOSED (allow_undo=False).
-    unknown_after = resolve_card_affordances(
+    # External action with dispatch_state=NOT_ATTEMPTED -> allow_undo is ALWAYS False
+    # (even if executed=True); when not executed, allow_send follows normal gates.
+    not_attempted_executed = resolve_card_affordances(
         cal_cap,
         SettledExecutionState(
             executed=True,
+            dispatch_state=DispatchState.NOT_ATTEMPTED,
             resolved_clarifications=frozenset({"title", "proposed_time"}),
         ),
     )
-    assert unknown_after.allow_undo is False
-    assert "undo" not in unknown_after.rendered_actions
-    assert unknown_after.rendered_actions == ()
-    assert unknown_after.primary_action_label is None
+    assert not_attempted_executed.allow_undo is False
+    assert not_attempted_executed.allow_send is False
+    assert not_attempted_executed.rendered_actions == ()
 
-    # Internal-circle actions follow the same fail-closed 3-state rule (ONLY HELD permits Undo).
+    not_attempted_ready = resolve_card_affordances(
+        cal_cap,
+        SettledExecutionState(
+            executed=False,
+            dispatch_state=DispatchState.NOT_ATTEMPTED,
+            resolved_clarifications=frozenset({"title", "proposed_time"}),
+        ),
+    )
+    assert not_attempted_ready.allow_undo is False
+    assert not_attempted_ready.allow_send is True
+    assert not_attempted_ready.rendered_actions == ("send",)
+
+    # DispatchState.UNKNOWN (attempted with no answer / timed out):
+    # NEITHER allow_send NOR allow_undo may be True — prevents double-sending a timed-out action!
+    mail_cap = resolve_tool_capability("open_gmail_email_draft")
+    for cap, resolved in (
+        (cal_cap, frozenset({"title", "proposed_time"})),
+        (mail_cap, frozenset({"recipient", "subject_or_body"})),
+        (resolve_tool_capability("propose_location_action", action="share_public"), frozenset()),
+        (resolve_tool_capability("gmail_manage_drafts", action="save"), frozenset()),
+    ):
+        for executed in (False, True):
+            unknown_aff = resolve_card_affordances(
+                cap,
+                SettledExecutionState(
+                    executed=executed,
+                    dispatch_state=DispatchState.UNKNOWN,
+                    explicit_public_link_requested=True,
+                    supports_draft_save=True,
+                    resolved_clarifications=resolved,
+                ),
+            )
+            assert unknown_aff.allow_send is False, (cap, executed)
+            assert unknown_aff.allow_undo is False, (cap, executed)
+            assert unknown_aff.allow_public_link is False, (cap, executed)
+            assert unknown_aff.allow_save_draft is False, (cap, executed)
+            assert unknown_aff.rendered_actions == (), (cap, executed)
+            assert unknown_aff.primary_action_label == "Checking status"
+            assert unknown_aff.status_message == "Checking status"
+            assert unknown_aff.to_dict()["status_message"] == "Checking status"
+
+    # Internal-circle actions follow the same fail-closed 4-state rule (ONLY HELD permits Undo).
     circle_cap = resolve_tool_capability("propose_location_action", action="share_private")
     assert circle_cap.external_dispatch_class is ExternalDispatchClass.INTERNAL_CIRCLE
     assert (
@@ -553,7 +601,7 @@ def test_allow_undo_enforces_three_state_dispatch_and_fail_closed_unknown() -> N
         ).allow_undo
         is True
     )
-    for blocked_state in (DispatchState.SENT, DispatchState.UNKNOWN):
+    for blocked_state in (DispatchState.NOT_ATTEMPTED, DispatchState.SENT, DispatchState.UNKNOWN):
         blocked = resolve_card_affordances(
             circle_cap,
             SettledExecutionState(executed=True, dispatch_state=blocked_state),
@@ -578,7 +626,11 @@ def test_allow_undo_enforces_three_state_dispatch_and_fail_closed_unknown() -> N
             ).allow_undo
             is True
         )
-        for blocked_state in (DispatchState.SENT, DispatchState.UNKNOWN):
+        for blocked_state in (
+            DispatchState.NOT_ATTEMPTED,
+            DispatchState.SENT,
+            DispatchState.UNKNOWN,
+        ):
             blocked = resolve_card_affordances(
                 always_dispatch_cap,
                 SettledExecutionState(executed=True, dispatch_state=blocked_state),
@@ -587,25 +639,29 @@ def test_allow_undo_enforces_three_state_dispatch_and_fail_closed_unknown() -> N
             assert "undo" not in blocked.rendered_actions
 
     # Local/private reversible actions (external_dispatch_class=NONE) allow Undo on executed=True
-    # whenever dispatch_state != SENT (including UNKNOWN and HELD), and forbid Undo on SENT.
+    # when dispatch_state=HELD, and forbid Undo on NOT_ATTEMPTED, SENT, and UNKNOWN.
     for local_cap in (
         resolve_tool_capability("gmail_manage_drafts", action="save"),
         resolve_tool_capability("propose_drive_file_trash"),
     ):
         assert local_cap.external_dispatch_class is ExternalDispatchClass.NONE
-        for allowed_state in (DispatchState.UNKNOWN, DispatchState.HELD):
-            local_after = resolve_card_affordances(
-                local_cap,
-                SettledExecutionState(executed=True, dispatch_state=allowed_state),
-            )
-            assert local_after.allow_undo is True
-            assert local_after.rendered_actions == ("undo",)
-        local_sent = resolve_card_affordances(
+        local_held = resolve_card_affordances(
             local_cap,
-            SettledExecutionState(executed=True, dispatch_state=DispatchState.SENT),
+            SettledExecutionState(executed=True, dispatch_state=DispatchState.HELD),
         )
-        assert local_sent.allow_undo is False
-        assert "undo" not in local_sent.rendered_actions
+        assert local_held.allow_undo is True
+        assert local_held.rendered_actions == ("undo",)
+        for blocked_state in (
+            DispatchState.NOT_ATTEMPTED,
+            DispatchState.SENT,
+            DispatchState.UNKNOWN,
+        ):
+            local_blocked = resolve_card_affordances(
+                local_cap,
+                SettledExecutionState(executed=True, dispatch_state=blocked_state),
+            )
+            assert local_blocked.allow_undo is False
+            assert "undo" not in local_blocked.rendered_actions
 
     # Irreversible capability -> allow_undo is ALWAYS False regardless of executed or dispatch_state.
     mcp_cap = resolve_tool_capability("mcp_custom_unknown")

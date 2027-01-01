@@ -316,3 +316,106 @@ def test_a_gemini_switch_keeps_the_history_estimate_with_a_wider_margin():
     assert ratio("gemini-helium") == pytest.approx(0.345)
     assert ratio("gemini-4-hydrogen") == pytest.approx(0.345 * 1.25)
     assert ratio("another-provider-model") == 1.0
+
+
+def test_held_task_persists_across_reloads_and_serializes_active_task():
+    state = _state()
+    ctx = SimpleNamespace(state=state, invocation_id="inv-1")
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        ctx,
+        {
+            "status": "confirmation_required",
+            "proposal_id": "gcal_12345",
+            "executed": False,
+            "plan": {
+                "title": "Product Sync",
+                "start_at": "2099-11-06T16:00:00Z",
+                "end_at": "2099-11-06T16:30:00Z",
+            },
+            "people": [
+                {"name": "Maya", "status": "settled", "email": "maya@example.com"},
+            ],
+        },
+        args={"title": "Product Sync", "attendee_names": ["Maya"]},
+    )
+    # Survives temp: strip / reload (lives inside PRIVATE_CONTAINER) and never leaks raw email.
+    reloaded = {k: v for k, v in state.items() if not k.startswith("temp:")}
+    reloaded["temp:one_execution_surface"] = "typed_chat"
+    assert PRIVATE_CONTAINER in reloaded
+    assert "maya@example.com" not in json.dumps(reloaded)
+
+    task = chat_task_state.get_held_task(reloaded.get)
+    assert task is not None
+    assert task.connector == "calendar"
+    assert task.goal == "reschedule_calendar_event"
+    assert task.event["proposal_id"] == "gcal_12345"
+    assert task.pending_prerequisite["tool"] == "propose_calendar_reschedule"
+    assert task.pending_prerequisite["executed"] is False
+
+    facts = _facts(reloaded)
+    assert facts["active_task"]["connector"] == "calendar"
+    assert facts["active_task"]["goal"] == "reschedule_calendar_event"
+    assert facts["active_task"]["pending_prerequisite"]["proposal_id"] == "gcal_12345"
+    assert "invocation_id" not in facts["active_task"]["pending_prerequisite"]
+
+
+def test_held_task_clears_on_completion_expiry_and_typed_topic_change():
+    # 1. Clears on completion when no deferred_followup remains.
+    state = _state()
+    ctx1 = SimpleNamespace(state=state, invocation_id="inv-1")
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        ctx1,
+        {"status": "confirmation_required", "proposal_id": "gcal_1", "executed": False},
+        args={"title": "Sync"},
+    )
+    assert chat_task_state.get_held_task(state.get) is not None
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="confirm_prepared_calendar_proposal"),
+        SimpleNamespace(state=state, invocation_id="inv-2"),
+        {"status": "executed", "proposal_id": "gcal_1", "executed": True},
+    )
+    assert chat_task_state.get_held_task(state.get) is None
+
+    # 2. Clears on expiry.
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_location_action"),
+        SimpleNamespace(state=state, invocation_id="inv-3"),
+        {"status": "proposal_ready", "executed": False},
+        args={"action": "share_private"},
+    )
+    raw = read_private(state.get, "held_task")
+    raw["task"]["expires_at"] = time.time() - 5
+    write_private(state, "held_task", raw)
+    assert chat_task_state.get_held_task(state.get) is None
+
+    # 3. Clears on explicit topic change (unrelated primary domain tool on a later turn, zero overlap).
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_calendar_event"),
+        SimpleNamespace(state=state, invocation_id="inv-4"),
+        {
+            "status": "input_required",
+            "people": [{"name": "Ankit", "status": "not_found"}],
+            "plan": {"title": "Sprint Review"},
+        },
+        args={"title": "Sprint Review", "attendee_names": ["Ankit"]},
+    )
+    assert chat_task_state.get_held_task(state.get) is not None
+    # Supporting people lookup on a later turn does NOT clear the active calendar task.
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="list_my_connections"),
+        SimpleNamespace(state=state, invocation_id="inv-5"),
+        {"status": "ok", "people": [{"name": "Ankit", "status": "address_from_history"}]},
+        args={"query": "Ankit"},
+    )
+    bridged = chat_task_state.get_held_task(state.get)
+    assert bridged is not None and bridged.connector == "calendar"
+    # Switching to an unrelated primary domain tool (finance) with zero overlap clears it.
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="get_market_quotes"),
+        SimpleNamespace(state=state, invocation_id="inv-6"),
+        {"status": "ok", "quotes": [{"ticker": "NVDA", "price": 140.0}]},
+        args={"tickers": ["NVDA"]},
+    )
+    assert chat_task_state.get_held_task(state.get) is None
