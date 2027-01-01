@@ -32,7 +32,7 @@ npm start
 
 `NEXT_PUBLIC_APP_URL` names the One website for signing in and for requests, `https://dev.one.hussh.ai` by default. Set the same one for the pages and for the app.
 
-`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window, the vault and signing in. `npm run dist` makes an unsigned installer for this system.
+`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window, the vault and signing in. `npm run e2e` uses the app like a person does and measures it, by area: see [e2e/README.md](e2e/README.md). `npm run dist` makes an unsigned installer for this system.
 
 ## Where things are
 

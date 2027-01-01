@@ -14,11 +14,11 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  ContactsBookIcon,
   Copy,
   KeyRound,
   Loader2,
   Share2,
-  UserPlus,
 } from "@/components/icons";
 import { SaveLocationModal, type SaveLocationModalProps } from "./save-location-modal";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
@@ -376,7 +376,7 @@ function ContactsScreen({
           {!embedded ? (
             <>
               <span className="mt-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-[color:var(--app-accent-soft)] text-[color:var(--app-accent)]">
-                <UserPlus className="h-7 w-7" strokeWidth={2} />
+                <ContactsBookIcon className="h-7 w-7" aria-hidden />
               </span>
               <h1 data-location-type-role="flow-title" className="ui-text-agent-title mt-4 text-[#151b26] dark:!text-[color:var(--app-label)]">
                 Find your people
@@ -984,12 +984,12 @@ function ReadyScreen({
                     className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
                   >
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
-                      <UserPlus className="h-4 w-4" aria-hidden />
+                      <ContactsBookIcon className="h-4 w-4" aria-hidden />
                     </span>
-                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 break-words">Find contacts</span>
+                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 break-words">Sync contacts</span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   </button>
-                  <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "contacts"} onClose={() => onCloseDisclosure("contacts")} title="Find contacts" busy={contactState.kind === "busy" || addingContactIds.length > 0}>
+                  <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "contacts"} onClose={() => onCloseDisclosure("contacts")} title="Sync contacts" busy={contactState.kind === "busy" || addingContactIds.length > 0}>
                     <div id="onboarding-contacts-panel" className="-mt-2">
                       <ContactsScreen
                         embedded
