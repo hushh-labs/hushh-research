@@ -7206,7 +7206,15 @@ export function AgentChatWorkspace({
         }
       },
     });
+    const lastTurn = latestVisibleTurnIdRef.current;
     const reviews = await recoverMcpReviews({ userId: ownerId, vaultKey: key,
+      onActiveReviews: ({ address, calendar }, unlocked) => {
+        const sameTurn = () => unlocked() && lastTurn === latestVisibleTurnIdRef.current;
+        if (!sameTurn() || streamAbortControllerRef.current) return;
+        if (address) setPrivateReview(existing => existing ?? (sameTurn()
+          ? { review: address, conversationId: thread, isCurrent: sameTurn } : null));
+        if (calendar) setPendingSpecialistDirective(existing => existing ?? (sameTurn() ? calendar : null));
+      },
       vaultOwnerToken: token, conversationId: thread, isCurrent: current, handlers: {},
       loadConnectorConfigurations: async () => (await loadCustomConnectorSnapshot({
         userId: ownerId, vaultKey: key, vaultOwnerToken: token,
