@@ -1184,7 +1184,8 @@ def test_chat_offers_one_maybe_series_and_one_single_in_ordinal_order(
     assert review["total"] == 2
     assert [row["ref"] for row in review["rows"]] == [e["review_ref"] for e in expected]
     assert all(row["proof"] for row in review["rows"])
-    assert [row.get("decision") for row in review["rows"]] == [None, "accepted"]
+    assert [row.get("decision") for row in review["rows"]] == [None, None]
+    assert [row.get("suggested_decision") for row in review["rows"]] == [None, "accepted"]
     assert result["events"][1]["recommendation"]["decision"] == "accepted"
     assert [fact["title"] for fact in advise.await_args.args[1]] == ["Weekly", single["title"]]
     opened = asyncio.run(tools.open_calendar_invitation(context, 2))
@@ -1341,8 +1342,14 @@ def test_the_list_already_holds_the_replies_the_owner_gave_in_words(monkeypatch,
     )
     result = asyncio.run(tools.calendar_invitations(context))
     review = context.state["hussh:pending_directive:calendar_invitations"]["payload"]["review"]
-    rows = {row["ref"]: row["decision"] for row in review["rows"]}
-    assert {ref[0]: rows[ref] for ref in review.get("asked", [])} == on_card
+    rows = {row["ref"]: row for row in review["rows"]}
+    asked_refs = set(review.get("asked", []))
+    assert {ref[0]: rows[ref]["decision"] for ref in asked_refs} == on_card
+    for ref, row in rows.items():
+        if ref not in asked_refs:
+            assert "decision" not in row
+            assert "scope" not in row
+            assert row.get("suggested_decision") in {"accepted", "declined", "tentative"}
     assert result.get("replies_on_card", 0) == len(on_card)
     assert "asked" not in str(result["events"]) and len(review["rows"]) == 3
 

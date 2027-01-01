@@ -14,8 +14,8 @@ import {
   TrendingUp,
 } from "@/components/icons";
 
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import {
-  SurfaceCard,
   SurfaceCardContent,
   SurfaceCardDescription,
   SurfaceCardHeader,
@@ -108,7 +108,7 @@ export function FinancePortfolioOptimizerCard({
   );
 
   return (
-    <SurfaceCard className="w-full max-w-full overflow-hidden border-border/70">
+    <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <SurfaceCardHeader className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -139,7 +139,7 @@ export function FinancePortfolioOptimizerCard({
               return (
                 <div
                   key={`${item.dimension ?? "dim"}-${idx}`}
-                  className="rounded-lg border border-border/60 bg-background/60 p-2.5"
+                  className="rounded-[12px] bg-[color:color-mix(in_oklab,var(--background)_72%,transparent)] p-2.5"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-medium">
                     <span className="break-words">{asString(item.dimension, "Metric")}</span>
@@ -184,7 +184,7 @@ export function FinancePortfolioOptimizerCard({
                 return (
                   <div
                     key={`${sym}-${idx}`}
-                    className="flex flex-col gap-2 rounded-lg border border-border/60 p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-2 rounded-[12px] bg-[color:color-mix(in_oklab,var(--background)_72%,transparent)] p-2.5 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
@@ -236,7 +236,7 @@ export function FinancePortfolioOptimizerCard({
               )}
             </Button>
             {drawerOpen ? (
-              <div className="space-y-2 rounded-lg border border-border/60 bg-muted/30 p-3">
+              <div className="space-y-2 rounded-[12px] bg-[color:color-mix(in_oklab,var(--background)_72%,transparent)] p-3">
                 {plans.map((step, idx) => (
                   <div key={`${step.title ?? "step"}-${idx}`} className="space-y-0.5 text-xs">
                     <div className="font-medium text-foreground">
@@ -266,7 +266,7 @@ export function FinancePortfolioOptimizerCard({
           </div>
         ) : null}
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }
 
@@ -316,7 +316,7 @@ export function FinanceStockDecisionCard({
         : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30";
 
   return (
-    <SurfaceCard className="w-full max-w-full overflow-hidden border-border/70">
+    <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <SurfaceCardHeader className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -366,7 +366,7 @@ export function FinanceStockDecisionCard({
                 {pillars.map((pillar, idx) => (
                   <div
                     key={`${pillar.specialist ?? "spec"}-${idx}`}
-                    className="rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs"
+                    className="rounded-[12px] bg-[color:color-mix(in_oklab,var(--background)_72%,transparent)] p-2.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-1 font-medium">
                       <span>{asString(pillar.specialist, "Review")}</span>
@@ -405,6 +405,6 @@ export function FinanceStockDecisionCard({
           ) : null}
         </div>
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }

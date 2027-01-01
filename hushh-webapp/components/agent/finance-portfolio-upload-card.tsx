@@ -2,7 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
-import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { Building2, CheckCircle2, FileUp, Loader2 } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks/use-auth";
@@ -212,7 +213,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   const isSaved = state?.phase === "saved" || activePlaidState?.kind === "connected";
 
   return (
-    <SurfaceCard>
+    <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <SurfaceCardContent className="space-y-3 py-3.5">
         {state?.phase === "processing" ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -389,6 +390,6 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
           <p className="ui-text-row-description text-muted-foreground">Portfolio upload offered.</p>
         )}
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }

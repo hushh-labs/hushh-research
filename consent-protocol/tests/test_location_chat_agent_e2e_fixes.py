@@ -212,7 +212,11 @@ def test_b6_validation_error_hint_and_enforcing_actions_clear_holds():
     """B6: ValidationError returns actionable field hint; enforcing actions clear matching holds."""
     ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
     bad = propose_location_action(
-        "share_public", people=["Maya"], terms_check="as_requested", tool_context=ctx
+        "share_public",
+        people=["Maya"],
+        explicit_public_link_requested=True,
+        terms_check="as_requested",
+        tool_context=ctx,
     )
     assert bad["status"] == "invalid_proposal"
     assert "public link" in bad["message"].lower()

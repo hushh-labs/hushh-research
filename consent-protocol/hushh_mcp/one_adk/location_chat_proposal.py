@@ -14,6 +14,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from hushh_mcp.one_adk.approval_policy import always_allowed, location_runs_when_asked
+from hushh_mcp.one_adk.capability_contract import (
+    DispatchState,
+    SettledExecutionState,
+    resolve_card_affordances,
+    resolve_tool_capability,
+)
 from hushh_mcp.operons.location.policy import MAX_LOCATION_SHARE_HOURS, MIN_LOCATION_SHARE_HOURS
 
 logger = logging.getLogger(__name__)
@@ -194,15 +200,20 @@ _LOCATION_REVIEW_TOOL = (
 _VOICE_SHARE_FLOW = (
     "For a general request like 'share my "
     "location' with no audience or mode, immediately use share_options. The card offers "
-    "a public link or private sharing with Connections and Circles. A named person or "
-    "Circle means private sharing unless the person explicitly asks for a public link. "
+    "private sharing with Connections and Circles. A named person or "
+    "Circle (including 'share with family') ALWAYS means private sharing; NEVER offer or fall "
+    "back to a public link unless the person explicitly asks for a public link by name. "
+    "For 'share with family', propose share_live with circles=['Family'] so the private Family "
+    "Circle is reviewed first; if Family is missing, empty, or ambiguous, ask privately. "
     "For 'share my location with Neelesh', use share_private with people=['Neelesh']; "
     "the picker lets the person review the live sharing audience. Also use "
     "share_private when the person chooses private sharing without specifying a mode. "
-    "Carry named Connections and Circles into the picker. Use share_public "
-    "for an explicitly requested public link and leave people and circles empty "
+    "Carry named Connections and Circles into the picker. Use share_public with "
+    "explicit_public_link_requested=True ONLY when the person explicitly requests a public link "
+    "by name and leave people and circles empty "
     "(for a named link or intended person/Circle note like 'Create a location link named Home "
-    "for Ankit', pass task_label='Home' and intended_audience='Ankit'). "
+    "for Ankit', pass task_label='Home', intended_audience='Ankit', and "
+    "explicit_public_link_requested=True). "
     "Use share_live for ongoing updates. "
     "A duration specifies live sharing. If you just asked how long to share with a "
     "named connection or Circle and the reply is '1 hour', call propose_location_action "
@@ -219,8 +230,12 @@ _TYPED_SHARE_FLOW = (
     "say that Location is on from a proposal alone. Use enable_device_location for "
     "an explicit request to check or enable GPS or device permission. "
     "For 'share my location', propose share_live immediately (with complete_turn=True) so "
-    "the app shows interactive Connections / Circle / Public link options AND accepts typed replies. "
-    "Accept a connection, Circle name, or mode choice in Chat. "
+    "the app shows interactive Connections / Circle private sharing options AND accepts typed replies. "
+    "For 'share with family' or 'share my location with family', immediately propose share_live "
+    "with circles=['Family'] so the app resolves and reviews the private Family Circle first. "
+    "If Family is missing, empty, or ambiguous, ask privately; NEVER convert to or offer a "
+    "public link as a fallback. "
+    "Accept a connection or Circle name in Chat. "
     "For a recipient reply, including a bare name, propose share_live in that turn "
     "with the name exactly as supplied. Pass an unqualified name in people and an "
     "explicit Circle in circles. The app resolves the actual audience. If duration "
@@ -237,7 +252,8 @@ _TYPED_SHARE_FLOW = (
     "action in this conversation. Leave confirmation and the delivery receipt to the "
     "app. Do not open Location or offer a public link for a private share or request. "
     "Keep the exchange in Chat. "
-    "Use share_public for an explicit public link (pass task_label for a link name like 'Home' "
+    "Use share_public with explicit_public_link_requested=True ONLY when the owner explicitly "
+    "asks for a public link by name (pass task_label for a link name like 'Home' "
     "and intended_audience if the user mentions who they plan to send it to, leaving people and "
     "circles empty). Use share_options when asked what sharing options exist. "
     "For a general question about what Location can do, use share_options with "
@@ -835,6 +851,9 @@ class LocationChatIntent(BaseModel):
 
 class LocationChatContinuation(LocationChatIntent):
     step: Literal["visibility", "audience", "duration", "review", "receipt"]
+    explicit_public_link_requested: bool | None = Field(
+        default=None, alias="explicitPublicLinkRequested"
+    )
 
 
 def admit_location_chat_continuation(
@@ -858,6 +877,10 @@ class LocationChatProposal(LocationChatIntent):
     conversation: Literal[True] | None = None
     show_shortcuts: Literal[True] | None = Field(default=None, alias="showShortcuts")
     auto_execute: Literal[True] | None = Field(default=None, alias="autoExecute")
+    explicit_public_link_requested: Literal[True] | None = Field(
+        default=None, alias="explicitPublicLinkRequested"
+    )
+    affordances: dict[str, Any] | None = None
 
     @field_validator("id")
     @classmethod
@@ -1014,6 +1037,46 @@ def _sibling_share_duration_hours(tool_context: Any) -> float | None:
     return None
 
 
+def _resolve_location_proposal_affordances(
+    intent: LocationChatIntent,
+    *,
+    explicit_public_link_requested: bool | None,
+) -> tuple[bool, dict[str, Any]]:
+    """Compute typed card affordances for a Location proposal via Core Capability Contract."""
+    # Fail closed: a public location link is ONLY permitted when the caller explicitly
+    # affirms explicit_public_link_requested=True. Omitted (None) or False ALWAYS refuses.
+    explicit_public = intent.action == "share_public" and explicit_public_link_requested is True
+
+    resolved: set[str] = set()
+    if intent.people or intent.circles or (intent.action == "share_public" and explicit_public):
+        resolved.add("audience_scope")
+    if (
+        intent.duration_hours is not None
+        or intent.duration_mode == "until_stopped"
+        or intent.ends_at is not None
+        or intent.share_mode == "static_pin"
+    ):
+        resolved.add("duration")
+    if intent.people:
+        resolved.add("recipient")
+
+    capability = resolve_tool_capability(TOOL_NAME, action=intent.action)
+    staged_dispatch_state = getattr(DispatchState, "NOT_ATTEMPTED", DispatchState.HELD)
+    affordances = resolve_card_affordances(
+        capability,
+        SettledExecutionState(
+            dispatch_state=staged_dispatch_state,
+            explicit_public_link_requested=explicit_public,
+            resolved_clarifications=frozenset(resolved),
+            executed=False,
+        ),
+    )
+    affordances_payload = affordances.to_dict()
+    if affordances_payload.get("status_message") is None:
+        affordances_payload.pop("status_message", None)
+    return affordances.allow_public_link, affordances_payload
+
+
 def propose_location_action(
     action: OfferedLocationChatAction,
     people: list[str] | None = None,
@@ -1047,6 +1110,7 @@ def propose_location_action(
     check_in_message: str | None = None,
     source_owner: str | None = None,
     auto_stop_on_arrival: bool | None = None,
+    explicit_public_link_requested: bool | None = None,
     tool_context: Any = None,
     terms_check: LocationTerms | None = None,
     complete_turn: bool = False,
@@ -1062,6 +1126,8 @@ def propose_location_action(
     check_in, nearby_check_in, checkout_nearby, view_self, sharing_history, forget_location_history,
     set_geofence, manage_geofences, block_location_peer, refer_location_share, and stop_viewing.
     People and Circles are names as given, not IDs. Supply duration_hours as a number only when stated.
+    Use share_public ONLY when the owner explicitly asks for a public link by name, and ALWAYS pass
+    explicit_public_link_requested=True (omitting it or passing False fails closed).
     For list direction use incoming, outgoing, or all. Use share_mode='static_pin' for a one-time
     static pin or 'task_bound' for driver/delivery/driving tasks (with auto_stop_on_arrival=True to
     auto-stop on destination arrival). Use precision='city'|'approximate'|'precise' for per-share
@@ -1337,7 +1403,22 @@ def propose_location_action(
             else "Ask for the missing or unclear details."
         )
         return {"status": "invalid_proposal", "message": hint}
+    allow_public_link, affordances_payload = _resolve_location_proposal_affordances(
+        intent,
+        explicit_public_link_requested=explicit_public_link_requested,
+    )
+    if intent.action == "share_public" and not allow_public_link:
+        return {
+            "status": "invalid_proposal",
+            "message": (
+                "A public location link requires an explicit request for a public link by name. "
+                "Keep private sharing with people or Circles."
+            ),
+        }
     proposal = make_location_chat_proposal(intent)
+    proposal.affordances = affordances_payload
+    if intent.action == "share_public" and allow_public_link:
+        proposal.explicit_public_link_requested = True
     if show_shortcuts:
         if intent.model_dump(exclude_defaults=True) != {"action": "share_options"}:
             return {"status": "invalid_proposal", "message": "Choose one untargeted Location menu."}

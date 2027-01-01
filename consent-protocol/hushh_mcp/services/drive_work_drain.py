@@ -13,7 +13,7 @@ import asyncio
 from collections.abc import Mapping
 from typing import Any
 
-from hushh_mcp.services.document_delivery.drain import run_sharing
+from hushh_mcp.services.document_delivery.drain import run_removals, run_sharing
 from hushh_mcp.services.document_delivery.lifecycle import DocumentDeliveryWorker
 from hushh_mcp.services.drive_bulk_share_worker import DriveBulkShareWorker
 from hushh_mcp.services.drive_document_worker import DriveDocumentWorker
@@ -51,6 +51,7 @@ WORKER_JOB_LIMITS = {
 }
 STAGE_WORKERS = {
     "issued": frozenset({"document_deliveries", "owner_payouts", "refunds", "packet_orders"}),
+    "removals": frozenset({"permissions", "bulk_removals"}),
     "groups": frozenset({"groups"}),
     "documents": frozenset({"documents"}),
     "suggestions": frozenset({"suggestions", "searches", "period_packets"}),
@@ -442,6 +443,11 @@ class DriveWorkDrain:
                             if stage == "issued" and name == "document_deliveries"
                             else {}
                         ),
+                        **(
+                            {"revocations_only": True}
+                            if stage == "removals" and name == "permissions"
+                            else {}
+                        ),
                     )
             except TimeoutError:
                 summaries[name] = {"deadline": 1}
@@ -475,6 +481,8 @@ class DriveWorkDrain:
                     if name in {"bulk_removals", "refunds"}
                 )
             )
+        elif stage == "removals":
+            await run_removals(workers, run_worker)
         elif stage in {"issued", "sharing"}:
             await run_sharing(workers, run_worker)
         else:

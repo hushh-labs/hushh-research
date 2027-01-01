@@ -6,6 +6,41 @@ import re
 from collections.abc import Callable
 
 
+def _earlier_notices(args, traffic, revisions):
+    """Find notices kept from a stopped window; none may hold a route."""
+    earlier = []
+    for row in revisions:
+        metadata, spec = row.get("metadata", {}), row.get("spec", {})
+        match = re.fullmatch(
+            r"consent-protocol-notice-([0-9]{1,56})", metadata.get("name", "")
+        )
+        if match is None or match[1] == args.expected_run_id:
+            continue
+        labels, containers = metadata.get("labels", {}), spec.get("containers", [])
+        if (
+            labels.get("maintenance-notice") != match[1]
+            or "deploy-sha" in labels
+            or not re.fullmatch(
+                rf"gcr\.io/{re.escape(args.project)}/maintenance-responder@sha256:[0-9a-f]{{64}}",
+                row.get("status", {}).get("imageDigest", ""),
+            )
+            or spec.get("serviceAccountName") != args.maintenance_account
+            or spec.get("volumes")
+            or len(containers) != 1
+            or any(
+                containers[0].get(key)
+                for key in ("command", "args", "envFrom", "volumeMounts")
+            )
+            or containers[0].get("env")
+            != [{"name": "MAINTENANCE_TARGET", "value": args.maintenance_target}]
+        ):
+            raise ValueError("maintenance_notice_unqualified")
+        if any(route.get("revisionName") == metadata["name"] for route in traffic):
+            raise ValueError("maintenance_notice_still_routable")
+        earlier.append(metadata["name"])
+    return earlier
+
+
 def without_maintenance_notice(args, service, revisions):
     name = f"consent-protocol-notice-{args.expected_run_id}"
     notices = [row for row in revisions if row.get("metadata", {}).get("name") == name]
@@ -34,9 +69,10 @@ def without_maintenance_notice(args, service, revisions):
     ):
         raise ValueError("maintenance_notice_still_serves")
     remaining = [row for row in traffic if row.get("revisionName") != name]
+    kept = {name, *_earlier_notices(args, traffic, revisions)}
     return (
         {**service, "status": {**status, "traffic": remaining}},
-        [row for row in revisions if row is not notice],
+        [row for row in revisions if row.get("metadata", {}).get("name") not in kept],
     )
 
 
