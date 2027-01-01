@@ -22,6 +22,8 @@ const message = (id: string, role: "user" | "assistant", text: string): LocalCha
   id, chatId: "chat:1", role, text, createdAt: "2026-12-31T10:00:00.000Z", status: role === "user" ? "done" : "running", cards: [],
 });
 const agent = {
+  listDrafts: async () => [],
+  saveDraft: async () => {},
   send: vi.fn(async (text: string) => [message("q1", "user", text), message("a1", "assistant", "")]),
   onMessage: () => () => {},
 };
