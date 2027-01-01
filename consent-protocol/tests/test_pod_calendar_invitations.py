@@ -79,8 +79,12 @@ class _Schedule:
 
     async def invitations(self, **kwargs):
         self.reads.append(kwargs)
+        events = [_raw(), _raw("invite-2", response_status="accepted", conflicts=[])]
+        if kwargs.get("include_window_events"):
+            # The list folds a repeating meeting into its first open date; this read does not.
+            events.append(_raw("invite-1-later-date"))
         return {
-            "events": [_raw(), _raw("invite-2", response_status="accepted", conflicts=[])],
+            "events": events,
             "account_email": "owner@example.com",
             "pending_count": 1,
             "time_zone": kwargs["time_zone"],
@@ -444,6 +448,34 @@ async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_dige
     await doors.run_invitation_reply(change)
     assert "allow_change" not in schedule.replies[-1]
     assert not schedule.replies[-1]["accept_conflicts"]
+
+
+async def test_a_reply_finds_a_later_date_that_the_list_folds_away(monkeypatch):
+    """A restarted pod remembers no ids, so it reads the window again and must see every date."""
+    schedule = _Schedule()
+    calendar = SimpleNamespace(
+        connections=SimpleNamespace(
+            require_current=lambda: SimpleNamespace(account_subject=ACCOUNT)
+        )
+    )
+    monkeypatch.setattr(doors, "_schedule", lambda _account_id: (calendar, schedule))
+
+    async def admitted(_door):
+        return OWNER
+
+    monkeypatch.setattr(doors, "_admit_act", admitted)
+    invalidate_event_digests()
+    later = doors.InvitationReply(
+        **WINDOW, id=_digest("invite-1-later-date"), response_status="accepted"
+    )
+    await doors.run_invitation_reply(later)
+    assert [reply["event_id"] for reply in schedule.replies] == ["invite-1-later-date"]
+
+    # An id that is on no date in the window still answers nothing.
+    with pytest.raises(HTTPException) as refused:
+        await doors.run_invitation_reply(later.model_copy(update={"id": _digest("elsewhere")}))
+    assert refused.value.status_code == 404
+    assert len(schedule.replies) == 1
 
 
 def test_a_reply_cannot_carry_anything_but_an_answer_a_reason_and_a_clash_acknowledgement():
