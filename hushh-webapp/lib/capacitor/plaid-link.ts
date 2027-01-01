@@ -25,7 +25,9 @@ export type HushhPlaidLinkResult =
       error?: { code: string; message: string; displayMessage?: string };
     };
 
-export const HushhPlaidLink = registerPlugin<HushhPlaidLinkPlugin>("HushhPlaidLink");
+export const HushhPlaidLink = registerPlugin<HushhPlaidLinkPlugin>("HushhPlaidLink", {
+  web: () => import("./plugins/plaid-link-desktop").then((m) => new m.HushhPlaidLinkDesktop()),
+});
 
 /** The Link runtime a link token is minted for; the backend shapes the token by it. */
 export type PlaidLinkPlatform = "web" | "ios" | "android";
@@ -33,11 +35,13 @@ export type PlaidLinkPlatform = "web" | "ios" | "android";
 let nativeAvailability: Promise<boolean> | null = null;
 
 /**
- * Whether this shell opens Plaid through the native SDK. The plugin must be
+ * Whether this shell opens Plaid itself: the desktop app in a window of its own, a phone
+ * through the native SDK. On a phone the plugin must be
  * compiled in and must say the device is supported (Android below 8.0 is
  * not); otherwise the page uses web Link. Resolved once per app session.
  */
 export function isNativePlaidLinkAvailable(): Promise<boolean> {
+  if (typeof window !== "undefined" && window.__HUSHH_DESKTOP__?.bank) return Promise.resolve(true);
   if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable("HushhPlaidLink")) {
     return Promise.resolve(false);
   }

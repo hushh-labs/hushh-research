@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { DOCUMENT_REQUEST_UUID } from "@/lib/consent/document-share-consent";
+import { DESKTOP_RETURN_EVENT } from "@/lib/desktop/provider-return";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import {
   formatPaymentMoney,
@@ -39,14 +40,21 @@ export function FeedPaymentReturnNotice() {
   const [refundCopy, setRefundCopy] = useState<string | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const answerId = params.get("answerPaymentRequestId");
-    const id = answerId ?? params.get("paymentRequestId") ?? "";
-    if (DOCUMENT_REQUEST_UUID.test(id)) {
-      const checkout = params.get("checkout") ?? "";
-      // Historical answer sessions returned paid/cancelled; Drive emits success/cancel.
-      setRequest({ id, checkout, answer: Boolean(answerId) || checkout === "paid" || checkout === "cancelled" });
-    }
+    const read = (search: string) => {
+      const params = new URLSearchParams(search);
+      const answerId = params.get("answerPaymentRequestId");
+      const id = answerId ?? params.get("paymentRequestId") ?? "";
+      if (DOCUMENT_REQUEST_UUID.test(id)) {
+        const checkout = params.get("checkout") ?? "";
+        // Historical answer sessions returned paid/cancelled; Drive emits success/cancel.
+        setRequest({ id, checkout, answer: Boolean(answerId) || checkout === "paid" || checkout === "cancelled" });
+      }
+    };
+    read(window.location.search);
+    // On desktop the payment returns while Feed is already open.
+    const returned = (event: Event) => read((event as CustomEvent<string>).detail.split("?")[1] ?? "");
+    window.addEventListener(DESKTOP_RETURN_EVENT, returned);
+    return () => window.removeEventListener(DESKTOP_RETURN_EVENT, returned);
   }, []);
 
   useEffect(() => {

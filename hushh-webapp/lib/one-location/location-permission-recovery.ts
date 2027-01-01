@@ -34,6 +34,8 @@
  * browser puts it there. A missing instruction never does.
  */
 
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
+
 export type LocationRecoveryTarget =
   /** Chrome, Edge, Brave, Arc, Opera — anything Chromium, on a computer. */
   | "chromium-desktop"
@@ -56,6 +58,8 @@ export type LocationRecoveryTarget =
   | "ios-app"
   /** Our own Android app. Same. */
   | "android-app"
+  /** The One desktop app. A Settings button works here too. */
+  | "desktop-app"
   /** Unrecognised browser: keep the advice true for all of them. */
   | "browser";
 
@@ -100,6 +104,7 @@ export function detectLocationRecoveryTarget(
     return /android/.test(ua) ? "android-app" : "ios-app";
   }
 
+  if (isDesktopRuntime()) return "desktop-app";
   if (!ua) return "browser";
 
   // On iPhone/iPad, each browser app (Google app, Chrome, Edge, Firefox,
@@ -232,6 +237,15 @@ const GUIDES: Record<LocationRecoveryTarget, Omit<LocationRecoveryGuide, "target
       "Open Settings.",
       "Tap Permissions, then Location, then Allow only while using the app.",
       "Come back here — it turns on by itself.",
+    ],
+    canOpenSettings: true,
+  },
+  "desktop-app": {
+    title: "Location is off for One on this computer",
+    steps: [
+      "Choose Open Settings, and allow One if it asks.",
+      "If settings open, turn Location on there for One.",
+      "Come back here and try again.",
     ],
     canOpenSettings: true,
   },

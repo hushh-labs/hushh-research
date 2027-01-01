@@ -66,7 +66,7 @@ async function measured(dialog: Locator, width: number) {
   return found.controls;
 }
 
-for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as const) {
+for (const width of [320, 390, 768, 1280]) for (const theme of ["light", "dark"] as const) {
   test(`a repeating and an all-day invitation read and answer cleanly at ${width}px ${theme}`, async ({ page }) => {
     const answers: Record<string, unknown>[] = [];
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, false, { beforeOpen: invitations(page, answers) });
@@ -96,6 +96,15 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     await shot("series-accept");
     await measured(accept, width);
     await accept.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // Maybe asks the same question in the same place.
+    await card.getByRole("button", { name: "Maybe QA Standup", exact: true }).click();
+    const maybe = page.getByRole("dialog", { name: "Reply Maybe" });
+    await expect(maybe.getByRole("radio", { name: "All events", exact: true })).toBeChecked();
+    await shot("series-maybe");
+    await measured(maybe, width);
+    await maybe.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Offer another day", exact: true }).click();

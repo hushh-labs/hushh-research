@@ -4,6 +4,8 @@
 import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge, LocalModelsStatus } from "./models";
 import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
+import type { DesktopBankBridge } from "./bank";
+import type { DesktopLocationBridge } from "./location";
 import type { DesktopRelayBridge, RelayStatus } from "./relay";
 import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
 import type { LocalVaultBridge, LocalVaultState } from "./vault";
@@ -52,6 +54,9 @@ export interface DesktopCalls {
   "agent:remove-plan": LocalAgentBridge["removePlan"];
   "profile:state"(): DesktopLocalPrincipalState;
   "profile:start"(): DesktopLocalPrincipalState;
+  "bank:connect": DesktopBankBridge["connect"];
+  "location:access": DesktopLocationBridge["access"];
+  "location:change": DesktopLocationBridge["change"];
   "relay:status": DesktopRelayBridge["getStatus"];
   "relay:set-enabled": DesktopRelayBridge["setEnabled"];
   "relay:set-open-at-login": DesktopRelayBridge["setOpenAtLogin"];

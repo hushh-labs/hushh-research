@@ -6,6 +6,8 @@ import type { LocalModelsBridge } from "./models";
 import type { LocalAgentBridge } from "./agent";
 import type { DesktopRelayBridge } from "./relay";
 import type { LocalVaultBridge } from "./vault";
+import type { DesktopBankBridge } from "./bank";
+import type { DesktopLocationBridge } from "./location";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
@@ -43,6 +45,8 @@ export interface DesktopBridge {
   openExternalAuth(authorizeUrl: string): Promise<void>;
   readonly vault: LocalVaultBridge;
   readonly agent: LocalAgentBridge;
+  readonly bank: DesktopBankBridge;
+  readonly location: DesktopLocationBridge;
 }
 
 declare global {

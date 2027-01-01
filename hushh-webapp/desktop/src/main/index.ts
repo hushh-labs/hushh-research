@@ -9,10 +9,13 @@ import { addAccount } from "./account/account";
 import { addReturns } from "./account/returns";
 import { answerApi, limitRequests } from "./account/cloud";
 import { addAgent } from "./agent";
+import { addBank } from "./bank";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
+import { addLocation } from "./location";
 import { addModelHost, addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
+import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
 import {
   addRelay,
@@ -25,7 +28,7 @@ import { RELAY_SETTING_LABEL, type RelayConnectionState, type RelayTrayAvailabil
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
 import { lastPlace, measureShift, rememberPlace } from "./window-place";
-import { keepOnOne, limitPermissions, recover } from "./window-rules";
+import { keepOnOne, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
 const root = app.getAppPath();
@@ -46,7 +49,8 @@ let quitFinished = false;
 app.enableSandbox();
 registerPageScheme();
 app.on("web-contents-created", (_event, contents) => {
-  keepOnOne(contents, returns.leave);
+  // A bank's window has a session and rules of its own.
+  if (contents.session === session.defaultSession) keepOnOne(contents, returns.leave);
   addContextMenu(contents);
 });
 
@@ -68,7 +72,7 @@ function start() {
   app.on("window-all-closed", () => app.quit());
 
   void app.whenReady().then(() => {
-    limitPermissions(session.defaultSession);
+    addLocation(desktop, limitPermissions(desktop, session.defaultSession));
     if (process.platform !== "darwin") turnOffSpelling(session.defaultSession);
     limitRequests(session.defaultSession, account);
     servePages(pages, (request) => answerApi(account, request));
@@ -87,6 +91,7 @@ function turnOffSpelling(pages: Session) {
 /** Each part of the app plugs into `desktop`, one line each. */
 function addParts() {
   addKeyring(desktop);
+  addBank(desktop);
   const models = addModels(desktop);
   const modelHost = addModelHost(desktop, models);
   const vault = addAgent(desktop, modelHost);

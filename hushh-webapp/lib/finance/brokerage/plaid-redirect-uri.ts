@@ -3,6 +3,7 @@
 import { Capacitor } from "@capacitor/core";
 
 import { APP_FRONTEND_ORIGIN } from "@/lib/config";
+import { oneWebOrigin } from "@/lib/desktop/account";
 import { ROUTES } from "@/lib/navigation/routes";
 
 function normalizeOrigin(value: string | null | undefined): string {
@@ -43,7 +44,7 @@ export function resolvePlaidRedirectUri(
   }
 
   if (typeof window !== "undefined") {
-    const runtimeUrl = toHttpsRedirectUrl(window.location.origin, path);
+    const runtimeUrl = toHttpsRedirectUrl(oneWebOrigin(), path);
     if (runtimeUrl) return runtimeUrl;
   }
 
