@@ -3004,7 +3004,7 @@ async def propose_calendar_event(
 
     Keep supplied title and description. Otherwise use a neutral topic and brief
     guest-safe details with verified inviter, date, time range and zone. Name only
-    invited people. Never guess the inviter.
+    guests. Never guess the inviter.
     """
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
@@ -3203,7 +3203,7 @@ async def propose_calendar_reschedule(
     recent_booking=true and omit event_id and event_ordinal. Provide
     the new time. Leave title, attendees, description and
     location out to keep them exactly as they are. ``attendees`` replaces the
-    whole guest list, so pass it only to change who is invited; the review
+    whole guest list, so pass it only to change guests; the review
     shows every attendee it adds or removes. An all-day event stays all-day.
     For metadata-only changes, omit BOTH times: the server retains the exact
     current event interval. Use add_attendees for additions without removing any
@@ -4037,7 +4037,10 @@ async def _propose(
             "proposal_id": proposal_id,
             "linked_review": True,
             "confirm_label": confirm_label,
-            "message": "The meeting and threaded Gmail reply are ready for the owner's review.",
+            "message": (
+                "The meeting and Gmail reply are drafts. Nothing has been booked or sent. "
+                f'Tap "{confirm_label}" to confirm.'
+            ),
         }
     public_plan = {
         key: value
@@ -4069,30 +4072,23 @@ async def _propose(
         public_plan["conflict_summary"] = conflict_summary
     if google_meet:
         public_plan["add_meet"] = True
-    if conflicts:
-        confirmation_message = (
-            "Your requested time overlaps an existing Calendar event. The app is showing "
-            f'the exact conflict and will only proceed after you tap "{confirm_label}".'
-        )
-    elif runs_now:
+    if runs_now:
         confirmation_message = runs_note(confirm_label)
-    elif action == "create":
-        confirmation_message = (
-            "The app is showing the meeting details for owner confirmation. "
-            f'Tap "{confirm_label}" to confirm.'
-            " Google will be asked to create a Meet link after confirmation. No link is available yet."
-        )
-    elif action == "reschedule":
-        confirmation_message = (
-            "The app is showing the updated event details for owner confirmation. "
-            f'Tap "{confirm_label}" to apply the change.'
-        )
     else:
         confirmation_message = (
-            "The app is showing the cancellation details for owner confirmation. "
-            f'Tap "{confirm_label}" to remove the event. Name the title, date and time in '
-            "event_now: earlier chat may hold an old time."
+            "Draft only. Nothing has changed or been sent. "
+            f'Use two short lines: draft, day and time. Tap "{confirm_label}" to confirm.'
         )
+        if event_fields["attendees"] and not personal:
+            confirmation_message += " Name the guests. Leave other details on the card."
+        if conflicts:
+            confirmation_message += " Explain the overlap before asking for confirmation."
+        if action == "cancel":
+            confirmation_message += (
+                " Use the title, date and time in event_now. Earlier chat may have an old time."
+            )
+        if google_meet:
+            confirmation_message += " Mention a new Meet link only if asked. It needs confirmation."
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
         confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
@@ -4110,8 +4106,6 @@ async def _propose(
             f" {cards_open} cards wait now. The owner sees one, and the next once it is answered, "
             "so name every change that is waiting."
         )
-    if event_fields["attendees"]:
-        confirmation_message += " Say who is invited by name: the card already shows the address."
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
@@ -4222,7 +4216,7 @@ async def confirm_prepared_calendar_proposal(
                 "status": "confirmation_required",
                 "reason_code": "calendar_owner_confirmation_required",
                 "proposal_id": resolved_id,
-                "message": "Review the Calendar change and tap the confirmation button in the app.",
+                "message": "Still a draft. Tap the button on the Calendar card to confirm.",
             }
         if str(prior.get("account_id") or "default") != resolved_account:
             return {
@@ -4300,7 +4294,7 @@ def _opening_move_note(selection: object) -> str | None:
     minutes = selection.get("duration_minutes")
     length = f"{_format_duration_label(minutes)} " if isinstance(minutes, int) else ""
     return (
-        f"Moved to {chosen:%a, %b} {chosen.day} at {_fmt_clock_12h(chosen)} {label} "
+        f"Proposed {chosen:%a, %b} {chosen.day} at {_fmt_clock_12h(chosen)} {label} "
         f"because there was no free {length}slot on {requested:%a, %b} {requested.day}."
     )
 

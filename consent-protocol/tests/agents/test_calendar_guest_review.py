@@ -153,11 +153,16 @@ async def test_settling_each_guest_produces_one_review_with_all_of_them(chat):
     done = await chat.say(
         "Drew is drew@example.net", attendees=["Drew <drew@example.net>"], hour=18
     )
-    assert done["status"] == "confirmation_required"
     assert chat.invited() == ["ari@example.com", "bo@studio.example", "drew@example.net"]
-    # A later change of time still invites all three.
-    assert (await chat.say("7 PM instead", hour=19))["status"] == "confirmation_required"
+    # A new time keeps all three guests on the draft without sending an invitation.
+    revised = await chat.say("7 PM instead", hour=19)
     assert len(chat.invited()) == 3
+    for review in (done, revised):
+        assert review["status"] == "confirmation_required"
+        assert review["message"].startswith("Draft only.")
+        assert review["confirm_label"] in review["message"]
+    assert not chat.state[CARD]["payload"].get("autoExecute")
+    chat.service.execute.assert_not_awaited()
 
 
 async def test_only_an_event_with_no_guests_is_added_without_a_question(chat):
