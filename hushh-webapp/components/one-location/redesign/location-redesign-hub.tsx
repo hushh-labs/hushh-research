@@ -2119,8 +2119,6 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
               }
               onSos={() => openFlow("sos")}
               onOpenActiveShares={() => openFlow("active-shares")}
-              onOpenSharedWithMe={() => openFlow("shared-with-me")}
-              onOpenNeedsReview={() => openFlow("needs-review")}
               onRequestLocation={() => openFlow("ask")}
               onOpenLinks={() => setTab("links")}
             />
@@ -2138,6 +2136,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
               onStartAsk={openAskFlowForPerson}
               onOpenActiveShares={() => openFlow("active-shares")}
               onOpenSharedWithMe={() => openFlow("shared-with-me")}
+              onOpenNeedsReview={() => openFlow("needs-review")}
             />
           </LocationHubPanel>
 
@@ -2361,8 +2360,6 @@ function NowHub({
   onOpenMap,
   onOpenSettings,
   onOpenActiveShares,
-  onOpenSharedWithMe,
-  onOpenNeedsReview,
   onRequestLocation,
   onOpenLinks,
 }: {
@@ -2377,11 +2374,13 @@ function NowHub({
   onOpenMap: () => void;
   onOpenSettings: () => void;
   onOpenActiveShares: () => void;
-  onOpenSharedWithMe: () => void;
-  onOpenNeedsReview: () => void;
   onRequestLocation: () => void;
   onOpenLinks?: () => void;
 }) {
+  // Now stays focused on your own sharing actions, Map, and Settings.
+  // Incoming shares live on Map and People; incoming requests live in People,
+  // Feed, and Consent Center (while ?action=shared-with-me and ?action=needs-review
+  // stay reachable from those surfaces, notifications, and voice/chat).
   const activityRows = [
     {
       leading: <LocationMenuListIcon name="pin" />,
@@ -2391,24 +2390,6 @@ function NowHub({
       onClick: onOpenActiveShares,
       voiceControlId: "one-location-action-sent-pins",
       voiceActionId: "location.open_active_shares",
-    },
-    {
-      leading: <LocationMenuListIcon name="pin" />,
-      title: "Sharing with you",
-      value: vm.receivedGrants.length,
-      ariaLabel: "Sharing with you",
-      onClick: onOpenSharedWithMe,
-      voiceControlId: "one-location-action-shared-with-me",
-      voiceActionId: "location.open_shared_with_me",
-    },
-    {
-      leading: <LocationMenuListIcon name="review" />,
-      title: "Needs review",
-      value: vm.pendingOwnerRequests.length,
-      ariaLabel: "Needs review",
-      onClick: onOpenNeedsReview,
-      voiceControlId: "one-location-action-needs-review",
-      voiceActionId: "location.open_needs_review",
     },
   ].filter((row) => row.value > 0);
   const moreRows = [
@@ -4782,6 +4763,7 @@ export function PersonRow({
   onOpen,
   onAsk,
   onShare,
+  onReview,
   onStop,
   stopBusy = false,
   stopLabel = "Stop",
@@ -4799,13 +4781,14 @@ export function PersonRow({
   onOpen: () => void;
   onAsk?: () => void;
   onShare?: () => void;
+  onReview?: () => void;
   onStop?: () => void;
   stopBusy?: boolean;
   stopLabel?: string;
   onShareUnavailable?: () => void;
   shareReady?: boolean;
 }) {
-  const hasQuickActions = Boolean(onAsk || onShare || onStop);
+  const hasQuickActions = Boolean(onAsk || onShare || onReview || onStop);
   const ariaLabel = subtitle
     ? `Open Location actions for ${name}. ${subtitle}`
     : `Open Location actions for ${name}`;
@@ -4906,6 +4889,24 @@ export function PersonRow({
                 {stopBusy ? "Stopping" : stopLabel}
               </span>
             </MorphyButton>
+          ) : onReview ? (
+            <MorphyButton
+              type="button"
+              variant="plain"
+              size="compact"
+              onClick={onReview}
+              disableHoverRipple
+              className={cn(LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME, "min-h-[44px]")}
+              aria-label={`Review ${name}'s location request`}
+            >
+              <span
+                data-location-type-role="compact-action"
+                data-location-action-surface
+                className={LOCATION_PEOPLE_ACTION_LABEL_CLASSNAME}
+              >
+                Review
+              </span>
+            </MorphyButton>
           ) : onShare ? (
             <MorphyButton
               type="button"
@@ -4926,7 +4927,25 @@ export function PersonRow({
               </span>
             </MorphyButton>
           ) : null}
-          {onAsk ? (
+          {onStop && onReview ? (
+            <MorphyButton
+              type="button"
+              variant="plain"
+              size="compact"
+              onClick={onReview}
+              disableHoverRipple
+              className={cn(LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME, "min-h-[44px]")}
+              aria-label={`Review ${name}'s location request`}
+            >
+              <span
+                data-location-type-role="compact-action"
+                data-location-action-surface
+                className={LOCATION_PEOPLE_ACTION_LABEL_CLASSNAME}
+              >
+                Review
+              </span>
+            </MorphyButton>
+          ) : onAsk ? (
             <MorphyButton
               type="button"
               variant="plain"
@@ -4964,7 +4983,7 @@ function countdownAsLeft(label: string | null | undefined): string | null {
 type PeopleDirectoryStatus = {
   label: string | null;
   active: boolean;
-  kind: "both" | "outgoing" | "incoming" | "pending" | "neutral";
+  kind: "both" | "outgoing" | "incoming" | "incoming-request" | "pending" | "neutral";
 };
 
 function shareGroupStatusLabel({
@@ -5003,43 +5022,67 @@ function shareGroupStatusLabel({
 function peopleDirectoryStatus(input: {
   outgoingGroup: OneLocationGrantLaneGroup | null;
   incomingGroup: OneLocationGrantLaneGroup | null;
+  incomingRequest?: OneLocationAccessRequest | null;
   pendingRequest: OneLocationAccessRequest | null;
   countdownLabel: (value?: string | null) => string;
   locationPaused?: boolean;
 }): PeopleDirectoryStatus {
-  const { outgoingGroup, incomingGroup, pendingRequest, countdownLabel, locationPaused = false } =
-    input;
+  const {
+    outgoingGroup,
+    incomingGroup,
+    incomingRequest = null,
+    pendingRequest,
+    countdownLabel,
+    locationPaused = false,
+  } = input;
+  const incomingRequestLabel = incomingRequest
+    ? incomingRequest.isExtension || incomingRequest.extendsGrantId
+      ? "Asked for more time"
+      : "Asked for your location"
+    : null;
   const outgoingPaused =
     Boolean(locationPaused) &&
     Boolean(outgoingGroup) &&
     !isSmsTriggeredGrant(outgoingGroup!.primaryGrant);
   if (outgoingGroup && incomingGroup) {
+    const base = outgoingPaused ? "Sharing paused · Sharing with you" : "Sharing both ways";
     return {
-      label: outgoingPaused ? "Sharing paused · Sharing with you" : "Sharing both ways",
+      label: incomingRequestLabel ? `${base} · ${incomingRequestLabel}` : base,
       active: true,
       kind: "both",
     };
   }
   if (outgoingGroup) {
+    const base = shareGroupStatusLabel({
+      group: outgoingGroup,
+      countdownLabel,
+      locationPaused: outgoingPaused,
+    });
     return {
-      label: shareGroupStatusLabel({
-        group: outgoingGroup,
-        countdownLabel,
-        locationPaused: outgoingPaused,
-      }),
+      label: incomingRequestLabel ? `${base} · ${incomingRequestLabel}` : base,
       active: !outgoingPaused,
       kind: "outgoing",
     };
   }
   if (incomingGroup) {
+    const base = shareGroupStatusLabel({
+      group: incomingGroup,
+      countdownLabel,
+      incoming: true,
+    });
     return {
-      label: shareGroupStatusLabel({
-        group: incomingGroup,
-        countdownLabel,
-        incoming: true,
-      }),
+      label: incomingRequestLabel ? `${base} · ${incomingRequestLabel}` : base,
       active: true,
       kind: "incoming",
+    };
+  }
+  if (incomingRequest && incomingRequestLabel) {
+    return {
+      label: pendingRequest
+        ? `${incomingRequestLabel} · Waiting for response`
+        : incomingRequestLabel,
+      active: false,
+      kind: "incoming-request",
     };
   }
   if (pendingRequest) {
@@ -5404,12 +5447,15 @@ function PersonActionsDialog({
   verified,
   status,
   shareReady,
+  suppressReadinessNotice = false,
+  incomingRequest,
   pendingRequest,
   withdrawingRequestId,
   nativeFlow,
   onOpenChange,
   onShare,
   onAsk,
+  onReviewRequest,
   onManageSharing,
   onViewLocation,
   onManageConnection,
@@ -5423,12 +5469,15 @@ function PersonActionsDialog({
   verified?: boolean;
   status: PeopleDirectoryStatus;
   shareReady: boolean;
+  suppressReadinessNotice?: boolean;
+  incomingRequest?: OneLocationAccessRequest | null;
   pendingRequest: OneLocationAccessRequest | null;
   withdrawingRequestId: string | null;
   nativeFlow?: "share";
   onOpenChange: (open: boolean) => void;
   onShare: () => void;
   onAsk: () => void;
+  onReviewRequest?: () => void;
   onManageSharing: () => void;
   onViewLocation: () => void;
   onManageConnection: () => void;
@@ -5458,6 +5507,22 @@ function PersonActionsDialog({
         onClick={onClick}
         testId={`one-location-person-action-${key}`}
       />
+    );
+  };
+  const pushReviewButton = () => {
+    if (!onReviewRequest) return;
+    nativeRows.push({ key: "review", label: "Review request", run: onReviewRequest });
+    primaryButtons.push(
+      <Button
+        key="review"
+        type="button"
+        size="standard"
+        onClick={onReviewRequest}
+        data-testid="one-location-person-action-review"
+        className="min-h-11 w-full rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]"
+      >
+        Review request
+      </Button>,
     );
   };
   const pushShareButton = () => {
@@ -5491,25 +5556,9 @@ function PersonActionsDialog({
       </Button>,
     );
   };
-
-  if (status.kind === "both") {
-    actionRows.push(action("view", "View their location", onViewLocation));
-    actionRows.push(action("manage", "Manage my sharing", onManageSharing));
-  } else if (status.kind === "outgoing") {
-    actionRows.push(action("manage", "Manage my sharing", onManageSharing));
-    if (!pendingRequest) {
-      pushAskButton();
-    }
-  } else if (status.kind === "incoming") {
-    actionRows.push(action("view", "View their location", onViewLocation));
-    if (shareReady) {
-      pushShareButton();
-    }
-  } else if (status.kind === "pending" && pendingRequest) {
+  const pushCancelRequestRow = () => {
+    if (!pendingRequest) return;
     nativeRows.push({ key: "cancel-request", label: cancelBusy ? "Cancelling" : "Cancel request", enabled: !cancelBusy, pending: cancelBusy, destructive: true, run: onCancelRequest });
-    if (shareReady) {
-      pushShareButton();
-    }
     actionRows.push(
       <SettingsRow
         key="cancel"
@@ -5521,6 +5570,46 @@ function PersonActionsDialog({
         testId="one-location-person-action-cancel"
       />,
     );
+  };
+  const hasIncomingRequestAction = Boolean(incomingRequest && onReviewRequest);
+
+  if (status.kind === "both") {
+    if (hasIncomingRequestAction) {
+      pushReviewButton();
+    }
+    actionRows.push(action("view", "View their location", onViewLocation));
+    actionRows.push(action("manage", "Manage my sharing", onManageSharing));
+  } else if (status.kind === "outgoing") {
+    if (hasIncomingRequestAction) {
+      pushReviewButton();
+    }
+    actionRows.push(action("manage", "Manage my sharing", onManageSharing));
+    if (!pendingRequest) {
+      pushAskButton();
+    }
+  } else if (status.kind === "incoming") {
+    actionRows.push(action("view", "View their location", onViewLocation));
+    if (hasIncomingRequestAction) {
+      pushReviewButton();
+    } else if (shareReady) {
+      pushShareButton();
+    }
+  } else if (status.kind === "incoming-request") {
+    if (hasIncomingRequestAction) {
+      pushReviewButton();
+    } else if (shareReady) {
+      pushShareButton();
+    }
+    if (pendingRequest) {
+      pushCancelRequestRow();
+    } else {
+      pushAskButton();
+    }
+  } else if (status.kind === "pending" && pendingRequest) {
+    if (shareReady) {
+      pushShareButton();
+    }
+    pushCancelRequestRow();
   } else if (shareReady) {
     pushShareButton();
     pushAskButton();
@@ -5550,7 +5639,9 @@ function PersonActionsDialog({
               detail: [
                 identityHint,
                 status.label,
-                !shareReady ? UNREADY_RECIPIENT_STATUS_COPY : undefined,
+                !shareReady && !incomingRequest && !suppressReadinessNotice
+                  ? UNREADY_RECIPIENT_STATUS_COPY
+                  : undefined,
               ]
                 .filter(Boolean)
                 .join(" · "),
@@ -5583,11 +5674,11 @@ function PersonActionsDialog({
               <DialogTitle data-location-type-role="overlay-title" className="break-words text-[20px] font-semibold leading-[25px] tracking-[-0.3px]">
                 {name}
               </DialogTitle>
-              {identityHint || status.label || !shareReady ? (
+              {identityHint || status.label || (!shareReady && !incomingRequest && !suppressReadinessNotice) ? (
                 <DialogDescription data-location-type-role="task-description" className="mt-0.5 space-y-2 text-[15px] leading-5 text-[color:var(--app-secondary-label)]">
                   {identityHint ? <span className="block">{identityHint}</span> : null}
                   {status.label ? <span className="block">{status.label}</span> : null}
-                  {!shareReady ? (
+                  {!shareReady && !incomingRequest && !suppressReadinessNotice ? (
                     <span className="block">
                       {`${name} is connected on One, but needs to open One before you can share your location privately. You can still ask for their location.`}
                     </span>
@@ -5626,6 +5717,7 @@ export function PeopleHub({
   onStartAsk,
   onOpenActiveShares,
   onOpenSharedWithMe,
+  onOpenNeedsReview,
 }: {
   vm: LocationHubViewModel;
   onAddConnections: () => void;
@@ -5637,16 +5729,109 @@ export function PeopleHub({
   onStartAsk: (initialRecipientId?: string) => void;
   onOpenActiveShares: () => void;
   onOpenSharedWithMe: () => void;
+  onOpenNeedsReview?: () => void;
 }) {
   const nativePeople = useNativeLocationPaneActive("people");
   const hasSearch = vm.recipientSearch.trim().length > 0;
-  const filtered = useMemo(
-    () =>
-      vm.visibleRecipients.filter(
-        (recipient) => !vm.userId || recipient.userId !== vm.userId,
-      ),
-    [vm.userId, vm.visibleRecipients],
-  );
+  const incomingRequestByRequesterId = useMemo(() => {
+    const byUserId = new globalThis.Map<string, OneLocationAccessRequest>();
+    for (const request of vm.pendingOwnerRequests ?? []) {
+      if (
+        !request.requesterUserId ||
+        (vm.userId && request.requesterUserId === vm.userId) ||
+        !isLocationRequestPending(request, vm.nowMs)
+      ) {
+        continue;
+      }
+      if (!byUserId.has(request.requesterUserId)) {
+        byUserId.set(request.requesterUserId, request);
+      }
+    }
+    return byUserId;
+  }, [vm.nowMs, vm.pendingOwnerRequests, vm.userId]);
+  const receivedGroupsByOwnerId = useMemo(() => {
+    const byUserId = new globalThis.Map<string, OneLocationGrantLaneGroup>();
+    for (const group of groupGrantsByCounterpart(
+      vm.receivedGrants.filter((grant) => grant.status === "active"),
+      "recipient",
+    )) {
+      byUserId.set(group.counterpartUserId, group);
+    }
+    return byUserId;
+  }, [vm.receivedGrants]);
+  const resolveRequesterLabel = vm.requesterLabel;
+  const resolveGrantOwnerLabel = vm.grantOwnerLabel;
+  const { filtered, synthesizedUserIds } = useMemo(() => {
+    const visible = vm.visibleRecipients.filter(
+      (recipient) => !vm.userId || recipient.userId !== vm.userId,
+    );
+    const synthesized = new Set<string>();
+    if (
+      hasSearch ||
+      (incomingRequestByRequesterId.size === 0 && receivedGroupsByOwnerId.size === 0)
+    ) {
+      return { filtered: visible, synthesizedUserIds: synthesized };
+    }
+    const existingIds = new Set(visible.map((recipient) => recipient.userId));
+    const recipientsById = new globalThis.Map(
+      vm.recipients.map((recipient) => [recipient.userId, recipient] as const),
+    );
+    const missingPeople: OneLocationRecipient[] = [];
+    for (const [requesterUserId, request] of incomingRequestByRequesterId.entries()) {
+      if (existingIds.has(requesterUserId)) continue;
+      existingIds.add(requesterUserId);
+      const known = recipientsById.get(requesterUserId);
+      if (known) {
+        missingPeople.push(known);
+      } else {
+        synthesized.add(requesterUserId);
+        missingPeople.push({
+          userId: requesterUserId,
+          displayName: resolveRequesterLabel?.(request) ?? request.requesterDisplayName ?? "One member",
+          photoUrl: request.requesterPhotoUrl ?? null,
+          phoneVerified: false,
+          keyAlgorithm: "",
+          canReceiveLocation: false,
+        });
+      }
+    }
+    for (const [ownerUserId, group] of receivedGroupsByOwnerId.entries()) {
+      if (!ownerUserId || (vm.userId && ownerUserId === vm.userId) || existingIds.has(ownerUserId)) {
+        continue;
+      }
+      existingIds.add(ownerUserId);
+      const known = recipientsById.get(ownerUserId);
+      if (known) {
+        missingPeople.push(known);
+      } else {
+        synthesized.add(ownerUserId);
+        missingPeople.push({
+          userId: ownerUserId,
+          displayName:
+            resolveGrantOwnerLabel?.(group.primaryGrant) ??
+            group.primaryGrant.ownerDisplayName ??
+            "One member",
+          photoUrl: group.primaryGrant.ownerPhotoUrl ?? null,
+          phoneVerified: false,
+          keyAlgorithm: "",
+          canReceiveLocation: false,
+        });
+      }
+    }
+    return {
+      filtered: missingPeople.length ? [...missingPeople, ...visible] : visible,
+      synthesizedUserIds: synthesized,
+    };
+  }, [
+    hasSearch,
+    incomingRequestByRequesterId,
+    receivedGroupsByOwnerId,
+    resolveGrantOwnerLabel,
+    resolveRequesterLabel,
+    vm.recipients,
+    vm.userId,
+    vm.visibleRecipients,
+  ]);
   const [nativePage, setNativePage] = useState(0);
   useEffect(() => setNativePage(0), [vm.recipientSearch]);
   const currentNativePage = Math.min(nativePage, Math.max(0, Math.ceil(filtered.length / 24) - 1));
@@ -5689,17 +5874,6 @@ export function PeopleHub({
     return byUserId;
   }, [vm.activeOwnerGrants]);
 
-  const receivedGroupsByOwnerId = useMemo(() => {
-    const byUserId = new globalThis.Map<string, OneLocationGrantLaneGroup>();
-    for (const group of groupGrantsByCounterpart(
-      vm.receivedGrants.filter((grant) => grant.status === "active"),
-      "recipient",
-    )) {
-      byUserId.set(group.counterpartUserId, group);
-    }
-    return byUserId;
-  }, [vm.receivedGrants]);
-
   const pendingRequestByOwnerId = useMemo(() => {
     const byUserId = new globalThis.Map<string, OneLocationAccessRequest>();
     for (const request of vm.requestedByMe) {
@@ -5736,11 +5910,16 @@ export function PeopleHub({
         outgoingGroup: ownerGroupsByUserId.get(selectedPerson.userId) ?? null,
         incomingGroup:
           receivedGroupsByOwnerId.get(selectedPerson.userId) ?? null,
+        incomingRequest:
+          incomingRequestByRequesterId.get(selectedPerson.userId) ?? null,
         pendingRequest:
           pendingRequestByOwnerId.get(selectedPerson.userId) ?? null,
         countdownLabel: vm.expiresCountdownLabel,
         locationPaused: isPeopleLocationPaused,
       })
+    : null;
+  const selectedIncomingRequest = selectedPerson
+    ? (incomingRequestByRequesterId.get(selectedPerson.userId) ?? null)
     : null;
   const selectedPendingRequest = selectedPerson
     ? (pendingRequestByOwnerId.get(selectedPerson.userId) ?? null)
@@ -5894,10 +6073,12 @@ export function PeopleHub({
       ...(vm.incomingCircleMemberInvites.length ? [{ key: "invitations", label: "Circle invitations", detail: String(vm.incomingCircleMemberInvites.length), run: () => setInvitationsOpen(true) }] : []),
     ] }] : []),
     { key: "people", title: "People", layout: "cards", rows: filtered.length ? nativeRecipients.map(person => {
+      const incomingRequest = incomingRequestByRequesterId.get(person.userId) ?? null;
       const status = peopleDirectoryStatus({ outgoingGroup: ownerGroupsByUserId.get(person.userId) ?? null, incomingGroup: receivedGroupsByOwnerId.get(person.userId) ?? null,
-        pendingRequest: pendingRequestByOwnerId.get(person.userId) ?? null, countdownLabel: vm.expiresCountdownLabel, locationPaused: isPeopleLocationPaused });
+        incomingRequest, pendingRequest: pendingRequestByOwnerId.get(person.userId) ?? null, countdownLabel: vm.expiresCountdownLabel, locationPaused: isPeopleLocationPaused });
       const pending = pendingRequestByOwnerId.get(person.userId) ?? null;
       const ready = vm.isRecipientShareReady(person);
+      const canReview = Boolean(incomingRequest && onOpenNeedsReview);
       const personIdentityHint = recipientRowIdentityHint(person, false);
       const nativeDetail = [
         personIdentityHint,
@@ -5906,9 +6087,11 @@ export function PeopleHub({
         .filter(Boolean)
         .join(" · ") || undefined;
       const command = (key: string, label: string, run: () => unknown, destructive = false) => ({ key: `menu:${key}:${person.userId}`, label, run, placement: "menu" as const, tone: destructive ? "danger" as const : "ghost" as const });
-      const menu = status.kind === "both" ? [command("view", "View their location", onOpenSharedWithMe), command("manage", "Manage my sharing", onOpenActiveShares)] :
-        status.kind === "outgoing" ? [command("manage", "Manage my sharing", onOpenActiveShares), ...(!pending ? [command("ask", "Ask for location", () => onStartAsk(person.userId))] : [])] :
-        status.kind === "incoming" ? [command("view", "View their location", onOpenSharedWithMe), ...(ready ? [command("share", "Share my location", () => onStartShare(person.userId))] : [])] :
+      const reviewMenu = canReview && onOpenNeedsReview ? [command("review", "Review request", onOpenNeedsReview)] : [];
+      const menu = status.kind === "both" ? [...reviewMenu, command("view", "View their location", onOpenSharedWithMe), command("manage", "Manage my sharing", onOpenActiveShares)] :
+        status.kind === "outgoing" ? [...reviewMenu, command("manage", "Manage my sharing", onOpenActiveShares), ...(!pending ? [command("ask", "Ask for location", () => onStartAsk(person.userId))] : [])] :
+        status.kind === "incoming" ? [...reviewMenu, command("view", "View their location", onOpenSharedWithMe), ...(!canReview && ready ? [command("share", "Share my location", () => onStartShare(person.userId))] : [])] :
+        status.kind === "incoming-request" ? [...reviewMenu, ...(pending ? [{ ...command("cancel", "Cancel request", () => vm.onWithdrawRequest(pending.id), true), enabled: vm.withdrawingRequestId !== pending.id, pending: vm.withdrawingRequestId === pending.id }] : [command("ask", "Ask for location", () => onStartAsk(person.userId))])] :
         status.kind === "pending" && pending ? [{ ...command("cancel", "Cancel request", () => vm.onWithdrawRequest(pending.id), true), enabled: vm.withdrawingRequestId !== pending.id, pending: vm.withdrawingRequestId === pending.id }, ...(ready ? [command("share", "Share my location", () => onStartShare(person.userId))] : [])] :
         ready ? [command("share", "Share my location", () => onStartShare(person.userId)), command("ask", "Ask for location", () => onStartAsk(person.userId))] :
         [command("ask", "Ask for location", () => onStartAsk(person.userId)), command("connection", "Manage connection", onAddConnections)];
@@ -5916,7 +6099,9 @@ export function PeopleHub({
         person: { name: vm.recipientLabel(person), photoUrl: person.photoUrl, verified: Boolean(person.isRia), active: status.active },
         run: () => setSelectedPersonId(person.userId),
         inlineActions: [
-          ...(ready ? [{ key: `share:${person.userId}`, label: "Share", tone: "ghost" as const, run: () => onStartShare(person.userId) }] : []),
+          ...(canReview && onOpenNeedsReview
+            ? [{ key: `review:${person.userId}`, label: "Review", tone: "ghost" as const, run: onOpenNeedsReview }]
+            : ready ? [{ key: `share:${person.userId}`, label: "Share", tone: "ghost" as const, run: () => onStartShare(person.userId) }] : []),
           { key: `ask:${person.userId}`, label: "Ask", tone: "ghost" as const, run: () => onStartAsk(person.userId) },
           ...menu,
         ] };
@@ -6016,10 +6201,13 @@ export function PeopleHub({
                 );
                 const outgoingGroup =
                   ownerGroupsByUserId.get(recipient.userId) ?? null;
+                const incomingRequest =
+                  incomingRequestByRequesterId.get(recipient.userId) ?? null;
                 const status = peopleDirectoryStatus({
                   outgoingGroup,
                   incomingGroup:
                     receivedGroupsByOwnerId.get(recipient.userId) ?? null,
+                  incomingRequest,
                   pendingRequest:
                     pendingRequestByOwnerId.get(recipient.userId) ?? null,
                   countdownLabel: vm.expiresCountdownLabel,
@@ -6033,7 +6221,12 @@ export function PeopleHub({
                     : null;
                 const statusWithEnd =
                   status.label && outgoingEndsAtMs !== null
-                    ? `${status.label} · Ends ${formatShareEndsAt(outgoingEndsAtMs, vm.nowMs)}`
+                    ? incomingRequest && status.label.includes(" · Asked for ")
+                      ? status.label.replace(
+                          " · Asked for ",
+                          ` · Ends ${formatShareEndsAt(outgoingEndsAtMs, vm.nowMs)} · Asked for `,
+                        )
+                      : `${status.label} · Ends ${formatShareEndsAt(outgoingEndsAtMs, vm.nowMs)}`
                     : status.label;
                 const effectiveStatus =
                   statusWithEnd ??
@@ -6044,6 +6237,9 @@ export function PeopleHub({
                 const isActivelySharing =
                   Boolean(outgoingGroup) &&
                   (status.kind === "outgoing" || status.kind === "both");
+                const canReviewIncoming = Boolean(
+                  incomingRequest && onOpenNeedsReview,
+                );
                 const singleOutgoingGrant =
                   outgoingGroup && outgoingGroup.grants.length === 1
                     ? outgoingGroup.primaryGrant
@@ -6058,9 +6254,18 @@ export function PeopleHub({
                     active={status.active}
                     first={index === 0}
                     onOpen={() => setSelectedPersonId(recipient.userId)}
-                    onAsk={() => onStartAsk(recipient.userId)}
+                    onAsk={
+                      !(isActivelySharing && canReviewIncoming)
+                        ? () => onStartAsk(recipient.userId)
+                        : undefined
+                    }
+                    onReview={
+                      canReviewIncoming && onOpenNeedsReview
+                        ? onOpenNeedsReview
+                        : undefined
+                    }
                     onShare={
-                      !isActivelySharing && shareReady
+                      !isActivelySharing && !canReviewIncoming && shareReady
                         ? () => onStartShare(recipient.userId)
                         : undefined
                     }
@@ -6145,6 +6350,11 @@ export function PeopleHub({
           verified={Boolean(selectedPerson.isRia)}
           status={selectedPersonStatus}
           shareReady={vm.isRecipientShareReady(selectedPerson)}
+          suppressReadinessNotice={Boolean(
+            selectedIncomingRequest ||
+              synthesizedUserIds.has(selectedPerson.userId),
+          )}
+          incomingRequest={selectedIncomingRequest}
           pendingRequest={selectedPendingRequest}
           withdrawingRequestId={vm.withdrawingRequestId}
           onOpenChange={(open) => {
@@ -6158,6 +6368,14 @@ export function PeopleHub({
             setSelectedPersonId(null);
             onStartAsk(selectedPerson.userId);
           }}
+          onReviewRequest={
+            onOpenNeedsReview
+              ? () => {
+                  setSelectedPersonId(null);
+                  onOpenNeedsReview();
+                }
+              : undefined
+          }
           onManageSharing={() => {
             setSelectedPersonId(null);
             onOpenActiveShares();

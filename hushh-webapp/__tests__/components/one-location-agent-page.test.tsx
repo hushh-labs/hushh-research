@@ -2265,12 +2265,13 @@ describe("OneLocationAgentPage", () => {
     expect(screen.queryByText("0")).toBeNull();
   });
 
-  it("keeps Activity rows visually quiet even when counts are non-zero", async () => {
-    // Activity is a status list, not an action palette. Colour belongs to the
-    // Actions grid and real alerts; counts alone should not make these rows
-    // compete with the primary tasks on the screen.
+  it("keeps Sharing with you and Needs review out of Now even when counts are non-zero", async () => {
+    // Now stays focused on your own sharing controls, Map, and Settings.
+    // Incoming shares live on Map and People; incoming requests live in People,
+    // Feed, and Consent Center (plus focused deep links).
     mockGetState.mockResolvedValue({
       ...locationState(),
+      ownerGrants: [],
       receivedGrants: [
         {
           id: "grant_in",
@@ -2299,21 +2300,29 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
 
-    const toneOf = async (title: string) => {
-      const row = (await screen.findByText(title)).closest(
-        '[data-slot="settings-row"], button, a, div[role="button"]',
-      );
-      return row
-        ?.querySelector('[data-slot="settings-row-icon"]')
-        ?.getAttribute("data-icon-tone");
-    };
-
+    expect(screen.queryByTestId("one-location-now-activity")).toBeNull();
     expect(screen.queryByText("Active shares")).toBeNull();
-    expect(await toneOf("Sharing with you")).toBeUndefined();
-    expect(await toneOf("Needs review")).toBeUndefined();
+    expect(screen.queryByText("Sharing with you")).toBeNull();
+    expect(screen.queryByText("Needs review")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Map$/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Settings$/i })).toBeTruthy();
+
+    // End-to-end reachability: both incoming shares ("Sharing with you") and
+    // incoming requests ("Needs review") remain reachable from People.
+    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    expect(await screen.findByText(/Sharing with you.*Asked for your location/)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Review Trusted B's location request" }),
+    ).toBeTruthy();
+    await openPeoplePersonActions("Trusted B");
+    expect(screen.getByRole("button", { name: "Review request" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "View their location" }));
+    expect(
+      await screen.findByRole("heading", { name: "Shared with me" }),
+    ).toBeTruthy();
   });
 
-  it("renders Needs review with compact request cards and clear approval copy", async () => {
+  it("renders Needs review with compact request cards and clear approval copy from People", async () => {
     mockGetState.mockResolvedValue({
       ...locationState(),
       ownerGrants: [],
@@ -2337,8 +2346,11 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
 
+    expect(screen.queryByRole("button", { name: /Needs review/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    expect(await screen.findByText("Asked for your location")).toBeTruthy();
     fireEvent.click(
-      await screen.findByRole("button", { name: /Needs review/i }),
+      screen.getByRole("button", { name: "Review Trusted B's location request" }),
     );
 
     const flow = await screen.findByTestId("one-location-needs-review");
@@ -2408,14 +2420,13 @@ describe("OneLocationAgentPage", () => {
       },
       recipient: requester,
     });
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams("action=needs-review"),
+    );
 
     render(<OneLocationAgentPage />);
-    await skipLocationEntryFlow();
+    await skipLocationEntryFlow({ expectMain: false });
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Needs review/i }),
-    );
 
     const flow = await screen.findByTestId("one-location-needs-review");
     expect(
@@ -2576,12 +2587,11 @@ describe("OneLocationAgentPage", () => {
     expect(actions.textContent).not.toContain("where_to_vote");
     expect(actions.querySelector("[data-one-location-sms-row]")).toBeTruthy();
 
-    const activity = screen.getByTestId("one-location-now-activity");
-    expect(within(activity).getByText("Sharing with you")).toBeTruthy();
-    expect(within(activity).getByText("Needs review")).toBeTruthy();
-    expect(within(activity).queryByText("Active shares")).toBeNull();
+    expect(screen.queryByTestId("one-location-now-activity")).toBeNull();
+    expect(screen.queryByText("Sharing with you")).toBeNull();
+    expect(screen.queryByText("Needs review")).toBeNull();
+    expect(screen.queryByText("Active shares")).toBeNull();
 
-    expect(within(activity).queryByText("Share")).toBeNull();
     const more = screen.getByTestId("one-location-now-more");
     expect(within(more).getByText("Map")).toBeTruthy();
     expect(within(more).getByText("Settings")).toBeTruthy();
@@ -6239,14 +6249,15 @@ describe("OneLocationAgentPage", () => {
         receivedGrants: [waitingGrant],
       });
 
+      mockUseSearchParams.mockReturnValue(
+        new URLSearchParams("action=shared-with-me"),
+      );
+
       render(<OneLocationAgentPage />);
       expect(
-        await screen.findByRole("heading", { name: "Location" }),
+        await screen.findByRole("heading", { name: "Shared with me" }),
       ).toBeTruthy();
       await waitFor(() => expect(mockGetState).toHaveBeenCalled());
-      fireEvent.click(
-        screen.getByRole("button", { name: /Sharing with you/i }),
-      );
       await waitFor(() => expect(mockViewEnvelope).toHaveBeenCalled());
     };
 
@@ -6730,16 +6741,16 @@ describe("OneLocationAgentPage", () => {
       sourcePlatform: "web",
     });
 
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams("action=shared-with-me"),
+    );
+
     render(<OneLocationAgentPage />);
     expect(
-      await screen.findByRole("heading", { name: "Location" }),
+      await screen.findByRole("heading", { name: "Shared with me" }),
     ).toBeTruthy();
 
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: /Sharing with you/i }));
-    expect(
-      screen.getByRole("heading", { name: "Shared with me" }),
-    ).toBeTruthy();
     await waitFor(() => expect(mockViewEnvelope).toHaveBeenCalled());
     const refresh = await screen.findByRole("button", { name: "Ask to refresh" });
     expect(screen.queryByText("Location may be stale.")).toBeNull();
