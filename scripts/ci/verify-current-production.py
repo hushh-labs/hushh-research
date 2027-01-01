@@ -57,6 +57,17 @@ VERIFY_DEFAULTS = {
 DARK_STAGE_HOLD_PATH = (
     Path(__file__).resolve().parents[2] / "deploy" / "production-dark-stage-hold.json"
 )
+SANDBOX_RECONCILE_261219_OPERATION = "reconcile_sandbox_261219"
+SANDBOX_RECONCILE_261219_SHA = "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
+SANDBOX_RECONCILE_261219_POD_REPO = (
+    "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod"
+)
+SANDBOX_RECONCILE_261219_POD_TAG = (
+    "prod-a654071b0ca0bc48a19446cc2ccde48ae0ddbf52-53180473492-1"
+)
+SANDBOX_RECONCILE_261219_POD_DIGEST = (
+    "sha256:a00e45ef8bd2c96104c516f82262ed21cff075fc4526d057e34289fa7ef2d4ad"
+)
 
 
 class VerificationError(ValueError):
@@ -98,12 +109,22 @@ def validate_dispatch(
         "deploy",
         "verify_current",
         "reconcile_fence_49081022416",
+        SANDBOX_RECONCILE_261219_OPERATION,
     }:
         raise VerificationError("dispatch_operation_invalid")
     if event_name != "workflow_dispatch":
         raise VerificationError("dispatch_event_invalid")
     if ref != "refs/heads/main" or repository != REPOSITORY:
         raise VerificationError("dispatch_source_untrusted")
+    if operation == SANDBOX_RECONCILE_261219_OPERATION:
+        expected_keys = {"operation", "sha", *VERIFY_DEFAULTS}
+        if set(inputs) != expected_keys:
+            raise VerificationError("sandbox_reconcile_inputs_invalid")
+        if inputs.get("sha", "") != SANDBOX_RECONCILE_261219_SHA:
+            raise VerificationError("sandbox_reconcile_sha_invalid")
+        if any(inputs.get(name) != expected for name, expected in VERIFY_DEFAULTS.items()):
+            raise VerificationError("sandbox_reconcile_inputs_invalid")
+        return operation
     if operation in {"maintenance_abort", "maintenance_resume", "maintenance_open", "maintenance_restored", "maintenance_refence", "maintenance_preflight"}:
         if (os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
                 or not SHA_PATTERN.fullmatch(inputs.get("sha", ""))
@@ -399,6 +420,87 @@ def capture_snapshot() -> dict[str, Any]:
     }
 
 
+def _read_artifact_image_digest(image_ref: str) -> str:
+    expected_ref = (
+        f"{SANDBOX_RECONCILE_261219_POD_REPO}:{SANDBOX_RECONCILE_261219_POD_TAG}"
+    )
+    if image_ref != expected_ref:
+        raise VerificationError("unapproved_artifact_image")
+    command = [
+        "gcloud",
+        "artifacts",
+        "docker",
+        "images",
+        "describe",
+        image_ref,
+        f"--project={PROJECT}",
+        "--format=json",
+        "--quiet",
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise VerificationError("artifact_image_read_unavailable") from error
+    if result.returncode != 0:
+        raise VerificationError("sandbox_reconcile_pod_image_missing")
+    try:
+        payload = _object(json.loads(result.stdout), "artifact_image_response_invalid")
+    except (json.JSONDecodeError, TypeError) as error:
+        raise VerificationError("artifact_image_response_invalid") from error
+    summary = _object(payload.get("image_summary"), "artifact_image_response_invalid")
+    digest = summary.get("digest")
+    if not isinstance(digest, str) or not DIGEST_PATTERN.fullmatch(digest):
+        raise VerificationError("artifact_image_digest_invalid")
+    return digest
+
+
+def verify_sandbox_reconcile_261219() -> dict[str, Any]:
+    """Verify live consent-protocol SHA and pinned 26.12.19 pod image digest."""
+    serving = _serving_entry("consent-protocol")
+    if serving["app_source_sha"] != SANDBOX_RECONCILE_261219_SHA:
+        raise VerificationError("sandbox_reconcile_live_api_sha_mismatch")
+    image_ref = (
+        f"{SANDBOX_RECONCILE_261219_POD_REPO}:{SANDBOX_RECONCILE_261219_POD_TAG}"
+    )
+    observed_digest = _read_artifact_image_digest(image_ref)
+    if observed_digest != SANDBOX_RECONCILE_261219_POD_DIGEST:
+        raise VerificationError("sandbox_reconcile_pod_digest_mismatch")
+    return {
+        "schema_version": 1,
+        "operation": SANDBOX_RECONCILE_261219_OPERATION,
+        "project": PROJECT,
+        "region": REGION,
+        "expected_sha": SANDBOX_RECONCILE_261219_SHA,
+        "live_backend_service": "consent-protocol",
+        "live_backend_revision": serving["serving_revision"],
+        "live_backend_sha": serving["app_source_sha"],
+        "live_backend_image_digest": serving["image_digest"],
+        "pod_image_repository": SANDBOX_RECONCILE_261219_POD_REPO,
+        "pod_image_tag": SANDBOX_RECONCILE_261219_POD_TAG,
+        "pod_image_digest": observed_digest,
+    }
+
+
+def _verify_sandbox_261219_command(output_path: Path | None) -> int:
+    try:
+        receipt = verify_sandbox_reconcile_261219()
+    except VerificationError as error:
+        print(f"BLOCKED: {error}", file=sys.stderr)
+        return 1
+    if output_path is not None:
+        _write_snapshot(output_path, receipt)
+    print(
+        "Verified live Production consent-protocol SHA and pinned 26.12.19 pod image digest."
+    )
+    return 0
+
+
 def _write_snapshot(path: Path, snapshot: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(snapshot, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -513,6 +615,8 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--after", required=True)
     compare.add_argument("--backend-health", choices=("success", "failed"), required=True)
     compare.add_argument("--frontend-health", choices=("success", "failed"), required=True)
+    sandbox_reconcile = subparsers.add_parser("verify-sandbox-261219")
+    sandbox_reconcile.add_argument("--output", required=False)
     args = parser.parse_args(argv)
     if args.command == "validate-dispatch":
         input_names = {"operation", "sha", *VERIFY_DEFAULTS}
@@ -536,6 +640,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "capture":
         return _capture_command(Path(args.output))
+    if args.command == "verify-sandbox-261219":
+        return _verify_sandbox_261219_command(
+            Path(args.output) if args.output else None
+        )
     return _compare_command(args)
 
 

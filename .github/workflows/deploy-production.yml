@@ -1,11 +1,11 @@
 name: Deploy to Production
-run-name: ${{ inputs.operation == 'reconcile_fence_49081022416' && 'Reconcile Production deletion fence 49081022416' || inputs.operation == 'verify_current' && 'VERIFY CURRENT PRODUCTION — read only' || format('Production · source main · app {0} · scope {1}', inputs.sha || 'unselected', inputs.scope || 'all') }}
+run-name: ${{ inputs.operation == 'reconcile_sandbox_261219' && 'Reconcile Production sandbox 26.12.19 (a654071b)' || inputs.operation == 'reconcile_fence_49081022416' && 'Reconcile Production deletion fence 49081022416' || inputs.operation == 'verify_current' && 'VERIFY CURRENT PRODUCTION — read only' || format('Production · source main · app {0} · scope {1}', inputs.sha || 'unselected', inputs.scope || 'all') }}
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Deploy, verify current Production, or reconcile only the recorded release fence"
+        description: "Deploy, verify current Production, reconcile the 26.12.19 sandbox, or reconcile the recorded release fence"
         required: true
         default: deploy
         type: choice
@@ -21,6 +21,7 @@ on:
           - maintenance_refence
           - verify_current
           - reconcile_fence_49081022416
+          - reconcile_sandbox_261219
       sha:
         description: "Exact green main application SHA to deploy; leave blank for verification or fence reconciliation"
         required: false
@@ -257,7 +258,7 @@ jobs:
   deployment-security:
     needs: validate-dispatch
     name: Deployment security
-    if: startsWith(needs.validate-dispatch.outputs.operation, 'maintenance_') || needs.validate-dispatch.outputs.operation == 'deploy' || needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416'
+    if: startsWith(needs.validate-dispatch.outputs.operation, 'maintenance_') || needs.validate-dispatch.outputs.operation == 'deploy' || needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416' || needs.validate-dispatch.outputs.operation == 'reconcile_sandbox_261219'
     uses: ./.github/workflows/deployment-security.yml
     secrets:
       GH_SECURITY_ALERTS_TOKEN: ${{ secrets.GH_SECURITY_ALERTS_TOKEN }}
@@ -5732,6 +5733,99 @@ jobs:
           path: ${{ runner.temp }}/deletion-recovery.json
           if-no-files-found: error
 
+  reconcile-sandbox-261219:
+    name: Reconcile Production sandbox 26.12.19
+    needs: [validate-dispatch, deployment-security]
+    if: needs.validate-dispatch.outputs.operation == 'reconcile_sandbox_261219' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sha == 'a654071b0ca0bc48a19446cc2ccde48ae0ddbf52'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+      id-token: write
+    steps:
+      - name: Require current-attempt deployment security
+        env:
+          SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
+          SECURITY_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+          EXPECTED_SHA: a654071b0ca0bc48a19446cc2ccde48ae0ddbf52
+        run: |
+          set -euo pipefail
+          test "$SECURITY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$SECURITY_SHA" = "$EXPECTED_SHA"
+      - name: Checkout immutable Main governance tooling
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Validate production incident boundary
+        id: dispatch-authority
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/production_emergency.py dispatch
+      - name: Require ordinary dispatch and current authorized operators
+        env:
+          MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}
+          RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+        run: |
+          set -euo pipefail
+          test "$MODE" = ordinary
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_ACTOR"
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_TRIGGERING_ACTOR"
+      - name: Validate production WIF configuration
+        shell: bash
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "$WIF_PROVIDER" || { echo "Missing production WIF provider." >&2; exit 1; }
+          test -n "$DEPLOY_SERVICE_ACCOUNT" || { echo "Missing production WIF service account." >&2; exit 1; }
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: hushh-pda
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Verify live Production API SHA and pinned 26.12.19 pod image digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud config set project "${{ env.GCP_PROJECT_ID }}"
+          test "$(gcloud config get-value project 2>/dev/null)" = hushh-pda
+          python3 scripts/ci/verify-current-production.py verify-sandbox-261219 \
+            --output "$RUNNER_TEMP/prod-sandbox-reconcile-261219.json"
+      - name: Checkout pinned 26.12.19 application source
+        uses: actions/checkout@v6
+        with:
+          ref: a654071b0ca0bc48a19446cc2ccde48ae0ddbf52
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Reconcile Production Confidential Sandbox cluster and Edge Gateway for 26.12.19
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
+          HUSSH_EXPECTED_POD_TAG="prod-a654071b0ca0bc48a19446cc2ccde48ae0ddbf52-53180473492-1" \
+            bash scripts/deploy/reconcile-sandbox-cluster.sh
+      - name: Upload sandbox reconcile preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: prod-sandbox-reconcile-261219-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prod-sandbox-reconcile-261219.json
+          if-no-files-found: ignore
+          retention-days: 30
+
   release-control-center:
     name: Sync Release Control Center
     needs:
@@ -5742,6 +5836,7 @@ jobs:
       - complete-phone-activation
       - complete-restoration-activation
       - reconcile-fence-49081022416
+      - reconcile-sandbox-261219
     if: always()
     permissions:
       contents: read

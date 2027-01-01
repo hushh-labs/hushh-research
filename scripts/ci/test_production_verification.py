@@ -3772,6 +3772,318 @@ class ProductionVerificationTests(unittest.TestCase):
                 self.assertEqual(api_active, old_api)
                 self.assertEqual(api_tags, {"stage": stage_api})
 
+    def test_checked_in_261219_hold_enforces_interlock_and_cleared_27_1_1_live_promote(self):
+        hold = verify.load_dark_stage_hold()
+        self.assertIs(hold["active"], True)
+        self.assertEqual(hold["train"], "26.12.19")
+        self.assertEqual(
+            hold["live_baseline_sha"], verify.SANDBOX_RECONCILE_261219_SHA
+        )
+        self.assertIn("promote_dark_train=true", hold["guidance"])
+        self.assertIn("traffic_posture=live", hold["guidance"])
+
+        # Checked-in active hold admits stage_dark and blocks both live+false and live+true.
+        stage_inputs = verify_inputs("deploy")
+        self.assertEqual(
+            verify.validate_dispatch(
+                stage_inputs,
+                event_name="workflow_dispatch",
+                ref="refs/heads/main",
+                repository=REPOSITORY,
+            ),
+            "deploy",
+        )
+        for promote in ("false", "true"):
+            with self.subTest(checked_in_active_live_promote=promote):
+                live_inputs = {
+                    **stage_inputs,
+                    "traffic_posture": "live",
+                    "promote_dark_train": promote,
+                }
+                with redirect_stderr(StringIO()):
+                    with self.assertRaisesRegex(
+                        verify.VerificationError, "dark_stage_hold_active"
+                    ):
+                        verify.validate_dispatch(
+                            live_inputs,
+                            event_name="workflow_dispatch",
+                            ref="refs/heads/main",
+                            repository=REPOSITORY,
+                        )
+
+        # Once hold is cleared (active=false) for a cleared live release such as 27.1.1,
+        # live+promote_dark_train=true is ACCEPTED and live+promote_dark_train=false is REJECTED.
+        cleared_live_2711 = {
+            **stage_inputs,
+            "traffic_posture": "live",
+            "promote_dark_train": "true",
+        }
+        self.assertEqual(
+            validate_dispatch(cleared_live_2711, hold_active=False), "deploy"
+        )
+        cleared_live_missing_promote = {
+            **stage_inputs,
+            "traffic_posture": "live",
+            "promote_dark_train": "false",
+        }
+        with self.assertRaisesRegex(
+            verify.VerificationError, "dark_stage_promotion_required"
+        ):
+            validate_dispatch(cleared_live_missing_promote, hold_active=False)
+
+    def test_reconcile_sandbox_261219_dispatch_boundary_and_preflight(self):
+        pinned_sha = verify.SANDBOX_RECONCILE_261219_SHA
+        valid_inputs = {
+            **verify_inputs("reconcile_sandbox_261219"),
+            "sha": pinned_sha,
+        }
+        self.assertEqual(
+            validate_dispatch(valid_inputs, hold_active=True),
+            "reconcile_sandbox_261219",
+        )
+        self.assertEqual(
+            validate_dispatch(valid_inputs, hold_active=False),
+            "reconcile_sandbox_261219",
+        )
+
+        # Reject non-main ref, non-dispatch event, untrusted repo, wrong/missing SHA, or mutated defaults.
+        for bad_context in (
+            {"event_name": "push"},
+            {"ref": "refs/heads/dev"},
+            {"repository": "other/repo"},
+        ):
+            with self.subTest(bad_context=bad_context):
+                with self.assertRaises(verify.VerificationError):
+                    validate_dispatch(valid_inputs, **bad_context)
+
+        for bad_sha in ("", SHA, "deadbeef"):
+            with self.subTest(bad_sha=bad_sha):
+                with self.assertRaisesRegex(
+                    verify.VerificationError, "sandbox_reconcile_sha_invalid"
+                ):
+                    validate_dispatch({**valid_inputs, "sha": bad_sha})
+
+        for field, value in (
+            ("scope", "all"),
+            ("traffic_posture", "live"),
+            ("promote_dark_train", "true"),
+            ("drive_live_mode", "disable"),
+            ("emergency_source_ref", "hotfix/test"),
+            ("run_predeploy_backup_job", "true"),
+        ):
+            with self.subTest(mutated_field=field):
+                with self.assertRaisesRegex(
+                    verify.VerificationError, "sandbox_reconcile_inputs_invalid"
+                ):
+                    validate_dispatch({**valid_inputs, field: value})
+
+        with self.assertRaisesRegex(
+            verify.VerificationError, "sandbox_reconcile_inputs_invalid"
+        ):
+            validate_dispatch(valid_inputs | {"unexpected": "1"})
+
+        # Preflight verifier requires live consent-protocol deploy-sha == a654071b
+        # AND exact Artifact Registry pod tag resolving to the pinned digest.
+        source = documents()
+        rev = source[("revisions", "consent-protocol-serving1")]
+        rev["metadata"]["labels"]["deploy-sha"] = pinned_sha
+        for entry in rev["spec"]["containers"][0]["env"]:
+            if entry["name"] == "HUSHH_DEPLOY_SHA":
+                entry["value"] = pinned_sha
+
+        pod_ref = (
+            f"{verify.SANDBOX_RECONCILE_261219_POD_REPO}:"
+            f"{verify.SANDBOX_RECONCILE_261219_POD_TAG}"
+        )
+        pinned_digest = verify.SANDBOX_RECONCILE_261219_POD_DIGEST
+
+        def fake_run(command, **kwargs):
+            if command[:3] == ["gcloud", "run", "services"]:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps(source[("services", command[4])]),
+                    stderr="",
+                )
+            if command[:3] == ["gcloud", "run", "revisions"]:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps(source[("revisions", command[4])]),
+                    stderr="",
+                )
+            self.assertEqual(
+                command,
+                [
+                    "gcloud",
+                    "artifacts",
+                    "docker",
+                    "images",
+                    "describe",
+                    pod_ref,
+                    "--project=hushh-pda",
+                    "--format=json",
+                    "--quiet",
+                ],
+            )
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"image_summary": {"digest": pinned_digest}}),
+                stderr="",
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            receipt_path = Path(directory) / "receipt.json"
+            with (
+                mock.patch.object(verify.subprocess, "run", side_effect=fake_run),
+                redirect_stdout(StringIO()),
+                redirect_stderr(StringIO()),
+            ):
+                rc = verify.main(
+                    ["verify-sandbox-261219", "--output", str(receipt_path)]
+                )
+            self.assertEqual(rc, 0)
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["operation"], "reconcile_sandbox_261219")
+            self.assertEqual(receipt["live_backend_sha"], pinned_sha)
+            self.assertEqual(receipt["pod_image_digest"], pinned_digest)
+            self.assertEqual(
+                receipt["pod_image_tag"], verify.SANDBOX_RECONCILE_261219_POD_TAG
+            )
+
+        # Missing Artifact Registry image fails closed without echoing provider stderr.
+        secret = "ar-stderr-must-not-leak"
+        with mock.patch.object(
+            verify,
+            "_read_gcloud_json",
+            side_effect=lambda resource, name: read_document(source, resource, name),
+        ), mock.patch.object(
+            verify.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=1, stdout=secret, stderr=secret),
+        ):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "sandbox_reconcile_pod_image_missing"
+            ) as raised:
+                verify.verify_sandbox_reconcile_261219()
+            self.assertNotIn(secret, str(raised.exception))
+
+        # Wrong pod digest fails closed.
+        with mock.patch.object(
+            verify,
+            "_read_gcloud_json",
+            side_effect=lambda resource, name: read_document(source, resource, name),
+        ), mock.patch.object(
+            verify.subprocess,
+            "run",
+            return_value=SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"image_summary": {"digest": "sha256:" + "0" * 64}}),
+                stderr="",
+            ),
+        ):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "sandbox_reconcile_pod_digest_mismatch"
+            ):
+                verify.verify_sandbox_reconcile_261219()
+
+        # Live API SHA mismatch fails closed before even inspecting Artifact Registry.
+        rev["metadata"]["labels"]["deploy-sha"] = SHA
+        for entry in rev["spec"]["containers"][0]["env"]:
+            if entry["name"] == "HUSHH_DEPLOY_SHA":
+                entry["value"] = SHA
+        with mock.patch.object(
+            verify,
+            "_read_gcloud_json",
+            side_effect=lambda resource, name: read_document(source, resource, name),
+        ), mock.patch.object(verify.subprocess, "run") as ar_run:
+            with self.assertRaisesRegex(
+                verify.VerificationError, "sandbox_reconcile_live_api_sha_mismatch"
+            ):
+                verify.verify_sandbox_reconcile_261219()
+            ar_run.assert_not_called()
+
+    def test_reconcile_sandbox_261219_workflow_job_isolation_and_pinning(self):
+        import re
+
+        workflow = (ROOT / ".github/workflows/deploy-production.yml").read_text(
+            encoding="utf-8"
+        )
+        input_source = workflow.split("    inputs:\n", 1)[1].split(
+            "\npermissions:", 1
+        )[0]
+        self.assertIn("- reconcile_sandbox_261219", input_source)
+
+        jobs_section = workflow.split("jobs:\n", 1)[1]
+
+        def job_block(job_id: str) -> str:
+            match = re.search(
+                rf"^  {re.escape(job_id)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:\n|\Z)",
+                jobs_section,
+                flags=re.MULTILINE | re.DOTALL,
+            )
+            self.assertIsNotNone(match, f"workflow job missing: {job_id}")
+            return match.group(0)
+
+        security = job_block("deployment-security")
+        self.assertIn(
+            "needs.validate-dispatch.outputs.operation == 'reconcile_sandbox_261219'",
+            security,
+        )
+
+        job = job_block("reconcile-sandbox-261219")
+        for required in (
+            "needs: [validate-dispatch, deployment-security]",
+            "environment: production",
+            "needs.validate-dispatch.outputs.operation == 'reconcile_sandbox_261219'",
+            f"inputs.sha == '{verify.SANDBOX_RECONCILE_261219_SHA}'",
+            "id: dispatch-authority",
+            "production_emergency.py dispatch",
+            '--actor "$GITHUB_ACTOR"',
+            '--actor "$GITHUB_TRIGGERING_ACTOR"',
+            "verify-current-production.py verify-sandbox-261219",
+            f"ref: {verify.SANDBOX_RECONCILE_261219_SHA}",
+            f'HUSSH_EXPECTED_POD_TAG="{verify.SANDBOX_RECONCILE_261219_POD_TAG}"',
+            "bash scripts/deploy/reconcile-sandbox-cluster.sh",
+        ):
+            self.assertIn(required, job)
+
+        # Must run preflight verification BEFORE checking out pinned app commit and reconciling.
+        self.assertLess(
+            job.index("verify-current-production.py verify-sandbox-261219"),
+            job.index(f"ref: {verify.SANDBOX_RECONCILE_261219_SHA}"),
+        )
+        self.assertLess(
+            job.index(f"ref: {verify.SANDBOX_RECONCILE_261219_SHA}"),
+            job.index("bash scripts/deploy/reconcile-sandbox-cluster.sh"),
+        )
+
+        # Must not touch API deploy, web deploy, DB migrations, or maintenance scripts.
+        for forbidden in (
+            "backend.cloudbuild.yaml",
+            "frontend.cloudbuild.yaml",
+            "db/migrate.py",
+            "cloud-sql-proxy",
+            "production_maintenance.py",
+            "gcloud scheduler",
+            "activate_release.py",
+        ):
+            self.assertNotIn(forbidden, job)
+
+        # Existing deploy, verify, fence, and maintenance jobs remain gated away from reconcile_sandbox_261219.
+        for other_job in (
+            "verify-current-production",
+            "deploy",
+            "stage-drive-worker",
+            "complete-phone-activation",
+            "complete-restoration-activation",
+            "reconcile-fence-49081022416",
+            "maintenance-control",
+        ):
+            block = job_block(other_job)
+            job_if = next(
+                line for line in block.splitlines() if line.startswith("    if:")
+            )
+            self.assertNotIn("reconcile_sandbox_261219", job_if)
+
 
 if __name__ == "__main__":
     unittest.main()
