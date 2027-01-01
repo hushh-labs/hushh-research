@@ -195,6 +195,9 @@ export class RelayController {
     this.options.pairing.clear();
     this.idToken = null;
     this.lastError = null;
+    // One opened at login for the phone, and nothing else here can turn that off.
+    if (this.options.settings.current.openAtLogin) this.options.applyOpenAtLogin(false);
+    this.options.settings.update({ openAtLogin: false, openAtLoginOffered: false });
     this.connectionState = this.enabled ? "unpaired" : "disabled";
     this.emit();
     const deps = this.enrollmentDeps();

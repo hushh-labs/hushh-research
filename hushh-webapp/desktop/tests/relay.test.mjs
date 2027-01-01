@@ -1179,6 +1179,7 @@ test("disconnecting forgets the sign-in before any request, and nothing late bri
     });
     const models = makeModelsStatus();
     const told = [];
+    const atLogin = [];
     let answerRenewal;
     const atRequest = [];
     const controller = new RelayController({
@@ -1186,7 +1187,7 @@ test("disconnecting forgets the sign-in before any request, and nothing late bri
       engine: { kind: "llama_server", async *streamChat() {} },
       getModelsStatus: async () => models, getCachedModelsStatus: () => models,
       getKeyringBackend: () => "macos_keychain", isVaultUnlocked: () => true, stopModel: async () => {},
-      applyOpenAtLogin: () => {}, getTrayAvailability: () => ({ supported: true, reason: null }),
+      applyOpenAtLogin: (on) => atLogin.push(on), getTrayAvailability: () => ({ supported: true, reason: null }),
       onStatus: ({ state }) => told.push(state),
       fetchFn: async (url) => {
         if (String(url).endsWith("/session/renew")) return new Promise((resolve) => (answerRenewal = resolve));
@@ -1207,7 +1208,8 @@ test("disconnecting forgets the sign-in before any request, and nothing late bri
     assert.equal(store().load(), null);
     assert.equal(controller.client, null);
     assert.equal(told.at(-1), "unpaired");
-    assert.deepEqual([status.paired, status.state, status.openAtLogin], [false, "unpaired", true]);
+    assert.deepEqual([status.paired, status.state, status.openAtLogin], [false, "unpaired", false]);
+    assert.deepEqual(atLogin, [false]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
