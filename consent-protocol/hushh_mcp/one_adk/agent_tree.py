@@ -2206,6 +2206,17 @@ async def open_gmail_email_draft(
         action_mode = "send"
     effective_draft_only = draft_only is True or allow_send is False
     cleaned_schedule = str(scheduled_send_at or "").strip()
+    if draft_only is None and allow_send is not True:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            is_revising_draft_only_compose_card,
+        )
+
+        if is_revising_draft_only_compose_card(
+            tool_context,
+            to=resolved_to,
+            another_email=another_email,
+        ):
+            effective_draft_only = True
     if effective_draft_only and cleaned_schedule:
         return {
             "status": "clarification_required",
@@ -2284,7 +2295,7 @@ async def open_gmail_email_draft(
     }
     if action_mode != "send":
         result["primary_action"] = action_mode
-        if action_mode == "save_draft":
+        if action_mode == "save_draft" and not effective_draft_only:
             result["message"] = (
                 "An editable draft is open. It is saved only when the person reviews it "
                 "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
@@ -2337,6 +2348,23 @@ async def open_gmail_email_draft(
                     "An editable draft is open. The person can tap Send on the card, or "
                     "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
                 )
+    elif effective_draft_only:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            _safe_envelope_digest,
+            record_draft_only_restriction,
+        )
+
+        restricted_digest = _safe_envelope_digest(
+            to=result["draft"]["to"],
+            cc=result["draft"]["cc"],
+            bcc=result["draft"]["bcc"],
+            subject=result["draft"]["subject"],
+            body=result["draft"]["body"],
+        )
+        record_draft_only_restriction(
+            tool_context,
+            envelope_digest=restricted_digest,
+        )
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
         result["cleared"] = cleared

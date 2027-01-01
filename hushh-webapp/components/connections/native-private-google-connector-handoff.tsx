@@ -17,14 +17,12 @@ import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled } fro
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { phoneHandoff } from '@/lib/one/google-native-connect';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
-import { useGoogleConnectorTransitionReview } from './google-connector-transition-review';
 
 /** Only an intent arrives. The phone supplies its own auth, unlock and signed pod admission. */
 export function NativePrivateGoogleConnectorHandoff() {
   const router = useRouter();
   const { user, userId, loading } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
-  const { confirmTransition, transitionDialog, transitionPending, cancelTransition } = useGoogleConnectorTransitionReview(userId ?? undefined, snapshotVaultSessionEpoch());
   const [connector, setConnector] = useState<GoogleConnector | null>(null);
   const [calendarOrigin, setCalendarOrigin] = useState(false);
   const calendar = connector === 'calendar' || calendarOrigin;
@@ -46,13 +44,13 @@ export function NativePrivateGoogleConnectorHandoff() {
       if (next && typeof link === 'string') {
         setIncludeOtherContacts(googleConnectorWantsOtherContacts(link));
         setIncludeCalendarList(googleConnectorWantsCalendarList(link));
-        intentEpoch.current += 1; cancelTransition(); setConnector(next.connector); setAddMailbox(next.addMailbox); setMessage(''); setPaused(false); setBusy(false);
+        intentEpoch.current += 1; setConnector(next.connector); setAddMailbox(next.addMailbox); setMessage(''); setPaused(false); setBusy(false);
         setCalendarOrigin(Boolean(tagged && 'presentation' in tagged && tagged.presentation === 'calendar'));
       }
     };
     window.addEventListener(GOOGLE_CONNECTOR_HANDOFF_EVENT, receive);
     return () => window.removeEventListener(GOOGLE_CONNECTOR_HANDOFF_EVENT, receive);
-  }, [cancelTransition]);
+  }, []);
   useEffect(() => { if (user && vaultKey && vaultOwnerToken) setPaused(false); }, [user, vaultKey, vaultOwnerToken]);
   useLayoutEffect(() => { setMessage(''); setBusy(false); }, [userId, vaultKey, vaultOwnerToken]);
   useEffect(() => {
@@ -62,7 +60,7 @@ export function NativePrivateGoogleConnectorHandoff() {
     let liveArrival = false;
     const consume = (raw: string) => {
       const next = parseGoogleConnectorIntent(raw);
-      if (next && !disposed) { intentEpoch.current += 1; cancelTransition(); setConnector(next.connector); setAddMailbox(next.addMailbox); setCalendarOrigin(false); setIncludeOtherContacts(googleConnectorWantsOtherContacts(raw)); setIncludeCalendarList(googleConnectorWantsCalendarList(raw)); setMessage(''); setBusy(false); }
+      if (next && !disposed) { intentEpoch.current += 1; setConnector(next.connector); setAddMailbox(next.addMailbox); setCalendarOrigin(false); setIncludeOtherContacts(googleConnectorWantsOtherContacts(raw)); setIncludeCalendarList(googleConnectorWantsCalendarList(raw)); setMessage(''); setBusy(false); }
     };
     void import('@capacitor/app').then(async ({ App }) => {
       const listener = await App.addListener('appUrlOpen', (event) => { liveArrival = true; consume(event.url); });
@@ -72,7 +70,7 @@ export function NativePrivateGoogleConnectorHandoff() {
       if (launched?.url && !liveArrival) consume(launched.url);
     }).catch(() => undefined);
     return () => { disposed = true; remove?.(); };
-  }, [cancelTransition]);
+  }, []);
   const connect = async () => {
     const uid = userId;
     if (!connector || !uid || !vaultKey || !vaultOwnerToken || busy) return;
@@ -83,7 +81,7 @@ export function NativePrivateGoogleConnectorHandoff() {
     try {
       const outcome = await connectGoogleConnector(connector, { isCurrent: current, vaultOwnerCapability: vaultOwnerToken, includeOtherContacts, includeCalendarList,
         ...(addMailbox ? { mailAccount: { mode: "add" as const } } : {}),
-        confirmLegacyTransition: terms => confirmTransition(terms, calendar ? 'calendar' : undefined) });
+      });
       if (!current()) return;
       if (!outcome.ok) { if (!signInWasCancelled(outcome.code)) setMessage(connectRefusalMessage(outcome.code, connector)); return; }
       if (addMailbox) {
@@ -100,7 +98,7 @@ export function NativePrivateGoogleConnectorHandoff() {
     } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
     finally { if (current()) setBusy(false); }
   };
-  return <><Dialog modal open={connector !== null && !paused && !transitionPending} onOpenChange={(open) => { if (!open && !busy) { intentEpoch.current += 1; setConnector(null); setMessage(''); } }}>
+  return <Dialog modal open={connector !== null && !paused} onOpenChange={(open) => { if (!open && !busy) { intentEpoch.current += 1; setConnector(null); setMessage(''); } }}>
     <DialogContent className={calendar ? calendarPresentation.portal : undefined} data-connect-type-scale={calendar ? "page" : undefined}>
       <DialogTitle>Connect {connector === 'gmail' ? 'Gmail' : `Google ${connector ?? ''}`}</DialogTitle>
       <DialogDescription>{includeOtherContacts ? 'Allow Agent One to look up people Google saved in Other Contacts for scheduling.' : includeCalendarList ? 'Allow Agent One to list your subscribed Google calendars.' : 'This phone connects Google to the private agent of the account signed in here.'}</DialogDescription>
@@ -109,5 +107,5 @@ export function NativePrivateGoogleConnectorHandoff() {
           <Button disabled={busy} onClick={() => void connect()}>{busy ? 'Connecting' : 'Continue with Google'}</Button>}
       {message && <p role="status" className={calendar ? calendarPresentation.support : "text-sm"}>{message}</p>}
     </DialogContent>
-  </Dialog>{transitionDialog}</>;
+  </Dialog>;
 }

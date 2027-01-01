@@ -191,9 +191,11 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       });
     }
 
+    const onContinueConnector = vi.fn();
     const locRes = await dispatchA2uiSurfaceIntent({
       surfaceId: "conn_location",
       intent: "connector.connect:location",
+      onContinueConnector,
       onFollowUpPrompt,
     });
     expect(locRes).toEqual({
@@ -202,17 +204,17 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       action: "connect",
       target: "location",
     });
-    expect(onFollowUpPrompt).toHaveBeenCalledWith(
-      "Check my location permission for this turn and continue.",
-    );
+    expect(onContinueConnector).toHaveBeenCalledWith("location");
 
     const refreshRes = await dispatchA2uiSurfaceIntent({
       surfaceId: "conn_plaid",
       intent: "connector.refresh:plaid",
+      onContinueConnector,
       onFollowUpPrompt,
     });
     expect(refreshRes.handled).toBe(true);
-    expect(onFollowUpPrompt).toHaveBeenCalledWith("Refresh my Plaid status and continue.");
+    expect(onContinueConnector).toHaveBeenCalledWith("plaid");
+    expect(onFollowUpPrompt).not.toHaveBeenCalled();
 
     const nativeConnectMod = await import("@/lib/one/google-native-connect");
     const connectSpy = vi
@@ -239,9 +241,220 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
           vaultOwnerCapability: "cap_token",
         }),
       );
-      expect(unlockedPrompts).toContain("Continue my pending Google Calendar request.");
+      // This surface has no continuation handler. Never send a substitute user prompt.
+      expect(unlockedPrompts).toEqual([]);
+      await dispatchA2uiSurfaceIntent({
+        surfaceId: "conn_calendar_inline",
+        intent: "connector.refresh:calendar",
+        onContinueConnector: () => false,
+        onFollowUpPrompt: (p) => unlockedPrompts.push(p),
+      });
+      expect(unlockedPrompts).toEqual([]);
     } finally {
       connectSpy.mockRestore();
+    }
+  });
+
+  it("opens Calendar access only from the current connector card", async () => {
+    const onOpenConnections = vi.fn();
+    const notifyError = vi.fn();
+    const resume = vi.fn();
+    const card = {
+      surfaceId: "restored_calendar",
+      intent: "connector.open_hub:calendar",
+      onOpenConnections,
+      onContinueConnector: resume,
+      notifyError,
+    };
+
+    const stale = await dispatchA2uiSurfaceIntent({ ...card, isCurrent: () => false });
+    expect(stale).toEqual({ handled: true, domain: "connector", action: "open_hub", target: "calendar" });
+    expect(onOpenConnections).not.toHaveBeenCalled();
+    expect(notifyError).toHaveBeenCalledExactlyOnceWith(
+      "This card is out of date. Ask One to check your connection again.",
+    );
+
+    await dispatchA2uiSurfaceIntent({ ...card, isCurrent: () => true });
+    expect(onOpenConnections).toHaveBeenCalledExactlyOnceWith("calendar", expect.anything());
+    expect(onOpenConnections.mock.calls[0][1].dataset.connectorAction).toBe("manage");
+    expect(notifyError).toHaveBeenCalledTimes(1);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it("requires a current connector card before starting access or sending a refresh", async () => {
+    const notifyError = vi.fn();
+    const dispatch = vi.fn();
+    const intents = ["connector.reconnect:calendar", "connector.refresh:calendar", "plaid.refresh"];
+    for (const intent of intents) {
+      await dispatchA2uiSurfaceIntent({
+        surfaceId: "old_card",
+        intent,
+        isCurrent: () => false,
+        onOpenConnections: dispatch,
+        onContinueConnector: dispatch,
+        onFollowUpPrompt: dispatch,
+        notifyError,
+      });
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(notifyError).toHaveBeenCalledTimes(intents.length);
+  });
+
+  it("ignores a late connector failure instead of opening Profile in a different chat", async () => {
+    const profile = await import("@/lib/navigation/profile-pane");
+    const open = vi.spyOn(profile, "openProfilePane").mockImplementation(() => undefined);
+    const notice = vi.fn();
+    let current = true;
+    try {
+      const pending = dispatchA2uiSurfaceIntent({
+        surfaceId: "location_card",
+        intent: "connector.connect:location",
+        vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+        isCurrent: () => current,
+        onContinueConnector: notice,
+        notifyError: notice,
+        notifySuccess: notice,
+      });
+      current = false;
+      await pending;
+      expect(open).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it.each(["connect:drive", "reconnect:contacts", "add_account:gmail", "connect:calendar"])(
+    "keeps the pending request on hold for an unconfirmed Google receipt on %s",
+    async (intent) => {
+      const google = await import("@/lib/one/google-native-connect");
+      const login = vi.spyOn(google, "connectGoogleConnector").mockResolvedValueOnce({
+        ok: true, status: "connected", legacyCleanup: "unconfirmed",
+      });
+      const success = vi.fn();
+      const resume = vi.fn();
+      const notice = vi.fn();
+      try {
+        await dispatchA2uiSurfaceIntent({
+          surfaceId: "account",
+          intent: "connector." + intent,
+          vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+          onContinueConnector: resume,
+          onFollowUpPrompt: resume,
+          notifySuccess: success,
+          notifyError: notice,
+        });
+        expect(login).toHaveBeenCalledOnce();
+        expect(resume).not.toHaveBeenCalled();
+        expect(success).not.toHaveBeenCalled();
+        expect(notice).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("again to verify"));
+      } finally {
+        login.mockRestore();
+      }
+    },
+  );
+
+  it("does not resume an unverified Gmail request through Refresh status", async () => {
+    const google = await import("@/lib/one/google-native-connect");
+    const sessions = await import("@/lib/vault/session-epoch");
+    const status = await import("@/lib/services/private-google-connections");
+    const read = vi.spyOn(status, "privateGoogleStatus").mockResolvedValue({
+      connectorId: "gmail", status: "connected", capabilities: { read: true, manage: true }, accessLevel: "manage",
+    });
+    const login = vi.spyOn(google, "connectGoogleConnector").mockResolvedValueOnce({
+      ok: true, status: "connected", legacyCleanup: "unconfirmed",
+    }).mockResolvedValueOnce({ ok: true, status: "connected" });
+    const resume = vi.fn();
+    const notify = vi.fn();
+    const tap = (action: string) => dispatchA2uiSurfaceIntent({
+      surfaceId: "mail", intent: `connector.${action}:gmail`,
+      vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+      onContinueConnector: resume, onFollowUpPrompt: resume, notifyError: notify,
+    });
+    try {
+      await tap("reconnect");
+      await tap("refresh");
+      expect(resume).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledTimes(2);
+      expect(login).toHaveBeenCalledWith("gmail", expect.objectContaining({ requireSignIn: true }));
+      sessions.advanceVaultSessionEpoch();
+      await dispatchA2uiSurfaceIntent({
+        surfaceId: "mail", intent: "connector.refresh:gmail",
+        surface: { dataModel: { status: "reconnect_required" } } as NonNullable<Parameters<typeof dispatchA2uiSurfaceIntent>[0]["surface"]>,
+        vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+        onContinueConnector: resume, onFollowUpPrompt: resume,
+      });
+      expect(resume).not.toHaveBeenCalled();
+      await tap("reconnect");
+      expect(resume).toHaveBeenCalledExactlyOnceWith("gmail");
+    } finally {
+      read.mockRestore();
+      login.mockRestore();
+      sessions.advanceVaultSessionEpoch();
+    }
+  });
+
+  it("requires a current Pod receipt before Refresh can continue a Google request", async () => {
+    const status = await import("@/lib/services/private-google-connections");
+    const read = vi.spyOn(status, "privateGoogleStatus");
+    const resume = vi.fn();
+    let current = true;
+    const tap = () => dispatchA2uiSurfaceIntent({
+      surfaceId: "mail", intent: "connector.refresh:gmail",
+      vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+      isCurrent: () => current, onContinueConnector: resume, onFollowUpPrompt: resume,
+    });
+    const ready = { connectorId: "gmail", status: "connected", capabilities: { read: true, manage: true }, accessLevel: "manage" } as const;
+    try {
+      read.mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce({ ...ready, status: "absent" })
+        .mockImplementationOnce(async () => { current = false; return ready; })
+        .mockResolvedValueOnce(ready);
+      await tap();
+      await tap();
+      await tap();
+      expect(resume).not.toHaveBeenCalled();
+      current = true;
+      await tap();
+      expect(resume).toHaveBeenCalledExactlyOnceWith("gmail");
+      expect(read).toHaveBeenLastCalledWith("gmail", undefined, { force: true });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("discards late Google results when the initiating card was cancelled or the chat changed", async () => {
+    const mod = await import("@/lib/one/google-native-connect");
+    const connect = vi.spyOn(mod, "connectGoogleConnector");
+    const resume = vi.fn();
+    const notice = vi.fn();
+    let current = true;
+    const ctx = {
+      surfaceId: "calendar_card",
+      intent: "connector.connect:calendar",
+      vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+      isCurrent: () => current,
+      onContinueConnector: resume,
+      onFollowUpPrompt: notice,
+      notifySuccess: notice,
+      notifyError: notice,
+    };
+    try {
+      connect.mockImplementationOnce(async () => {
+        current = false;
+        return { ok: true, status: "connected" } as const;
+      });
+      await dispatchA2uiSurfaceIntent(ctx);
+      expect(resume).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+      expect(connect.mock.calls[0][1]?.isCurrent?.()).toBe(false);
+      current = true;
+      connect.mockResolvedValueOnce({ ok: true, status: "connected" });
+      await dispatchA2uiSurfaceIntent(ctx);
+      expect(resume).toHaveBeenCalledExactlyOnceWith("calendar");
+      expect(connect.mock.calls[1][1]?.isCurrent?.()).toBe(true);
+    } finally {
+      connect.mockRestore();
     }
   });
 
@@ -255,15 +468,17 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
         const notifySuccess = vi.fn();
         const notifyError = vi.fn();
         const prompts: string[] = [];
+        const resume = vi.fn();
         await dispatchA2uiSurfaceIntent({
           surfaceId: "conn_gmail_add",
+          onContinueConnector: resume,
           intent: "connector.add_account:gmail",
           vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
           onFollowUpPrompt: (p) => prompts.push(p),
           notifySuccess,
           notifyError,
         });
-        return { notifySuccess, notifyError, prompts };
+        return { notifySuccess, notifyError, prompts, resume };
       };
       connectSpy.mockResolvedValueOnce({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) });
       const duplicate = await run();
@@ -271,12 +486,14 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       expect(duplicate.notifySuccess).not.toHaveBeenCalled();
       expect(duplicate.notifyError).toHaveBeenCalledWith("This Gmail account is already connected. Choose another Google account.");
       expect(duplicate.prompts).toEqual([]);
+      expect(duplicate.resume).not.toHaveBeenCalled();
 
       // Negative control: a real new account is still announced and refreshed.
       connectSpy.mockResolvedValueOnce({ ok: true, status: "connected", accountId: "b".repeat(32) });
       const added = await run();
       expect(added.notifySuccess).toHaveBeenCalledWith("Added another Gmail account.");
-      expect(added.prompts).toContain("Refresh my Gmail accounts and continue.");
+      expect(added.prompts).toEqual([]);
+      expect(added.resume).toHaveBeenCalledExactlyOnceWith("gmail");
     } finally {
       connectSpy.mockRestore();
     }

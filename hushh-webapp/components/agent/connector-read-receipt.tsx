@@ -1,7 +1,8 @@
 "use client";
 
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@hushh/morphy/ui/button";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useAuth } from "@/hooks/use-auth";
@@ -11,6 +12,7 @@ import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connect
 import { ApiService } from "@/lib/services/api-service";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
 import { VaultContext } from "@/lib/vault/vault-context";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
 import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
 import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/finance/plaid-vault/wiki-posture-sync";
@@ -270,6 +272,7 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
 }
 
 export type AgentConnectorContinuationHandler = {
+  isCurrent?: (sourceMessageId?: string) => boolean;
   continueAfterConnectorSync: (continuation: ConnectorContinuationSpec) => void;
 };
 
@@ -1105,6 +1108,14 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
     return () => { mounted.current = false; };
   }, []);
   const ownerUid = userId;
+  const vaultEpoch = snapshotVaultSessionEpoch();
+  const pendingAdd = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    pendingAdd.current?.abort();
+    pendingAdd.current = null;
+    setAddingAccount(false);
+    setAccountMessage("");
+  }, [allowAction, isConnecting, ownerUid, vaultEpoch]);
   const refreshGmailStatus = gmail.refreshStatus;
   const loadPrivateAccounts = useCallback(async (signal?: AbortSignal) => {
     if (!ownerUid || !vaultOwnerToken || typeof ApiService.ownerPodRequest !== "function") {
@@ -1182,35 +1193,50 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
             ? "Reconnect needed"
             : "Not connected";
   const handleAddAccount = async (trigger: HTMLButtonElement) => {
+    if (!allowAction || !ownerUid || pendingAdd.current || continuation?.isCurrent?.() === false) return;
     if (!vaultOwnerToken) {
       onOpenConnections?.("gmail", trigger);
       return;
     }
+    const operation = new AbortController();
+    pendingAdd.current = operation;
+    const current = () => pendingAdd.current === operation && mounted.current &&
+      isVaultSessionEpochCurrent(vaultEpoch) && (continuation?.isCurrent?.() ?? true);
     setAddingAccount(true);
     setAccountMessage("");
     try {
       const { connectGoogleConnector, connectRefusalMessage } = await import(
         "@/lib/one/google-native-connect"
       );
+      if (!current()) return;
       const outcome = await connectGoogleConnector("gmail", {
+        isCurrent: current,
         mailAccount: { mode: "add" },
         vaultOwnerCapability: vaultOwnerToken,
       });
-      if (!mounted.current) return;
+      if (!current()) return;
+      if (googleAccessNeedsRecheck(outcome)) {
+        setAccountMessage(googleAccessRecheckMessage("Gmail"));
+        return;
+      }
       if (outcome.ok) {
-        await loadPrivateAccounts();
+        await loadPrivateAccounts(operation.signal);
+        if (!current()) return;
         void refreshGmailStatus({ force: true }).catch(() => undefined);
         morphyToast.success("Google account connected to Gmail.");
         continuation?.continueAfterConnectorSync(getConnectorAdapter("gmail").buildContinuation());
       } else if (outcome.code === "PHONE_HANDOFF_REQUIRED") {
         onOpenConnections?.("gmail", trigger);
-      } else {
+      } else if (outcome.code !== "SIGN_IN_CANCELLED") {
         setAccountMessage(connectRefusalMessage(outcome.code, "Gmail"));
       }
     } catch {
-      if (mounted.current) setAccountMessage("Could not add another Google account right now. Try again.");
+      if (current()) setAccountMessage("Could not add another Google account right now. Try again.");
     } finally {
-      if (mounted.current) setAddingAccount(false);
+      if (pendingAdd.current === operation) {
+        pendingAdd.current = null;
+        if (mounted.current) setAddingAccount(false);
+      }
     }
   };
   // BUG-010: Strictly one centered connecting indicator + Cancel button only.

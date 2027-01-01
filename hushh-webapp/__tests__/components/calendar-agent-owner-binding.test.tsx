@@ -41,11 +41,6 @@ vi.mock("@/lib/vault/vault-context", () => ({
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({
   ownerContentIsPrivate: async () => false,
 }));
-vi.mock("@/components/connections/google-connector-transition-review", () => ({
-  useGoogleConnectorTransitionReview: () => ({
-    confirmTransition: vi.fn(), transitionDialog: null,
-  }),
-}));
 vi.mock("@capacitor/core", async importOriginal => {
   const original = await importOriginal<typeof import("@capacitor/core")>();
   return { ...original, Capacitor: { ...original.Capacitor, isNativePlatform: () => false } };

@@ -2119,30 +2119,71 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
     return value.strip()[:limit]
 
 
-def _pass_through_mail_draft_interop(payload: dict[str, Any], out: dict[str, Any]) -> None:
-    """Pass optional typed draft-only/revision interop fields cleanly when present."""
+_OPAQUE_MAIL_REV_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
+)
+
+
+def _mail_revision_value(raw: Any) -> str | int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int) and raw >= 0:
+        return raw
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if (
+            (cleaned.startswith("off_") or cleaned.startswith("drf_"))
+            and 12 <= len(cleaned) <= 68
+            and all(ch in _OPAQUE_MAIL_REV_CHARS for ch in cleaned)
+        ):
+            return cleaned
+    return None
+
+
+def _attach_mail_draft_interop(
+    payload: dict[str, Any], out: dict[str, Any], *, is_reply: bool = False
+) -> None:
+    """Project typed draft-only flags and bounded opaque/integer revisions cleanly."""
     raw_draft = payload.get("draft")
     draft_src: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else {}
-    for flag in ("draft_only", "allow_send"):
-        val = payload.get(flag)
-        if not isinstance(val, bool):
-            val = draft_src.get(flag)
-        if isinstance(val, bool):
-            out[flag] = val
-    offer_rev = payload.get("offer_revision")
-    if offer_rev is None:
-        offer_rev = draft_src.get("offer_revision")
-    if isinstance(offer_rev, int) and not isinstance(offer_rev, bool) and offer_rev >= 0:
+    is_restricted = (
+        payload.get("draft_only") is True
+        or payload.get("allow_send") is False
+        or draft_src.get("draft_only") is True
+        or draft_src.get("allow_send") is False
+    )
+    if is_restricted:
+        out["draft_only"] = True
+        out["allow_send"] = False
+        out["primary_action"] = "save_draft"
+        out.pop("gmail_send", None)
+        out.pop("scheduled_send_at", None)
+        out.pop("scheduled_send_display", None)
+        if not is_reply and isinstance(out.get("draft"), dict):
+            out["draft"].pop("proposalId", None)
+        raw_aff = payload.get("affordances")
+        if isinstance(raw_aff, dict):
+            out["affordances"] = {
+                "allow_send": False,
+                "allow_save_draft": bool(raw_aff.get("allow_save_draft", True)),
+                "rendered_actions": (
+                    [str(a) for a in raw_aff["rendered_actions"][:4] if isinstance(a, str)]
+                    if isinstance(raw_aff.get("rendered_actions"), list)
+                    else ["save_draft"]
+                ),
+            }
+    raw_offer_rev = payload.get("offer_revision")
+    if raw_offer_rev is None:
+        raw_offer_rev = draft_src.get("offer_revision")
+    offer_rev = _mail_revision_value(raw_offer_rev)
+    if offer_rev is not None:
         out["offer_revision"] = offer_rev
-    elif isinstance(offer_rev, str) and offer_rev.strip():
-        out["offer_revision"] = offer_rev.strip()[:128]
-    draft_rev = payload.get("draft_revision")
-    if draft_rev is None:
-        draft_rev = draft_src.get("draft_revision")
-    if isinstance(draft_rev, int) and not isinstance(draft_rev, bool) and draft_rev >= 0:
+    raw_draft_rev = payload.get("draft_revision")
+    if raw_draft_rev is None:
+        raw_draft_rev = draft_src.get("draft_revision")
+    draft_rev = _mail_revision_value(raw_draft_rev)
+    if draft_rev is not None:
         out["draft_revision"] = draft_rev
-    elif isinstance(draft_rev, str) and draft_rev.strip():
-        out["draft_revision"] = draft_rev.strip()[:128]
 
 
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
@@ -2193,7 +2234,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
         if scheduled_display:
             out["scheduled_send_display"] = scheduled_display
-        _pass_through_mail_draft_interop(payload, out)
+        _attach_mail_draft_interop(payload, out, is_reply=True)
         return out
 
     if tool_name == "open_gmail_information_request_reply":
@@ -2271,7 +2312,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         ]
         if omitted:
             out["attachments_omitted"] = omitted
-    _pass_through_mail_draft_interop(payload, out)
+    _attach_mail_draft_interop(payload, out, is_reply=False)
     return out
 
 

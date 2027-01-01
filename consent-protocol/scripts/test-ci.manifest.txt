@@ -2131,4 +2131,5 @@ tests/test_kgp_memory_core_pr7_hardening.py
 # 3-state dispatch status, executed=False undo guard, zero undeclared live-object name borrowing).
 tests/test_capability_contract.py
 tests/test_jhumma_p0_harness_replay.py
+tests/test_jhumma_p0_mail_replay.py
 tests/test_jhumma_p0_calendar_location_replay.py

@@ -13,14 +13,17 @@ vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: (
 const id = "1234567890-abcdefghijk.apps.googleusercontent.com";
 const opts = { platform: "web", vaultOwnerCapability: "fixture" };
 const requestCode = vi.fn();
+let includeGrantedScopes: boolean | undefined;
 let callback: (response: { code?: string; error?: string }) => void;
 let refused: (error?: { type?: string }) => void;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  includeGrantedScopes = undefined;
   advanceVaultSessionEpoch();
   publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
-  vi.stubGlobal("google", { accounts: { oauth2: { initCodeClient: (options: { callback: typeof callback; error_callback: typeof refused }) => {
+  vi.stubGlobal("google", { accounts: { oauth2: { initCodeClient: (options: { include_granted_scopes: boolean; callback: typeof callback; error_callback: typeof refused }) => {
+    includeGrantedScopes = options.include_granted_scopes;
     callback = options.callback;
     refused = options.error_callback;
     return { requestCode };
@@ -28,7 +31,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   request.mockImplementation(async (route, init) => Response.json(init.method === "GET"
     ? { connectorId: route.split("/").at(-1), browserClientId: id, status: "absent" }
-    : { status: "connected" }));
+    : { connectorId: route.split("/").at(-1), status: "connected" }));
   prepare.mockImplementation(async () => Response.json({ status: "ready", transition: { id: "gct_" + "a".repeat(32), nonce: "b".repeat(43) } }));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -36,6 +39,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 // Google opens straight from the click that started the connection: no confirmation dialog first.
 async function popup() {
   await vi.waitFor(() => expect(requestCode).toHaveBeenCalledOnce());
+  expect(includeGrantedScopes).toBe(true);
   expect(document.querySelector("dialog")).toBeNull();
 }
 

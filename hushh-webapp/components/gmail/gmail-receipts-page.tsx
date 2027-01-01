@@ -11,7 +11,6 @@ import { PrivateMailOverview } from "./private-mail-overview";
 import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
-import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { usePathname } from "next/navigation";
@@ -201,7 +200,6 @@ function MailPageContent({
   const nativeFrame = useRef<HTMLDivElement>(null);
   const { user, loading, userId } = useAuth();
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
-  const { confirmTransition, transitionDialog } = useGoogleConnectorTransitionReview(userId ?? undefined, snapshotVaultSessionEpoch());
   const [showVaultUnlock, setShowVaultUnlock] = useState(false);
   const [gmailActionBusy, setGmailActionBusy] = useState<
     "connect" | "disconnect" | null
@@ -589,7 +587,6 @@ function MailPageContent({
       if (!vaultKey || !vaultOwnerToken || !isVaultUnlocked) { toast.error('Unlock your vault to connect Google.'); return false; }
       const outcome = await connectGoogleConnector('gmail', {
         vaultOwnerCapability: vaultOwnerToken,
-        confirmLegacyTransition: confirmTransition,
         isCurrent: () => gmailOwnerIdRef.current === operationOwner,
       });
       if (gmailOwnerIdRef.current !== operationOwner) return false;
@@ -868,7 +865,7 @@ function MailPageContent({
         return false;
       }
     })();
-  }, [confirmTransition, gmail.status?.private_agent_required, gmailActionBusy, journeyVariant, mailSession, preserveGmailModify, privateMail, refreshGmailStatus, standaloneKyc, user, userId, vaultKey, vaultOwnerToken, isVaultUnlocked]);
+  }, [gmail.status?.private_agent_required, gmailActionBusy, journeyVariant, mailSession, preserveGmailModify, privateMail, refreshGmailStatus, standaloneKyc, user, userId, vaultKey, vaultOwnerToken, isVaultUnlocked]);
 
   const handleEnableGmailSend = useCallback(() => {
     return handleConnectGmail("send");
@@ -880,7 +877,7 @@ function MailPageContent({
   const openVaultUnlock = useCallback(() => setShowVaultUnlock(true), []);
   const privateMailboxConnect = usePrivateMailboxConnect({
     ownerId: userId, vaultOwnerToken, busy: gmailActionBusy !== null, setBusy: setMailConnectBusy,
-    isOwnerCurrent: isMailOwnerCurrent, confirmTransition, session: mailSession, onUnlock: openVaultUnlock,
+    isOwnerCurrent: isMailOwnerCurrent, session: mailSession, onUnlock: openVaultUnlock,
   });
   const connectPrivateMailbox = privateMailboxConnect.connect;
   const addPrivateMailbox = useCallback(() => void connectPrivateMailbox({ mode: "add" }), [connectPrivateMailbox]);
@@ -1465,7 +1462,6 @@ function MailPageContent({
         dataState: isConnected ? "loaded" : "unavailable-valid",
       }}
     >
-      {transitionDialog}
       <AppPageHeaderRegion
         className={
           undefined

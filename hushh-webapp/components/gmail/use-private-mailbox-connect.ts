@@ -9,7 +9,6 @@ import {
   connectGoogleConnector,
   connectRefusalMessage,
   signInWasCancelled,
-  type GoogleConnectorConnectOptions,
 } from "@/lib/one/google-native-connect";
 
 type MailboxSession = { include: (accountId: string) => void; refresh: () => void };
@@ -23,7 +22,6 @@ export type PrivateMailboxConnectInput = {
   setBusy: (busy: boolean) => void;
   /** False once the signed-in owner changed while Google was open. */
   isOwnerCurrent: (ownerId: string) => boolean;
-  confirmTransition?: GoogleConnectorConnectOptions["confirmLegacyTransition"];
   session: MailboxSession | null | undefined;
   onUnlock: () => void;
 };
@@ -36,7 +34,7 @@ const UNREACHABLE = "Mail could not be connected.";
  * it: adding stays adding, reconnecting stays the same mailbox.
  */
 export function usePrivateMailboxConnect(input: PrivateMailboxConnectInput) {
-  const { ownerId, vaultOwnerToken, busy, setBusy, isOwnerCurrent, confirmTransition, session, onUnlock } = input;
+  const { ownerId, vaultOwnerToken, busy, setBusy, isOwnerCurrent, session, onUnlock } = input;
   const [refusal, setRefusal] = useState<{ intent: PrivateMailboxConnectIntent; message: string } | null>(null);
   useEffect(() => { setRefusal(null); }, [ownerId]);
 
@@ -50,7 +48,6 @@ export function usePrivateMailboxConnect(input: PrivateMailboxConnectInput) {
       const outcome = await connectGoogleConnector("gmail", {
         vaultOwnerCapability: vaultOwnerToken,
         ...(intent.mode === "upgrade" ? { upgradeCustody: true } : { mailAccount: intent }),
-        confirmLegacyTransition: confirmTransition,
         isCurrent: () => isOwnerCurrent(owner),
       });
       if (!isOwnerCurrent(owner) || ("code" in outcome && signInWasCancelled(outcome.code))) return;
@@ -81,7 +78,7 @@ export function usePrivateMailboxConnect(input: PrivateMailboxConnectInput) {
     } finally {
       if (isOwnerCurrent(owner)) setBusy(false);
     }
-  }, [busy, confirmTransition, isOwnerCurrent, onUnlock, ownerId, session, setBusy, vaultOwnerToken]);
+  }, [busy, isOwnerCurrent, onUnlock, ownerId, session, setBusy, vaultOwnerToken]);
 
   const retry = refusal ? () => { void connect(refusal.intent); } : null;
   return { connect, refusal: refusal?.message ?? null, retry };

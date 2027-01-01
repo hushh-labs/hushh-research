@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiService } from "@/lib/services/api-service";
 import {
-  PrivateMailCustodyUpgradeRequiredError,
+  PrivateMailCustodyUpgradeRequiredError, privateGoogleStatus, notifyPrivateGoogleConnectorChanged,
   confirmPrivateGoogleAction, disconnectPrivateGoogleAccount, privateGoogleAccounts, privateMailAccounts,
 } from "@/lib/services/private-google-connections";
 
@@ -55,6 +55,81 @@ describe("owner Google account inventory", () => {
     expect((upgradeError as PrivateMailCustodyUpgradeRequiredError).accounts).toMatchObject([hub]);
     serve(local);
     expect(await privateMailAccounts()).toMatchObject([local]);
+  });
+
+  it.each([true, false])("recovers only a current account list when a late save retires it (%s)", async (mounted) => {
+    const request = vi.mocked(ApiService.ownerPodRequest);
+    request.mockClear();
+    let finish!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+    let current = true;
+    const pending = privateGoogleAccounts("calendar", undefined, { isCurrent: () => current });
+    const { invalidatePrivateGoogleConnectionCache } = await import("@/lib/services/private-google-connections");
+    invalidatePrivateGoogleConnectionCache("calendar");
+    current = mounted;
+    if (mounted) serve(local);
+    finish(Response.json({ accounts: [] }));
+    if (mounted) await expect(pending).resolves.toMatchObject([local]);
+    else await expect(pending).rejects.toThrow("account list changed");
+    expect(request).toHaveBeenCalledTimes(mounted ? 2 : 1);
+  });
+
+  it.each(["absent", "connected", "needs_reauth", "new save", "new owner"] as const)(
+    "retires only the pending verification for a confirmed disconnect (%s)", async scenario => {
+      const { publishValidatedAuthSessionOwner } = await import("@/lib/auth/session-owner");
+      const { recordGoogleReceipt, googleVerificationTarget, googleVerificationPending } =
+        await import("@/lib/connections/google-access-receipt");
+      const owner = "test-owner";
+      const second = "b".repeat(32);
+      const ok = { ok: true, status: "connected" } as const;
+      const pending = { ...ok, legacyCleanup: "unconfirmed" } as const;
+      publishValidatedAuthSessionOwner(owner);
+      try {
+        recordGoogleReceipt(owner, "gmail", { ...pending, accountId: local.accountId });
+        recordGoogleReceipt(owner, "gmail", { ...pending, accountId: second });
+        let finish!: (response: Response) => void;
+        vi.mocked(ApiService.ownerPodRequest).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+        const deletion = disconnectPrivateGoogleAccount("gmail", local.accountId, local.credentialId);
+        if (scenario === "new owner") publishValidatedAuthSessionOwner("different-owner");
+        if (scenario === "new save") recordGoogleReceipt(owner, "gmail", { ...pending, accountId: local.accountId });
+        const status = scenario.startsWith("new ") ? "absent" : scenario;
+        finish(Response.json({ accountId: local.accountId, providerRevoked: null, status }));
+        await deletion;
+        expect(googleVerificationPending(owner, "gmail")).toBe(true);
+        recordGoogleReceipt(owner, "gmail", { ...ok, accountId: second });
+        expect(googleVerificationTarget(owner, "gmail")).toBe(scenario === "absent" ? undefined : local.accountId);
+        expect(googleVerificationPending(owner, "gmail")).toBe(scenario !== "absent");
+      } finally {
+        recordGoogleReceipt(owner, "gmail", { ...ok, accountId: local.accountId });
+        recordGoogleReceipt(owner, "gmail", { ...ok, accountId: second });
+        publishValidatedAuthSessionOwner(null);
+      }
+    },
+  );
+
+  it("keeps a revoked Calendar grant out of both caches when earlier reads settle last", async () => {
+    const request = vi.mocked(ApiService.ownerPodRequest);
+    let finishAccounts!: (response: Response) => void;
+    let finishStatus!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>(resolve => { finishAccounts = resolve; }));
+    request.mockReturnValueOnce(new Promise<Response>(resolve => { finishStatus = resolve; }));
+    const accounts = privateGoogleAccounts("calendar");
+    const status = privateGoogleStatus("calendar");
+
+    notifyPrivateGoogleConnectorChanged("calendar");
+    serve();
+    request.mockResolvedValueOnce(Response.json({ connectorId: "calendar", status: "absent" }));
+    await expect(privateGoogleAccounts("calendar")).resolves.toEqual([]);
+    await expect(privateGoogleStatus("calendar")).resolves.toMatchObject({ status: "absent" });
+
+    finishAccounts(Response.json({ accounts: [local] }));
+    finishStatus(Response.json({ ...local, connectorId: "calendar" }));
+    await Promise.all([accounts, status]);
+    const cached = { cacheTtlMs: 15_000 };
+    await expect(privateGoogleAccounts("calendar", undefined, cached)).resolves.toEqual([]);
+    await expect(privateGoogleStatus("calendar", undefined, cached)).resolves.toMatchObject({
+      status: "absent", capabilities: { read: false, manage: false },
+    });
   });
 
   it("uses plain human-readable error copy without internal jargon when Calendar confirm fails", async () => {

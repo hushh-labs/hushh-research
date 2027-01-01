@@ -43,6 +43,19 @@ test("a refused second account offers Try again that adds an account again", asy
   await waitFor(() => expect(result.current.retrySignIn).toBeNull());
 });
 
+test("keeps a failed Gmail retry out of a new Calendar visit", async () => {
+  google.connect.mockResolvedValueOnce({ ok: false, code: "SCOPE_NOT_GRANTED" });
+  const { result, rerender } = renderHook(
+    (visitKey: string) => usePrivateGoogleConnectorsModel({ open: true, visitKey }),
+    { initialProps: "gmail" },
+  );
+  await act(async () => { await result.current.addConnectorAccount("gmail"); });
+  expect(result.current.retrySignIn).toBeTypeOf("function");
+  rerender("calendar");
+  await waitFor(() => expect(result.current.retrySignIn).toBeNull());
+  expect(google.connect).toHaveBeenCalledTimes(1);
+});
+
 test("reconnecting an account drops the Try again of an earlier add", async () => {
   google.connect.mockResolvedValue({ ok: false, code: "SCOPE_NOT_GRANTED" });
   const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
@@ -71,6 +84,31 @@ test("connecting, adding and reconnecting Google Calendar all ask for the calend
   expect(google.connect.mock.calls.map(([, how]) => [how.includeCalendarList, how.mailAccount?.mode])).toEqual([
     [true, undefined], [true, "add"], [true, "reconnect"],
   ]);
+});
+
+test("closing Calendar invalidates the pending sign-in even after the panel reopens", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  google.connect.mockImplementationOnce(async () => {
+    await pending;
+    return { ok: false, code: "SCOPE_NOT_GRANTED" };
+  });
+  const { result, rerender } = renderHook(
+    (open: boolean) => usePrivateGoogleConnectorsModel({ open, visitKey: "calendar" }),
+    { initialProps: true },
+  );
+  let attempt!: Promise<void>;
+  act(() => { attempt = result.current.addConnectorAccount("calendar"); });
+  expect(google.connect).toHaveBeenCalledOnce();
+  const { isCurrent } = google.connect.mock.calls[0][1];
+  expect(isCurrent()).toBe(true);
+  expect(result.current.confirmation).toBeNull();
+  rerender(false);
+  rerender(true);
+  expect(isCurrent()).toBe(false);
+  await act(async () => { release(); await attempt; });
+  expect(result.current.message).toBe("");
+  expect(result.current.retrySignIn).toBeNull();
 });
 
 test("closing Google's window reports nothing", async () => {

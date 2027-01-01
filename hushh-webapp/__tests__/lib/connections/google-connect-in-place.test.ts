@@ -332,11 +332,10 @@ describe("connectGmailInPlace (native)", () => {
     placement.mockResolvedValue(true);
     mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected' });
     mocks.gmailGetStatus.mockResolvedValue({ connected: true, modify_permission_granted: true });
-    const confirmLegacyTransition = vi.fn();
-    const start = connectGmailInPlace({ owner, purpose: 'modify', vaultOwnerCapability: 'synthetic-capability', confirmLegacyTransition });
+    const start = connectGmailInPlace({ owner, purpose: 'modify', vaultOwnerCapability: 'synthetic-capability' });
     await expect(start.result).resolves.toBe('connected');
     expect(mocks.privateConnect).toHaveBeenCalledWith('gmail', { isCurrent: expect.any(Function),
-      vaultOwnerCapability: 'synthetic-capability', confirmLegacyTransition });
+      vaultOwnerCapability: 'synthetic-capability' });
     expect(mocks.connectGmail).not.toHaveBeenCalled();
     expect(mocks.gmailStartNative).not.toHaveBeenCalled();
     expect(mocks.gmailCompleteNative).not.toHaveBeenCalled();

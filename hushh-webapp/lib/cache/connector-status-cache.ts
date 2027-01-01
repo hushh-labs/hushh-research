@@ -71,7 +71,7 @@ function stripeStatusCacheKey(userId: string, vaultEpoch: number): string {
 }
 
 // Invalidation drops in-flight keys but cannot cancel an already running read.
-const pendingReads = new Set<{ userId: string }>();
+const pendingReads = new Set<{ userId: string; vaultEpoch: number; rows: Set<GoogleConnector> }>();
 let epochWatcherBound = false;
 let grantMutationWatcherBound = false;
 
@@ -104,6 +104,19 @@ type GoogleStatusRow = {
 
 function rowKey(userId: string, epoch: number, connector: GoogleConnector) {
   return `${privateGoogleCacheKey(userId, epoch)}:${connector}`;
+}
+
+/** A late save changes one login without announcing sign-in to the new chat. */
+export function invalidatePrivateGoogleConnectorStatus(
+  userId: string,
+  vaultEpoch: number,
+  connector: GoogleConnector,
+): void {
+  if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return;
+  for (const read of pendingReads) {
+    if (read.userId === userId && read.vaultEpoch === vaultEpoch) read.rows.delete(connector);
+  }
+  CacheService.getInstance()?.invalidate?.(rowKey(userId, vaultEpoch, connector));
 }
 
 function peekRow(userId: string, epoch: number, connector: GoogleConnector) {
@@ -186,11 +199,11 @@ export async function fetchPrivateGoogleConnectorStatuses(
   ensureEpochPurgeSubscription();
   const ownerCurrent = () => isVaultSessionEpochCurrent(vaultEpoch) && options.isCurrent?.() !== false;
   if (!userId || !ownerCurrent()) return null;
-  const read = { userId };
+  const connectors = options.connector ? [options.connector] : GOOGLE_CONNECTORS;
+  const read = { userId, vaultEpoch, rows: new Set(connectors) };
   const current = () => pendingReads.has(read) && ownerCurrent();
   const cache = CacheService.getInstance();
   const data: PrivateGoogleConnectorSnapshot = { statuses: {}, managed: {}, readable: {} };
-  const connectors = options.connector ? [options.connector] : GOOGLE_CONNECTORS;
   const load = async (connector: GoogleConnector) => {
     const warm = !options.force && peekRow(userId, vaultEpoch, connector);
     if (warm && warm.isFresh) {
@@ -208,7 +221,7 @@ export async function fetchPrivateGoogleConnectorStatuses(
     const row = typeof cache?.dedupe === "function"
       ? await cache.dedupe(rowKey(userId, vaultEpoch, connector), probe)
       : await probe();
-    if (!current()) return;
+    if (!current() || !read.rows.has(connector)) return;
     addRow(data, connector, row);
     writePrivateGoogleConnectorStatuses(userId, vaultEpoch, {
       statuses: { [connector]: row.status },
@@ -219,7 +232,9 @@ export async function fetchPrivateGoogleConnectorStatuses(
   pendingReads.add(read);
   try {
     await Promise.all(connectors.map(load));
-    return current() ? data : null;
+    // Unchanged siblings may still warm their own rows, but never publish a
+    // snapshot that included a login changed while another row was pending.
+    return current() && read.rows.size === connectors.length ? data : null;
   } finally {
     pendingReads.delete(read);
   }

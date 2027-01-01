@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import re
@@ -21,7 +22,7 @@ from datetime import timezone as datetime_timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from hushh_mcp.agents.email.runtime import run_email_gene
 from hushh_mcp.services.drive_links import drive_links
@@ -200,6 +201,27 @@ class MailReadOffer(BaseModel):
     #: Where the search behind this list stopped. Absent when it showed everything.
     search: MailSearchPlace | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_ambiguous_cross_account_ids(cls, data: Any) -> Any:
+        """Reject mismatched or cross-account colliding message_ids before valid_ids runs."""
+        if not isinstance(data, Mapping):
+            return data
+        raw_ids = data.get("message_ids")
+        raw_accounts = data.get("ordinal_accounts")
+        if isinstance(raw_ids, list) and isinstance(raw_accounts, list) and raw_accounts:
+            if len(raw_accounts) != len(raw_ids):
+                raise ValueError("ambiguous_cross_account_mail_offer")
+            seen_by_id: dict[str, str] = {}
+            for mid, acct in zip(raw_ids, raw_accounts, strict=True):
+                if not isinstance(mid, str) or not isinstance(acct, str):
+                    continue
+                prior = seen_by_id.get(mid)
+                if prior is not None and prior != acct:
+                    raise ValueError("ambiguous_cross_account_mail_offer")
+                seen_by_id[mid] = acct
+        return data
+
     @field_validator("ordinal_accounts")
     @classmethod
     def valid_ordinal_accounts(cls, values: list[str]) -> list[str]:
@@ -229,6 +251,25 @@ class MailReadOffer(BaseModel):
         ):
             raise ValueError("invalid_mail_offer_thread_ids")
         return values
+
+    def revision_token(self) -> str:
+        """Stable server fingerprint of this exact offer order, account binding, and threads."""
+        digest = hashlib.sha256(
+            json.dumps(
+                [
+                    self.owner_id,
+                    self.conversation_id,
+                    self.account,
+                    self.mailbox,
+                    self.created_at_ms,
+                    self.message_ids,
+                    self.thread_ids,
+                    self.ordinal_accounts,
+                ],
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        return f"off_{digest}"
 
     def message_id_at(self, ordinal: int) -> str | None:
         if 1 <= ordinal <= len(self.message_ids):
@@ -1030,7 +1071,9 @@ async def _saved_answer(
             span.status = "none"
             return None
     boxes, key = held
-    read = [box for box in boxes if box.picture]
+    read = [box for box in boxes if box.picture and not getattr(box, "refresh_failed", False)]
+    if not read:
+        return None
     answer = saved_brief(
         boxes,
         scope=scopes[plan.operation],
@@ -1052,6 +1095,13 @@ async def _saved_answer(
         offer["ordinal_accounts"] = answer.slots
     else:
         offer["pod_credential_id"] = main.connection
+    reconciled = all(getattr(box, "reconciled", True) for box in read)
+    any_failed = any(getattr(box, "refresh_failed", False) for box in boxes)
+    offer_valid = (
+        bool(answer.message_ids)
+        and len(answer.slots) == len(answer.message_ids)
+        and len(set(answer.message_ids)) == len(answer.message_ids)
+    )
     result = _result(
         conversation_id,
         answer.text,
@@ -1060,10 +1110,15 @@ async def _saved_answer(
             {"source_ref": f"mail:{n}", "label": "Mail", "kind": "message"}
             for n in range(1, len(answer.message_ids) + 1)
         ],
-        truncated=not answer.complete,
+        truncated=not answer.complete or any_failed,
         metadata_only=False,
-        coverage={"operation": "saved_brief", "may_be_partial": not answer.complete},
-        offer=offer if answer.message_ids else None,
+        coverage={
+            "operation": "saved_brief",
+            "may_be_partial": not answer.complete or any_failed,
+            "reconciled": reconciled,
+            **({"refresh_failed": True} if any_failed else {}),
+        },
+        offer=offer if offer_valid else None,
     )
     places = await _mail_places(
         gmail, user_id, require_access, list(zip(answer.slots, answer.message_ids, strict=True))

@@ -83,7 +83,7 @@ import {
   normalizeValidatedMailProposalId,
   readMailSurfaceField,
 } from "@/lib/a2ui/intent-registry";
-import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
+import type { A2uiSurfaceActionHandler } from "@/components/a2ui/a2ui-surface-view";
 import {
   A2uiEphemeralCodeBanner,
   A2uiProgressiveEditorSheet,
@@ -1172,11 +1172,7 @@ export const AgentBubble = memo(function AgentBubble({
     | ((
         surfaceId: string,
         intent: string,
-        payload?: {
-          fieldValues: A2uiSurfaceFieldValues;
-          secretRefsPresent: string[];
-          onCalendarError?: (message: string) => void;
-        },
+        payload?: Parameters<A2uiSurfaceActionHandler>[2],
       ) => Promise<void>)
     | null
   >(null);
@@ -1265,11 +1261,7 @@ export const AgentBubble = memo(function AgentBubble({
   const handleA2uiSurfaceAction = async (
     surfaceId: string,
     intent: string,
-    payload?: {
-      fieldValues: A2uiSurfaceFieldValues;
-      secretRefsPresent: string[];
-      onCalendarError?: (message: string) => void;
-    },
+    payload?: Parameters<A2uiSurfaceActionHandler>[2],
   ) => {
     const restoredA2ui = effectiveStructuredExperiences?.find(
       (item) =>
@@ -1302,6 +1294,7 @@ export const AgentBubble = memo(function AgentBubble({
       messageId: message.id,
       vaultAccess,
       onFollowUpPrompt: onA2uiFollowUpPrompt ?? onMailQuickAction,
+      isCurrent: () => (payload?.isCurrent?.() ?? true) && (connectorContinuation?.isCurrent?.(message.id) ?? true),
       onContinueConnector: connectorContinuation
         ? (provider) => {
             connectorContinuation.continueAfterConnectorSync(
@@ -1412,6 +1405,7 @@ export const AgentBubble = memo(function AgentBubble({
         ? (detail) => onA2uiSettleSurface({ ...detail, messageId: message.id })
         : undefined,
       onAppendConfirmationMessage: onA2uiAppendConfirmationMessage,
+      notifyInfo: (text) => setInlineA2uiNotice({ tone: "ok", text }),
       notifySuccess: (msg) => {
         if (!settledInline) setInlineA2uiNotice({ tone: "ok", text: msg });
       },

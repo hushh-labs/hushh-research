@@ -1099,15 +1099,15 @@ async def test_lane_2_mail_draft_interop_pass_through(monkeypatch: pytest.Monkey
             "body": "Sounds good.",
             "draft_only": True,
             "allow_send": False,
-            "offer_revision": "offer_rev_04",
-            "draft_revision": "draft_rev_01_opaque",
+            "offer_revision": "off_000000000000000000000004",
+            "draft_revision": "drf_000000000000000000000001",
         },
     )
     assert reply_projected is not None
     assert reply_projected["draft_only"] is True
     assert reply_projected["allow_send"] is False
-    assert reply_projected["offer_revision"] == "offer_rev_04"
-    assert reply_projected["draft_revision"] == "draft_rev_01_opaque"
+    assert reply_projected["offer_revision"] == "off_000000000000000000000004"
+    assert reply_projected["draft_revision"] == "drf_000000000000000000000001"
 
     # String revision tokens in open_gmail_email_draft pass through cleanly too.
     opened_str_rev = await agent_tree.open_gmail_email_draft(
@@ -1117,20 +1117,20 @@ async def test_lane_2_mail_draft_interop_pass_through(monkeypatch: pytest.Monkey
         subject="Notes",
         body="Draft body for review.",
         draft_only=True,
-        offer_revision="offer_s2",
-        draft_revision="rev_token_xyz",
+        offer_revision="off_000000000000000000000002",
+        draft_revision="drf_000000000000000000000009",
     )
     assert opened_str_rev["status"] == "draft_opened"
     assert opened_str_rev["draft_only"] is True
     assert opened_str_rev["allow_send"] is False
-    assert opened_str_rev["offer_revision"] == "offer_s2"
-    assert opened_str_rev["draft_revision"] == "rev_token_xyz"
+    assert opened_str_rev["offer_revision"] == "off_000000000000000000000002"
+    assert opened_str_rev["draft_revision"] == "drf_000000000000000000000009"
     projected_str_rev = native_chat_output._mail_draft_tool_response(
         "open_gmail_email_draft", opened_str_rev
     )
     assert projected_str_rev is not None
-    assert projected_str_rev["offer_revision"] == "offer_s2"
-    assert projected_str_rev["draft_revision"] == "rev_token_xyz"
+    assert projected_str_rev["offer_revision"] == "off_000000000000000000000002"
+    assert projected_str_rev["draft_revision"] == "drf_000000000000000000000009"
 
     # draft_only=True + scheduled_send_at must clarify instead of opening a conflicting Schedule card.
     conflict = await agent_tree.open_gmail_email_draft(

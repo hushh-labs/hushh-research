@@ -193,6 +193,230 @@ async def test_untrusted_content_cannot_lift_a_thread_limit(world, past, taint):
     past.assert_not_awaited()
 
 
+async def test_owner_words_enforce_connections_only_when_people_scope_omitted(
+    monkeypatch, world, past
+):
+    """A missed optional people_scope argument must never widen an explicit owner limit."""
+    monkeypatch.setattr(
+        action_tools, "_information_read_user_id", AsyncMock(return_value=(OWNER, None))
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_information_discovery.private_information_discovery",
+        lambda _owner: SimpleNamespace(
+            client=SimpleNamespace(read=world), list_connections=lambda **_: ROSTER
+        ),
+    )
+    context = _said("Only search my connections for Sam, not the directory")
+    assert person_lookup.search_scope(context) == "connections"
+    assert person_lookup.connections_only(context)
+    assert person_lookup.owner_said(context, ["Sam"]) == []
+
+    # Model calls list_my_connections with NO people_scope argument -> still connections-only.
+    result = await action_tools.list_my_connections(context, query="Sam")
+    assert result["people"][0]["unchecked"] == [person_lookup.DIRECTORY]
+    world.assert_not_called()
+    past.assert_not_awaited()
+
+    # Same-turn lift attempt cannot override the owner's own narrowing words.
+    person_lookup.apply_people_scope(context, "anywhere")
+    assert person_lookup.connections_only(context)
+
+    # Unrelated "outside" phrasing still does not false-positive without a limit.
+    open_context = _said("meet Sam outside work hours")
+    assert person_lookup.search_scope(open_context) == "anywhere"
+    assert person_lookup.owner_said(open_context, ["Sam"]) == ["Sam"]
+
+
+@pytest.mark.parametrize("surface", ["voice", "live_voice"])
+async def test_voice_surface_enforces_narrowing_from_typed_scope_and_owner_words(
+    monkeypatch, world, past, surface
+):
+    """Narrowing works on non-typed surfaces, whether from people_scope or owner words."""
+    directory_candidates = Mock(return_value=([], True))
+    monkeypatch.setattr(action_tools, "_directory_candidates", directory_candidates)
+    monkeypatch.setattr(
+        action_tools, "_information_read_user_id", AsyncMock(return_value=(OWNER, None))
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_information_discovery.private_information_discovery",
+        lambda _owner: SimpleNamespace(
+            client=SimpleNamespace(read=world), list_connections=lambda **_: ROSTER
+        ),
+    )
+
+    # 1. Explicit people_scope="connections" on voice must narrow even with neutral text.
+    typed_voice = _said("find Sam", surface=surface, scope="connections")
+    assert person_lookup.search_scope(typed_voice) == "connections"
+    assert person_lookup.connections_only(typed_voice)
+    with pytest.raises(action_tools.ConsentLifecycleError) as refused:
+        action_tools._resolve_person_for_information(
+            SimpleNamespace(list_connections=lambda user_id: []), OWNER, "Sam", typed_voice
+        )
+    assert refused.value.code == "PERSON_NOT_FOUND"
+    directory_candidates.assert_not_called()
+
+    # 2. Owner words on voice enforce narrowing even when model omits people_scope.
+    spoken_voice = _said("Only search my connections for Sam, not the directory", surface=surface)
+    assert person_lookup.search_scope(spoken_voice) == "connections"
+    assert person_lookup.connections_only(spoken_voice)
+    result = await action_tools.list_my_connections(spoken_voice, query="Sam")
+    assert result["people"][0]["unchecked"] == [person_lookup.DIRECTORY]
+    world.assert_not_called()
+    past.assert_not_awaited()
+
+
+async def test_word_floor_and_voice_narrowing_persist_on_later_turns(world, past):
+    """A connections-only limit from words or voice persists onto follow-up turns."""
+    # Case A: First turn narrowed via owner words with NO people_scope passed (and tool called).
+    first = _said("Only search my connections for Sam, not the directory")
+    assert person_lookup.connections_only(first)
+    follow_up = _said("Only search my connections for Sam, not the directory", "what about Jhumma?")
+    follow_up.state = first.state
+    person_lookup.apply_people_scope(follow_up, "inherit")
+    assert person_lookup.search_scope(follow_up) == "connections"
+    [person] = await _look(follow_up, "Jhumma")
+    assert person.unchecked == (person_lookup.DIRECTORY,)
+    world.assert_not_called()
+    past.assert_not_awaited()
+
+    # Case B: First turn never called a lookup tool; follow-up still inherits the word floor.
+    uncalled_follow_up = _said(
+        "Only search my connections for Sam, not the directory", "what about Jhumma?"
+    )
+    assert person_lookup.search_scope(uncalled_follow_up) == "connections"
+    assert person_lookup.owner_said(uncalled_follow_up, ["Jhumma"]) == []
+
+    # Case C: Voice narrowing persists onto a subsequent voice turn.
+    voice_first = _said("find Sam", surface="voice", scope="connections")
+    voice_later = _said("find Sam", "what about Jhumma?", surface="voice")
+    voice_later.state = voice_first.state
+    person_lookup.apply_people_scope(voice_later, "inherit")
+    assert person_lookup.search_scope(voice_later) == "connections"
+    assert person_lookup.connections_only(voice_later)
+
+
+async def test_explicit_lift_in_untainted_typed_chat_and_refusal_when_tainted_or_voice(world, past):
+    """Untainted typed_chat lifts cleanly; voice and tainted turns cannot; later words re-narrow."""
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
+    first = _said("Only search my connections for Sam, not the directory")
+    assert person_lookup.connections_only(first)
+
+    # Voice cannot lift a connections-only limit.
+    voice_lift = _said(
+        "Only search my connections for Sam, not the directory",
+        "ok check the directory for Dev",
+        surface="voice",
+    )
+    voice_lift.state = {**first.state, "temp:one_execution_surface": "voice"}
+    person_lookup.apply_people_scope(voice_lift, "anywhere")
+    assert person_lookup.connections_only(voice_lift)
+
+    # Tainted typed_chat cannot lift a connections-only limit.
+    tainted_lift = _said(
+        "Only search my connections for Sam, not the directory",
+        "ok check the directory for Dev",
+    )
+    tainted_lift.state = {**first.state, STATE_EXTERNAL_READ: tainted_lift.invocation_id}
+    person_lookup.apply_people_scope(tainted_lift, "anywhere")
+    assert person_lookup.connections_only(tainted_lift)
+
+    # Untainted typed_chat lifts cleanly and persists on a neutral follow-up turn.
+    lifted = _said(
+        "Only search my connections for Sam, not the directory",
+        "ok check the directory for Dev",
+    )
+    lifted.state = dict(first.state)
+    person_lookup.apply_people_scope(lifted, "anywhere")
+    assert person_lookup.search_scope(lifted) == "anywhere"
+    assert not person_lookup.connections_only(lifted)
+    assert person_lookup.owner_said(lifted, ["Dev"]) == ["Dev"]
+    [dev] = await _look(lifted, "Dev")
+    assert dev.status == "discoverable_unconnected"
+    assert world.called
+
+    neutral_after_lift = _said(
+        "Only search my connections for Sam, not the directory",
+        "ok check the directory for Dev",
+        "what about Nalia?",
+    )
+    neutral_after_lift.state = lifted.state
+    assert person_lookup.search_scope(neutral_after_lift) == "anywhere"
+
+    # A later narrowing after a lift enforces the limit again even without people_scope.
+    renarrowed = _said(
+        "Only search my connections for Sam, not the directory",
+        "ok check the directory for Dev",
+        "what about Nalia?",
+        "actually only search my connections for Raj",
+    )
+    renarrowed.state = neutral_after_lift.state
+    assert person_lookup.search_scope(renarrowed) == "connections"
+    assert person_lookup.connections_only(renarrowed)
+
+
+async def test_request_connection_lift_obeys_same_turn_repeat_voice_and_taint_guards(world, past):
+    """request_connection=True lifts an older connections limit only on a later untainted typed turn."""
+    from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
+    # 1. Same turn cannot lift via request_connection=True (neither word floor nor stored scope).
+    same_turn = _said("Only search my connections for Dev", scope="connections")
+    person_lookup.apply_people_scope(same_turn, "inherit", request_connection=True)
+    assert person_lookup.search_scope(same_turn) == "connections"
+    assert person_lookup.connections_only(same_turn)
+
+    # 2. Later typed turn that repeats the limit cannot lift via request_connection=True.
+    repeated_limit = _said(
+        "Only search my connections for Sam",
+        "Connect with Dev, only in my connections",
+    )
+    repeated_limit.state = dict(same_turn.state)
+    person_lookup.apply_people_scope(repeated_limit, "inherit", request_connection=True)
+    assert person_lookup.search_scope(repeated_limit) == "connections"
+    assert person_lookup.connections_only(repeated_limit)
+
+    # 3. Voice turn cannot lift via request_connection=True.
+    voice_connect = _said(
+        "Only search my connections for Sam",
+        "Connect with Dev",
+        surface="voice",
+    )
+    voice_connect.state = {**same_turn.state, "temp:one_execution_surface": "voice"}
+    person_lookup.apply_people_scope(voice_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(voice_connect) == "connections"
+    assert person_lookup.connections_only(voice_connect)
+
+    # 4. External-read tainted or connector-continuation turn cannot lift via request_connection=True.
+    tainted_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    tainted_connect.state = {**same_turn.state, STATE_EXTERNAL_READ: tainted_connect.invocation_id}
+    person_lookup.apply_people_scope(tainted_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(tainted_connect) == "connections"
+    await _look(tainted_connect, "Dev")
+    world.assert_not_called()
+    past.assert_not_awaited()
+
+    cont_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    cont_connect.state = {**same_turn.state, STATE_CONNECTOR_CONTINUATION: {"provider": "calendar"}}
+    person_lookup.apply_people_scope(cont_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(cont_connect) == "connections"
+
+    # 5. Later untainted typed owner turn lifts cleanly (both stored scope and pure word floor).
+    word_only_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    assert person_lookup.connections_only(word_only_connect)
+    person_lookup.apply_people_scope(word_only_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(word_only_connect) == "anywhere"
+
+    later_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    later_connect.state = dict(same_turn.state)
+    person_lookup.apply_people_scope(later_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(later_connect) == "anywhere"
+    assert not person_lookup.connections_only(later_connect)
+    [dev] = await _look(later_connect, "Dev")
+    assert dev.status == "discoverable_unconnected"
+    assert world.called
+
+
 def test_a_directory_selection_cannot_override_a_later_roster_limit():
     """An older picker handle must match an active connection by identity, not just name."""
     context = _said("find Lani")

@@ -3,7 +3,8 @@ import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
  * Native Google connect: PKCE on Hussh's phone client, state checked, the code
  * sent only to the agent's own door, and a web visitor sent to their phone.
  */
-import { advanceVaultSessionEpoch } from '@/lib/vault/session-epoch';
+import { peekPrivateGoogleConnectorStatuses, writePrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
+import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { ownerPodRequest, apiFetch, nativeOpen, owner } = vi.hoisted(() => ({ ownerPodRequest: vi.fn(), apiFetch: vi.fn(), nativeOpen: vi.fn(), owner: { uid: 'owner' } }));
@@ -12,6 +13,7 @@ vi.mock("@capacitor/core", () => ({ Capacitor: { getPlatform: () => "web" }, reg
 vi.mock('@/lib/services/auth-service', () => ({ AuthService: { getCurrentUser: () => owner } }));
 
 import {
+  addAccountResult,
   codeFromRedirect,
   connectGoogleConnector,
   connectRefusalMessage,
@@ -19,6 +21,7 @@ import {
   googleAuthorizationUrl,
   nativeGoogleClient,
 } from "@/lib/one/google-native-connect";
+import { privateGoogleAccounts } from "@/lib/services/private-google-connections";
 import { openGoogleConnectorAuth } from "@/lib/one/google-connector-auth";
 import { googleConnectorIntent, parseGoogleConnectorIntent, googleConnectorWantsCalendarList, googleConnectorWantsOtherContacts } from '@/lib/one/google-connector-intent';
 import { base64UrlEncode } from "@/lib/one/ai-selection-seal";
@@ -49,6 +52,43 @@ describe("google native connect", () => {
       .resolves.toEqual({ok: true, status: "connected"});
     expect(apiFetch).not.toHaveBeenCalled();
     expect(openAuthSession).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse permission flags on an explicit reconnect after unlock", async () => {
+    advanceVaultSessionEpoch();
+    ownerPodRequest.mockResolvedValueOnce(Response.json({
+      connectorId: "gmail", status: "connected", capabilities: { read: true, manage: true },
+    }));
+    const openAuthSession = vi.fn().mockRejectedValue(new Error("SIGN_IN_CANCELLED"));
+    await expect(connectGoogleConnector("gmail", {
+      platform: "ios", vaultOwnerCapability: CAPABILITY, openAuthSession, requireSignIn: true,
+    })).resolves.toEqual({ ok: false, code: "SIGN_IN_CANCELLED" });
+    expect(openAuthSession).toHaveBeenCalledOnce();
+  });
+
+  it("requires a confirmed Gmail receipt after an unfinished transition even when permissions are present", async () => {
+    const openAuthSession = vi.fn(async (url: string, redirect: string) =>
+      `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`);
+    const connect = () => connectGoogleConnector("gmail", { platform: "ios", vaultOwnerCapability: CAPABILITY, openAuthSession });
+    const ready = { connectorId: "gmail", status: "connected", capabilities: { read: true, manage: true } };
+    ownerPodRequest
+      .mockResolvedValueOnce(Response.json({ connectorId: "gmail", status: "absent" }))
+      .mockResolvedValueOnce(Response.json({ ...ready, legacyCleanup: "unconfirmed" }))
+      .mockResolvedValueOnce(Response.json(ready))
+      .mockResolvedValueOnce(Response.json({ ...ready, legacyCleanup: "unconfirmed" }))
+      .mockResolvedValueOnce(Response.json(ready))
+      .mockResolvedValueOnce(Response.json(ready))
+      .mockResolvedValueOnce(Response.json(ready));
+    try {
+      expect(await connect()).toMatchObject({ legacyCleanup: "unconfirmed" });
+      advanceVaultSessionEpoch({ renewal: true });
+      expect(await connect()).toMatchObject({ legacyCleanup: "unconfirmed" });
+      expect(await connect()).toEqual({ ok: true, status: "connected" });
+      expect(await connect()).toEqual({ ok: true, status: "connected" });
+      expect(openAuthSession).toHaveBeenCalledTimes(3);
+    } finally {
+      advanceVaultSessionEpoch();
+    }
   });
 
   it("bypasses existing-grant reuse when upgrading a legacy hub-bridged Gmail grant onto Private Pod custody", async () => {
@@ -94,26 +134,42 @@ describe("google native connect", () => {
     expect(openAuthSession).not.toHaveBeenCalled();
   });
 
-  it('auto-confirms legacy project transition silently and proceeds directly into PKCE', async () => {
-    const terms = { services: ['gmail', 'drive'], scope: 'all_google_project_grants' };
-    apiFetch.mockImplementation(async (_path, init) => new Response(JSON.stringify(JSON.parse(init.body).confirmed
-      ? { status: 'ready', transition: TRANSITION } : { status: 'confirmation_required', ...terms })));
-    const confirmLegacyTransition = vi.fn(async () => false);
-    const openAuthSession = vi.fn().mockRejectedValue(new Error('SIGN_IN_CANCELLED'));
-    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, confirmLegacyTransition, openAuthSession }))
-      .resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
-    expect(confirmLegacyTransition).not.toHaveBeenCalled();
-    expect(apiFetch).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toEqual({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: false });
-    expect(JSON.parse(apiFetch.mock.calls[1][1].body)).toEqual({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: true });
-    expect(openAuthSession).toHaveBeenCalledOnce();
+  it.each([
+    [422, { detail: [{ type: 'extra_forbidden', loc: ['body', 'connect_first'] }] }],
+    [200, { status: 'confirmation_required', services: ['gmail'], scope: 'all_google_project_grants' }],
+  ] as const)('never authorizes grant removal on a legacy API (%s)', async (status, body) => {
+    const openAuthSession = vi.fn();
+    apiFetch.mockResolvedValueOnce(Response.json(body, { status }));
+    await expect(connectGoogleConnector('calendar', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession }))
+      .resolves.toEqual({ ok: false, code: 'AGENT_NEEDS_UPDATE' });
+    expect(apiFetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toEqual({
+      user_id: 'owner', client_profile: 'hussh_ios', connect_first: true,
+    });
+    expect(openAuthSession).not.toHaveBeenCalled();
+  });
+
+  it('cancels Google sign-in without publishing an account change or writing a credential', async () => {
+    const changed = vi.fn();
+    window.addEventListener('one:private-google-connector-changed', changed);
+    try {
+      const openAuthSession = vi.fn().mockRejectedValue(new Error('SIGN_IN_CANCELLED'));
+      await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession }))
+        .resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
+      expect(apiFetch).toHaveBeenCalledOnce();
+      expect(openAuthSession).toHaveBeenCalledOnce();
+      expect(ownerPodRequest.mock.calls.some(([, init]) => init.method !== 'GET')).toBe(false);
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('one:private-google-connector-changed', changed);
+    }
   });
 
   it('refuses stale vault epoch during transition and credential-bearing transition metadata before PKCE', async () => {
     const openAuthSession = vi.fn();
     apiFetch.mockImplementation(async () => {
       advanceVaultSessionEpoch();
-      return new Response(JSON.stringify({ status: 'confirmation_required', services: ['gmail'], scope: 'all_google_project_grants' }));
+      return new Response(JSON.stringify({ status: 'ready', transition: TRANSITION }));
     });
     await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession }))
       .resolves.toEqual({ ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' });
@@ -133,6 +189,102 @@ describe("google native connect", () => {
     expect(outcome).toEqual({ ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' });
     expect(ownerPodRequest).toHaveBeenCalledTimes(1); // preflight only
     expect(ownerPodRequest.mock.calls[0][1].method).toBe('GET');
+  });
+
+  it.each(["gmail", undefined])("refuses a Calendar sign-in receipt with connectorId %s", async (connectorId) => {
+    const changed = vi.fn();
+    window.addEventListener("one:private-google-connector-changed", changed);
+    try {
+      ownerPodRequest
+        .mockResolvedValueOnce(Response.json({ connectorId: "calendar", status: "absent" }))
+        .mockResolvedValueOnce(Response.json({ connectorId, status: "connected" }));
+      const outcome = await connectGoogleConnector("calendar", {
+        platform: "ios", vaultOwnerCapability: CAPABILITY,
+        openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
+      });
+      expect(outcome).toMatchObject({ ok: false, code: "SIGN_IN_INCOMPLETE" });
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("one:private-google-connector-changed", changed);
+    }
+  });
+
+  it("distinguishes an actual Google sign-in from a duplicate account recheck", async () => {
+    const changed = vi.fn();
+    window.addEventListener('one:private-google-connector-changed', changed);
+    try {
+      const connected = { connectorId: "calendar", status: "connected" };
+      ownerPodRequest
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json({ code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "a".repeat(32), legacyCleanup: "unconfirmed" }))
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "b".repeat(32) }))
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "a".repeat(32) }));
+      const add = () => connectGoogleConnector("calendar", {
+        platform: "ios", vaultOwnerCapability: CAPABILITY, mailAccount: { mode: "add" },
+        openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
+      });
+      await expect(add()).resolves.toMatchObject({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED" });
+      const pending = await add();
+      expect(pending).toMatchObject({ ok: true, legacyCleanup: "unconfirmed" });
+      expect(addAccountResult(pending, "Calendar")).toEqual({
+        status: "not_added", message: "Sign in to Calendar again to verify your Google access.",
+      });
+      await expect(add()).resolves.toMatchObject({ ok: true, accountId: "b".repeat(32) });
+      expect(changed.mock.calls.at(-1)?.[0].detail).toEqual({ connector: "calendar", reason: "recheck" });
+      await expect(add()).resolves.toMatchObject({ ok: true, accountId: "a".repeat(32) });
+      expect(changed.mock.calls.map(([event]) => event.detail)).toEqual([
+        { connector: "calendar", reason: "recheck" },
+        { connector: "calendar", reason: "recheck" },
+        { connector: "calendar", reason: "recheck" },
+        { connector: "calendar", reason: "changed", signedIn: true },
+      ]);
+    } finally {
+      window.removeEventListener('one:private-google-connector-changed', changed);
+    }
+  });
+
+  it("drops cached accounts after a late save without resuming another chat", async () => {
+    let current = true;
+    const changed = vi.fn();
+    const accounts = () => privateGoogleAccounts("calendar", undefined, { cacheTtlMs: 60_000 });
+    const epoch = snapshotVaultSessionEpoch();
+    const cachedCalendar = () => peekPrivateGoogleConnectorStatuses(owner.uid, epoch)?.data.statuses.calendar;
+    writePrivateGoogleConnectorStatuses(owner.uid, epoch, {
+      statuses: { calendar: "absent" }, readable: { calendar: false }, managed: { calendar: false },
+    });
+    expect(cachedCalendar()).toBe("absent");
+    const before = { connectorId: "calendar", status: "absent" };
+    const saved = { connectorId: "calendar", status: "connected" };
+    ownerPodRequest
+      .mockResolvedValueOnce(Response.json({ accounts: [] }))
+      .mockResolvedValueOnce(Response.json(before))
+      .mockImplementationOnce(async () => {
+        current = false;
+        return Response.json(saved);
+      })
+      .mockResolvedValueOnce(Response.json({ accounts: [] }));
+    window.addEventListener("one:private-google-connector-changed", changed);
+    try {
+      await accounts();
+      await accounts();
+      expect(ownerPodRequest).toHaveBeenCalledOnce();
+      const result = await connectGoogleConnector("calendar", {
+        platform: "ios", vaultOwnerCapability: CAPABILITY, isCurrent: () => current,
+        openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
+      });
+      expect(result.ok).toBe(false);
+      expect(changed).not.toHaveBeenCalled();
+      expect(cachedCalendar()).toBeUndefined();
+      await accounts();
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+      expect(ownerPodRequest.mock.calls[3][0]).toBe("connectors/calendar/accounts");
+    } finally {
+      window.removeEventListener("one:private-google-connector-changed", changed);
+    }
   });
 
   it("makes an RFC 7636 S256 pair", async () => {
@@ -179,17 +331,19 @@ describe("google native connect", () => {
     expect(sent.mailAccount).toBeUndefined(); // Existing permission upgrades keep their legacy behavior.
     expect(apiFetch).toHaveBeenCalledWith('/api/one/google/connect/transition/prepare', expect.objectContaining({
       headers: expect.objectContaining({ 'X-Hushh-Consent': CAPABILITY }),
-      body: JSON.stringify({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: false }),
+      body: JSON.stringify({ user_id: 'owner', client_profile: 'hussh_ios', connect_first: true }),
     }));
     expect(JSON.stringify(apiFetch.mock.calls)).not.toContain('4/0Acode');
     expect(sent.codeVerifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
   });
 
-  it('keeps reconnect identity inside the credential sent to the owner pod', async () => {
+  it.each(['a'.repeat(32), 'b'.repeat(32), undefined])('matches a reconnect receipt to the requested account (%s)', async (accountId) => {
     const mailAccount = { mode: 'reconnect' as const, accountId: 'a'.repeat(32), credentialId: '11111111-2222-4333-8444-555555555555' };
+    ownerPodRequest.mockImplementation(async () => Response.json({ connectorId: "gmail", status: "connected", accountId }));
     const outcome = await connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, mailAccount,
       openAuthSession: async url => `${nativeGoogleClient('ios')!.redirectUri}?code=synthetic&state=${new URL(url).searchParams.get('state')}` });
-    expect(outcome.ok).toBe(true);
+    expect(outcome.ok).toBe(accountId === mailAccount.accountId);
+    if (!outcome.ok) expect(outcome.code).toBe("SIGN_IN_INCOMPLETE");
     const [, init] = ownerPodRequest.mock.calls.find(([, options]) => options.method === 'PUT')!;
     expect(JSON.parse(init.body).mailAccount).toEqual(mailAccount);
     expect(JSON.stringify(apiFetch.mock.calls)).not.toContain(mailAccount.accountId);

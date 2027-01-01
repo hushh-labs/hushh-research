@@ -4,7 +4,11 @@ import {
   CALENDAR_WRITE_FAILURE_BY_REASON,
   GoogleCalendarError,
 } from './google-calendar-transport';
-import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from '@/lib/auth/session-owner';
+import { pendingGoogleDisconnect } from '@/lib/connections/google-access-receipt';
+import {
+  getAuthSessionGeneration, subscribeAuthSessionGeneration,
+  snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent,
+} from '@/lib/auth/session-owner';
 import { isFilesWakingError } from '@/lib/files/local-error';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from '@/lib/vault/session-epoch';
@@ -19,6 +23,9 @@ const statusCache = new Map<string, CacheEntry<PrivateGoogleStatus>>();
 const statusInFlight = new Map<string, Promise<PrivateGoogleStatus>>();
 const accountsCache = new Map<string, CacheEntry<PrivateGoogleAccount[]>>();
 const accountsInFlight = new Map<string, Promise<PrivateGoogleAccount[]>>();
+// A result can still reach a mounted reader after its cache slot is retired.
+// The private inventory has four connector keys, independent of login count.
+const inventoryRevisions = new Map<GoogleConnector, number>();
 let cacheSubscribed = false;
 
 function ensureConnectionCacheSubscribed(): void {
@@ -40,8 +47,10 @@ export function invalidatePrivateGoogleConnectionCache(connector?: GoogleConnect
     statusInFlight.clear();
     accountsCache.clear();
     accountsInFlight.clear();
+    inventoryRevisions.clear();
     return;
   }
+  inventoryRevisions.set(connector, (inventoryRevisions.get(connector) ?? 0) + 1);
   const prefix = `${connector}:`;
   for (const key of Array.from(statusCache.keys())) if (key.startsWith(prefix)) statusCache.delete(key);
   for (const key of Array.from(statusInFlight.keys())) if (key.startsWith(prefix)) statusInFlight.delete(key);
@@ -138,6 +147,8 @@ export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = 'one:private-google-connector-ch
 export type PrivateGoogleConnectorChangedDetail = {
   connector: GoogleConnector;
   reason: 'changed' | 'recheck';
+  /** Only the Pod's verified sign-in response may resume a waiting conversation. */
+  signedIn?: true;
 };
 
 /** Read failures ask for verification. Completed grant mutations invalidate immediately. */
@@ -149,13 +160,14 @@ export function notifyMailGrantsChanged(reason: 'changed' | 'recheck' = 'changed
 /** Immediate cross-surface invalidation across Chat cards, status caches, and Connectors panels. */
 export function notifyPrivateGoogleConnectorChanged(
   connector: GoogleConnector,
-  reason: 'changed' | 'recheck' = 'changed',
+  change: 'changed' | 'recheck' | 'signed_in' = 'changed',
 ) {
+  const reason = change === 'signed_in' ? 'changed' : change;
   invalidatePrivateGoogleConnectionCache(connector);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent<PrivateGoogleConnectorChangedDetail>(PRIVATE_GOOGLE_CONNECTOR_CHANGED, {
-        detail: { connector, reason },
+        detail: change === 'signed_in' ? { connector, reason, signedIn: true } : { connector, reason },
       }),
     );
   }
@@ -224,6 +236,22 @@ const ACCOUNT_LIST_ABSENT = [404, 405, 501];
 export async function privateGoogleAccounts(
   connector: GoogleConnector,
   signal?: AbortSignal,
+  options?: { force?: boolean; cacheTtlMs?: number; isCurrent?: () => boolean },
+): Promise<PrivateGoogleAccount[]> {
+  if (!options?.isCurrent) return readAccountRows(connector, signal, options);
+  const scope = connectionCacheScope(connector);
+  const current = () => !signal?.aborted && options.isCurrent?.() && scope === connectionCacheScope(connector);
+  for (let attempt = 0; attempt < 2 && current(); attempt++) {
+    const revision = inventoryRevisions.get(connector);
+    const rows = await readAccountRows(connector, signal, options);
+    if (current() && revision === inventoryRevisions.get(connector)) return rows;
+  }
+  throw new Error("The Google account list changed. Check again.");
+}
+
+async function readAccountRows(
+  connector: GoogleConnector,
+  signal?: AbortSignal,
   options?: { force?: boolean; cacheTtlMs?: number },
 ): Promise<PrivateGoogleAccount[]> {
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
@@ -275,11 +303,13 @@ export async function privateGoogleAccounts(
       return { ...details, credentialId: id,
         ...(connector === 'gmail' && { receiptSyncAvailable: connected && item.receiptSyncAvailable === true }) };
     });
-    if (connectionCacheScope(connector) === key) {
+    return parsed;
+  })().then(parsed => {
+    if (accountsInFlight.get(key) === fetchPromise && connectionCacheScope(connector) === key) {
       accountsCache.set(key, { value: parsed, expiresAt: Date.now() + PRIVATE_GOOGLE_READ_TTL_MS });
     }
     return parsed;
-  })().finally(() => {
+  }).finally(() => {
     if (accountsInFlight.get(key) === fetchPromise) accountsInFlight.delete(key);
   });
   accountsInFlight.set(key, fetchPromise);
@@ -312,11 +342,14 @@ export async function disconnectPrivateGoogleAccount(
 ): Promise<{ disconnected: boolean; providerRevoked: boolean | null }> {
   if (!/^[a-f0-9]{32}$/.test(accountId)) throw new Error('Unsupported account.');
   if (typeof credentialId !== 'string' || !POD_CREDENTIAL.test(credentialId)) throw new Error('Unsupported account connection.');
+  const session = snapshotValidatedAuthSessionOwner();
+  const release = session && pendingGoogleDisconnect(session.userId, connector, accountId);
   const response = await ApiService.ownerPodRequest(`connectors/${connector}/accounts/${accountId}?credential_id=${credentialId}`, { method: 'DELETE' });
   if (!response.ok) throw new Error('Your private agent could not disconnect this account.');
   const value = await response.json() as { accountId?: string; status?: string; providerRevoked?: unknown };
   if (value.accountId !== accountId || !['absent', 'connected', 'needs_reauth'].includes(value.status ?? '') ||
       ![true, false, null].includes(value.providerRevoked as boolean | null)) throw new Error('Your private agent could not confirm the disconnect. Refresh and try again.');
+  if (value.status === 'absent' && session && isValidatedAuthSessionOwnerCurrent(session)) release?.();
   if (value.status === 'absent' || value.status === 'needs_reauth') {
     notifyPrivateGoogleConnectorChanged(connector);
   }
@@ -366,11 +399,13 @@ export async function privateGoogleStatus(
       ...(connector === 'calendar' && connected && typeof value.accountEmail === 'string' && /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(value.accountEmail)
         ? { accountEmail: value.accountEmail } : {}),
     };
-    if (connectionCacheScope(connector) === key) {
+    return parsed;
+  })().then(parsed => {
+    if (statusInFlight.get(key) === fetchPromise && connectionCacheScope(connector) === key) {
       statusCache.set(key, { value: parsed, expiresAt: Date.now() + PRIVATE_GOOGLE_READ_TTL_MS });
     }
     return parsed;
-  })().finally(() => {
+  }).finally(() => {
     if (statusInFlight.get(key) === fetchPromise) statusInFlight.delete(key);
   });
   statusInFlight.set(key, fetchPromise);

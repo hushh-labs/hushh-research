@@ -92,6 +92,9 @@ for (const width of [320, 390, 768, 1280]) for (const theme of ["light", "dark"]
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const accept = page.getByRole("dialog");
     await expect(accept.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await expect(accept.getByRole("radio", { name: "This event", exact: true })).toBeChecked();
+    await expect(accept.getByLabel("Message", { exact: true })).toHaveValue(/Yes, I’ll be there for “QA Standup” on Wed 14 Oct/);
+    await accept.getByRole("radio", { name: "All events", exact: true }).click();
     await expect(accept.getByLabel("Message", { exact: true })).toHaveValue(/Yes, I’ll be there for all the “QA Standup” meetings\./);
     await shot("series-accept");
     await measured(accept, width);
@@ -101,7 +104,7 @@ for (const width of [320, 390, 768, 1280]) for (const theme of ["light", "dark"]
     // Maybe asks the same question in the same place.
     await card.getByRole("button", { name: "Maybe QA Standup", exact: true }).click();
     const maybe = page.getByRole("dialog", { name: "Reply Maybe" });
-    await expect(maybe.getByRole("radio", { name: "All events", exact: true })).toBeChecked();
+    await expect(maybe.getByRole("radio", { name: "This event", exact: true })).toBeChecked();
     await shot("series-maybe");
     await measured(maybe, width);
     await maybe.getByRole("button", { name: "Close", exact: true }).click();
@@ -118,18 +121,18 @@ for (const width of [320, 390, 768, 1280]) for (const theme of ["light", "dark"]
 
     await page.getByRole("button", { name: "Decline QA Standup", exact: true }).click();
     const decline = page.getByRole("dialog", { name: "Decline invitation" });
-    await expect(decline.getByRole("radio", { name: "All events", exact: true })).toBeChecked();
-    await shot("series-decline");
+    await expect(decline.getByRole("radio", { name: "This event", exact: true })).toBeChecked();
+    await expect(decline.getByLabel("Message", { exact: true })).toHaveValue(/Sorry, I can’t make “QA Standup” on Wed 14 Oct/);
+    await shot("single-decline");
     const controls = await measured(decline, width);
     const before = (await decline.boundingBox())!;
     const [single, following, series] = controls;
     expect(Math.abs(single!.left - series!.right)).toBeLessThanOrEqual(1);
     expect(following!.name).toBe("This and following");
-    await decline.getByRole("radio", { name: "This event", exact: true }).click();
-    await expect(decline.getByLabel("Message", { exact: true })).toHaveValue(/Sorry, I can’t make “QA Standup” on Wed 14 Oct/);
-    await shot("single-decline");
-    expect((await decline.boundingBox())!.width).toBe(before.width);
     await decline.getByRole("radio", { name: "All events", exact: true }).click();
+    await expect(decline.getByLabel("Message", { exact: true })).toHaveValue(/Sorry, I can’t make all the “QA Standup” meetings\./);
+    await shot("series-decline");
+    expect((await decline.boundingBox())!.width).toBe(before.width);
     await decline.getByRole("button", { name: "Reply without email", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(answers).toHaveLength(1);
