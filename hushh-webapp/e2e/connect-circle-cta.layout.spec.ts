@@ -11,10 +11,14 @@ import {
 
 // Relative, not "@/": the e2e tsconfig deliberately carries no path aliases.
 import {
+  CONNECT_SEARCH_CLEAR_BUTTON_CLASSNAME,
+  CONNECT_SEARCH_ICON_CLASSNAME,
   CONNECT_SEARCH_INPUT_CLASSNAME,
-  CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
-  CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
   CONNECT_SEARCH_PLACEHOLDER,
+  CONNECT_SEARCH_SHELL_CLASSNAME,
+  CONNECT_SEARCH_SHELL_CLEARABLE_CLASSNAME,
+  CONNECT_SEARCH_SHELL_PLAIN_CLASSNAME,
+  CONNECT_SEARCH_VIEWPORT_CLASSNAME,
 } from "../app/connect/connect-search-layout";
 import {
   CONNECT_CONNECTIONS_SUMMARY_CHEVRON_CLASSNAME,
@@ -416,9 +420,14 @@ test("semantic button typography preserves the disabled-state opacity", async ({
 
 const SEARCH_CANDIDATES = [
   ...INPUT_CLASSNAME.split(/\s+/),
+  ...CONNECT_SEARCH_SHELL_CLASSNAME.split(/\s+/),
+  ...CONNECT_SEARCH_SHELL_CLEARABLE_CLASSNAME.split(/\s+/),
+  ...CONNECT_SEARCH_SHELL_PLAIN_CLASSNAME.split(/\s+/),
+  ...CONNECT_SEARCH_ICON_CLASSNAME.split(/\s+/),
+  ...CONNECT_SEARCH_VIEWPORT_CLASSNAME.split(/\s+/),
   ...CONNECT_SEARCH_INPUT_CLASSNAME.split(/\s+/),
-  ...CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME.split(/\s+/),
-  ...CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME.split(/\s+/),
+  ...CONNECT_SEARCH_CLEAR_BUTTON_CLASSNAME.split(/\s+/),
+  "size-3.5",
   "block",
   "w-full",
   "relative",
@@ -438,17 +447,23 @@ const SEARCH_CANDIDATES = [
   "shrink-0",
 ];
 
-/** The row exactly as Connect builds it: one full-width search field. */
+/** The row exactly as Connect builds it: one full-width compact search field. */
 const searchRowBody = (empty: boolean) => `<div class="block w-full">
-  <div class="relative">
-    <input data-testid="connect-search" placeholder="${CONNECT_SEARCH_PLACEHOLDER}"
-      type="text" data-slot="input" class="${cn(
-        INPUT_CLASSNAME,
-        CONNECT_SEARCH_INPUT_CLASSNAME,
-        empty
-          ? CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME
-          : CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
-      )}" />
+  <div data-testid="connect-search-shell" class="${cn(
+    CONNECT_SEARCH_SHELL_CLASSNAME,
+    empty
+      ? CONNECT_SEARCH_SHELL_PLAIN_CLASSNAME
+      : CONNECT_SEARCH_SHELL_CLEARABLE_CLASSNAME,
+  )}">
+    <svg aria-hidden="true" viewBox="0 0 16 16" class="${CONNECT_SEARCH_ICON_CLASSNAME}"></svg>
+    <div class="${CONNECT_SEARCH_VIEWPORT_CLASSNAME}">
+      <input data-testid="connect-search" placeholder="${CONNECT_SEARCH_PLACEHOLDER}"
+        type="text" data-slot="input" class="${cn(
+          INPUT_CLASSNAME,
+          CONNECT_SEARCH_INPUT_CLASSNAME,
+        )}" />
+    </div>
+    ${empty ? "" : `<button type="button" aria-label="Clear search" class="${CONNECT_SEARCH_CLEAR_BUTTON_CLASSNAME}"><svg aria-hidden="true" viewBox="0 0 16 16" class="size-3.5"></svg></button>`}
   </div>
 </div>`;
 
@@ -460,28 +475,38 @@ const searchRowBody = (empty: boolean) => `<div class="block w-full">
  * per-character average is wrong by enough to make a fit assertion meaningless.
  */
 function probePlaceholder(text: string) {
+  const shell = document.querySelector(
+    '[data-testid="connect-search-shell"]',
+  ) as HTMLElement | null;
   const node = document.querySelector(
     '[data-testid="connect-search"]',
   ) as HTMLInputElement | null;
-  if (!node) throw new Error("missing search field");
+  if (!shell || !node) throw new Error("missing search field");
 
   const style = getComputedStyle(node);
+  const rect = node.getBoundingClientRect();
+  const shellRect = shell.getBoundingClientRect();
+  const scaleX = node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1;
   const available =
-    node.clientWidth -
-    parseFloat(style.paddingLeft) -
-    parseFloat(style.paddingRight);
+    (node.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight)) *
+    scaleX;
 
   const ruler = document.createElement("span");
   ruler.textContent = text;
   ruler.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${style.font};letter-spacing:${style.letterSpacing}`;
   document.body.appendChild(ruler);
-  const needed = ruler.getBoundingClientRect().width;
+  const needed = ruler.getBoundingClientRect().width * scaleX;
   ruler.remove();
 
   return {
     available,
     needed,
     fontSize: style.fontSize,
+    visualFontSize: parseFloat(style.fontSize) * scaleX,
+    shellHeight: shellRect.height,
+    shellWidth: shellRect.width,
     inputSize: style.getPropertyValue("--connect-input-size").trim(),
     family: style.fontFamily,
   };
@@ -506,6 +531,8 @@ test.describe("Connect search row", () => {
       );
       expect(current.inputSize).toBe("16px");
       expect(current.fontSize).toBe(current.inputSize);
+      expect(current.visualFontSize).toBeCloseTo(14, 1);
+      expect(current.shellHeight).toBeCloseTo(36, 0.5);
       expect(current.family).toContain("Google Sans Flex");
 
       // Allow only subpixel rounding across engines.
@@ -534,6 +561,8 @@ test.describe("Connect search row", () => {
       CONNECT_SEARCH_PLACEHOLDER,
     );
     expect(current.fontSize).toBe("14px");
+    expect(current.visualFontSize).toBeCloseTo(14, 1);
+    expect(current.shellHeight).toBeCloseTo(36, 0.5);
     expect(current.family).toContain("Google Sans Flex");
   });
 
@@ -567,7 +596,7 @@ test.describe("Connect search row", () => {
     );
 
     // An empty field has no clear button in it, so it should not be holding
-    // 44px back from the only thing it is showing.
+    // 36px back from the only thing it is showing.
     expect(empty.available).toBeGreaterThan(typed.available);
   });
 
@@ -582,7 +611,7 @@ test.describe("Connect search row", () => {
         ),
       );
 
-      const field = await boxOf(page, '[data-testid="connect-search"]');
+      const field = await boxOf(page, '[data-testid="connect-search-shell"]');
       expect(field.left).toBeGreaterThanOrEqual(0);
       expect(field.right).toBeLessThanOrEqual(width + 0.5);
       expect(field.width).toBeGreaterThanOrEqual(width - PAGE_PADDING_PX * 2);
