@@ -30,7 +30,7 @@ import { Planner } from "./planner";
 
 type PageCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}` | `library:${string}`>;
 /** The main process chooses the backup file, and puts it in front of the page's own arguments. */
-export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "engine:stop";
+export type AgentCall = Exclude<PageCall, "vault:choose-backup">;
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
