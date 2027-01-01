@@ -18,6 +18,55 @@ SERVICE_COMPLETION_FORMAT = (
 )
 
 
+NOTICE_ENV = [{"name": "MAINTENANCE_TARGET", "value": "production"}]
+
+
+def is_maintenance_notice(
+    template, *, project, service, completed_name=None, live=False
+):
+    """Recognize only the reviewed maintenance responder, which holds no issuer.
+
+    The notice runs its own image under its own identity and has no application
+    source, so it carries no ``deploy-sha``. Cloud Run drops container env from
+    audit requests, so only ``live`` inventory must show the exact env.
+    """
+    if project != "hushh-pda" or service != "consent-protocol":
+        return False
+    if not isinstance(template, dict):
+        return False
+    metadata, spec = template.get("metadata") or {}, template.get("spec") or {}
+    labels, containers = metadata.get("labels") or {}, spec.get("containers") or []
+    name = metadata.get("name")
+    match = re.fullmatch(r"consent-protocol-notice-([0-9]{1,56})", str(name or ""))
+    if (
+        match is None
+        or completed_name not in (None, name)
+        or labels.get("maintenance-notice") != match[1]
+        or "deploy-sha" in labels
+        or spec.get("serviceAccountName")
+        != "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com"
+        or spec.get("volumes")
+        or spec.get("initContainers")
+        or len(containers) != 1
+    ):
+        return False
+    (container,) = containers
+    return (
+        re.fullmatch(
+            r"gcr\.io/hushh-pda/maintenance-responder@sha256:[0-9a-f]{64}",
+            str(container.get("image") or ""),
+        )
+        is not None
+        and not any(
+            container.get(key) for key in ("command", "args", "envFrom", "volumeMounts")
+        )
+        and (
+            container.get("env") == NOTICE_ENV
+            or (not live and "env" not in container)
+        )
+    )
+
+
 def service_completion_filter(project, service, start, until, names):
     if not names or any(
         not isinstance(name, str)
