@@ -12,9 +12,6 @@ import { ApiService } from "@/lib/services/api-service";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { useGoogleConnectorTransitionReview } from "@/components/connections/google-connector-transition-review";
-import type { GoogleConnector } from "@/lib/one/connector-credential-seal";
-import type { GoogleConnectorTransitionReview } from "@/lib/one/google-native-connect";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
 import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
 import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/finance/plaid-vault/wiki-posture-sync";
@@ -275,7 +272,6 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
 
 export type AgentConnectorContinuationHandler = {
   isCurrent?: (sourceMessageId?: string) => boolean;
-  confirmLegacyTransition?: (provider: GoogleConnector, terms: GoogleConnectorTransitionReview) => Promise<boolean>;
   continueAfterConnectorSync: (continuation: ConnectorContinuationSpec) => void;
 };
 
@@ -1112,17 +1108,13 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
   }, []);
   const ownerUid = userId;
   const vaultEpoch = snapshotVaultSessionEpoch();
-  const { confirmTransition, transitionDialog, cancelTransition } = useGoogleConnectorTransitionReview(
-    ownerUid ?? undefined, vaultEpoch,
-  );
   const pendingAdd = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => {
     pendingAdd.current?.abort();
     pendingAdd.current = null;
-    cancelTransition();
     setAddingAccount(false);
     setAccountMessage("");
-  }, [allowAction, isConnecting, ownerUid, vaultEpoch, cancelTransition]);
+  }, [allowAction, isConnecting, ownerUid, vaultEpoch]);
   const refreshGmailStatus = gmail.refreshStatus;
   const loadPrivateAccounts = useCallback(async (signal?: AbortSignal) => {
     if (!ownerUid || !vaultOwnerToken || typeof ApiService.ownerPodRequest !== "function") {
@@ -1216,10 +1208,8 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
         "@/lib/one/google-native-connect"
       );
       if (!current()) return;
-      const reviewInChat = continuation?.confirmLegacyTransition;
       const outcome = await connectGoogleConnector("gmail", {
         isCurrent: current,
-        confirmLegacyTransition: reviewInChat ? terms => reviewInChat("gmail", terms) : confirmTransition,
         mailAccount: { mode: "add" },
         vaultOwnerCapability: vaultOwnerToken,
       });
@@ -1380,7 +1370,6 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
         ))}
       </ul>
     ) : null}
-    {transitionDialog}
     <AlertDialog open={allowAction && confirm} onOpenChange={setConfirm}><AlertDialogContent size="sm"><AlertDialogHeader>
       <AlertDialogTitle>Disconnect Gmail?</AlertDialogTitle>
       <AlertDialogDescription>One will stop reading Mail and delete its synced Mail receipt data. Information saved to private memory stays. You can also remove app access in your Google Account.</AlertDialogDescription>

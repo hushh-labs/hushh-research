@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import calendarPresentation from "./calendar-presentation.module.css";
-import { connectCalendarInPlace, connectGmailInPlace, googleUpdateNotice, type InPlaceConnectOwner, type ConnectControls } from "@/lib/connections/google-connect-in-place";
+import { connectCalendarInPlace, connectGmailInPlace, type InPlaceConnectOwner } from "@/lib/connections/google-connect-in-place";
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { GoogleCalendarService, type CalendarAttendanceResult } from "@/lib/services/google-calendar-service";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
@@ -15,7 +15,7 @@ import { useCalendarHusshPeople } from "@/lib/calendar/use-calendar-hussh-people
 import type { InvitationDecision, InvitationTerms } from "./calendar-invitation-actions";
 
 /** The shared Calendar controls stay in this chat; OAuth opens in place. */
-export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, payload, conversationId, expectedAccountEmail, expectedAccountId, onResult, onClose, onBusyChange, vaultOwnerCapability, confirmLegacyTransition }: { vaultOwnerCapability?: string | null; confirmLegacyTransition?: ConnectControls["confirmLegacyTransition"]; owner: InPlaceConnectOwner; ownerId: string; payload: Record<string, unknown>; conversationId?:string; expectedAccountEmail?: string; expectedAccountId?: string; onResult: (result: CalendarAttendanceResult) => void; onClose: () => void; onBusyChange?: (busy: boolean) => void }) {
+export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, payload, conversationId, expectedAccountEmail, expectedAccountId, onResult, onClose, onBusyChange, vaultOwnerCapability }: { vaultOwnerCapability?: string | null; owner: InPlaceConnectOwner; ownerId: string; payload: Record<string, unknown>; conversationId?:string; expectedAccountEmail?: string; expectedAccountId?: string; onResult: (result: CalendarAttendanceResult) => void; onClose: () => void; onBusyChange?: (busy: boolean) => void }) {
   const selectedAccountId = calendarDirectiveAccountId(payload);
   const accountId = selectedAccountId ?? "";
   const [revision, setRevision] = useState(0);
@@ -57,7 +57,7 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
     const principal = snapshotValidatedAuthSessionPrincipal();
     if (busy || !controller || !principal || principal.firebaseUid !== owner.uid || principal.ownerId !== applicationOwnerId) return;
     const ownerId = applicationOwnerId, capability = vaultOwnerCapability, epoch = snapshotVaultSessionEpoch();
-    const controls = { owner, signal: controller.signal, vaultOwnerCapability: capability, confirmLegacyTransition,
+    const controls = { owner, signal: controller.signal, vaultOwnerCapability: capability,
       isCurrent: () => isValidatedAuthSessionOwnerCurrent(principal) && lifetime.current === controller && !controller.signal.aborted &&
         binding.current.ownerId === ownerId && binding.current.accountId === accountId && binding.current.capability === capability && isVaultSessionEpochCurrent(epoch) };
     const attempt = kind === "calendar" ? connectCalendarInPlace({ ...controls, accountId, accessLevel: "manage", includeCalendarList: true, includeMeetingFiles: true }) : connectGmailInPlace({ ...controls, purpose: "send", presentation: "calendar" });
@@ -65,7 +65,7 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
     void attempt.result.then(result => {
       if (!controls.isCurrent() || result === "stale") return;
       if (result === "connected") setRevision(value => value + 1);
-      else morphyToast.error(googleUpdateNotice(result) ?? "Access was not updated. You can try again.", { className: calendarPresentation.toast });
+      else morphyToast.error("Access was not updated. You can try again.", { className: calendarPresentation.toast });
     }).finally(() => { if (controls.isCurrent()) setConnectAttempt(null); });
   };
   const scope = {

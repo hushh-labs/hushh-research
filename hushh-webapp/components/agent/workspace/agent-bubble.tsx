@@ -1295,7 +1295,6 @@ export const AgentBubble = memo(function AgentBubble({
       vaultAccess,
       onFollowUpPrompt: onA2uiFollowUpPrompt ?? onMailQuickAction,
       isCurrent: () => (payload?.isCurrent?.() ?? true) && (connectorContinuation?.isCurrent?.(message.id) ?? true),
-      confirmLegacyTransition: connectorContinuation?.confirmLegacyTransition,
       onContinueConnector: connectorContinuation
         ? (provider) => {
             connectorContinuation.continueAfterConnectorSync(

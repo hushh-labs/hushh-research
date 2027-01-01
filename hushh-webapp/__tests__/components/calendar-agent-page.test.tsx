@@ -241,27 +241,20 @@ describe("CalendarAgentPage", () => {
     expect(mocks.navigateToAgentChat).toHaveBeenCalledWith();
   });
 
-  it("requires owner approval before replacing a private Calendar connection", async () => {
+  it("starts private Calendar scheduling sign-in once and stays private after cancellation", async () => {
     mocks.vaultOwnerToken = "synthetic-owner-capability";
     mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "byoc" });
     // Resolve the real BYOC routing dependencies before timing the button interaction.
     const { ownerUsesPrivateConnectorCustody } = await import("@/lib/one/connector-custody");
     expect(await ownerUsesPrivateConnectorCustody(mocks.ownerId ?? undefined)).toBe(true);
     mocks.status.mockResolvedValue({ configured: true, connected: true, status: "connected", access_level: "read" });
-    const reviewed = vi.fn();
-    mocks.privateConnect.mockImplementation(async (_service, options) => {
-      const approved = await options.confirmLegacyTransition({ services: ["calendar"], scope: "all_google_project_grants" });
-      reviewed(approved);
-      return { ok: false, code: "SIGN_IN_CANCELLED" };
-    });
+    mocks.privateConnect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
     render(<CalendarAgentPage />);
     const upgrade = await screen.findByRole("button", { name: "Review Calendar scheduling" });
     fireEvent.click(upgrade);
-    const dialog = await screen.findByRole("alertdialog", { name: "Replace Google access?" });
-    expect(dialog).toHaveTextContent("Google Calendar");
-    expect(reviewed).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Replace access" }));
-    await waitFor(() => expect(reviewed).toHaveBeenCalledExactlyOnceWith(true));
+    await waitFor(() => expect(mocks.privateConnect).toHaveBeenCalledExactlyOnceWith("calendar",
+      expect.objectContaining({ vaultOwnerCapability: "synthetic-owner-capability", isCurrent: expect.any(Function) })));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(mocks.startConnect).not.toHaveBeenCalled();
     await waitFor(() => expect(upgrade).not.toBeDisabled());
     expect(mocks.privateConnect).toHaveBeenCalledOnce();

@@ -710,8 +710,6 @@ import {
 import {
   connectCalendarInPlace,
   connectGmailInPlace,
-  googleUpdateNotice,
-  googleUpdateRequired,
   inPlaceConnectCopy,
 } from "@/lib/connections/google-connect-in-place";
 import { useInPlaceConnect } from "@/lib/connections/use-in-place-connect";
@@ -766,7 +764,6 @@ import {
   type SuggestionBlockState,
 } from "@/lib/agent/chat-composer-feedback";
 import { useVault } from "@/lib/vault/vault-context";
-import { useGoogleConnectorTransitionReview } from "@/components/connections/google-connector-transition-review";
 import { loadCustomConnectorSnapshot } from "@/lib/connections/custom-connector-configuration";
 import { beginForegroundChatPriority } from "@/lib/agent/foreground-chat-priority";
 import {
@@ -2168,7 +2165,6 @@ export function AgentChatWorkspace({
     unlockSessionRef.current = { id: unlockSessionRef.current.id + 1, ownerId: renderedWorkspaceOwnerId, vaultKey };
   }
   const unlockSession = unlockSessionRef.current.id;
-  const { confirmTransition, transitionDialog } = useGoogleConnectorTransitionReview(applicationOwnerId ?? undefined, vaultSessionEpoch);
   // Authority changes retire chrome; a selector's value uses ordered updates.
   const chatChromeContext = `${pathname}:${isVaultUnlocked}:${vaultSessionEpoch}`;
   // Chat history is sealed with a key derived from this; read it at call time so
@@ -5925,7 +5921,6 @@ export function AgentChatWorkspace({
           purpose: "send",
           ...controls,
           vaultOwnerCapability: vaultOwnerToken ?? undefined,
-          confirmLegacyTransition: confirmTransition,
           isCurrent: () => workspaceOwnerIdRef.current === ownerId,
         }),
       (outcome, { cancelled }) => {
@@ -5980,7 +5975,6 @@ export function AgentChatWorkspace({
               accessLevel: "manage", includeCalendarList: true, includeMeetingFiles: true, includeMailAccess: true,
               ...controls,
               vaultOwnerCapability: vaultOwnerToken ?? undefined,
-              confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
               isCurrent,
             })
           : kind === "gmail_read"
@@ -5989,7 +5983,6 @@ export function AgentChatWorkspace({
                 purpose: "read",
                 ...controls,
                 vaultOwnerCapability: vaultOwnerToken ?? undefined,
-                confirmLegacyTransition: confirmTransition,
                 isCurrent,
               })
           : kind === "gmail_compose"
@@ -5998,7 +5991,6 @@ export function AgentChatWorkspace({
                 purpose: "compose",
                 ...controls,
                 vaultOwnerCapability: vaultOwnerToken ?? undefined,
-                confirmLegacyTransition: confirmTransition,
                 isCurrent,
               })
             : kind === "gmail_settings"
@@ -6007,7 +5999,6 @@ export function AgentChatWorkspace({
                   purpose: "settings",
                   ...controls,
                   vaultOwnerCapability: vaultOwnerToken ?? undefined,
-                  confirmLegacyTransition: confirmTransition,
                   isCurrent,
                 })
               : connectGmailInPlace({
@@ -6015,7 +6006,6 @@ export function AgentChatWorkspace({
                   purpose: "modify",
                   ...controls,
                   vaultOwnerCapability: vaultOwnerToken ?? undefined,
-                  confirmLegacyTransition: confirmTransition,
                   isCurrent,
                 }),
       (outcome, { cancelled, surface }) => {
@@ -6116,7 +6106,6 @@ export function AgentChatWorkspace({
               const outcome = await Promise.race([
                 connectGoogleConnector(provider, {
                   vaultOwnerCapability: vaultOwnerToken,
-                  confirmLegacyTransition: terms => confirmTransition(terms),
                   isCurrent: () =>
                     isCurrent() &&
                     !controls.signal.aborted &&
@@ -6133,8 +6122,6 @@ export function AgentChatWorkspace({
               if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
                 return "phone_handoff" as const;
               }
-              const update = googleUpdateRequired(outcome.code);
-              if (update) return update;
               if (outcome.code === "GOOGLE_POPUP_BLOCKED") return "window_blocked" as const;
               if (outcome.code === "SIGN_IN_CANCELLED") return "not_connected" as const;
               return "failed" as const;
@@ -6149,10 +6136,7 @@ export function AgentChatWorkspace({
           setSpecialistBusy(false);
           if (cancelled || !isCurrent()) return;
           const label = getConnectorAdapter(provider).label;
-          const update = googleUpdateNotice(outcome);
-          if (update) {
-            toast.info(update);
-          } else if (outcome === "connected") {
+          if (outcome === "connected") {
             const latestAssistant = messagesRef.current.findLast(
               (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
             );
@@ -19979,9 +19963,6 @@ export function AgentChatWorkspace({
       conversationIdRef.current === conversationId;
     return {
       isCurrent,
-      confirmLegacyTransition: (provider, terms) => isCurrent()
-        ? confirmTransition(terms, provider === "calendar" ? "calendar" : undefined)
-        : Promise.resolve(false),
       continueAfterConnectorSync: (continuation) => {
         if (!isCurrent() || !enqueueConnectorRef.current(continuation)) return;
         const latestAssistant = messagesRef.current.findLast(
@@ -19995,7 +19976,7 @@ export function AgentChatWorkspace({
         }
       },
     };
-  }, [applicationOwnerId, confirmTransition, connectorEpoch, conversationId, hasChatAccess, latestVisibleMessageId, vaultSessionEpoch]);
+  }, [applicationOwnerId, connectorEpoch, conversationId, hasChatAccess, latestVisibleMessageId, vaultSessionEpoch]);
   const consentContinuationContextValue = useMemo(
     () =>
       hasChatAccess
@@ -20054,7 +20035,6 @@ export function AgentChatWorkspace({
       data-agent-history-drawer-open={isHistoryDrawerOpen ? "true" : undefined}
       data-one-chat-surface
     >
-      {transitionDialog}
       {deleteExchangeDialog}
       <CustomConnectorChatContext.Provider value={customConnectorChat}>
       <AgentConnectorContinuationContext.Provider
@@ -21728,7 +21708,7 @@ export function AgentChatWorkspace({
                     }
                     if (type === "calendar.invitations" && user && applicationOwnerId) {
                       return <CalendarInvitationChat conversationId={conversationId ?? undefined} key={`${applicationOwnerId}:${vaultSessionEpoch}:${conversationId}:${String(payload.accountId || "default")}:${String(payload.eventId || "list")}:${String(payload.startAt || "")}`}
-                        owner={user} ownerId={applicationOwnerId} payload={payload} vaultOwnerCapability={vaultOwnerToken} confirmLegacyTransition={terms => confirmTransition(terms, 'calendar')}
+                        owner={user} ownerId={applicationOwnerId} payload={payload} vaultOwnerCapability={vaultOwnerToken}
                         expectedAccountId={calendarInvitationContext && calendarInvitationContext.selection.ownerId === applicationOwnerId && calendarInvitationContext.conversationId === conversationIdRef.current ? calendarInvitationContext.selection.accountId ?? "default" : undefined}
                         expectedAccountEmail={calendarInvitationContext && calendarInvitationContext.selection.ownerId === applicationOwnerId && calendarInvitationContext.conversationId === conversationIdRef.current ? calendarInvitationContext.selection.accountEmail : undefined}
                         onBusyChange={setSpecialistBusy} onClose={() => {

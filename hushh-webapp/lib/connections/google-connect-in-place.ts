@@ -35,22 +35,6 @@ import { privateGoogleAccounts } from '@/lib/services/private-google-connections
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
 import type { GoogleConnectorConnectOptions } from '@/lib/one/google-native-connect';
 
-const UPDATE_NOTICE = {
-  app_update_required: "Update the app before connecting Google.",
-  agent_update_required: "Update your private agent before connecting Google.",
-} as const;
-type GoogleUpdateRequired = keyof typeof UPDATE_NOTICE;
-
-export function googleUpdateRequired(code: string): GoogleUpdateRequired | undefined {
-  if (code === "DEVICE_UNSUPPORTED") return "app_update_required";
-  if (code === "AGENT_NEEDS_UPDATE") return "agent_update_required";
-  return undefined;
-}
-
-export function googleUpdateNotice(outcome: InPlaceConnectOutcome): string | undefined {
-  return outcome === "agent_update_required" || outcome === "app_update_required" ? UPDATE_NOTICE[outcome] : undefined;
-}
-
 /**
  * Connects a Google capability without navigating the current window, so the
  * memory-only vault key, the chat and its draft survive. Used by the chat
@@ -74,7 +58,6 @@ export type InPlaceConnectOutcome =
   | "unlock_required"
   | "cleanup_unconfirmed"
   | "window_blocked"
-  | GoogleUpdateRequired
   /** Starting or completing the connection failed. */
   | "failed"
   /** The caller's lifetime ended or the owner changed; do not touch the UI. */
@@ -108,7 +91,6 @@ export type ConnectControls = {
   /** Re-checked after every await; false makes the outcome `stale`. */
   isCurrent?: () => boolean;
   vaultOwnerCapability?: string | null;
-  confirmLegacyTransition?: GoogleConnectorConnectOptions['confirmLegacyTransition'];
 };
 
 function bindConnectOwner<T extends ConnectControls & { owner: InPlaceConnectOwner }>(request: T) {
@@ -177,7 +159,7 @@ async function connectPrivate(
   current: () => boolean,
   controls: ConnectControls,
   mailAccount?: GoogleConnectorConnectOptions['mailAccount'],
-): Promise<false | { accountId?: string } | 'phone_handoff' | 'unlock_required' | 'cleanup_unconfirmed' | 'window_blocked' | GoogleUpdateRequired> {
+): Promise<false | { accountId?: string } | 'phone_handoff' | 'unlock_required' | 'cleanup_unconfirmed' | 'window_blocked'> {
   if (!current() || controls.cancelSignal?.aborted) return false;
   const { connectGoogleConnector } = await import('@/lib/one/google-native-connect');
   if (!current() || controls.cancelSignal?.aborted) return false;
@@ -197,7 +179,6 @@ async function connectPrivate(
       connectGoogleConnector(connector, {
         isCurrent: () => current() && !controls.cancelSignal?.aborted,
         vaultOwnerCapability: controls.vaultOwnerCapability,
-        confirmLegacyTransition: controls.confirmLegacyTransition,
         ...(mailAccount ? { mailAccount } : {}),
         ...(connector === 'calendar' && controls.includeCalendarList ? { includeCalendarList: true } : {}),
       }),
@@ -214,8 +195,6 @@ async function connectPrivate(
     return 'phone_handoff';
   }
   if (!outcome.ok && outcome.code === 'PRIVATE_AGENT_UNLOCK_REQUIRED') return 'unlock_required';
-  const update = !outcome.ok && googleUpdateRequired(outcome.code);
-  if (update) return update;
   if (!outcome.ok && outcome.code === 'GOOGLE_POPUP_BLOCKED') return 'window_blocked';
   if (!outcome.ok && outcome.code === 'MAIL_ACCOUNT_ALREADY_CONNECTED') return false;
   if (!outcome.ok && outcome.code !== 'SIGN_IN_CANCELLED') throw new Error('Google connection could not be completed.');
@@ -756,7 +735,6 @@ export function inPlaceConnectCopy(
   kind: InPlaceConnectKind,
   outcome: Exclude<InPlaceConnectOutcome, 'stale'>,
 ): string {
-  if (outcome === "agent_update_required" || outcome === "app_update_required") return UPDATE_NOTICE[outcome];
   const copy: Record<InPlaceConnectKind, Record<typeof outcome, string>> = {
     gmail_read: {
       unlock_required: "Unlock your vault, then connect Gmail again.",

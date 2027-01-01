@@ -73,25 +73,29 @@ test("connecting, adding and reconnecting Google Calendar all ask for the calend
   ]);
 });
 
-test("Calendar replacement uses the active connector review and cancels on leaving the panel", async () => {
-  const decision = vi.fn();
-  google.connect.mockImplementationOnce(async (_connector, options) => {
-    decision(await options.confirmLegacyTransition({ services: ["gmail", "calendar"], scope: "all_google_project_grants" }));
-    return { ok: false, code: "SIGN_IN_CANCELLED" };
+test("closing Calendar invalidates the pending sign-in even after the panel reopens", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  google.connect.mockImplementationOnce(async () => {
+    await pending;
+    return { ok: false, code: "SCOPE_NOT_GRANTED" };
   });
   const { result, rerender } = renderHook(
     (open: boolean) => usePrivateGoogleConnectorsModel({ open, visitKey: "calendar" }),
     { initialProps: true },
   );
-  act(() => { void result.current.addConnectorAccount("calendar"); });
-  const request = result.current.confirmation!;
-  expect(request.description).toContain("Google Calendar");
-  expect(request.description).toContain("Gmail");
-  expect(decision).not.toHaveBeenCalled();
-  rerender(false);
-  act(() => request.confirm());
-  await waitFor(() => expect(decision).toHaveBeenCalledExactlyOnceWith(false));
+  let attempt!: Promise<void>;
+  act(() => { attempt = result.current.addConnectorAccount("calendar"); });
+  expect(google.connect).toHaveBeenCalledOnce();
+  const { isCurrent } = google.connect.mock.calls[0][1];
+  expect(isCurrent()).toBe(true);
   expect(result.current.confirmation).toBeNull();
+  rerender(false);
+  rerender(true);
+  expect(isCurrent()).toBe(false);
+  await act(async () => { release(); await attempt; });
+  expect(result.current.message).toBe("");
+  expect(result.current.retrySignIn).toBeNull();
 });
 
 test("closing Google's window reports nothing", async () => {

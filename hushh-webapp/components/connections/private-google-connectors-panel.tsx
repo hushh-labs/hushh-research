@@ -17,7 +17,6 @@ import { GOOGLE_CONNECTORS, type GoogleConnector } from '@/lib/one/connector-cre
 import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled, type GoogleConnectorConnectOptions, type PhoneHandoff } from '@/lib/one/google-native-connect';
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
-import { useGoogleConnectorTransitionReview } from './google-connector-transition-review';
 import { connectorAccessPurpose, RECONNECT_NEEDED } from '@/lib/agent/connector-access-copy';
 import {
   GOOGLE_APPS_CLEARANCE_NOTE,
@@ -51,8 +50,6 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
   const vaultEpoch = snapshotVaultSessionEpoch();
-  const transition = useGoogleConnectorTransitionReview(userId ?? undefined, vaultEpoch);
-  const { cancelTransition, confirmTransition } = transition;
   const auth = snapshotValidatedAuthSessionOwner();
   const authUserId = auth?.userId, authGeneration = auth?.generation;
   const enabled = Boolean(open && userId && vaultKey && vaultOwnerToken);
@@ -211,8 +208,6 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     setBackgroundBusy(null);
     setMailAccountBusyId(null);
   }, [visit]);
-  useEffect(() => { if (!open) cancelTransition(); }, [open, cancelTransition]);
-  useEffect(() => () => cancelTransition(), [visit, cancelTransition]);
   useEffect(() => {
     if (!enabled || !userId) return;
     const warm = peekPrivateGoogleConnectorStatuses(userId, vaultEpoch);
@@ -260,7 +255,6 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       const outcome = await connectGoogleConnector(connector, {
         ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
         ...how,
-        confirmLegacyTransition: confirmTransition,
         vaultOwnerCapability: vaultOwnerToken,
         isCurrent: current,
       });
@@ -360,7 +354,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       }
     }
   };
-  const disconnect: ConnectorsPanelPresentation['confirmation'] = review && review.visit === visit ? {
+  const confirmation: ConnectorsPanelPresentation['confirmation'] = review && review.visit === visit ? {
     reviewId: review.id,
     title: `Disconnect ${LABELS[review.account.connectorId]}?`,
     description: `One will stop using ${LABELS[review.account.connectorId]} for ${review.account.email || (review.account.isDefault ? 'the primary account' : 'this selected account')}.`,
@@ -369,7 +363,6 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     confirm: () => { void confirmDisconnect(review); },
     cancel: () => { if (activeReview.current === review) clearReview(); },
   } : null;
-  const confirmation = transition.confirmation ?? disconnect;
   const entries = GOOGLE_CONNECTORS.map(connector => {
     const isCalendar = connector === 'calendar';
     const providerAccounts = statuses[connector] === 'connected' || statuses[connector] === 'needs_reauth' ||
@@ -447,7 +440,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         change: (next: boolean) => { void changeBackgroundPrep(connector, next); },
       } };
   });
-  return { open, enabled, entries, busy, accountsByConnector, mailAccounts, mailAccountBusyId, addConnectorAccount, addMailAccount, reconnectConnectorAccount, reconnectMailAccount, requestDisconnect, confirmation, message, retrySignIn, handoff, refresh, run, transition, isCurrent };
+  return { open, enabled, entries, busy, accountsByConnector, mailAccounts, mailAccountBusyId, addConnectorAccount, addMailAccount, reconnectConnectorAccount, reconnectMailAccount, requestDisconnect, confirmation, message, retrySignIn, handoff, refresh, run, isCurrent };
 }
 
 export type PrivateGoogleConnectorsModel = ReturnType<typeof usePrivateGoogleConnectorsModel>;

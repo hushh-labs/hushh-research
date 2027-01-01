@@ -23,7 +23,6 @@ import {
   isConnectorContinuationProvider,
   type ConnectorContinuationProvider,
 } from "@/lib/connections/connector-adapter-registry";
-import type { GoogleConnectorTransitionReview } from "@/lib/one/google-native-connect";
 import type { GoogleConnector } from "@/lib/one/connector-credential-seal";
 import type { A2uiSurfaceFieldValues } from "./agent-bridge";
 import { notifyActiveA2uiBridgeChanged } from "./active-bridge-registry";
@@ -112,7 +111,6 @@ export type A2uiIntentDispatchContext = {
   vaultAccess?: A2uiVaultAccessContext | null;
   onFollowUpPrompt?: (prompt: string) => void;
   isCurrent?: () => boolean;
-  confirmLegacyTransition?: (provider: GoogleConnector, terms: GoogleConnectorTransitionReview) => Promise<boolean>;
   onContinueConnector?: (provider: ConnectorContinuationProvider) => boolean | void;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void> | void;
   onOpenVerifiedAdvisorPicker?: () => Promise<boolean> | boolean;
@@ -1072,11 +1070,9 @@ export async function dispatchA2uiSurfaceIntent(
           "@/lib/one/google-native-connect"
         );
         const googleProvider = provider as GoogleConnector;
-        const confirm = ctx.confirmLegacyTransition;
         if (retired()) return handled;
         const outcome = await connectGoogleConnector(googleProvider, {
           isCurrent: ctx.isCurrent,
-          confirmLegacyTransition: confirm ? terms => confirm(googleProvider, terms) : undefined,
           ...(action === "add_account" ? { mailAccount: { mode: "add" } } : {}),
           ...(provider === "calendar" ? { includeCalendarList: true } : {}),
           vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,

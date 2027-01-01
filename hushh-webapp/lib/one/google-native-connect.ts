@@ -80,10 +80,6 @@ export type PhoneHandoff = { connector: GoogleConnector; deepLink: string };
 /** The injected native glue: open Google's sign-in sheet, resolve with the final redirect URL. */
 export type OpenAuthSession = (authorizationUrl: string, redirectUri: string) => Promise<string>;
 
-export type GoogleConnectorTransitionReview = {
-  services: readonly GoogleConnector[];
-  scope: 'all_google_project_grants';
-};
 export type GoogleConnectorConnectOptions = {
   mailAccount?: MailAccountIntent;
   /** Bypass existing-grant reuse when upgrading a legacy hub-bridged grant onto Private Pod custody. */
@@ -95,34 +91,24 @@ export type GoogleConnectorConnectOptions = {
   isCurrent?: () => boolean;
   /** Mounted, memory-only owner capability; never recovered from storage. */
   vaultOwnerCapability?: string | null;
-  confirmLegacyTransition?: (terms: GoogleConnectorTransitionReview) => Promise<boolean>;
 };
 
-async function prepareTransition(owner: string, client: NativeGoogleClient, capability: string, reviewId?: string): Promise<GoogleConnectorTransition | (GoogleConnectorTransitionReview & { reviewId: string })> {
-  // Older servers ignore this query parameter but reject unknown JSON fields.
-  const response = await ApiService.apiFetch('/api/one/google/connect/transition/prepare?review_version=1', {
+async function prepareTransition(owner: string, client: NativeGoogleClient, capability: string): Promise<GoogleConnectorTransition> {
+  // Older APIs reject this field before touching a grant. Never retry without it.
+  const response = await ApiService.apiFetch('/api/one/google/connect/transition/prepare', {
     method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Hushh-Consent': capability },
-    body: JSON.stringify({ user_id: owner, client_profile: client.profile, confirmed: !!reviewId, review_id: reviewId }),
+    body: JSON.stringify({ user_id: owner, client_profile: client.profile, connect_first: true }),
   });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    // A rolling deployment can route approval to an older server. Never strip the review.
     const code = refusalCode(body, response.status);
-    if (reviewId && response.status === 422 && code === 'AGENT_UNREACHABLE') throw new Error('AGENT_NEEDS_UPDATE');
+    if (response.status === 422 && code === 'AGENT_UNREACHABLE') throw new Error('AGENT_NEEDS_UPDATE');
     throw new Error(code);
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('GOOGLE_TRANSITION_INVALID');
   const record = body as Record<string, unknown>;
   if (record.status === 'ready' && Object.keys(record).length === 2) return googleConnectorTransition(record.transition);
-  if (record.status === 'confirmation_required' && !('reviewId' in record)) throw new Error('AGENT_NEEDS_UPDATE');
-  if (record.status === 'confirmation_required' && Object.keys(record).length === 4 &&
-      typeof record.reviewId === 'string' && /^gcv_[a-f0-9]{80}$/.test(record.reviewId) &&
-      record.scope === 'all_google_project_grants' && Array.isArray(record.services) &&
-      record.services.length > 0 && record.services.length <= 4 &&
-      new Set(record.services).size === record.services.length &&
-      record.services.every((service) => typeof service === 'string' && ['gmail', 'calendar', 'drive', 'contacts'].includes(service))) {
-    return { reviewId: record.reviewId, services: record.services as GoogleConnector[], scope: 'all_google_project_grants' };
-  }
+  if (record.status === 'confirmation_required') throw new Error('AGENT_NEEDS_UPDATE');
   throw new Error('GOOGLE_TRANSITION_INVALID');
 }
 
@@ -357,29 +343,8 @@ export async function connectGoogleConnector(
   if (!client) return { ok: false, code: "MAIL_BROWSER_NOT_CONFIGURED" };
   let transition: GoogleConnectorTransition;
   try {
-    let prepared = await prepareTransition(owner, client, capability);
+    transition = await prepareTransition(owner, client, capability);
     if (!current()) return { ok: false, code: changedCode() };
-    if ('services' in prepared) {
-      // This POST can revoke sibling grants before Google opens its sign-in page.
-      if (!deps.confirmLegacyTransition) return { ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' };
-      // Keep the short-lived approval handle out of UI state and event payloads.
-      const { reviewId, ...terms } = prepared;
-      const approved = await deps.confirmLegacyTransition(terms);
-      if (!current()) return { ok: false, code: changedCode() };
-      if (approved !== true) return { ok: false, code: 'SIGN_IN_CANCELLED' };
-      const affected = prepared.services;
-      try {
-        prepared = await prepareTransition(owner, client, capability, reviewId);
-      } finally {
-        // Even a lost response can follow a revocation. Recheck without resuming chat.
-        if (ownerSessionCurrent()) {
-          for (const service of affected) notifyPrivateGoogleConnectorChanged(service, 'recheck');
-        }
-      }
-      if (!current()) return { ok: false, code: changedCode() };
-      if ('services' in prepared) return { ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' };
-    }
-    transition = prepared;
   } catch (error) {
     return { ok: false, code: current() ? (error instanceof Error ? error.message : 'GOOGLE_TRANSITION_UNAVAILABLE') : changedCode() };
   }
@@ -477,7 +442,6 @@ export function connectRefusalMessage(code: string, connectorName: string): stri
     case 'ANDROID_CONNECTOR_DEV_REQUIRED': return `Connecting Google on Android is available in the development build after Google enables this client.`;
     case 'PRIVATE_AGENT_UNLOCK_REQUIRED': return `Your vault session changed. Unlock your vault and start connecting again.`;
     case 'PRIVATE_AGENT_SIGN_IN_REQUIRED': return `Sign in before connecting Google to your private agent.`;
-    case 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED': return `Review the Google connection change before continuing.`;
     case 'GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED': return `Google could not confirm the previous connection was removed. Try again before signing in.`;
     case 'GOOGLE_TRANSITION_BUSY': return `Another Google connection change is still finishing. Try again shortly.`;
     case 'GOOGLE_TRANSITION_CONNECTION_CHANGED': return `Your Google connection changed. Review it again before continuing.`;

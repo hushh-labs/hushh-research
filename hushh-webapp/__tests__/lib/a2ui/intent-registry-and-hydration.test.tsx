@@ -329,14 +329,12 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
     const connect = vi.spyOn(mod, "connectGoogleConnector");
     const resume = vi.fn();
     const notice = vi.fn();
-    const confirmLegacyTransition = vi.fn(async () => false);
     let current = true;
     const ctx = {
       surfaceId: "calendar_card",
       intent: "connector.connect:calendar",
       vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
       isCurrent: () => current,
-      confirmLegacyTransition,
       onContinueConnector: resume,
       onFollowUpPrompt: notice,
       notifySuccess: notice,
@@ -355,7 +353,7 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       connect.mockResolvedValueOnce({ ok: true, status: "connected" });
       await dispatchA2uiSurfaceIntent(ctx);
       expect(resume).toHaveBeenCalledExactlyOnceWith("calendar");
-      expect(connect.mock.calls[1][1]?.confirmLegacyTransition).toBeDefined();
+      expect(connect.mock.calls[1][1]?.isCurrent?.()).toBe(true);
     } finally {
       connect.mockRestore();
     }
