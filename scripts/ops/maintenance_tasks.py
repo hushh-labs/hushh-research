@@ -26,7 +26,7 @@ def _logs(name, since, limit):
 
     query = (
         f'resource.type="cloud_tasks_queue" AND resource.labels.queue_id="{name}" '
-        f'AND timestamp >= "{since}" AND jsonPayload.attemptResponse:*'
+        f'AND timestamp >= "{since}" AND jsonPayload.attemptResponseLog:*'
     )
     rows = cloud("logging", "read", query, f"--limit={limit}")
     require(isinstance(rows, list), "task logs unavailable")
@@ -121,7 +121,7 @@ def _delivered(name, since, due):
     for row in rows:
         payload = row["jsonPayload"]
         key = _key(payload["task"])
-        response = payload["attemptResponse"]
+        response = payload["attemptResponseLog"]
         if key not in due or response["status"] != "OK":
             continue
         require(key not in seen, "repeated successful overdue task delivery")

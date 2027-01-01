@@ -2290,7 +2290,7 @@ export function OneLocationAgentPageContent({
   } = useContactDiscoverabilityConsent({
     userId: contactSyncUserId,
     getIdToken: auth.user ? resolveContactPrivacyIdToken : null,
-    actionLabel: "Find contacts",
+    actionLabel: "Sync contacts",
   });
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
   const vaultUnlockGeneration = useVaultUnlockGeneration();

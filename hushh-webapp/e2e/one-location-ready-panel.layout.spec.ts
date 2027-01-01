@@ -91,7 +91,7 @@ for (const viewport of [
       overflow: getComputedStyle(node).textOverflow,
       size: parseFloat(getComputedStyle(node).fontSize),
     }))).toMatchObject({ x: false, overflow: "clip" });
-    for (const name of ["Copy", "Share", "Join a circle with a code", "Find contacts", "Open One Location"]) {
+    for (const name of ["Copy", "Share", "Join a circle with a code", "Sync contacts", "Open One Location"]) {
       const action = page.getByRole("button", { name, exact: true });
       await action.scrollIntoViewIfNeeded();
       await expect(action).toBeInViewport({ ratio: 0.99 });
