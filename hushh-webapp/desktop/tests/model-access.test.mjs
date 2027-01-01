@@ -97,3 +97,16 @@ test("server selection accepts only a port and a specific model name", async () 
   assert.equal((await server.listModels())[0].id, "model");
   await assert.rejects(server.streamChat({ model: "other", messages: [] }).next(), { code: "no_model" });
 });
+
+test("a person's own server gets the memory One's model held", async (t) => {
+  const models = new LocalModels({
+    ...verifyCatalog(signed(), keys, 50), dataDir: await folder(t),
+    freeMemory: () => 100, readGraphics: async () => null, onStatus: () => {},
+  });
+  const calls = [];
+  models.setServer = async (server) => void calls.push(server?.id ?? "none");
+  models.releaseEngine = async () => void calls.push("released");
+  await models.useServer({ port: 9000, id: "mine" });
+  await models.useServer(null);
+  assert.deepEqual(calls, ["mine", "released", "none"]);
+});

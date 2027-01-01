@@ -52,7 +52,7 @@ const sendFrom =
     });
   };
 
-function open(changes = {}) {
+function open(changes = {}, others = []) {
   const entry = {
     id: "small",
     displayName: "Small",
@@ -68,7 +68,7 @@ function open(changes = {}) {
   const seen = [];
   const models = new LocalModels({
     dataDir,
-    catalog: [entry],
+    catalog: [entry, ...others.map((other) => ({ ...entry, ...other }))],
     readGraphics: async () => null,
     freeMemory: () => GIB,
     request: fetch,
@@ -269,6 +269,32 @@ test("a model in several files is downloaded, selected and removed as one", asyn
     reasoningEffort: "low",
   });
   await models.remove("small");
+  assert.deepEqual(await readdir(dataDir), []);
+});
+
+test("removing a model that is still in memory ends its server, and another one's goes on", async () => {
+  const other = "b".repeat(64);
+  await writeFile(path.join(dataDir, `${sha256}.gguf`), bytes);
+  await writeFile(path.join(dataDir, `${other}.gguf`), bytes);
+  const { models } = open({}, [{ id: "other", sha256: other }]);
+  let released = 0;
+  models.releaseEngine = async () => {
+    released += 1;
+    models.setEngine({ state: "off", processor: null });
+  };
+  await models.select("small");
+  models.setEngine({ state: "starting", processor: "cpu" });
+  models.setEngine({ state: "ready", processor: "cpu" });
+  await models.select("other");
+  await models.remove("small");
+  assert.equal(released, 1);
+
+  await writeFile(path.join(dataDir, `${sha256}.gguf`), bytes);
+  models.setEngine({ state: "starting", processor: "cpu" });
+  await models.remove("small");
+  assert.equal(released, 1);
+  assert.equal((await models.status()).selectedId, "other");
+  await models.remove("other");
   assert.deepEqual(await readdir(dataDir), []);
 });
 

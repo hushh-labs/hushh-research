@@ -64,6 +64,8 @@ export class LocalModels {
   }
 
   private engine: LocalEngineStatus = { state: "off", processor: null };
+  /** The model in memory. It stays there when another one is chosen, until the next question. */
+  private loadedId: string | null = null;
   private running: Running | null = null;
   private readonly errors = new Map<string, LocalModel["error"]>();
   private readonly visionErrors = new Map<string, LocalModel["error"]>();
@@ -109,6 +111,8 @@ export class LocalModels {
 
   setEngine(status: LocalEngineStatus) {
     this.engine = status;
+    if (status.state === "starting") this.loadedId = this.installedId();
+    if (status.state === "off" || status.state === "failed") this.loadedId = null;
     this.tell();
   }
 
@@ -126,6 +130,8 @@ export class LocalModels {
     if (this.running) throw new Error("A model is downloading.");
     await this.setServer(server);
     this.server = server ?? undefined;
+    // One's own model would only hold memory the server may need.
+    if (server) await this.releaseEngine();
     if (!server && !this.selectedId()) {
       const installed = this.options.catalog.find((entry) => this.isReady(entry));
       if (installed) this.write(installed);
@@ -183,6 +189,8 @@ export class LocalModels {
     if (this.installedId() === entry.id) {
       const next = this.options.catalog.find((other) => other !== entry && this.isReady(other));
       this.write(next ?? null);
+      await this.releaseEngine();
+    } else if (this.loadedId === entry.id) {
       await this.releaseEngine();
     }
     const others = this.options.catalog.filter((other) => other !== entry && this.isReady(other));
