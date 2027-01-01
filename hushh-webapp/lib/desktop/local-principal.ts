@@ -19,11 +19,48 @@ const FAILED = { status: "failed", profileId: null } as const;
 
 let current: LocalPrincipal = LOADING;
 let reading: Promise<void> | null = null;
+let localWorkspaceActive = false;
+let pendingLocalChatId: string | null = null;
 const listeners = new Set<() => void>();
+const workspaceListeners = new Set<() => void>();
 
 function publish(next: LocalPrincipal) {
   current = next;
   listeners.forEach((listener) => listener());
+}
+
+function publishWorkspace() {
+  workspaceListeners.forEach((listener) => listener());
+}
+
+/** True when a signed-in desktop user chose to stay inside their local workspace. */
+export function isLocalWorkspaceActive(): boolean {
+  return isDesktopRuntime() && localWorkspaceActive;
+}
+
+export function setLocalWorkspaceActive(active: boolean): void {
+  const next = Boolean(active) && isDesktopRuntime();
+  if (!next) pendingLocalChatId = null;
+  if (localWorkspaceActive === next) return;
+  localWorkspaceActive = next;
+  publishWorkspace();
+}
+
+export function openLocalWorkspace(chatId?: string | null): void {
+  if (!isDesktopRuntime()) return;
+  pendingLocalChatId = chatId ?? null;
+  setLocalWorkspaceActive(true);
+}
+
+export function takePendingLocalChatId(): string | null {
+  const id = pendingLocalChatId;
+  pendingLocalChatId = null;
+  return id;
+}
+
+export function subscribeLocalWorkspaceActive(listener: () => void) {
+  workspaceListeners.add(listener);
+  return () => void workspaceListeners.delete(listener);
 }
 
 const fromState = ({ localProfileId }: DesktopLocalPrincipalState): LocalPrincipal =>

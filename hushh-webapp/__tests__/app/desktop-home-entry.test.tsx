@@ -53,4 +53,38 @@ describe("the desktop app without an account", () => {
     expect(await screen.findByText("Models")).toBeTruthy();
     expect(screen.queryByText("Start")).toBeNull();
   });
+
+  it("keeps local chats openable for a signed-in user with placement status and switch control", async () => {
+    mocks.models = { models: [{ state: "ready" }] };
+    const onOpenCloud = vi.fn();
+    const onSetupCloud = vi.fn();
+    vi.resetModules();
+    Object.assign(window, {
+      __HUSHH_DESKTOP__: { getLocalPrincipalState: async () => local },
+    });
+    const { LocalEntry } = await import("@/components/local-one/local-entry");
+    render(
+      <LocalEntry
+        signedIn
+        placement={{
+          status: "resolved",
+          kind: "unplaced",
+          title: "No cloud account yet",
+          description:
+            "Set up a cloud account when you are ready. Your local chats stay on this computer.",
+          canSetUpCloud: true,
+          canOpenCloud: false,
+        }}
+        onOpenCloud={onOpenCloud}
+        onSetupCloud={onSetupCloud}
+      />,
+    );
+
+    expect(await screen.findByText("Chat")).toBeTruthy();
+    expect(screen.getByText("No cloud account yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set up cloud" }));
+    expect(onSetupCloud).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Switch to cloud One" }));
+    expect(onOpenCloud).toHaveBeenCalledTimes(1);
+  });
 });

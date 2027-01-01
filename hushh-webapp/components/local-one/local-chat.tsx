@@ -17,6 +17,7 @@ import { LocalSidebar } from "@/components/local-one/local-sidebar";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import { localPageOf, openLocalPage } from "@/lib/desktop/local-pages";
+import { takePendingLocalChatId } from "@/lib/desktop/local-principal";
 import { Button } from "@hushh/morphy/ui/morphy";
 
 /** One on this computer: the sidebar, and the chat or page beside it. */
@@ -46,7 +47,11 @@ export function LocalChat({
   const refresh = useCallback(async () => void (await readChats()), [readChats]);
 
   useEffect(() => {
-    void readChats().then(([newest]) => newest && conversation.current?.openChat(newest.id));
+    void readChats().then((found) => {
+      const requested = takePendingLocalChatId();
+      const target = (requested && found.find((chat) => chat.id === requested)) || found[0];
+      if (target) void conversation.current?.openChat(target.id);
+    });
     return agent.onNotice(() => void readChats());
   }, [agent, readChats]);
 
@@ -91,7 +96,7 @@ export function LocalChat({
   };
 
   return (
-    <div className="flex h-dvh min-h-0 bg-background text-foreground">
+    <div className="flex h-full min-h-0 bg-background text-foreground">
       <SidePanels sidebar={sidebar} open={menuOpen} onOpenChange={setMenuOpen} />
 
       <main data-one-chat-surface className="flex min-w-0 flex-1 flex-col">
