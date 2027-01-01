@@ -3,7 +3,8 @@ import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
  * Native Google connect: PKCE on Hussh's phone client, state checked, the code
  * sent only to the agent's own door, and a web visitor sent to their phone.
  */
-import { advanceVaultSessionEpoch } from '@/lib/vault/session-epoch';
+import { peekPrivateGoogleConnectorStatuses, writePrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
+import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { ownerPodRequest, apiFetch, nativeOpen, owner } = vi.hoisted(() => ({ ownerPodRequest: vi.fn(), apiFetch: vi.fn(), nativeOpen: vi.fn(), owner: { uid: 'owner' } }));
@@ -208,6 +209,12 @@ describe("google native connect", () => {
     let current = true;
     const changed = vi.fn();
     const accounts = () => privateGoogleAccounts("calendar", undefined, { cacheTtlMs: 60_000 });
+    const epoch = snapshotVaultSessionEpoch();
+    const cachedCalendar = () => peekPrivateGoogleConnectorStatuses(owner.uid, epoch)?.data.statuses.calendar;
+    writePrivateGoogleConnectorStatuses(owner.uid, epoch, {
+      statuses: { calendar: "absent" }, readable: { calendar: false }, managed: { calendar: false },
+    });
+    expect(cachedCalendar()).toBe("absent");
     const before = { connectorId: "calendar", status: "absent" };
     const saved = { connectorId: "calendar", status: "connected" };
     ownerPodRequest
@@ -229,6 +236,7 @@ describe("google native connect", () => {
       });
       expect(result.ok).toBe(false);
       expect(changed).not.toHaveBeenCalled();
+      expect(cachedCalendar()).toBeUndefined();
       await accounts();
       expect(ownerPodRequest).toHaveBeenCalledTimes(4);
       expect(ownerPodRequest.mock.calls[3][0]).toBe("connectors/calendar/accounts");

@@ -13,6 +13,7 @@
  * (a QR handoff). Native uses a separate public-client authorization adapter; the QR contains
  * only a connector intent.
  */
+import { invalidatePrivateGoogleConnectorStatus } from "@/lib/cache/connector-status-cache";
 import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import {
@@ -396,7 +397,10 @@ export async function connectGoogleConnector(
     if (!operationIsCurrent()) {
       // The Pod may have saved the login while the owner left this chat.
       // Drop stale reads without sending a sign-in event to another chat.
-      if (ownerSessionCurrent()) invalidatePrivateGoogleConnectionCache(connector);
+      if (ownerSessionCurrent() && owner) {
+        invalidatePrivateGoogleConnectionCache(connector);
+        invalidatePrivateGoogleConnectorStatus(owner, vaultEpoch, connector);
+      }
       return { ok: false, code: changedCode() };
     }
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
