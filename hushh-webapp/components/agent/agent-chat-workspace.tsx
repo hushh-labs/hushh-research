@@ -1400,9 +1400,9 @@ const headerScrollCompactionStates = new WeakMap<
   HeaderScrollCompactionState
 >();
 // Leave the portrait controls reachable while the rename or its result is visible.
-// Sonner already supplies 16px on mobile and 24px on desktop above the notice.
+// Sonner supplies 8px on mobile and 12px on desktop above the notice.
 const CHAT_RENAME_NOTICE = [
-  "mt-[104px] md:mt-[142px] !py-0 min-h-[46px]",
+  "mt-[116px] md:mt-[156px] !py-0 min-h-[46px]",
   "[&_[data-action]]:min-h-[44px] [&_[data-action]]:min-w-[44px]",
   "[&_[data-action]]:!rounded-[10px] [&_[data-action]]:!border-[6px] [&_[data-action]]:!border-solid [&_[data-action]]:!border-transparent [&_[data-action]]:!bg-clip-padding",
 ].join(" ");
