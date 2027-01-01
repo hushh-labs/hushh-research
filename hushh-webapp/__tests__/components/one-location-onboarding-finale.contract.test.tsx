@@ -190,7 +190,7 @@ describe("One Location onboarding finale — the copy", () => {
     expect(code.getAttribute("data-ui-truncation")).toBe("forbid");
   });
 
-  it("shows coordinate and map pills only with a real point and allows dismissing the saved banner", () => {
+  it("shows coordinate and map pills only with a real point and omits the saved location banner", () => {
     const { unmount } = render(
       <OneLocationOnboardingFlow
         startAt="welcome"
@@ -219,12 +219,8 @@ describe("One Location onboarding finale — the copy", () => {
       screen.getByTestId("onboarding-live-map-coordinates"),
     ).toHaveTextContent("19.0760° N, 72.8777° E");
     expect(screen.getByText("One Location Map")).toBeTruthy();
-    expect(screen.getByText("Location saved securely.")).toBeTruthy();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss saved location notice" }),
-    );
     expect(screen.queryByText("Location saved securely.")).toBeNull();
+    expect(screen.queryByTestId("onboarding-saved-place-banner")).toBeNull();
     unmount();
 
     renderFinale({ mapPoint: null, savedPlace: false });

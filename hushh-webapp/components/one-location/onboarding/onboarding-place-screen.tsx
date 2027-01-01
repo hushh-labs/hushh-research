@@ -190,7 +190,7 @@ export function OnboardingPlaceScreen({
               type="button"
               aria-label="Edit address details"
               aria-describedby={addressSummaryId}
-              disabled={busy || saved}
+              disabled={busy}
               onClick={() => setEditing(true)}
               className="flex min-h-11 w-full items-center gap-3 rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)]/70 px-3.5 py-2.5 text-left transition-colors hover:bg-[color:var(--app-secondary-surface)] disabled:opacity-60"
             >
@@ -204,7 +204,7 @@ export function OnboardingPlaceScreen({
               <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             </button>
           ) : null}
-          {!saved && hasPoint ? categoryPicker : null}
+          {hasPoint ? categoryPicker : null}
           {saved ? <p data-location-type-role="row-description" className="text-center text-muted-foreground">Place saved.</p> : null}
           {error ? <p role="status" data-location-type-role="status" className="text-left text-[color:var(--app-destructive)]">{error}</p> : null}
           {!error && !saved && hasPoint && !canSave && saveBlockedReason ? (

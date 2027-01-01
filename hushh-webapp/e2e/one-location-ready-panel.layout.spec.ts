@@ -27,7 +27,6 @@ for (const viewport of [
     const placeFrame = await readFrame(page.getByTestId("save-location-modal"));
     const placeScreen = page.getByTestId("one-location-onboarding-place-screen");
     const placeBackground = await placeScreen.evaluate(node => getComputedStyle(node).backgroundColor);
-    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await page.getByRole("button", { name: "Save & continue" }).click();
 

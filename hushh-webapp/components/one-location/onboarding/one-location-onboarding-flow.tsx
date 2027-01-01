@@ -13,14 +13,12 @@ import {
 import {
   ArrowLeft,
   Check,
-  CheckCircle2,
   ChevronRight,
   ContactsBookIcon,
   Copy,
   KeyRound,
   Loader2,
   Share2,
-  X,
 } from "@/components/icons";
 import { SaveLocationModal, type SaveLocationModalProps } from "./save-location-modal";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
@@ -160,7 +158,7 @@ type OneLocationOnboardingFlowProps = {
   /** Where to centre the finale map. Null renders the stylised fallback. */
   mapPoint?: { lat: number; lng: number } | null;
   /** Acquire only on an explicit request, including retry after an interrupted request. */
-  onPrepareLocation?: (reason: "retry") => Promise<boolean>;
+  onPrepareLocation?: (reason: "auto" | "retry") => Promise<boolean>;
   /** A completed save retained by the account-scoped page through auth gates. */
   savedPlace?: boolean;
   /** Existing saved-place transaction and account-scoped draft state. */
@@ -614,10 +612,6 @@ function ReadyScreen({
   routeId,  currentUserName: _currentUserName,
   mapPoint,
   mapEmptyLabel,
-  placeSaved = false,
-  savedPlaceLabel = null,
-  savedNoticeDismissed = false,
-  onDismissSavedNotice,
   invite,
   loading,
   error,
@@ -662,10 +656,6 @@ function ReadyScreen({
   mapPoint: { lat: number; lng: number } | null;
   /** What the map band says when there is no coordinate to draw. */
   mapEmptyLabel: string;
-  placeSaved?: boolean;
-  savedPlaceLabel?: string | null;
-  savedNoticeDismissed?: boolean;
-  onDismissSavedNotice?: () => void;
   invite: OnboardingCircleInvite | null;
   loading: boolean;
   error: string | null;
@@ -706,7 +696,6 @@ function ReadyScreen({
   onSyncDifferentGoogleAccount?: () => void;
 }) {
   const formattedCode = invite ? formatCircleCode(invite.code) : "";
-  const showSavedBanner = placeSaved && !savedNoticeDismissed;
   const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
@@ -749,49 +738,9 @@ function ReadyScreen({
               showLocationBadges
               className={cn(
                 READY_MAP_CLASSNAME,
-                showSavedBanner
-                  ? "rounded-t-[16px]"
-                  : COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+                COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
               )}
             />
-            {showSavedBanner ? (
-              <div
-                data-testid="onboarding-saved-place-banner"
-                className="flex items-center gap-3 border-t border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 py-3"
-              >
-                <CheckCircle2
-                  className="h-5 w-5 shrink-0 text-[color:var(--app-label)]"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0 flex-1">
-                  <p
-                    data-location-type-role="row-title"
-                    className="font-semibold leading-5 text-[color:var(--app-label)]"
-                  >
-                    Location saved securely.
-                  </p>
-                  {savedPlaceLabel ? (
-                    <p
-                      data-location-type-role="row-description"
-                      className="truncate text-[color:var(--app-secondary-label)]"
-                    >
-                      {savedPlaceLabel}
-                    </p>
-                  ) : null}
-                </div>
-                {onDismissSavedNotice ? (
-                  <button
-                    type="button"
-                    onClick={onDismissSavedNotice}
-                    aria-label="Dismiss saved location notice"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)] transition-colors hover:bg-[color:var(--app-separator)] hover:text-[color:var(--app-label)]"
-                  >
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
           </div>
 
           <div
@@ -1245,13 +1194,12 @@ export function OneLocationOnboardingFlow({
 
   const [leaving, setLeaving] = useState(false);
   const [localPlaceSaved, setPlaceSaved] = useState(false);
-  const [savedPlaceLabel, setSavedPlaceLabel] = useState<string | null>(null);
-  const [savedNoticeDismissed, setSavedNoticeDismissed] = useState(false);
   const placeSaved = savedPlace || localPlaceSaved;
   const placeSaveInFlightRef = useRef(false);
   const [locationPreparing, setLocationPreparing] = useState(false);
   const [captureRevision, setCaptureRevision] = useState(0);
   const locationPreparingRef = useRef(false);
+  const autoLocationAttemptedRef = useRef(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationDenied, setLocationDenied] = useState(false);
   const [retryCheckedMessage, setRetryCheckedMessage] = useState<string | null>(null);
@@ -1569,7 +1517,13 @@ export function OneLocationOnboardingFlow({
     }
   };
 
-  const requestLocation = useCallback(() => {
+  const hasPlacePoint = Boolean(
+    place?.mapInitial &&
+    Number.isFinite(place.mapInitial.latitude) &&
+    Number.isFinite(place.mapInitial.longitude),
+  );
+
+  const requestLocation = useCallback((reason: "auto" | "retry" = "retry") => {
     if (leaving || locationPreparingRef.current || placeSaveInFlightRef.current || !onPrepareLocation) return;
     const wasAlreadyBlocked = Boolean(place?.locationAccessBlocked || locationDenied);
     locationPreparingRef.current = true;
@@ -1578,30 +1532,49 @@ export function OneLocationOnboardingFlow({
     setLocationPreparing(true);
     void (async () => {
       try {
-        if (await onPrepareLocation("retry")) {
+        if (await onPrepareLocation(reason)) {
           setLocationDenied(false);
           setRetryCheckedMessage(null);
           setCaptureRevision((revision) => revision + 1);
           return;
         }
-        if (wasAlreadyBlocked) {
+        if (reason === "retry" && wasAlreadyBlocked) {
           setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
         }
       } catch (error) {
         if (isLocationPermissionDeniedError(error)) {
           setLocationDenied(true);
-          if (wasAlreadyBlocked) {
+          if (reason === "retry" && wasAlreadyBlocked) {
             setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
           }
+          setLocationError("Couldn't find your location. Try again, or check that location access is enabled.");
+          return;
         }
         // The same recovery is available for a rejected acquisition.
       } finally {
         locationPreparingRef.current = false;
         setLocationPreparing(false);
       }
-      setLocationError("Couldn't find your location. Try again, or check that location access is enabled.");
+      if (reason === "retry") {
+        setLocationError("Couldn't find your location. Try again, or check that location access is enabled.");
+      }
     })();
   }, [leaving, locationDenied, onPrepareLocation, place?.locationAccessBlocked]);
+
+  useEffect(() => {
+    if (
+      autoLocationAttemptedRef.current ||
+      screen !== "features" ||
+      placeSaved ||
+      hasPlacePoint ||
+      leaving ||
+      !onPrepareLocation
+    ) {
+      return;
+    }
+    autoLocationAttemptedRef.current = true;
+    requestLocation("auto");
+  }, [hasPlacePoint, leaving, onPrepareLocation, placeSaved, requestLocation, screen]);
 
   // Deferral exits the journey. Advancing to the invite screen is not a skip.
   const deferSetup = async () => {
@@ -1661,7 +1634,7 @@ export function OneLocationOnboardingFlow({
           compactOnboarding
           onboardingRouteId={nativeTest.routeId}
           onBack={handleFlowBack}
-          onRequestLocation={onPrepareLocation ? () => requestLocation() : undefined}
+          onRequestLocation={onPrepareLocation ? () => requestLocation("retry") : undefined}
           captureRevision={captureRevision}
           requestingLocation={locationPreparing}
           locationError={locationError}
@@ -1676,17 +1649,6 @@ export function OneLocationOnboardingFlow({
             try {
               const saved = await place.onSave(...args);
               if (saved !== true) return false;
-              const [category, label] = args;
-              const trimmedLabel = label.trim();
-              setSavedPlaceLabel(
-                trimmedLabel ||
-                  (category === "home"
-                    ? "Home"
-                    : category === "work"
-                      ? "Work"
-                      : "Saved place"),
-              );
-              setSavedNoticeDismissed(false);
               setPlaceSaved(true);
               setScreen("ready");
               return true;
@@ -1701,10 +1663,6 @@ export function OneLocationOnboardingFlow({
             currentUserName={currentUserName}
             mapPoint={finaleMapPoint}
             mapEmptyLabel="Turn on Location when you're ready."
-            placeSaved={placeSaved}
-            savedPlaceLabel={savedPlaceLabel}
-            savedNoticeDismissed={savedNoticeDismissed}
-            onDismissSavedNotice={() => setSavedNoticeDismissed(true)}
             invite={circleInvite}
             loading={circleInviteLoading}
             error={circleInviteError}

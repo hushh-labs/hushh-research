@@ -14,7 +14,6 @@ test("the artwork is not positioned from the viewport", async ({ page }) => {
   for (const height of [667, 812, 844, 932]) {
     await page.setViewportSize({ width: 390, height });
     await openFixture(page);
-    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
     const map = page.locator("[data-location-picker-surface]");
@@ -51,7 +50,6 @@ for (const viewport of VIEWPORTS) {
     await expect(page.getByText("Share live · Check in · SMS (Save My Soul)")).toHaveCount(0);
     const placeHeadingSize = await page.getByRole("heading", { level: 1, name: "Save your first place" }).evaluate(node => parseFloat(getComputedStyle(node).fontSize));
     expect(placeHeadingSize).toBeCloseTo(16, 0);
-    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeInViewport({ ratio: 1 });
@@ -118,7 +116,7 @@ for (const scenario of [
 ]) {
   test(`renders pre-permission showcase cleanly (${scenario.name})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: scenario.width, height: scenario.height });
-    await openFixture(page, { dark: scenario.dark });
+    await openFixture(page, { dark: scenario.dark, locationUnavailable: true });
     const hero = page.getByTestId("onboarding-place-prepermission-hero");
     await expect(hero.getByText("Ready to pin your place", { exact: true })).toBeVisible();
     await expect(hero.getByText("Allow location access to detect your address automatically.", { exact: true })).toBeVisible();
@@ -184,7 +182,6 @@ async function expectCompactJoinActions(page: Page) {
 test("uses local Back and keeps optional work in focused sheets", async ({ page }) => {
   await page.setViewportSize({ width: 560, height: 844 });
   await openFixture(page);
-  await page.getByRole("button", { name: "Use my location", exact: true }).click();
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Save & continue" }).click();
   await page.getByRole("button", { name: "Join a circle with a code" }).click();
@@ -232,7 +229,6 @@ for (const width of [320, 390, 1440]) {
 test("keeps actions reachable in a short landscape or zoomed viewport", async ({ page }) => {
   await page.setViewportSize({ width: 667, height: 375 });
   await openFixture(page);
-  await page.getByRole("button", { name: "Use my location", exact: true }).click();
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
   await page.getByRole("button", { name: "Save & continue" }).click();

@@ -241,7 +241,6 @@ export function LiveShareStatusCard({
   status,
   paused = false,
   pausedUntil = null,
-  precisionLabel = null,
   onResume,
   onManage,
   onStop,
@@ -343,7 +342,6 @@ export function LiveShareStatusCard({
   const allGrantsAreSms = Boolean(
     status.singleGrantIsSms || (smsCount > 0 && locationCount === 0),
   );
-  const hasMixedSmsAndLocation = smsCount > 0 && locationCount > 0;
   /*
    * Only render the channel breakdown when an SMS alert is active alongside or
    * instead of ordinary shares. Showing "3 Location shares" directly under
@@ -357,20 +355,6 @@ export function LiveShareStatusCard({
         ? "Until you stop"
         : endsAtMs !== null ? `Ends ${formatShareEndsAt(endsAtMs, nowMs)}` : null);
   const showClock = singleGrant;
-  const visiblePrecision =
-    status.precisionSummary !== undefined
-      ? (status.precisionSummary ?? undefined)
-      : status.audience === null && !status.singleGrantIsSms
-        ? undefined
-        : allGrantsAreSms
-          ? "Exact spot"
-          : hasMixedSmsAndLocation
-            ? precisionLabel
-              ? precisionLabel === "Exact spot"
-                ? "Exact spot"
-                : `${precisionLabel} (SMS: exact spot)`
-              : undefined
-            : precisionLabel;
 
   const runChildAction =
     (action?: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -529,7 +513,7 @@ export function LiveShareStatusCard({
             </p>
           ) : null}
 
-          {showClock || footer || visiblePrecision ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
+          {showClock || footer ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
             {showClock ? (
               <>
                 <span
@@ -571,24 +555,6 @@ export function LiveShareStatusCard({
                 </span>
               </>
             ) : null}
-            {visiblePrecision ? (
-              <>
-                {showClock || footer ? (
-                  <span
-                    aria-hidden="true"
-                    className="text-[color:var(--app-tertiary-label)]"
-                  >
-                    ·
-                  </span>
-                ) : null}
-                <span
-                  data-testid="one-location-live-share-precision"
-                  className="shrink-0 text-[color:var(--app-secondary-label)]"
-                >
-                  {visiblePrecision}
-                </span>
-              </>
-            ) : null}
             {showClock ? <span className="sr-only">{spoken}</span> : null}
           </p> : null}
           {hasSmsAudience && status.audience ? (
@@ -607,11 +573,6 @@ export function LiveShareStatusCard({
                   </span>
                 ) : null}
               </div>
-              {status.audience.bothCount > 0 ? (
-                <p className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "mt-1 text-[color:var(--app-secondary-label)]")} data-testid="one-location-overlap-count">
-                  {status.audience.bothCount} {status.audience.bothCount === 1 ? "person receives" : "people receive"} both
-                </p>
-              ) : null}
             </div>
           ) : null}
         </div>

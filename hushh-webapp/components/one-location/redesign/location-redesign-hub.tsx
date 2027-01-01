@@ -50,7 +50,6 @@ import {
   Copy,
   Link2,
   Pencil,
-  Plus,
   RefreshCw,
   Share2,
   Check,
@@ -5832,20 +5831,6 @@ export function PeopleHub({
       Find or invite someone
     </Button>
   );
-  const invitePeopleButton = (
-    <button
-      type="button"
-      aria-label="Invite to One"
-      title="Invite to One"
-      onClick={onInvite}
-      data-testid="one-location-add-people"
-      data-voice-control-id="one-location-action-invite"
-      className="inline-flex h-[46px] min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3.5 text-[14px] font-medium text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-    >
-      <Plus className="size-4 shrink-0" aria-hidden="true" />
-      <span>Invite</span>
-    </button>
-  );
   const separatedPeopleActions = (
     <div
       className="flex flex-wrap items-center justify-center gap-2 pt-2"
@@ -5997,7 +5982,6 @@ export function PeopleHub({
                 placeholder="Search people"
               />
             </div>
-            {!hasSearch ? invitePeopleButton : null}
           </div>
 
           {filtered.length ? (
@@ -6879,6 +6863,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
               <button
                 type="button"
                 onClick={onInvite}
+                data-voice-control-id="one-location-action-invite"
                 data-ui-action-size="action"
                 data-location-type-role="compact-action"
                 className={LOCATION_TEXT_CTA_CLASSNAME}
