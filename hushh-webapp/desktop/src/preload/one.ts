@@ -46,6 +46,7 @@ const bridge: Partial<DesktopBridge> = {
     cancelDownload: call("models:cancel-download"),
     remove: call("models:remove"),
     select: call("models:select"),
+    useServer: call("models:use-server"),
   },
   vault: {
     status: call("vault:status"),

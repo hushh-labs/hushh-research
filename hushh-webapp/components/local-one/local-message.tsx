@@ -23,6 +23,7 @@ import { Button } from "@hushh/morphy/ui/morphy";
 
 const FAILURES: Record<string, string> = {
   no_model: "Choose a model first, then ask again.",
+  server_unavailable: "Check that your server is running and the model name and port are correct.",
   engine_start_failed: "The model on this computer didn't start.",
   engine_stopped: "The model stopped while answering.",
   out_of_memory: "This computer ran out of memory. Close other apps, or choose a smaller model.",

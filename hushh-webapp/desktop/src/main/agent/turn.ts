@@ -12,6 +12,8 @@ import { readFiles } from "./records";
 import type { StoredMessage } from "./records";
 import { runTool, TOOL_LIST, TOOLS } from "./tools";
 
+export type ChatEngine = Pick<LocalInferenceEngine, "listModels" | "streamChat">;
+
 type ModelMessage = Record<string, unknown>;
 
 /** The same limit the cloud agent gives a local model, in text_runtime.py. */
@@ -32,7 +34,7 @@ export class TurnError extends Error {
 }
 
 interface Turn {
-  engine: LocalInferenceEngine;
+  engine: ChatEngine;
   vault: OpenVault;
   /** Everything before this turn, oldest first. */
   history: StoredMessage[];
@@ -145,7 +147,7 @@ function addTiming(
 }
 
 /** A model on the processor needs many seconds for this part, and keeps it afterwards. */
-export async function warmUp(engine: LocalInferenceEngine, files: LocalFile[], signal: AbortSignal) {
+export async function warmUp(engine: ChatEngine, files: LocalFile[], signal: AbortSignal) {
   const messages = [...opening(files), { role: "user", content: "Hi" }];
   const request = { messages, tools: TOOL_LIST, maxTokens: 1, signal };
   for await (const _ of engine.streamChat(request));
@@ -156,7 +158,7 @@ export async function warmUp(engine: LocalInferenceEngine, files: LocalFile[], s
  * starts like the chat did, so the model has most of it read already.
  */
 export async function reviewChat(
-  engine: LocalInferenceEngine,
+  engine: ChatEngine,
   vault: OpenVault,
   history: StoredMessage[],
   signal: AbortSignal,
@@ -178,7 +180,7 @@ export async function reviewChat(
   return null;
 }
 
-async function contextTokens(engine: LocalInferenceEngine) {
+async function contextTokens(engine: ChatEngine) {
   const models = await engine.listModels();
   const model = models.find(({ state }) => state === "loaded") ?? models[0];
   return model?.contextTokens ?? CONTEXT_TOKENS;

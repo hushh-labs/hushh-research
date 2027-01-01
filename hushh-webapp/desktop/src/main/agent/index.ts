@@ -13,7 +13,7 @@ import { modelFolders } from "../models";
 import type { LocalModels } from "../models/local-models";
 import type { AgentCall, FromAgent } from "./process";
 
-const CALLS: Exclude<AgentCall, "engine:stop">[] = [
+const CALLS: Exclude<AgentCall, "engine:stop" | "engine:server">[] = [
   "vault:status",
   "vault:create",
   "vault:unlock",
@@ -85,6 +85,7 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
       vault.unlocked = false;
       for (const call of waiting.values()) call.reject(new Error("AGENT_STOPPED"));
       waiting.clear();
+      models.forgetServer();
       models.setEngine({ state: "off", processor: null });
       desktop.tell("vault:state", "locked");
     });
@@ -142,6 +143,13 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
   for (const name of CALLS)
     desktop.answer(name, ((...args: unknown[]) => ask(name, args)) as never);
   desktop.answer("vault:lock", lock as DesktopCalls["vault:lock"]);
+
+  models.setServer = async (server) => {
+    if (locking || !running || !vault.unlocked) throw new Error("VAULT_LOCKED");
+    const agent = running;
+    await send(agent, "engine:server", [server]);
+    if (locking || agent !== running) throw new Error("VAULT_LOCKED");
+  };
 
   models.releaseEngine = async () => {
     if (running) await send(running, "engine:stop", []);

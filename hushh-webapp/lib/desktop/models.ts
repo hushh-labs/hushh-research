@@ -55,6 +55,8 @@ export interface LocalModelsStatus {
   /** In the order to show, best for this computer first. Can be empty. */
   models: LocalModel[];
   selectedId: string | null;
+  server?: { port: number; id: string };
+  stale?: boolean;
   engine: LocalEngineStatus;
 }
 
@@ -67,4 +69,5 @@ export interface LocalModelsBridge {
   cancelDownload(): Promise<void>;
   remove(id: string): Promise<void>;
   select(id: string): Promise<void>;
+  useServer(port: number | null, id: string | null): Promise<boolean>;
 }

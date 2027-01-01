@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
-import { LocalModelSetup } from "@/components/local-one/local-model-setup";
+import { LocalModelSetup, LocalServerSetup } from "@/components/local-one/local-model-setup";
 import { LocalOneChat } from "@/components/local-one/local-one-chat";
 import { LocalStart, LocalStartProblem } from "@/components/local-one/local-start";
 import { readLocalPrincipal } from "@/lib/desktop/local-principal";
@@ -21,14 +21,30 @@ export function LocalEntry() {
 
 function LocalOne() {
   const status = useLocalModels();
+  const [serverSetup, setServerSetup] = useState(false);
   const [changingModel, setChangingModel] = useState(false);
   if (status === "loading") return <HushhLoader stage="workspace" label="Opening your chat" />;
 
-  const ready = status !== "missing" && status.models.some(({ state }) => state === "ready");
+  const ready = status !== "missing" && (status.server || status.models.some(({ state }) => state === "ready"));
+  if (serverSetup && status !== "missing") {
+    return (
+      <LocalOneChat onChangeModel={() => setChangingModel(true)}>
+        <LocalServerSetup
+          current={status.server}
+          onBack={() => setServerSetup(false)}
+          onDone={() => {
+            setServerSetup(false);
+            setChangingModel(false);
+          }}
+        />
+      </LocalOneChat>
+    );
+  }
   if (ready && !changingModel) return <LocalOneChat onChangeModel={() => setChangingModel(true)} />;
   return (
     <LocalModelSetup
       status={status}
+      onServer={() => setServerSetup(true)}
       onDone={ready ? () => setChangingModel(false) : undefined}
     />
   );

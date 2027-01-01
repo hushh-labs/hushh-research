@@ -22,6 +22,7 @@ export interface DesktopCalls {
   "models:download": LocalModelsBridge["download"];
   "models:cancel-download": LocalModelsBridge["cancelDownload"];
   "models:remove": LocalModelsBridge["remove"];
+  "models:use-server": LocalModelsBridge["useServer"];
   "models:select": LocalModelsBridge["select"];
   "vault:status": LocalVaultBridge["status"];
   "vault:create": LocalVaultBridge["create"];

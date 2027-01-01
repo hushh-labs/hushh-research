@@ -1,5 +1,4 @@
 {
-  "trustedKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAKfn8ihRx/hWPMLAOHYI+5YoCqDqvHyJ2Jysy9BRqw5g=\n-----END PUBLIC KEY-----\n",
   "envelope": {
     "keyId": "test",
     "signatureB64": "8fBKRO0qs/3oz1je+jNqlMSo/KDZ/qngaaoRs+WjL1lTFoAH4i9zavlqiLAX0CLVA6g12LpGiu1OBc6cDFkeCg==",

@@ -82,6 +82,8 @@ export const DEFAULT_ALLOWED_MODEL_HOSTS: readonly string[] = [
   "cdn-lfs-us-1.hf.co",
 ];
 
+// Includes every shard. The largest bundled model is just under 30 GiB.
+export const MAX_MODEL_BYTES = 64 * 1024 ** 3;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 
@@ -156,8 +158,13 @@ function validateModelEntry(entry: ModelManifestEntryV1, allowedHosts: Set<strin
   if (!Number.isSafeInteger(entry.minRamBytes) || entry.minRamBytes <= 0) {
     throw new ModelManifestError("INVALID_HARDWARE_FLOOR", `Invalid minRamBytes for ${entry.id}.`);
   }
+  let total = 0;
   for (const file of [entry, ...(entry.extraFiles ?? [])]) {
     validateModelFile(entry.id, file, allowedHosts);
+    total += file.bytes;
+    if (total > MAX_MODEL_BYTES || file.mirrorUrls.length > 4) {
+      throw new ModelManifestError("DOWNLOAD_LIMIT", "Model exceeds download limits.");
+    }
   }
 }
 
@@ -173,6 +180,18 @@ export function isHarnessEligibleForRecommendation(entry: ModelManifestEntryV1):
 }
 
 export function verifySignedModelManifest(
+  envelope: SignedModelManifestEnvelopeV1,
+  options: VerifyModelManifestOptions,
+): SignedModelManifestPayloadV1 {
+  const payload = verifyModelManifestForInstalledFiles(envelope, options);
+  if (options.nowMs >= payload.expiresAtMs) {
+    throw new ModelManifestError("MANIFEST_EXPIRED", "Model manifest has expired.");
+  }
+  return payload;
+}
+
+/** For matching previously downloaded files only. Check expiry before any new transfer. */
+export function verifyModelManifestForInstalledFiles(
   envelope: SignedModelManifestEnvelopeV1,
   options: VerifyModelManifestOptions,
 ): SignedModelManifestPayloadV1 {
@@ -233,10 +252,9 @@ export function verifySignedModelManifest(
   ) {
     throw new ModelManifestError("INVALID_TIMESTAMPS", "Manifest timestamps are malformed.");
   }
-  if (options.nowMs >= payload.expiresAtMs) {
-    throw new ModelManifestError("MANIFEST_EXPIRED", "Model manifest has expired.");
+  if (options.nowMs < payload.issuedAtMs) {
+    throw new ModelManifestError("MANIFEST_NOT_YET_VALID", "Model manifest is not yet valid.");
   }
-
   let signature: Buffer;
   try {
     signature = Buffer.from(signatureB64, "base64");

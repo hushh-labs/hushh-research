@@ -24,7 +24,7 @@ before(async () => {
   ({ readSelection } = await load("models/selection.ts"));
   ({ suits, rank } = await load("models/choose.ts"));
   ({ parseGraphics } = await load("models/computer.ts"));
-  ({ readCatalog } = await load("models/catalog.ts"));
+  ({ verifyCatalog: readCatalog } = await load("models/catalog.ts"));
   server = createServer((request, response) => {
     asked.push(request.headers.range);
     answer(request, response);
@@ -274,11 +274,11 @@ test("a model in several files is downloaded, selected and removed as one", asyn
 
 test("models that failed the tests are left out, and all come from the signed list", async () => {
   const file = path.resolve(import.meta.dirname, "../models/signed-test-list.json");
-  const { envelope, trustedKeyPem } = JSON.parse(await readFile(file, "utf8"));
-  const offered = readCatalog(envelope, trustedKeyPem).map(({ id }) => id);
+  const { envelope } = JSON.parse(await readFile(file, "utf8"));
+  const offered = readCatalog(envelope).catalog.map(({ id }) => id);
   const passed = ({ harness }) => harness.suiteVersion === "none" || (harness.certified && harness.semanticScorePct >= 90);
   assert.deepEqual(offered, envelope.payload.models.filter(passed).map(({ id }) => id));
 
   envelope.payload.models[0].sha256 = sha256;
-  assert.throws(() => readCatalog(envelope, trustedKeyPem), /signature/);
+  assert.throws(() => readCatalog(envelope), /signature/);
 });

@@ -25,8 +25,10 @@ const payload = {
   models: JSON.parse(readFileSync(file("list.json"), "utf8")),
 };
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const pem = (key) => key.export({ type: "spki", format: "pem" });
+const pins = { test: pem(publicKey), "test-spare": pem(generateKeyPairSync("ed25519").publicKey) };
+writeFileSync(file("public-keys.json"), JSON.stringify(pins, null, 2) + "\n");
 const signed = {
-  trustedKeyPem: publicKey.export({ type: "spki", format: "pem" }),
   envelope: {
     keyId: "test",
     signatureB64: sign(null, canonicalManifestBytes(payload), privateKey).toString("base64"),

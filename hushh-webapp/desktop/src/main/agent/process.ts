@@ -8,12 +8,13 @@
 import type { LocalAttachment } from "../../../../lib/desktop/agent";
 import type { DesktopCalls, DesktopEvents } from "../../../../lib/desktop/calls";
 import type { LocalEngineStatus } from "../../../../lib/desktop/models";
+import { OwnServer, serverSelection, type ServerSelection } from "../models/own-server";
 import { createLocalEngine } from "../models/engine";
 import { LocalVault } from "../vault/vault";
 import { LocalAgent } from "./agent";
 import { Planner } from "./planner";
 
-export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`> | "engine:stop";
+export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`> | "engine:stop" | "engine:server";
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
@@ -70,6 +71,11 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     await engine.stop();
   },
   "engine:stop": () => engine.stop(),
+  "engine:server": (value) => {
+    if (vault.state !== "unlocked") throw new Error("VAULT_LOCKED");
+    const server = value as ServerSelection | null;
+    agent.changeEngine(server ? new OwnServer(serverSelection(server.port, server.id)) : engine);
+  },
   "agent:list-chats": () => agent.listChats(),
   "agent:open-chat": (chatId) => agent.openChat(text(chatId)),
   "agent:rename-chat": (chatId, title) => agent.renameChat(text(chatId), text(title)),

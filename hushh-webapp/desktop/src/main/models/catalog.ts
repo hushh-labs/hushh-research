@@ -1,28 +1,32 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import pins from "../../../models/public-keys.json";
 import signed from "../../../models/signed-test-list.json";
 import {
   isHarnessEligibleForRecommendation,
-  verifySignedModelManifest,
+  verifyModelManifestForInstalledFiles,
 } from "../../../../lib/desktop/model-manifest";
-import type {
-  ModelManifestEntryV1,
-  SignedModelManifestEnvelopeV1,
-} from "../../../../lib/desktop/model-manifest";
+import type { SignedModelManifestEnvelopeV1 } from "../../../../lib/desktop/model-manifest";
 
-/** Nobody ran One's tests on it yet. People may choose it, but One never recommends it. */
-const isUntested = ({ harness }: ModelManifestEntryV1) => harness.suiteVersion === "none";
-
-/** The models One may offer, best first: from a signed list, without those that failed One's tests. */
-export function readCatalog(
+/** An old list can identify installed files. It never authorizes a new download. */
+export function verifyCatalog(
   envelope = signed.envelope as SignedModelManifestEnvelopeV1,
-  pinnedPublicKeyPem = signed.trustedKeyPem,
+  keys: Readonly<Record<string, string>> = pins,
+  now = Date.now(),
 ) {
-  const { models } = verifySignedModelManifest(envelope, {
-    pinnedPublicKeyPem,
-    nowMs: Date.now(),
-    minAcceptedVersion: 1,
+  if (!Object.hasOwn(keys, envelope.keyId)) throw new Error("Unknown model signing key.");
+  const { models, expiresAtMs } = verifyModelManifestForInstalledFiles(envelope, {
+    pinnedPublicKeyPem: keys[envelope.keyId],
+    // Verify even expired metadata, including its signature and all file limits.
+    nowMs: now,
+    minAcceptedVersion: signed.envelope.payload.manifestVersion,
   });
-  return models.filter((entry) => isUntested(entry) || isHarnessEligibleForRecommendation(entry));
+  return {
+    expiresAtMs,
+    catalog: models.filter((entry) =>
+      entry.engine === "llama_server" &&
+      (entry.harness.suiteVersion === "none" || isHarnessEligibleForRecommendation(entry)),
+    ),
+  };
 }

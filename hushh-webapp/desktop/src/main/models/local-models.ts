@@ -15,6 +15,7 @@ import type {
 import { hasRoomFor, rank, suits } from "./choose";
 import { freeDisk, readComputer } from "./computer";
 import { DownloadError, downloadModel } from "./download";
+import type { ServerSelection } from "./own-server";
 import { modelFile, readSelection, writeSelection } from "./selection";
 
 const TELL_EVERY_MS = 250;
@@ -24,6 +25,7 @@ export interface LocalModelsOptions {
   dataDir: string;
   /** The models One may offer, best first. */
   catalog: ModelManifestEntryV1[];
+  expiresAtMs?: number;
   readGraphics(): Promise<LocalGraphics | null>;
   freeMemory(): number;
   request: typeof fetch;
@@ -49,6 +51,16 @@ const sizeOfAll = (entry: ModelManifestEntryV1) =>
 export class LocalModels {
   /** Lets go of the model file, because Windows can't delete one in use. */
   releaseEngine: () => Promise<void> = async () => {};
+  setServer: (server: ServerSelection | null) => Promise<void> = async () => {
+    throw new Error("The agent is unavailable.");
+  };
+  private server?: ServerSelection;
+  private session = 0;
+
+  get serverSession() {
+    return this.session;
+  }
+
   private engine: LocalEngineStatus = { state: "off", processor: null };
   private running: Running | null = null;
   private readonly errors = new Map<string, LocalModel["error"]>();
@@ -78,11 +90,15 @@ export class LocalModels {
     const { catalog, dataDir, freeMemory } = this.options;
     const graphics = await this.graphics;
     const computer = readComputer(dataDir, graphics, freeMemory());
-    const models = rank(catalog.map((entry) => this.describe(entry, computer)));
+    const stale = this.stale();
+    const available = stale ? catalog.filter((entry) => this.isReady(entry)) : catalog;
+    const models = rank(available.map((entry) => this.describe(entry, computer)));
     const { state, processor } = this.engine;
     return {
       computer,
       models,
+      stale,
+      server: this.server,
       selectedId: this.selectedId(),
       engine: { state, processor: processor === "graphics" && !graphics ? "cpu" : processor },
     };
@@ -93,7 +109,29 @@ export class LocalModels {
     this.tell();
   }
 
+  private stale() {
+    return Date.now() >= (this.options.expiresAtMs ?? Infinity);
+  }
+
+  forgetServer() {
+    this.session++;
+    this.server = undefined;
+    this.tell();
+  }
+
+  async useServer(server: ServerSelection | null) {
+    if (this.running) throw new Error("A model is downloading.");
+    await this.setServer(server);
+    this.server = server ?? undefined;
+    if (!server && !this.selectedId()) {
+      const installed = this.options.catalog.find((entry) => this.isReady(entry));
+      if (installed) this.write(installed);
+    }
+    this.tell();
+  }
+
   async download(id: unknown) {
+    if (this.stale()) return this.tell();
     const entry = this.find(id);
     if (this.isReady(entry)) return;
     if (this.running) {
@@ -126,7 +164,7 @@ export class LocalModels {
   async remove(id: unknown) {
     const entry = this.find(id);
     if (this.running?.id === entry.id) await this.cancelDownload();
-    if (this.selectedId() === entry.id) {
+    if (this.installedId() === entry.id) {
       const next = this.options.catalog.find((other) => other !== entry && this.isReady(other));
       this.write(next ?? null);
       await this.releaseEngine();
@@ -145,13 +183,15 @@ export class LocalModels {
     const entry = this.find(id);
     if (!this.isReady(entry)) throw new Error("This model isn't downloaded yet.");
     this.write(entry);
-    this.tell();
+    if (this.server) await this.useServer(null);
+    else this.tell();
   }
 
   private async run(entry: ModelManifestEntryV1, running: Running) {
     try {
       for (const file of filesOf(entry)) {
         if (existsSync(this.file(file))) continue;
+        if (this.stale()) throw new DownloadError("download_failed");
         const before = this.received(entry) - this.receivedOf(file);
         await downloadModel({
           model: file,
@@ -170,7 +210,7 @@ export class LocalModels {
           },
         });
       }
-      if (!this.selectedId()) this.write(entry);
+      if (!this.server && !this.selectedId()) this.write(entry);
     } catch (error) {
       if (!running.stop.signal.aborted) {
         this.errors.set(entry.id, error instanceof DownloadError ? error.code : "download_failed");
@@ -210,6 +250,10 @@ export class LocalModels {
   }
 
   private selectedId() {
+    return this.server ? null : this.installedId();
+  }
+
+  private installedId() {
     const selected = readSelection(this.options.dataDir);
     const entry = this.options.catalog.find(({ sha256 }) => sha256 === selected?.sha256);
     return entry && this.isReady(entry) ? entry.id : null;
