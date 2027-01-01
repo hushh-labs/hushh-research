@@ -13,7 +13,15 @@ const nothing = () => {};
 
 /** A chat on this computer, as the web's chat list shows it. */
 export function asConversation({ id, title, updatedAt }: LocalChatSummary): AgentChatConversation {
-  return { id, title, updated_at: updatedAt, status: "active", message_count: 0, is_main_chat: false };
+  return {
+    id,
+    title,
+    updated_at: updatedAt,
+    status: "active",
+    message_count: 0,
+    is_main_chat: false,
+    chat_origin: "local",
+  };
 }
 
 /** The web's chat search, answered from the vault. */

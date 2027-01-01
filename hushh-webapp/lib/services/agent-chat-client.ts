@@ -252,6 +252,8 @@ export type AgentChatConversation = {
   /** ADK session times arrive as epoch seconds; older rows may be ISO strings. */
   updated_at?: string | number | null;
   last_message_at?: string | number | null;
+  /** Client-only origin label for unified chat lists; never sent to the backend or stored in vaults. */
+  chat_origin?: "cloud" | "puppy" | "local" | null;
 };
 
 export type AdkToolTraceProvider =

@@ -7,11 +7,12 @@ import type {
   LocalInferenceEngine,
 } from "../../../../lib/desktop/local-inference-engine";
 import type { Change, OpenVault } from "../vault/store";
-import { filesFirst, INSTRUCTIONS, turnContext } from "./instructions";
+import { filesFirst, instructions, turnContext } from "./instructions";
 import { nextSteps, withoutNextSteps } from "./next-steps";
 import { picturesOf, readFiles } from "./records";
 import type { StoredMessage } from "./records";
-import { runTool, TOOL_LIST, TOOLS } from "./tools";
+import { runTool, toolList, TOOLS } from "./tools";
+import { readChoice } from "./web-search";
 
 type ModelMessage = Record<string, unknown>;
 
@@ -37,6 +38,8 @@ export class TurnError extends Error {
 }
 
 interface Turn {
+  /** The way to the internet, for web_search only. */
+  request: typeof fetch;
   engine: LocalInferenceEngine;
   vault: OpenVault;
   /** Everything before this turn, oldest first. */
@@ -53,7 +56,7 @@ interface Turn {
 }
 
 /** Answers one message. Fills `reply` as it goes, so whatever exists survives a stop or a crash. */
-export async function runTurn({ engine, vault, question, reply, signal, alive, show, save, history }: Turn) {
+export async function runTurn({ request: reach, engine, vault, question, reply, signal, alive, show, save, history }: Turn) {
   const started = performance.now();
   let firstTokenMs = 0;
   let thoughtMs = 0;
@@ -62,7 +65,7 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
   const pictures = picturesOf(question);
   if (pictures.length && !model.vision) throw new TurnError("no_vision");
   const files = await readFiles(vault);
-  const start = opening(files);
+  const { start, tools } = await opening(vault, files);
   const words = [
     turnContext(files, question.text, new Date()),
     ...(question.scheduled ? [SCHEDULED] : []),
@@ -78,11 +81,11 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
     const toolCalls: { id: string; name: string; argumentsJson: string }[] = [];
     const messages = [
       ...start,
-      ...(await fitHistory(history, [...start, newest, ...steps], model, vault)),
+      ...(await fitHistory(history, [...start, newest, ...steps], tools, model, vault)),
       newest,
       ...steps,
     ];
-    const request = { messages, tools: TOOL_LIST, maxTokens: REPLY_TOKENS, signal };
+    const request = { messages, tools, maxTokens: REPLY_TOKENS, signal };
     for await (const chunk of engine.streamChat(request)) {
       signal.throwIfAborted();
       alive();
@@ -133,8 +136,9 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
       if (!result) {
         reply.activity = Object.hasOwn(TOOLS, name) ? TOOLS[name].activity : undefined;
         show();
-        const outcome = await runTool(name, argumentsJson, vault);
+        const outcome = await runTool(name, argumentsJson, vault, { request: reach, signal });
         if (outcome.card) reply.cards.push(outcome.card);
+        if (outcome.search) reply.searches = [...(reply.searches ?? []), outcome.search];
         Object.assign(reply.offers, outcome.offers);
         await save(outcome.changes ?? []);
         show();
@@ -165,16 +169,18 @@ function addTiming(
   };
 }
 
-/** The start of every request. */
-const opening = (files: LocalFile[]): ModelMessage[] => [
-  { role: "system", content: INSTRUCTIONS },
-  ...filesFirst(files),
-];
+/** What every request starts with. One place, so the model can reuse what it read. */
+async function opening(vault: OpenVault, files: LocalFile[]) {
+  const webSearch = (await readChoice(vault)).service !== null;
+  const start: ModelMessage[] = [{ role: "system", content: instructions(webSearch) }, ...filesFirst(files)];
+  return { start, tools: toolList(webSearch) };
+}
 
 /** A model on the processor needs many seconds for this part, and keeps it afterwards. */
-export async function warmUp(engine: LocalInferenceEngine, files: LocalFile[], signal: AbortSignal) {
-  const messages = [...opening(files), { role: "user", content: "Hi" }];
-  const request = { messages, tools: TOOL_LIST, maxTokens: 1, signal };
+export async function warmUp(engine: LocalInferenceEngine, vault: OpenVault, files: LocalFile[], signal: AbortSignal) {
+  const { start, tools } = await opening(vault, files);
+  const messages = [...start, { role: "user", content: "Hi" }];
+  const request = { messages, tools, maxTokens: 1, signal };
   for await (const _ of engine.streamChat(request));
 }
 
@@ -190,14 +196,14 @@ export async function reviewChat(
 ) {
   const said = history.filter(({ role }) => role === "user").map(({ text }) => text).join("\n");
   const files = await readFiles(vault);
-  const start = opening(files);
+  const { start, tools } = await opening(vault, files);
   const review = { role: "user", content: `${turnContext(files, said, new Date())}\n\n${REVIEW}` };
   const messages = [
     ...start,
-    ...(await fitHistory(history, [...start, review], await modelInUse(engine), vault)),
+    ...(await fitHistory(history, [...start, review], tools, await modelInUse(engine), vault)),
     review,
   ];
-  const request = { messages, tools: TOOL_LIST, maxTokens: REPLY_TOKENS, signal };
+  const request = { messages, tools, maxTokens: REPLY_TOKENS, signal };
   for await (const { toolCalls } of engine.streamChat(request)) {
     const call = toolCalls?.find(({ name }) => name === "add_to_memory");
     if (call) return call.argumentsJson;
@@ -239,10 +245,11 @@ function withFiles({ attachments = [] }: StoredMessage, text: string) {
 async function fitHistory(
   history: StoredMessage[],
   others: ModelMessage[],
+  tools: unknown[],
   { contextTokens, vision }: ModelInUse,
   vault: OpenVault,
 ): Promise<ModelMessage[]> {
-  const fixed = JSON.stringify(TOOL_LIST).length + sizeOf(others);
+  const fixed = JSON.stringify(tools).length + sizeOf(others);
   const room = (contextTokens - 2 * REPLY_TOKENS) * CHARS_PER_TOKEN - fixed;
   let turns = history.map((message) => ({
     steps: withResults(message.steps ?? []),

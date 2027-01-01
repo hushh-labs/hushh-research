@@ -14,12 +14,14 @@ import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
 import { addLocation } from "./location";
 import { addModels } from "./models";
+import { addNotifications } from "./notifications";
 import { registerPageScheme, servePages } from "./pages";
 import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
 import { releaseMenu } from "./release/menu";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
+import { addVoice } from "./voice";
 import { lastPlace, measureShift, rememberPlace } from "./window-place";
 import { keepOnOne, recover } from "./window-rules";
 
@@ -35,10 +37,13 @@ const icon = packaged("play-store-icon-512.png", "../assets/android/play-store-i
 const desktop = new Desktop();
 const account = addAccount(desktop);
 const returns = addReturns(desktop);
+let notifications: ReturnType<typeof addNotifications>;
 let tray: Tray; // A tray that is garbage collected disappears.
 let quitting = false;
 
 app.enableSandbox();
+// Without it, Linux has no voices for reading aloud.
+if (process.platform === "linux") app.commandLine.appendSwitch("enable-speech-dispatcher");
 registerPageScheme();
 app.on("web-contents-created", (_event, contents) => {
   // A bank's window has a session and rules of its own.
@@ -77,8 +82,9 @@ function turnOffSpelling(pages: Session) {
 function addParts() {
   addKeyring(desktop);
   addBank(desktop);
-  const vault = addAgent(desktop, addModels(desktop));
+  const vault = addAgent(desktop, addModels(desktop), addVoice(desktop));
   addProfile(desktop, vault);
+  notifications = addNotifications(desktop, account, icon);
 }
 
 function openWindow() {
@@ -98,6 +104,7 @@ function openWindow() {
   if (maximized) window.maximize();
   desktop.window = window;
   recover(window);
+  notifications.watch(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   window.on("close", (event) => {
     rememberPlace(window);

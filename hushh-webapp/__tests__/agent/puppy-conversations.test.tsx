@@ -88,3 +88,30 @@ it("restores the saved sidebar, keeps titles private and fences late reads on lo
     expect(result.current.conversations).toEqual([]);
   } finally { read.mockRestore(); }
 });
+
+it("ignores non-array responses and cached records without crashing", async () => {
+  const { waitFor } = await import("@testing-library/react");
+  const service = await import("@/lib/services/puppy-history");
+  const cache = await import("@/lib/storage/encrypted-owner-ui-cache");
+  const { snapshotVaultSessionEpoch } = await import("@/lib/vault/session-epoch");
+  const epoch = snapshotVaultSessionEpoch();
+  const readCache = vi.spyOn(cache, "readEncryptedOwnerUiRecord").mockResolvedValue({
+    value: "not-an-array" as unknown as [],
+    updatedAt: new Date().toISOString(),
+  } as Awaited<ReturnType<typeof cache.readEncryptedOwnerUiRecord>>);
+  const read = vi.spyOn(service, "puppyHistoryRequest").mockResolvedValue(
+    {} as unknown as { conversations: [] },
+  );
+  try {
+    const { result } = renderHook(
+      () => usePuppyConversations("owner", true, "a".repeat(64), epoch),
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    expect(readCache).toHaveBeenCalledOnce();
+    expect(result.current.conversations).toEqual([]);
+    expect(result.current.error).toBe("");
+  } finally {
+    read.mockRestore();
+    readCache.mockRestore();
+  }
+});

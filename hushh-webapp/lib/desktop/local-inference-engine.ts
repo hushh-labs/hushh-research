@@ -98,6 +98,8 @@ export interface LlamaServerConfig {
   extraPaths?: string[];
   /** Lets the model see pictures. */
   visionPath?: string;
+  /** The part of a model that takes in sound. */
+  projectorPath?: string;
   /** The name the server answers with, instead of the path. */
   modelId: string;
   contextTokens?: number;
@@ -175,6 +177,7 @@ export function buildLlamaServerLaunchSpec(config: LlamaServerConfig): LlamaServ
     // A list with commas in it, so a path has to be quoted.
     (config.extraPaths ?? []).flatMap((file) => ["--shard", `"${file.replaceAll('"', '""')}"`]),
     config.visionPath ? ["--mmproj", config.visionPath] : [],
+    config.projectorPath ? ["--mmproj", config.projectorPath] : [],
     ["--alias", config.modelId],
     ["--ctx-size", String(contextTokens)],
     ["--parallel", "1"],
@@ -182,6 +185,7 @@ export function buildLlamaServerLaunchSpec(config: LlamaServerConfig): LlamaServ
     ["--sleep-idle-seconds", String(sleepIdleSeconds)],
     ["--jinja", "--offline", "--no-ui", "--no-slots"],
     config.processorOnly ? ["--device", "none", "--n-gpu-layers", "0"] : [],
+    config.processorOnly && config.projectorPath ? ["--no-mmproj-offload"] : [],
   ].flat();
   return {
     args,

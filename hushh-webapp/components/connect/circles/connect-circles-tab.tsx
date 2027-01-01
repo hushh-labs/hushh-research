@@ -1207,7 +1207,8 @@ export function ConnectCirclesTab({
               variant="blue"
               size="compact"
               data-connect-role="action"
-              className="h-11 min-h-11 w-full rounded-full text-white"
+              data-circle-pill-action=""
+              className="h-11 min-h-11 w-full rounded-full border border-transparent text-white shadow-none"
               showRipple
               onClick={() => go({ action: "create-circle" })}
               data-testid="connect-circle-create"
@@ -1220,7 +1221,8 @@ export function ConnectCirclesTab({
               variant="none"
               size="compact"
               data-connect-role="action"
-              className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+              data-circle-pill-action=""
+              className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-black shadow-none hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
               showRipple={false}
               onClick={() => go({ action: "join-circle" })}
               data-testid="connect-circle-join"

@@ -189,6 +189,20 @@ describe("one location contact signals", () => {
     expect(order).toEqual(["source", "token"]);
   });
 
+  it("classifies a missing web Contact Picker error as unavailable instead of an unexpected error", async () => {
+    mockPlatform.web = true;
+    mockBuildMarketplaceContactLookups.mockRejectedValueOnce(
+      new Error("Contacts are only available in the native mobile app."),
+    );
+
+    await expect(
+      syncOneLocationContactSignals({ resolveIdToken: async () => "firebase-token" }),
+    ).rejects.toMatchObject({
+      name: "OneLocationContactSyncError",
+      failure: "unavailable",
+    });
+  });
+
   it("does not resolve a token or dispatch when phone resolution fails", async () => {
     mockBuildMarketplaceContactLookups.mockRejectedValueOnce(
       new Error("Verify your phone number before syncing contacts."),

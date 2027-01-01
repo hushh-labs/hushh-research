@@ -5,19 +5,22 @@
  * The agent's own process. It alone holds the vault key and readable text, and it ends when the vault
  * is locked, so the system clears that memory. Started by index.ts in this folder.
  */
+import { net } from "electron";
+
 import type { LocalAttachment } from "../../../../lib/desktop/agent";
 import type { DesktopCalls, DesktopEvents } from "../../../../lib/desktop/calls";
 import type { LocalEngineStatus } from "../../../../lib/desktop/models";
 import type { LocalVaultProof } from "../../../../lib/desktop/vault";
 import { createLocalEngine } from "../models/engine";
 import { LocalVault } from "../vault/vault";
+import { Listener } from "../voice/listener";
 import { LocalAgent } from "./agent";
 import { LocalLibrary } from "./library";
 import { Planner } from "./planner";
 
 type PageCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}` | `library:${string}`>;
 /** The main process chooses the backup file, and puts it in front of the page's own arguments. */
-export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "engine:stop";
+export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "engine:stop" | "listening:stop";
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
@@ -25,7 +28,7 @@ export type FromAgent =
   | { server: number | null }
   | { [Name in keyof DesktopEvents]: { event: Name; message: DesktopEvents[Name] } }[keyof DesktopEvents];
 
-const [vaultFile, dataDir, engineDir] = process.argv.slice(2);
+const [vaultFile, dataDir, engineDir, voiceDir] = process.argv.slice(2);
 const post = (message: FromAgent) => process.parentPort.postMessage(message);
 
 const engine = createLocalEngine({
@@ -35,7 +38,8 @@ const engine = createLocalEngine({
   onServer: (server) => post({ server }),
 });
 const vault = new LocalVault(vaultFile);
-const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }));
+const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }), net.fetch as typeof fetch);
+const listener = new Listener(voiceDir, engineDir);
 
 const library = new LocalLibrary(vault, (work) => agent.inOrder(work));
 
@@ -96,9 +100,10 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     planner.stop();
     await agent.stop();
     vault.close();
-    await engine.stop();
+    await Promise.all([engine.stop(), listener.stop()]);
   },
   "engine:stop": () => engine.stop(),
+  "listening:stop": () => listener.stop(),
   "agent:list-chats": () => agent.listChats(),
   "agent:open-chat": (chatId) => agent.openChat(text(chatId)),
   "agent:rename-chat": (chatId, title) => agent.renameChat(text(chatId), text(title)),
@@ -136,6 +141,17 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "library:restore": (id) => library.restore(text(id)),
   "library:remove": (id) => library.remove(text(id)),
   "library:search": (query) => library.search(text(query)),
+  "agent:get-web-search": () => agent.getWebSearch(),
+  "agent:set-web-search": (service, key) => agent.setWebSearch(service, key),
+  "agent:prepare-listening": () => {
+    if (!vault.opened) throw new Error("VAULT_LOCKED");
+    return listener.prepare();
+  },
+  "agent:transcribe": (sound) => {
+    if (!vault.opened) throw new Error("VAULT_LOCKED");
+    if (!(sound instanceof Uint8Array)) throw new Error("ARGUMENT_INVALID");
+    return listener.transcribe(sound);
+  },
 };
 
 process.parentPort.on("message", async ({ data }) => {

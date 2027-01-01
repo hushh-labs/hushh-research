@@ -5,6 +5,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from hushh_mcp.services.desktop_push import MAX_TTL_SECONDS, DesktopPush
+
 CONSENT_NOTIFICATION_CATEGORY = "CONSENT_REQUEST"
 CONSENT_NOTIFICATION_ACTION_REVIEW = "CONSENT_REVIEW"
 CONSENT_NOTIFICATION_ACTION_APPROVE = "CONSENT_APPROVE"
@@ -186,6 +188,15 @@ def build_push_message(
         body=body,
         feed_only=force_feed_only_transport,
     )
+    if normalized_platform == "desktop":
+        return DesktopPush(
+            token=token,
+            slot=f"{normalized_type}:{notification_tag}",
+            title=title,
+            body=body,
+            data={"notification_tag": notification_tag, **message_data},
+            ttl_seconds=alert_ttl if is_chat or is_sms_created else MAX_TTL_SECONDS,
+        )
     notification = messaging.Notification(title=title, body=body) if show_alert else None
     if native_sms_alarm:
         notification = None

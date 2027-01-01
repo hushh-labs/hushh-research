@@ -377,6 +377,7 @@ async function buildWriteContext(params: {
   vaultOwnerToken: string;
   attempt: number;
   upgradedInSession: boolean;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<BaseContext> {
   const {
     baseFullBlob,
@@ -389,6 +390,7 @@ async function buildWriteContext(params: {
     domain: params.domain,
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
   });
 
   return {
@@ -408,13 +410,17 @@ async function ensureWritableVersion(params: {
   vaultKey: string;
   vaultOwnerToken: string;
   allowImplicitUpgrade?: boolean;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<{ upgraded: boolean }> {
   const [metadata, manifest] = await Promise.all([
     PersonalKnowledgeModelService.getMetadata(
       params.userId,
       true,
       params.vaultOwnerToken,
-      { allowStaleFallback: params.allowImplicitUpgrade !== false },
+      {
+        allowStaleFallback: params.allowImplicitUpgrade !== false,
+        allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
+      },
     ).catch((error) => {
       if (params.allowImplicitUpgrade === false) throw error;
       return null;
@@ -423,6 +429,8 @@ async function ensureWritableVersion(params: {
       params.userId,
       params.domain,
       params.vaultOwnerToken,
+      false,
+      params.allowCloudDuringLocalWorkspace,
     ).catch((error) => {
       if (params.allowImplicitUpgrade === false) throw error;
       return null;
@@ -518,6 +526,7 @@ export class PkmWriteCoordinator {
     locationFinalizeAuthorization?: LocationPkmFinalizeAuthorizationV1;
     beforeEffect?: () => Promise<void>;
     mayPublish?: () => boolean;
+    allowCloudDuringLocalWorkspace?: boolean;
     build: (context: BaseContext) => Promise<MergedWritePlan> | MergedWritePlan;
   }): Promise<PkmWriteCoordinatorResult> {
     if (!params.vaultKey || !params.vaultOwnerToken) {
@@ -539,6 +548,7 @@ export class PkmWriteCoordinator {
             domain: params.domain,
             vaultKey: params.vaultKey,
             vaultOwnerToken: params.vaultOwnerToken,
+            allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
             // A background refresh of a linked source never triggers a memory
             // upgrade on the owner's behalf.
             allowImplicitUpgrade:
@@ -561,6 +571,7 @@ export class PkmWriteCoordinator {
           vaultOwnerToken: params.vaultOwnerToken,
           attempt,
           upgradedInSession,
+          allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
         });
         const plan = await params.build(context);
         if (plan.unchanged) {
@@ -627,6 +638,7 @@ export class PkmWriteCoordinator {
               beforeEffect: params.beforeEffect,
               mayPublish: params.mayPublish,
               cacheFullBlob: false,
+              allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
             },
           );
         const resultCheckpoint = {
@@ -698,6 +710,7 @@ export class PkmWriteCoordinator {
     idempotencyScope?: string;
     beforeEffect?: () => Promise<void>;
     mayPublish?: () => boolean;
+    allowCloudDuringLocalWorkspace?: boolean;
     build: (
       context: BaseContext,
     ) => Promise<PreparedWritePlan> | PreparedWritePlan;
@@ -721,6 +734,7 @@ export class PkmWriteCoordinator {
             domain: params.domain,
             vaultKey: params.vaultKey,
             vaultOwnerToken: params.vaultOwnerToken,
+            allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
             allowImplicitUpgrade: !isAutomaticPkmWriteAuthorization(
               params.confirmation,
             ),
@@ -737,6 +751,7 @@ export class PkmWriteCoordinator {
           vaultOwnerToken: params.vaultOwnerToken,
           attempt,
           upgradedInSession,
+          allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
         });
         await params.beforeEffect?.();
         const plan = await params.build(context);
@@ -813,6 +828,7 @@ export class PkmWriteCoordinator {
               cacheFullBlob: false,
               beforeEffect: params.beforeEffect,
               mayPublish: params.mayPublish,
+              allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
             },
           );
         const resultCheckpoint = {

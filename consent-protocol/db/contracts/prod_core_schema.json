@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 508,
-  "expected_schema_head": 508,
+  "expected_migration_version": 509,
+  "expected_schema_head": 509,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -1313,6 +1313,13 @@
       "retires_at",
       "status",
       "updated_at"
+    ],
+    "desktop_push_inbox": [
+      "expires_at",
+      "id",
+      "message",
+      "slot",
+      "token"
     ],
     "developer_applications": [
       "contact_email",
