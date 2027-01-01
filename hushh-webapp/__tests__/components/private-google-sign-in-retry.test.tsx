@@ -73,6 +73,27 @@ test("connecting, adding and reconnecting Google Calendar all ask for the calend
   ]);
 });
 
+test("Calendar replacement uses the active connector review and cancels on leaving the panel", async () => {
+  const decision = vi.fn();
+  google.connect.mockImplementationOnce(async (_connector, options) => {
+    decision(await options.confirmLegacyTransition({ services: ["gmail", "calendar"], scope: "all_google_project_grants" }));
+    return { ok: false, code: "SIGN_IN_CANCELLED" };
+  });
+  const { result, rerender } = renderHook(
+    (open: boolean) => usePrivateGoogleConnectorsModel({ open, visitKey: "calendar" }),
+    { initialProps: true },
+  );
+  act(() => { void result.current.addConnectorAccount("calendar"); });
+  const request = result.current.confirmation!;
+  expect(request.description).toContain("Google Calendar");
+  expect(request.description).toContain("Gmail");
+  expect(decision).not.toHaveBeenCalled();
+  rerender(false);
+  act(() => request.confirm());
+  await waitFor(() => expect(decision).toHaveBeenCalledExactlyOnceWith(false));
+  expect(result.current.confirmation).toBeNull();
+});
+
 test("closing Google's window reports nothing", async () => {
   google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
   const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));

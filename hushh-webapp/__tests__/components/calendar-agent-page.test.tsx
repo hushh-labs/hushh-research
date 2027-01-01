@@ -241,7 +241,7 @@ describe("CalendarAgentPage", () => {
     expect(mocks.navigateToAgentChat).toHaveBeenCalledWith();
   });
 
-  it("proceeds silently into private Google sign-in without a blocking Replace Google access modal", async () => {
+  it("requires owner approval before replacing a private Calendar connection", async () => {
     mocks.vaultOwnerToken = "synthetic-owner-capability";
     mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "byoc" });
     // Resolve the real BYOC routing dependencies before timing the button interaction.
@@ -257,8 +257,11 @@ describe("CalendarAgentPage", () => {
     render(<CalendarAgentPage />);
     const upgrade = await screen.findByRole("button", { name: "Review Calendar scheduling" });
     fireEvent.click(upgrade);
+    const dialog = await screen.findByRole("alertdialog", { name: "Replace Google access?" });
+    expect(dialog).toHaveTextContent("Google Calendar");
+    expect(reviewed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Replace access" }));
     await waitFor(() => expect(reviewed).toHaveBeenCalledExactlyOnceWith(true));
-    expect(screen.queryByRole("dialog", { name: "Replace Google access?" })).toBeNull();
     expect(mocks.startConnect).not.toHaveBeenCalled();
     await waitFor(() => expect(upgrade).not.toBeDisabled());
     expect(mocks.privateConnect).toHaveBeenCalledOnce();

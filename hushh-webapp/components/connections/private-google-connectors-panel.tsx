@@ -52,7 +52,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const { vaultKey, vaultOwnerToken } = useVault();
   const vaultEpoch = snapshotVaultSessionEpoch();
   const transition = useGoogleConnectorTransitionReview(userId ?? undefined, vaultEpoch);
-  const { cancelTransition } = transition;
+  const { cancelTransition, confirmTransition } = transition;
   const auth = snapshotValidatedAuthSessionOwner();
   const authUserId = auth?.userId, authGeneration = auth?.generation;
   const enabled = Boolean(open && userId && vaultKey && vaultOwnerToken);
@@ -260,6 +260,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       const outcome = await connectGoogleConnector(connector, {
         ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
         ...how,
+        confirmLegacyTransition: confirmTransition,
         vaultOwnerCapability: vaultOwnerToken,
         isCurrent: current,
       });
@@ -359,7 +360,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       }
     }
   };
-  const confirmation: ConnectorsPanelPresentation['confirmation'] = review && review.visit === visit ? {
+  const disconnect: ConnectorsPanelPresentation['confirmation'] = review && review.visit === visit ? {
     reviewId: review.id,
     title: `Disconnect ${LABELS[review.account.connectorId]}?`,
     description: `One will stop using ${LABELS[review.account.connectorId]} for ${review.account.email || (review.account.isDefault ? 'the primary account' : 'this selected account')}.`,
@@ -368,6 +369,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     confirm: () => { void confirmDisconnect(review); },
     cancel: () => { if (activeReview.current === review) clearReview(); },
   } : null;
+  const confirmation = transition.confirmation ?? disconnect;
   const entries = GOOGLE_CONNECTORS.map(connector => {
     const isCalendar = connector === 'calendar';
     const providerAccounts = statuses[connector] === 'connected' || statuses[connector] === 'needs_reauth' ||
@@ -461,7 +463,7 @@ function OwnedPrivateGoogleConnectorsPanel(props: Parameters<typeof PrivateGoogl
   return <PrivateGoogleConnectorsView {...props} model={usePrivateGoogleConnectorsModel(props)} />;
 }
 function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAccessDetails = false, onSelectConnector, model }: Parameters<typeof PrivateGoogleConnectorsPanel>[0] & { model: PrivateGoogleConnectorsModel }) {
-  const { enabled, busy, message, handoff, refresh, run, entries, transition: { transitionDialog } } = model;
+  const { enabled, busy, message, handoff, refresh, run, entries } = model;
   if (!open) return null;
   const progressiveDisclosure = Boolean(onSelectConnector);
   return <section className="space-y-3" data-testid="private-google-connectors">
@@ -517,6 +519,5 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
     {handoff && <GoogleConnectorPhoneHandoff handoff={handoff} />}
     {message && <p role="status" className="px-1 text-xs text-muted-foreground">{message}</p>}
     {handoff && <Button variant="outline" size="compact" onClick={() => void refresh({ force: true })}>Refresh</Button>}
-    {transitionDialog}
   </section>;
 }
