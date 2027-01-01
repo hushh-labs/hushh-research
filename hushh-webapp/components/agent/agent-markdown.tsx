@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import { AgentMath } from "@/components/agent/agent-math";
 import { AgentMermaidBlock } from "@/components/agent/agent-mermaid-block";
 import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
+import { ONE_CHAT_MUSE_SURFACE_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { MailRowActions } from "@/components/agent/mail-answer-rows";
 import { MailRowNumberContext, useMailRows } from "@/components/agent/mail-rows-context";
 import {
@@ -567,19 +568,29 @@ const components: Components = {
   ),
   table: ({ children, node }) => {
     const stack = stringProperty(node, "dataStack") ?? undefined;
-    // A reply shrinks to its content. The track asks for a full reading width and
-    // takes what there is, so a table that depends on its box is never squeezed.
+    // A reply shrinks to its content. Stacked-always tables align to the shared
+    // 32rem Muse card width; tables that stay tabular on desktop keep the full
+    // reading track so columns are never squeezed.
     return (
-      <div className={cn("my-3 first:mt-0 last:mb-0", stack && "grid grid-cols-[minmax(0,46rem)]")}>
+      <div
+        className={cn(
+          "my-3 first:mt-0 last:mb-0",
+          stack && (stack === "always" ? "grid grid-cols-[minmax(0,32rem)]" : "grid grid-cols-[minmax(0,46rem)]"),
+        )}
+      >
         <div
           data-agent-table-scroll
           data-stack={stack}
           role="region"
           aria-label="Table"
           tabIndex={0}
-          className={cn("max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none", stack && "@container")}
+          className={cn(
+            "max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto [--agent-md-muted:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--agent-md-rule:color-mix(in_oklab,var(--foreground)_10%,transparent)] [--agent-md-surface:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--agent-md-well:color-mix(in_oklab,var(--foreground)_10%,var(--background))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+            ONE_CHAT_MUSE_SURFACE_CLASSNAME,
+            stack && "@container",
+          )}
         >
-          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
+          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors">
             {children}
           </table>
         </div>
@@ -595,7 +606,7 @@ const components: Components = {
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn(
-          "max-w-[14rem] whitespace-normal bg-[color:color-mix(in_srgb,var(--app-accent)_7%,var(--agent-md-well))] px-3 py-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
+          "max-w-[14rem] whitespace-normal bg-[color:var(--agent-md-well)] px-3 py-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
           explicitAlign ? ALIGN_CLASS[explicitAlign] : null,
         )}
       >
@@ -605,6 +616,7 @@ const components: Components = {
   },
   td: ({ children, style, node }) => {
     const explicitAlign = resolveCellAlignment(style, node);
+    const hasContent = hastText(node).trim().length > 0 || (node?.children?.length ?? 0) > 0;
     return (
       <td
         role="cell"
@@ -613,7 +625,7 @@ const components: Components = {
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn("px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
       >
-        {children}
+        {hasContent ? <span className="agent-md-cell-value">{children}</span> : null}
       </td>
     );
   },

@@ -10,7 +10,7 @@ class _OwnershipChanged(Exception):
     pass
 
 
-Platform = Literal["web", "ios", "android"]
+Platform = Literal["web", "ios", "android", "desktop"]
 
 # One registry owner, with a v1 compatibility projection for serving/rollback
 # revisions. Prefer installation metadata and the newest legacy token owner.
@@ -184,8 +184,11 @@ class PushTokensService:
                         text("DELETE FROM user_push_tokens WHERE token=:token AND user_id<>:user"),
                         {"token": token, "user": user_id},
                     )
+                    # Desktop has no older handlers, so it needs no legacy shadow.
                     legacy_row = (
-                        conn.execute(
+                        None
+                        if platform == "desktop"
+                        else conn.execute(
                             text(UPSERT_LEGACY_PUSH_SQL),
                             {"user_id": user_id, "token": token, "platform": platform},
                         )

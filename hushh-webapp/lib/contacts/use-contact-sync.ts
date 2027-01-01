@@ -59,7 +59,10 @@ import {
 import {
   googleContactsAvailability,
 } from "@/lib/contacts/google-people-source";
-import { resolveContactSourceProbeFailure } from "@/lib/contacts/contact-source-availability";
+import {
+  resolveContactSourceProbeFailure,
+  shouldUseGoogleContactsFallbackBeforeProbe,
+} from "@/lib/contacts/contact-source-availability";
 import { createContactSyncAccountPhoneResolver } from "@/lib/contacts/contact-sync-identity";
 import {
   useContactDiscoverabilityConsent,
@@ -249,7 +252,7 @@ export type ContactSyncResultsSheetProps = {
   onOpenChange: (open: boolean) => void;
   result: OneLocationContactSignalResult | null;
   syncing: boolean;
-  onSyncAgain: () => void | Promise<void>;
+  onSyncAgain: (options?: { chooseGoogleAccount?: boolean }) => void | Promise<void>;
   onInvite: () => void | Promise<void>;
   onRequestConnection: (userId: string) => Promise<void>;
 };
@@ -276,7 +279,7 @@ export type UseContactSync = {
   result: OneLocationContactSignalResult | null;
   resultsOpen: boolean;
   setResultsOpen: (open: boolean) => void;
-  sync: () => Promise<void>;
+  sync: (options?: { chooseGoogleAccount?: boolean }) => Promise<void>;
   /**
    * Send somebody to the OS settings app for contact access, and watch for
    * them coming back.
@@ -311,6 +314,7 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
    */
   const [available, setAvailable] = useState(false);
   const [googleFallback, setGoogleFallback] = useState(false);
+  const contactSourceProbeSettledRef = useRef(false);
   const [deviceSyncing, setSyncing] = useState(false);
   const googleSync = useGoogleContactSync(options.userId);
   const { run: runGoogleSync, clear: clearGoogleSync } = googleSync;
@@ -414,7 +418,9 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
    * the person is trying to repeat. The ref holds whichever one is current at
    * the moment the button is actually pressed.
    */
-  const syncRef = useRef<(() => Promise<void>) | null>(null);
+  const syncRef = useRef<
+    ((options?: { chooseGoogleAccount?: boolean }) => Promise<void>) | null
+  >(null);
 
   /**
    * Read at click time, exactly like {@link syncRef} and for the same reason:
@@ -454,6 +460,7 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
     void HushhContacts.getPermissionState()
       .then((state) => {
         if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
         const useGoogle = state?.state === "unavailable" && googleConfigured;
         setGoogleFallback(useGoogle);
         setAvailable(state?.state !== "unavailable" || useGoogle);
@@ -461,6 +468,7 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
       })
       .catch(() => {
         if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
         // A failed probe is not evidence that there is nothing to read.
         //
         // On native there is an address book, always; the bridge call merely
@@ -606,7 +614,7 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
     }
   }, []);
 
-  const sync = useCallback(async () => {
+  const sync = useCallback(async (syncOptions?: { chooseGoogleAccount?: boolean }) => {
     // Keep the transaction callbacks and initiating user stable. The account
     // phone is the exception: it is deliberately re-read below because verified
     // backend identity can finish hydrating while a picker is open.
@@ -641,13 +649,22 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
     // preference is saved; only an already-recorded decision may continue and
     // retain browser transient activation.
     if (!requestContactCheck()) return;
-    if (!(googleFallback || googleSync.phase !== "idle") && inFlightRef.current) return;
+    const useGoogleContacts =
+      syncOptions?.chooseGoogleAccount ||
+      googleFallback ||
+      googleSync.phase !== "idle" ||
+      (!contactSourceProbeSettledRef.current &&
+        shouldUseGoogleContactsFallbackBeforeProbe({
+          native: isNative(),
+          googleConfigured: googleContactsAvailability() === "connectable",
+        }));
+    if (!useGoogleContacts && inFlightRef.current) return;
     trackOneLocationJourneyAction({
       action: "contact_sync_started",
       routeId,
       targetType: "contacts",
     });
-    if (googleFallback || googleSync.phase !== "idle") {
+    if (useGoogleContacts) {
       await runGoogleSync({
         routeId, resolveIdToken: getIdToken,
         accountEmail: optionsRef.current.accountEmail,
@@ -655,6 +672,9 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
         resolveAccountPhoneNumber: resolveLatestAccountPhoneNumber,
         beginInvites: beginInviteSync,
         sessionSignal,
+        ...(syncOptions?.chooseGoogleAccount
+          ? { promptAccountPicker: true as const }
+          : {}),
       });
       return;
     }

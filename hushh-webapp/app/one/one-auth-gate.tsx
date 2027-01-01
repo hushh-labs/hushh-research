@@ -16,7 +16,9 @@ import {
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import { useAuth } from "@/hooks/use-auth";
 import { localPageOf } from "@/lib/desktop/local-pages";
+import { setLocalWorkspaceActive } from "@/lib/desktop/local-principal";
 import { isDesktopRuntime } from "@/lib/desktop/runtime";
+import { useLocalWorkspaceActive } from "@/lib/desktop/use-local-workspace";
 import {
   isOneSetupSurfaceRoute,
   isPublicRoute,
@@ -125,6 +127,7 @@ function OpenLocalOne() {
 export function OneAuthGate({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, loading } = useAuth();
+  const localWorkspaceActive = useLocalWorkspaceActive();
 
   // A referral link opened before sign-in left an opaque attribution handle
   // behind. Entering One is where it is redeemed -- the person being referred
@@ -155,7 +158,16 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
   }
 
   const withoutAccount = isDesktopRuntime() && !loading && !user;
-  if (withoutAccount && localPageOf(pathname)) return <LocalEntry />;
+  const inLocalWorkspace =
+    isDesktopRuntime() && !loading && Boolean(user) && localWorkspaceActive;
+  if ((withoutAccount || inLocalWorkspace) && localPageOf(pathname)) {
+    return (
+      <LocalEntry
+        signedIn={Boolean(user)}
+        onOpenCloud={user ? () => setLocalWorkspaceActive(false) : undefined}
+      />
+    );
+  }
 
   if (isPublicRoute(pathname ?? "")) {
     return (

@@ -20,6 +20,9 @@ export function keyringBackend() {
   return safeStorage.isEncryptionAvailable() ? "linux_libsecret" : "locked";
 }
 
+/** Whether a secret written with safeStorage is really encrypted on this computer. */
+export const keepsSecrets = () => evaluateKeyringBackend(keyringBackend()).allowed;
+
 export function addKeyring(desktop: Desktop) {
   desktop.answer("keyring:status", () => {
     const verdict = evaluateKeyringBackend(keyringBackend());

@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { desktopNotifications } from "@/lib/desktop/notifications";
 import { previewBase64 } from "./chat-preview";
 
 export type PushDeviceRegistration = { deviceId: string; keyId: string; publicKey: string };
@@ -111,7 +112,10 @@ export async function prepareNotificationDevice(userId: string): Promise<PushDev
       });
       nativeOperations = operation;
       pending = operation;
-    } else pending = webKeys(userId, generation);
+    } else {
+      const desktop = desktopNotifications();
+      pending = desktop ? notificationDeviceId().then(deviceId => desktop.prepare({ userId, deviceId })) : webKeys(userId, generation);
+    }
   }
   try {
     const device = await pending;
@@ -133,6 +137,8 @@ export async function clearNotificationDevice(userId: string, signal?: AbortSign
     await operation;
     return;
   }
+  const desktop = desktopNotifications();
+  if (desktop) { await desktop.clear({ userId }); return; }
   const ownerHash = previewBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(userId))));
   const db = await database();
   try {

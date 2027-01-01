@@ -5,6 +5,7 @@ import {
   type HushhContactsPermissionState,
 } from "@/lib/capacitor";
 import { isWeb } from "@/lib/capacitor/platform";
+import { hasWebContactPicker } from "@/lib/contacts/contact-source-availability";
 import { contactInvitationsEnabled, type InviteCandidate, type LocalInviteContact } from "@/lib/contacts/invitation-candidates";
 import {
   buildMarketplaceContactLookups,
@@ -232,6 +233,18 @@ export async function syncOneLocationContactSignals({
       // caller can offer Settings on this first attempt, not only the next one.
       if (!source && !isWeb()) {
         return await translateNativeReadPermissionFailure(error);
+      }
+      if (
+        !source &&
+        isWeb() &&
+        !hasWebContactPicker() &&
+        error instanceof Error &&
+        /only available in the native mobile app/i.test(error.message)
+      ) {
+        throw new OneLocationContactSyncError(
+          "unavailable",
+          PERMISSION_MESSAGES.unavailable,
+        );
       }
       throw error;
     }
