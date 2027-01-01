@@ -60,7 +60,19 @@ export function isCalendarCivilDate(value: unknown): value is string {
 /** Invalid envelopes show the blocking error without rendering unchecked extras. */
 export function calendarProposalReviewExtras(payload: Record<string, unknown>) {
   if (calendarProposalReviewError(payload)) return {};
+  const labels = payload.attendeeNames;
+  const attendeeNames: Record<string, string> = Object.create(null);
+  if (labels && typeof labels === "object" && !Array.isArray(labels)) {
+    for (const address of payload.attendees as string[]) {
+      if (!Object.hasOwn(labels, address)) continue;
+      const name = (labels as Record<string, unknown>)[address];
+      if (typeof name === "string" && name.trim() && name.length <= 128 && !name.includes("@")) {
+        attendeeNames[address] = name.trim();
+      }
+    }
+  }
   return {
+    ...(Object.keys(attendeeNames).length ? { attendeeNames } : {}),
     metadataOnly: payload.metadataOnly === true,
     weeklyRecurrence: payload.weeklyRecurrence as CalendarWeeklyReview | undefined,
     reminders: payload.reminders as CalendarReminderReview | undefined,
