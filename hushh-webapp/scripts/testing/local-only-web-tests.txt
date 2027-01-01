@@ -4,7 +4,6 @@
 # account deletion, money, data access or emergencies belongs in the pipeline.
 __tests__/agent/drive-search-draft.test.ts	Draft prompt cleanup detail
 __tests__/agent/puppy-chat-layout.contract.test.ts	Greps layout classes only
-__tests__/agent/puppy-machine-sheet-reported-lists.test.tsx	Machine sheet job list ordering and display
 __tests__/app/finance-gmail-nudges-timeout.contract.test.ts	Greps a timeout budget
 __tests__/app/not-found.test.tsx	Not-found page recovery links
 __tests__/app/one-profile-route-export.contract.test.ts	Greps static export branch
