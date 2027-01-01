@@ -8,7 +8,7 @@ import { usePathname } from "next/navigation";
 import { LocalBackupDialog } from "@/components/local-one/local-backup-dialog";
 import { LocalConversation } from "@/components/local-one/local-conversation";
 import type { LocalConversationHandle } from "@/components/local-one/local-conversation";
-import { LocalPage } from "@/components/local-one/local-page";
+import { type FilesTab, LocalPage } from "@/components/local-one/local-page";
 import type { PersonalDrafts } from "@/components/local-one/local-personal-files";
 import { LocalPlansSheet } from "@/components/local-one/local-plans-sheet";
 import { LocalShell } from "@/components/local-one/local-shell";
@@ -31,6 +31,7 @@ export function LocalChat({
   const [chatId, setChatId] = useState<string>();
   const [drafts, setDrafts] = useState<PersonalDrafts>({});
   const [backupOpen, setBackupOpen] = useState(false);
+  const [filesTab, setFilesTab] = useState<FilesTab>("files");
   const [plansOpen, setPlansOpen] = useState(false);
   const page = localPageOf(usePathname()) ?? "chat";
   const conversation = useRef<LocalConversationHandle>(null);
@@ -45,14 +46,20 @@ export function LocalChat({
   useEffect(() => {
     void readChats().then((found) => {
       const requested = takePendingLocalChatId();
-      const target = (requested && found.find((chat) => chat.id === requested)) || found[0];
+      const target = requested ? found.find((chat) => chat.id === requested) : undefined;
       if (target) void conversation.current?.openChat(target.id);
+      else void conversation.current?.openLast(found);
     });
     return agent.onNotice(() => void readChats());
   }, [agent, readChats]);
 
   async function change(work: Promise<void>) {
     await work.finally(refresh);
+  }
+
+  function openFiles(tab: FilesTab) {
+    setFilesTab(tab);
+    if (page !== "files") openLocalPage("files");
   }
 
   const sidebar = (close?: () => void) => {
@@ -83,10 +90,10 @@ export function LocalChat({
           if (chatId === id) conversation.current?.newChat();
         }}
         onTasks={go(() => setPlansOpen(true))}
-        onFiles={go(() => openLocalPage("files"))}
+        onFiles={go(() => openFiles("files"))}
         onChangeModel={onChangeModel}
         onBackUp={go(() => setBackupOpen(true))}
-        onLock={onLock}
+        onLock={() => void conversation.current?.keepDraft().finally(onLock)}
       />
     );
   };
@@ -107,16 +114,17 @@ export function LocalChat({
             agent={agent}
             onAsk={(prompt) => {
               openLocalPage("chat");
-              conversation.current?.ask(prompt);
+              void conversation.current?.ask(prompt);
             }}
             onAttach={(file) => {
               openLocalPage("chat");
               conversation.current?.attach(file);
             }}
+            onFiles={openFiles}
+            filesTab={filesTab}
+            onTasks={() => setPlansOpen(true)}
             drafts={drafts}
             onDrafts={setDrafts}
-            onFiles={() => openLocalPage("files")}
-            onTasks={() => setPlansOpen(true)}
           />
         )}
       </main>

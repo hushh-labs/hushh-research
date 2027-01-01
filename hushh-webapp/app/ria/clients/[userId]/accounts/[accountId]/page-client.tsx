@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 
 import { RiaClientAccountDetail } from "@/components/ria/ria-client-account-detail";
+import { useAddressPart } from "@/lib/desktop/use-address-part";
 
 export default function RiaClientAccountDetailPageClient({
   clientId,
@@ -16,8 +17,8 @@ export default function RiaClientAccountDetailPageClient({
 
   return (
     <RiaClientAccountDetail
-      clientId={clientId}
-      accountId={accountId}
+      clientId={useAddressPart(2, clientId)}
+      accountId={useAddressPart(4, accountId)}
       forceTestProfile={forceTestProfile}
     />
   );

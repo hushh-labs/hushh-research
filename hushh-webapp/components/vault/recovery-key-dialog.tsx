@@ -30,6 +30,7 @@ export function RecoveryKeyDialog({
   onContinue,
 }: RecoveryKeyDialogProps) {
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
 
   const handleCopy = async () => {
@@ -39,6 +40,7 @@ export function RecoveryKeyDialog({
         throw new Error("clipboard_unavailable");
       }
       setCopied(true);
+      setSaved(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (error) {
       console.error('Failed to copy:', error);
@@ -50,12 +52,13 @@ export function RecoveryKeyDialog({
     const success = await downloadTextFile(content, 'hushh-recovery-key.txt');
     if (success) {
       setDownloaded(true);
+      setSaved(true);
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={() => {}} modal>
-      <DialogContent className="sm:max-w-lg" onPointerDownOutside={(e) => e.preventDefault()}>
+      <DialogContent showCloseButton={false} className="sm:max-w-lg" onPointerDownOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Icon icon={AlertTriangle} size="lg" className="text-orange-500" />
@@ -116,7 +119,7 @@ export function RecoveryKeyDialog({
             variant="gradient"
             effect="glass"
             className="w-full"
-            disabled={!copied && !downloaded}
+            disabled={!saved}
           >
             I've Saved My Recovery Key
           </Button>

@@ -5,6 +5,8 @@ import type { DesktopAccountBridge } from "./account";
 import type { LocalLibraryBridge } from "./library";
 import type { LocalModelsBridge, LocalModelsStatus } from "./models";
 import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
+import type { DesktopBankBridge } from "./bank";
+import type { DesktopLocationBridge } from "./location";
 import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
 import type { LocalVaultBridge, LocalVaultState } from "./vault";
 
@@ -29,6 +31,9 @@ export interface DesktopCalls {
   "vault:create": LocalVaultBridge["create"];
   "vault:unlock": LocalVaultBridge["unlock"];
   "vault:recover": LocalVaultBridge["recover"];
+  "vault:needs-recovery-key": LocalVaultBridge["needsRecoveryKey"];
+  "vault:renew-recovery-key": LocalVaultBridge["renewRecoveryKey"];
+  "vault:confirm-recovery-key": LocalVaultBridge["confirmRecoveryKey"];
   "vault:lock": LocalVaultBridge["lock"];
   "vault:back-up": LocalVaultBridge["backUp"];
   "vault:last-backup": LocalVaultBridge["lastBackup"];
@@ -46,6 +51,8 @@ export interface DesktopCalls {
   "agent:rate-reply": LocalAgentBridge["rateReply"];
   "agent:stop": LocalAgentBridge["stop"];
   "agent:card-action": LocalAgentBridge["cardAction"];
+  "agent:list-drafts": LocalAgentBridge["listDrafts"];
+  "agent:save-draft": LocalAgentBridge["saveDraft"];
   "agent:list-files": LocalAgentBridge["listFiles"];
   "agent:save-file": LocalAgentBridge["saveFile"];
   "agent:list-plans": LocalAgentBridge["listPlans"];
@@ -66,6 +73,9 @@ export interface DesktopCalls {
   "library:search": LocalLibraryBridge["search"];
   "profile:state"(): DesktopLocalPrincipalState;
   "profile:start"(): DesktopLocalPrincipalState;
+  "bank:connect": DesktopBankBridge["connect"];
+  "location:access": DesktopLocationBridge["access"];
+  "location:change": DesktopLocationBridge["change"];
 }
 
 /** Everything the desktop app tells One's pages without being asked, such as download progress. */

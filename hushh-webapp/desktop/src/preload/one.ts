@@ -53,6 +53,9 @@ const bridge: Partial<DesktopBridge> = {
     create: call("vault:create"),
     unlock: call("vault:unlock"),
     recover: call("vault:recover"),
+    needsRecoveryKey: call("vault:needs-recovery-key"),
+    renewRecoveryKey: call("vault:renew-recovery-key"),
+    confirmRecoveryKey: call("vault:confirm-recovery-key"),
     lock: call("vault:lock"),
     backUp: call("vault:back-up"),
     lastBackup: call("vault:last-backup"),
@@ -73,6 +76,8 @@ const bridge: Partial<DesktopBridge> = {
     rateReply: call("agent:rate-reply"),
     stop: call("agent:stop"),
     cardAction: call("agent:card-action"),
+    listDrafts: call("agent:list-drafts"),
+    saveDraft: call("agent:save-draft"),
     listFiles: call("agent:list-files"),
     saveFile: call("agent:save-file"),
     listPlans: call("agent:list-plans"),
@@ -98,5 +103,10 @@ const bridge: Partial<DesktopBridge> = {
   },
   getLocalPrincipalState: call("profile:state"),
   startLocal: call("profile:start"),
+  bank: { connect: call("bank:connect") },
+  location: {
+    access: call("location:access"),
+    change: call("location:change"),
+  },
 };
 contextBridge.exposeInMainWorld("__HUSHH_DESKTOP__", Object.freeze(bridge));

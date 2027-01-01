@@ -9,6 +9,10 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from hushh_mcp.services.pod_binding_contract import (
+    POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS,
+    pod_supports_device_platform,
+)
 from hushh_mcp.services.pod_binding_service import PodBindingError, PodBindingService
 from hushh_mcp.services.puppy_placement import puppy_placement_bind
 
@@ -43,17 +47,24 @@ async def request_activation(user_id: str, device_id: str) -> dict:
     from hushh_mcp.services.trusted_device_service import TrustedDeviceService
 
     row = await PersonalAgentRegistryRepo().get(user_id)
-    active = await asyncio.to_thread(
-        TrustedDeviceService().is_active_device, user_id=user_id, device_id=device_id
+    device = await asyncio.to_thread(
+        TrustedDeviceService().active_device, user_id=user_id, device_id=device_id
     )
     if (
         not row
-        or not active
+        or not device
         or row.get("status") != "provisioned"
         or not PodBindingService.puppy_access_approved(row, device_id)
     ):
         raise PodBindingError(
             "PUPPY_OWNER_APPROVAL_REQUIRED", "Enable Puppy on your private pod first.", status=403
+        )
+    device_platform = str(device.get("platform") or "").strip().lower()
+    if not pod_supports_device_platform(row, device_platform):
+        raise PodBindingError(
+            "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM",
+            "Update your private agent before using a Windows or Linux computer.",
+            status=409,
         )
     metadata = row["backend_metadata"]
     hint = {
@@ -74,7 +85,13 @@ async def request_activation(user_id: str, device_id: str) -> dict:
           AND NOT (backend_metadata ? 'erasure')
           AND EXISTS (SELECT 1 FROM trusted_devices d
               WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
-              AND d.status = 'active' AND d.platform = 'macos')
+              AND d.status = 'active'
+              AND d.platform IN ('macos', 'windows', 'linux')
+              AND (
+                  d.platform = 'macos'
+                  OR personal_agent_registry.backend_metadata->'observed'->'podCapabilities'
+                      ->:desktop_platforms_cap = 'true'::jsonb
+              ))
           AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
             OR (deployment_target = 'ace' AND backend = 'ace'
                 AND backend_metadata->>'tenancy' = 'hussh-hosted'
@@ -98,6 +115,7 @@ async def request_activation(user_id: str, device_id: str) -> dict:
             "choice": json.dumps(metadata["puppyAccess"][device_id]),
             "ready": json.dumps(metadata["directReadiness"]),
             "hint": json.dumps({device_id: hint}),
+            "desktop_platforms_cap": POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS,
         },
     )
     if not response.data:

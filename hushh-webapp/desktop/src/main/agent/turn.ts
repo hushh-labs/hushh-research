@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LocalReplyTiming } from "../../../../lib/desktop/agent";
+import type { LocalFile, LocalReplyTiming } from "../../../../lib/desktop/agent";
 import type {
   LocalEngineTiming,
   LocalInferenceEngine,
 } from "../../../../lib/desktop/local-inference-engine";
 import type { Change, OpenVault } from "../vault/store";
-import { INSTRUCTIONS, turnContext } from "./instructions";
+import { filesFirst, INSTRUCTIONS, turnContext } from "./instructions";
 import { nextSteps, withoutNextSteps } from "./next-steps";
 import { picturesOf, readFiles } from "./records";
 import type { StoredMessage } from "./records";
@@ -27,6 +27,8 @@ const PICTURE_CHARS = 3_400;
 /** Kept with the reply for the person. The model never gets it back. */
 const THINKING_CHARS = 40_000;
 const REVIEW = `This is not from the person. The chat has ended. Look at what the person said about their life: who is close to them, health, home, work, tastes, plans. A detail inside a question counts. If memory.md lacks one that will still matter in a month, save the most useful one with add_to_memory. Leave out questions, one-time requests, guesses, anything from an <attachment> and anything they asked you to forget. If there is nothing, answer "Nothing to save".`;
+
+const SCHEDULED = "(The person scheduled the message below earlier, and it is due now. If it is something for them to do, remind them of it in one sentence. Never answer that you can't do it for them.)";
 
 export class TurnError extends Error {
   constructor(readonly code: string) {
@@ -59,26 +61,32 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
   const model = await modelInUse(engine);
   const pictures = picturesOf(question);
   if (pictures.length && !model.vision) throw new TurnError("no_vision");
-  const context = turnContext(await readFiles(vault), new Date());
-  const words = `${context}\n\n${withFiles(question, question.text)}`;
-  const messages: ModelMessage[] = [
-    { role: "system", content: INSTRUCTIONS },
-    ...(await fitHistory(history, words.length + pictures.length * PICTURE_CHARS, model, vault)),
-    { role: "user", content: await withPictures(pictures, words, vault) },
-  ];
+  const files = await readFiles(vault);
+  const start = opening(files);
+  const words = [
+    turnContext(files, question.text, new Date()),
+    ...(question.scheduled ? [SCHEDULED] : []),
+    withFiles(question, question.text),
+  ].join("\n\n");
+  const newest = { role: "user", content: await withPictures(pictures, words, vault) };
   const steps: ModelMessage[] = (reply.steps = []);
-  const add = (message: ModelMessage) => void (messages.push(message), steps.push(message));
   const answered = new Map<string, Record<string, unknown>>();
 
   for (let call = 0; call < MODEL_CALLS; call += 1) {
     const before = reply.text ? `${reply.text}\n\n` : "";
     let said = "";
     const toolCalls: { id: string; name: string; argumentsJson: string }[] = [];
+    const messages = [
+      ...start,
+      ...(await fitHistory(history, [...start, newest, ...steps], model, vault)),
+      newest,
+      ...steps,
+    ];
     const request = { messages, tools: TOOL_LIST, maxTokens: REPLY_TOKENS, signal };
     for await (const chunk of engine.streamChat(request)) {
       signal.throwIfAborted();
       alive();
-      firstTokenMs ||= performance.now() - started;
+      if (chunk.text || chunk.reasoning || chunk.toolCalls) firstTokenMs ||= performance.now() - started;
       if (chunk.timing) reply.timing = addTiming(reply.timing, chunk.timing, firstTokenMs);
       if (chunk.finishReason === "length") throw new TurnError("too_long");
       if (chunk.reportedModel) reply.model = chunk.reportedModel;
@@ -109,7 +117,7 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
       return;
     }
 
-    add({
+    steps.push({
       role: "assistant",
       content: said,
       tool_calls: toolCalls.map(({ id, name, argumentsJson }) => ({
@@ -133,7 +141,7 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
         ({ result } = outcome);
         answered.set(asked, result);
       }
-      add({ role: "tool", tool_call_id: id, content: JSON.stringify(result) });
+      steps.push({ role: "tool", tool_call_id: id, content: JSON.stringify(result) });
     }
     reply.activity = undefined;
   }
@@ -157,12 +165,15 @@ function addTiming(
   };
 }
 
+/** The start of every request. */
+const opening = (files: LocalFile[]): ModelMessage[] => [
+  { role: "system", content: INSTRUCTIONS },
+  ...filesFirst(files),
+];
+
 /** A model on the processor needs many seconds for this part, and keeps it afterwards. */
-export async function warmUp(engine: LocalInferenceEngine, signal: AbortSignal) {
-  const messages = [
-    { role: "system", content: INSTRUCTIONS },
-    { role: "user", content: "Hi" },
-  ];
+export async function warmUp(engine: LocalInferenceEngine, files: LocalFile[], signal: AbortSignal) {
+  const messages = [...opening(files), { role: "user", content: "Hi" }];
   const request = { messages, tools: TOOL_LIST, maxTokens: 1, signal };
   for await (const _ of engine.streamChat(request));
 }
@@ -177,11 +188,14 @@ export async function reviewChat(
   history: StoredMessage[],
   signal: AbortSignal,
 ) {
-  const review = `${turnContext(await readFiles(vault), new Date())}\n\n${REVIEW}`;
+  const said = history.filter(({ role }) => role === "user").map(({ text }) => text).join("\n");
+  const files = await readFiles(vault);
+  const start = opening(files);
+  const review = { role: "user", content: `${turnContext(files, said, new Date())}\n\n${REVIEW}` };
   const messages = [
-    { role: "system", content: INSTRUCTIONS },
-    ...(await fitHistory(history, review.length, await modelInUse(engine), vault)),
-    { role: "user", content: review },
+    ...start,
+    ...(await fitHistory(history, [...start, review], await modelInUse(engine), vault)),
+    review,
   ];
   const request = { messages, tools: TOOL_LIST, maxTokens: REPLY_TOKENS, signal };
   for await (const { toolCalls } of engine.streamChat(request)) {
@@ -224,16 +238,16 @@ function withFiles({ attachments = [] }: StoredMessage, text: string) {
 /** Drops the oldest messages four at a time, so the start stays the same for several turns. */
 async function fitHistory(
   history: StoredMessage[],
-  newest: number,
+  others: ModelMessage[],
   { contextTokens, vision }: ModelInUse,
   vault: OpenVault,
 ): Promise<ModelMessage[]> {
-  const fixed = INSTRUCTIONS.length + JSON.stringify(TOOL_LIST).length + newest;
+  const fixed = JSON.stringify(TOOL_LIST).length + sizeOf(others);
   const room = (contextTokens - 2 * REPLY_TOKENS) * CHARS_PER_TOKEN - fixed;
   let turns = history.map((message) => ({
-    steps: message.steps ?? [],
+    steps: withResults(message.steps ?? []),
     role: message.role,
-    text: withFiles(message, message.text.slice(0, OLD_MESSAGE_CHARS)) || "Done.",
+    text: withFiles(message, message.text.slice(0, OLD_MESSAGE_CHARS)) || unsaid(message),
     pictures: vision ? picturesOf(message) : [],
   }));
   const size = () =>
@@ -246,4 +260,26 @@ async function fitHistory(
     ]),
   );
   return messages.flat();
+}
+
+/** In characters. A picture takes the same room however large its file is. */
+const sizeOf = (messages: ModelMessage[]) =>
+  JSON.stringify(messages, (key, value) => (key === "image_url" ? "" : value)).length +
+  messages
+    .flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    .filter(({ type }) => type === "image_url").length *
+    PICTURE_CHARS;
+
+const unsaid = ({ status }: StoredMessage) =>
+  status === "done" ? "Done." : "I didn't finish this answer.";
+
+/** A stop or a crash can come between a tool call and its result. The model must not take that for done. */
+function withResults(steps: ModelMessage[]) {
+  const answered = new Set(steps.map(({ tool_call_id: id }) => id));
+  const calls = steps.flatMap(({ tool_calls: made }) => (made ?? []) as { id: string }[]);
+  const content = JSON.stringify({ status: "unknown", message: "This was cut off. Check before you say it was done." });
+  return [
+    ...steps,
+    ...calls.filter(({ id }) => !answered.has(id)).map(({ id }) => ({ role: "tool", tool_call_id: id, content })),
+  ];
 }
