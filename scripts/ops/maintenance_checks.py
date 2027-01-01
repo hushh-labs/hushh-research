@@ -14,6 +14,9 @@ else:
     import maintenance_target as cfg
 
 SESSION = "/api/account/session-status"
+CLOSED_LIMIT = 60
+# Restoring tags cold-starts the hidden stage copy, which takes up to 90 seconds.
+SWITCH_LIMIT = 240
 
 
 def configure_hosts(tags):
@@ -279,12 +282,14 @@ def start_watch(directory):
 
 
 def watch_vault(directory):
-    expires = time.monotonic() + 60
+    last = time.monotonic()
     try:
         while not (directory / "stop").exists():
             transitioning = (
                 not (directory / "closed").exists() or (directory / "opening").exists()
             )
+            limit = SWITCH_LIMIT if transitioning else CLOSED_LIMIT
+            expires = last + limit
             try:
                 clean = vault_round(
                     min(expires, time.monotonic() + 45),
@@ -295,10 +300,10 @@ def watch_vault(directory):
                 clean = False
             now = time.monotonic()
             if now >= expires:
-                raise SystemExit("No clean vault round in 60 seconds")
+                raise SystemExit(f"No clean vault round in {limit} seconds")
             if clean:
                 (directory / ("switching" if transitioning else "healthy")).touch()
-                expires = now + 60
+                last, expires = now, now + limit
             time.sleep(min(5, expires - now))
         (directory / "done").touch()
     except BaseException:
@@ -312,13 +317,10 @@ def check_watch(directory, *, finish=False):
     for _ in range(60):
         if (directory / "failed").exists():
             raise SystemExit("Unsafe vault response while closed")
-        healthy = directory / (
-            "healthy"
-            if (directory / "closed").exists() and not (directory / "opening").exists()
-            else "switching"
-        )
+        closed = (directory / "closed").exists() and not (directory / "opening").exists()
+        healthy = directory / ("healthy" if closed else "switching")
         if healthy.exists():
-            if time.time() - healthy.stat().st_mtime >= 60:
+            if time.time() - healthy.stat().st_mtime >= (CLOSED_LIMIT if closed else SWITCH_LIMIT):
                 raise SystemExit("Vault checks stalled")
             if not finish or (directory / "done").exists():
                 return
