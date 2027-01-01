@@ -62,7 +62,6 @@ import {
 } from "@/components/one-location/onboarding/save-location-sheet-layout";
 import { SavedLocationDetailFields } from "./saved-location-detail-fields";
 import { ONBOARDING_PLACE_TITLE, OnboardingPlaceScreen } from "./onboarding-place-screen";
-import { OnboardingLiveMap } from "./onboarding-live-map";
 import { isNative } from "@/lib/capacitor/platform";
 import { useGoogleMaps } from "@/lib/one-location/use-google-maps";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
@@ -678,8 +677,12 @@ export function SaveLocationModal({
   const [addressTouched, setAddressTouched] = useState(false);
   const [unifiedSaveError, setUnifiedSaveError] = useState<string | null>(null);
   const [unifiedSaveInFlight, setUnifiedSaveInFlight] = useState(false);
+  const [editedAfterSave, setEditedAfterSave] = useState(false);
   const unifiedSaveInFlightRef = useRef(false);
   const unifiedSessionInitializedRef = useRef(false);
+  useEffect(() => {
+    setEditedAfterSave(false);
+  }, [onboardingPlaceSaved]);
   /**
    * Which presentation this surface opened in, held for as long as it stays
    * open.
@@ -815,7 +818,7 @@ export function SaveLocationModal({
    * painted over the map itself. Only true on device: on web the map is an
    * ordinary element inside the sheet and the scrim belongs there.
    */
-  const nativeMapShowing = isNative() && canPickOnMap && ((unifiedOnboarding && !onboardingPlaceSaved) || flowStep === "map");
+  const nativeMapShowing = isNative() && canPickOnMap && (unifiedOnboarding || flowStep === "map");
   useEffect(() => {
     if (!open) return;
     if (startWithMapPicker && canPickOnMap) {
@@ -1052,6 +1055,9 @@ export function SaveLocationModal({
             )
           : await onSave(category, label, details, addressLine || null)
         : await onSave(category, label);
+      if (unifiedOnboarding && result === true) {
+        setEditedAfterSave(false);
+      }
       if (unifiedOnboarding && result === false) {
         setUnifiedSaveError(
           "We couldn't save this place. Your details are still here — try again.",
@@ -1090,6 +1096,9 @@ export function SaveLocationModal({
           { lat: picked.latitude, lng: picked.longitude },
         ) > 1;
       onPickExactLocation?.(picked);
+      if (onboardingPlaceSaved && moved) {
+        setEditedAfterSave(true);
+      }
       pickedCaptureRevisionRef.current = captureRevision;
       pickedLocationRef.current = picked;
       setPickedLocation(picked);
@@ -1099,7 +1108,7 @@ export function SaveLocationModal({
         houseOrFlatEditedRef.current,
       ));
     },
-    [startingLatitude, startingLongitude, onPickExactLocation, captureRevision],
+    [startingLatitude, startingLongitude, onPickExactLocation, captureRevision, onboardingPlaceSaved],
   );
 
   const handleConfirmMapPick = (picked: PickedLocation) => {
@@ -1135,6 +1144,7 @@ export function SaveLocationModal({
   ) => {
     if (key === "houseOrFlat") houseOrFlatEditedRef.current = true;
     setAddressDetails((current) => ({ ...current, [key]: value }));
+    if (onboardingPlaceSaved) setEditedAfterSave(true);
     clearSaveError();
   };
 
@@ -1142,6 +1152,7 @@ export function SaveLocationModal({
     clearSaveError();
     if (nextCategory === category) return;
     setCategory(nextCategory);
+    if (onboardingPlaceSaved) setEditedAfterSave(true);
     const trimmed = customLabel.trim();
     const shouldPrefill =
       trimmed.length === 0 ||
@@ -1162,11 +1173,13 @@ export function SaveLocationModal({
   const handleCustomLabelChange = (value: string) => {
     customLabelEditedRef.current = value.trim().length > 0;
     setCustomLabel(value);
+    if (onboardingPlaceSaved) setEditedAfterSave(true);
     clearSaveError();
   };
 
   const handleAddressLineChange = (value: string) => {
     setAddressLineValue(value);
+    if (onboardingPlaceSaved) setEditedAfterSave(true);
     clearSaveError();
   };
 
@@ -1288,6 +1301,8 @@ export function SaveLocationModal({
     />
   );
 
+  const placeSavedUnchanged = onboardingPlaceSaved && !editedAfterSave;
+
   const surfaceChildren = (
     <>
       <style>{CAROUSEL_KEYFRAMES}</style>
@@ -1298,9 +1313,7 @@ export function SaveLocationModal({
             routeId={onboardingRouteId}
             nativeMapShowing={nativeMapShowing}
             onEditingChange={setEditingAddressDetails}
-            map={onboardingPlaceSaved ? (
-              <OnboardingLiveMap point={mapInitial ? { lat: mapInitial.latitude, lng: mapInitial.longitude } : null} emptyLabel="Place saved." className="absolute inset-0" />
-            ) : canPickOnMap ? (
+            map={canPickOnMap ? (
               <LocationPickerMap
                 ref={mapPickerRef}
                 embedded
@@ -1325,13 +1338,13 @@ export function SaveLocationModal({
             ) : null}
             address={effectiveAddressLine}
             loadingAddress={loadingAddress}
-            categoryPicker={<SavedLocationCategoryPicker compact value={category} disabled={interactionBusy || onboardingPlaceSaved} onChange={handleCategoryChange} />}
+            categoryPicker={<SavedLocationCategoryPicker compact value={category} disabled={interactionBusy} onChange={handleCategoryChange} />}
             details={unifiedDetailFields}
             hasPoint={canPickOnMap}
             canSave={unifiedCanSave}
             busy={interactionBusy}
             capturing={requestingLocation}
-            saved={onboardingPlaceSaved}
+            saved={placeSavedUnchanged}
             error={locationError || saveError || unifiedSaveError}
             saveFailed={Boolean(saveError || unifiedSaveError)}
             saveBlockedReason={saveBlockedReason}
@@ -1340,7 +1353,7 @@ export function SaveLocationModal({
             onOpenLocationSettings={onOpenLocationSettings}
             onBack={onBack ?? handleSkip}
             onRequestLocation={onRequestLocation}
-            onSave={onboardingPlaceSaved ? (onContinue ?? handleSkip) : handleSave}
+            onSave={placeSavedUnchanged ? (onContinue ?? handleSkip) : handleSave}
             onLater={handleSkip}
           />
         </>

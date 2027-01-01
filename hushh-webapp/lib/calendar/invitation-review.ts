@@ -5,7 +5,7 @@ import { canReplyToInvitation } from "./calendar-event-status";
 
 export const labels = { accepted: "Accept", declined: "Decline", tentative: "Maybe" };
 export type Decision = keyof typeof labels;
-export type Scope = "series" | "instance";
+export type Scope = "series" | "following" | "instance";
 export type Choice = { response: Decision; scope: Scope; note: string };
 /** Historical Undo receipts may still report `needsAction`. New requests only send a Decision. */
 export type Result = {
@@ -16,6 +16,8 @@ export type Result = {
   ref: string;
   /** The answer an Undo took back, or tried to. */
   undoes?: Decision;
+  /** What a reply to more than one date did, as the server reports it. */
+  dates?: unknown;
 };
 const isDecision = (value: unknown): value is Decision =>
   typeof value === "string" && Object.hasOwn(labels, value);
@@ -99,7 +101,8 @@ export async function submitInvitations(ctx: ReviewSession, selected: Selection[
       !canReviewInvitation(event, row) ||
       !isDecision(choice.response) ||
       !canReplyToInvitation(event.response_status, choice.response) ||
-      (choice.scope === "series" && !event.series_available)
+      (choice.scope === "series" && !event.series_available) ||
+      (choice.scope === "following" && !event.following_available)
     )
       throw new Error("Review changed");
     return {
@@ -166,7 +169,7 @@ async function send(ctx: ReviewSession, items: Item[]): Promise<Result[]> {
         (r) =>
           r.ref === item.ref &&
           ["failed", "unknown", "changed", "needsAction", ...Object.keys(labels)].includes(r.status) &&
-          (r.scope === "instance" || r.scope === "series") &&
+          ["instance", "following", "series"].includes(r.scope) &&
           (r.response === "needsAction" ? isDecision(r.undoes) : isDecision(r.response)) &&
           (r.status === r.response || ["failed", "unknown", "changed"].includes(r.status)) &&
           Number.isInteger(r.attempt),

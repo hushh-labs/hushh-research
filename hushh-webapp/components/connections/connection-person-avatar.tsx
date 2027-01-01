@@ -6,15 +6,27 @@ import { CONNECTION_BADGE_DESCRIPTIONS, ConnectionStatusBadge } from "./connecti
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { User } from "@/components/icons";
+import { isContactOnlyPersonName } from "@/lib/connections/person-label";
 import { cn } from "@/lib/utils";
 import { openPersonProfilePreview, type PersonProfilePreviewIdentity } from "@/lib/connections/person-profile-preview";
 
 const CREDENTIAL_SUFFIX_RE = /^(?:cfa|cfp|chfc|cpa|mba|phd|md|jd|esq|aif|ria|clu|cima|cpwa|jr|sr|ii|iii|iv)\.?$/i;
+const GENERIC_AVATAR_FALLBACK_LABELS = new Set([
+  "one member",
+  "hussh member",
+  "one user",
+  "verified user",
+  "a trusted person",
+]);
 
 export function connectionAvatarInitials(label: string): string {
   // Strip credential suffixes after a comma (e.g. "Elena Vance, CFA" -> "Elena Vance")
   // so professional titles never corrupt avatar initials into "EC" instead of "EV".
   const primaryName = label.split(",")[0]?.trim() || label.trim();
+  if (!primaryName || isContactOnlyPersonName(primaryName) || !/\p{L}/u.test(primaryName)) {
+    return "?";
+  }
   const rawParts = primaryName.split(/\s+/).filter(Boolean);
   const parts = rawParts.filter((part) => !CREDENTIAL_SUFFIX_RE.test(part));
   const cleanParts = parts.length > 0 ? parts : rawParts;
@@ -81,6 +93,13 @@ const AVATAR_FALLBACK_CLASSNAME: Record<ConnectionPersonAvatarSize, string> = {
   profile: "text-3xl",
 };
 
+const AVATAR_FALLBACK_ICON_CLASSNAME: Record<ConnectionPersonAvatarSize, string> = {
+  compact: "size-3.5 text-muted-foreground",
+  comfortable: "size-4 text-muted-foreground",
+  list: "size-[18px] text-muted-foreground",
+  profile: "size-7 text-muted-foreground",
+};
+
 export function ConnectionPersonAvatar({
   photoUrl,
   label,
@@ -128,6 +147,10 @@ export function ConnectionPersonAvatar({
   const description = profileDescription ? (
     <span id={profileDescriptionId} hidden>{profileDescription}</span>
   ) : null;
+  const initials = connectionAvatarInitials(label);
+  const useSilhouetteFallback =
+    initials === "?" ||
+    GENERIC_AVATAR_FALLBACK_LABELS.has(label.trim().toLowerCase());
   const content = <>
 
       {photoUrl?.trim() ? (
@@ -143,7 +166,11 @@ export function ConnectionPersonAvatar({
         aria-hidden="true"
         className={cn(AVATAR_FALLBACK_CLASSNAME[size], fallbackClassName)}
       >
-        {connectionAvatarInitials(label)}
+        {useSilhouetteFallback ? (
+          <User className={AVATAR_FALLBACK_ICON_CLASSNAME[size]} aria-hidden="true" />
+        ) : (
+          initials
+        )}
       </AvatarFallback>
       {verified || fromContacts ? (
         <TooltipProvider>

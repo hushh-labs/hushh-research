@@ -36,6 +36,7 @@ async def test_owner_toggle_hides_every_period_and_survives_new_periods_and_reco
     from datetime import UTC, datetime
 
     runtime, head, person, service = await prepared(reusable, monkeypatch)
+    await runtime.store.ensure_owner(user_id="owner", now=datetime(2029, 6, 1, tzinfo=UTC))
     assert await service.get_preference(user_id="owner") == {
         "enabled": True,
         "revision": 0,

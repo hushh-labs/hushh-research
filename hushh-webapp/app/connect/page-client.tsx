@@ -178,6 +178,7 @@ import {
 } from "@/lib/services/connections-service";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { relationshipCta } from "@/lib/connections/relationship-label";
+import { connectionAvatarTone } from "@/lib/connections/avatar-tone";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { connectUnifiedTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
@@ -312,18 +313,6 @@ const CONNECT_STICKY_SEARCH_CLASSNAME =
 function formatConnectedDate(date: Date): string {
   const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()];
   return `${date.getDate()} ${month}`;
-}
-
-const CONNECTION_AVATAR_TONES = [
-  "bg-[color:var(--app-accent)]",
-  "bg-[color:var(--app-purple)]",
-  "bg-[color:var(--app-destructive)]",
-] as const;
-
-function connectionAvatarTone(userId: string | null | undefined): string {
-  const safeId = userId ?? "";
-  const hash = [...safeId].reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0);
-  return CONNECTION_AVATAR_TONES[hash % CONNECTION_AVATAR_TONES.length] ?? CONNECTION_AVATAR_TONES[0];
 }
 
 function countDirectorySearchAlnum(value: string): number {
