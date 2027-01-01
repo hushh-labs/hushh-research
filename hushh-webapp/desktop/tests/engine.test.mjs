@@ -61,7 +61,7 @@ test("an answer streams in, with whole tool calls at the end", { skip }, () =>
   }),
 );
 
-for (const fault of ["graphics-start", "graphics-answer"]) {
+for (const fault of ["graphics-start", "graphics-answer", "graphics-read"]) {
   test(`the processor takes over after ${fault} fails`, { skip }, () =>
     withEngine(fault, async (engine, seen) => {
       assert.equal((await answerOf(engine)).text, "Processor");

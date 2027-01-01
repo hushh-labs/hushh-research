@@ -73,7 +73,7 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
     for await (const chunk of engine.streamChat(request)) {
       signal.throwIfAborted();
       alive();
-      firstTokenMs ||= performance.now() - started;
+      if (chunk.text || chunk.reasoning || chunk.toolCalls) firstTokenMs ||= performance.now() - started;
       if (chunk.timing) reply.timing = addTiming(reply.timing, chunk.timing, firstTokenMs);
       if (chunk.finishReason === "length") throw new TurnError("too_long");
       if (chunk.reportedModel) reply.model = chunk.reportedModel;

@@ -77,7 +77,8 @@ export class LocalEngine implements LocalInferenceEngine {
       let answered = false;
       try {
         for await (const chunk of this.ask(used.server, model, request, signal)) {
-          answered = true;
+          // An empty chunk only says that the model is still reading.
+          answered ||= Object.keys(chunk).length > 0;
           yield chunk;
         }
         return;

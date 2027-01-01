@@ -62,7 +62,11 @@ export class LocalAgent {
     const versions = files.map(({ version }) => version).join();
     if (this.active || versions === this.read) return;
     this.read = versions;
-    await warmUp(this.engine, files, this.whenIdle()).catch(() => (this.read = ""));
+    // The model reads one thing at a time, so an older version would hold this one up.
+    this.background.abort();
+    await warmUp(this.engine, files, this.whenIdle()).catch(() => {
+      if (this.read === versions) this.read = "";
+    });
   }
 
   private whenIdle() {

@@ -119,6 +119,18 @@ test("a reply says how fast the model was, over all its steps", async () => {
   assert.deepEqual(rest, { steps: 2, readTokens: 16, readMs: 80, cachedTokens: 180, writtenTokens: 10, writeMs: 100 });
 });
 
+test("the first token is the first thing the model writes, not its progress in reading", async () => {
+  const engine = scripted(function* () {
+    yield {};
+    const read = performance.now() + 50;
+    while (performance.now() < read);
+    yield say("Hi");
+    yield { finishReason: "stop", timing: {} };
+  });
+  const { timing } = await ask((await start(engine)).agent, "Hi");
+  assert.ok(timing.firstTokenMs >= 50);
+});
+
 test("a question, a tool, a card, and the chat after closing the vault", async () => {
   const engine = scripted(
     [call("add_to_memory", { memory_text: "Prefers window seats", section: "Preferences" })],
@@ -448,6 +460,29 @@ test("the model reads the files once, and again only after they changed", async 
   assert.match(engine.warmUps[1][1].content, /Has a dog/);
   await ask(agent, "And?", chatId);
   assert.deepEqual(engine.requests.at(-1).slice(0, 3), engine.warmUps[1].slice(0, 3));
+});
+
+test("a newer version of a file ends the reading of the older one", async () => {
+  const reading = [];
+  const engine = {
+    ...scripted(),
+    async *streamChat({ signal }) {
+      reading.push(signal);
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    },
+  };
+  const { agent } = await start(engine);
+  void agent.warmUp();
+  while (reading.length < 1) await new Promise(setImmediate);
+  const [memory] = await agent.listFiles();
+  await agent.saveFile(memory.name, "- Has a dog", memory.version);
+  while (reading.length < 2) await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.deepEqual(reading.map(({ aborted }) => aborted), [true, false]);
+  // The end of the older one must not make the model read the newer one twice.
+  await agent.warmUp();
+  assert.equal(reading.length, 2);
+  await agent.stop();
 });
 
 test("a very long line in a file is cut into pieces, not left out", async () => {
