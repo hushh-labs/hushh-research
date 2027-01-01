@@ -252,7 +252,6 @@ POST /api/one/first-connect-insights
 POST /api/one/information/chat
 POST /api/one/location/chat
 POST /api/one/pod/specialist/{name}/read
-WS /api/one/puppy/relay
 POST /api/one/transcriptions
 POST /api/one/u/{hushh_id}/conversation/{conversation_id}/close
 POST /api/one/u/{hushh_id}/turn
@@ -547,7 +546,6 @@ GET /api/one/pod/lifecycle/stream
 POST /api/one/pod/wake
 POST /api/one/pod/wake/signal
 POST /api/one/pod/wake/drain
-GET /api/one/puppy/status/{device_id}
 POST /api/one/runtime/byoc/authorize/begin
 POST /api/one/runtime/byoc/authorize/complete
 GET /api/one/runtime/byoc/authorize/instructions

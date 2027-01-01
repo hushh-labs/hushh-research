@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   ownerToken: "owner-capability" as string | null,
   link: { state: "unlinked", device: null } as {
     state: string;
-    device: { id: string; name?: string } | null;
+    device: { id: string; name?: string; heartbeat?: Record<string, unknown> | null } | null;
   } | null,
   pathname: "/one/puppy",
   searchParams: new URLSearchParams(),
@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   streamPuppyPodTurn: vi.fn(),
   getPuppyRelayStatus: vi.fn(),
   getPersonalAgentStatus: vi.fn(),
+  setPuppyAccess: vi.fn(),
+  revokeTrustedDevice: vi.fn(),
   pendingRevocations: vi.fn(),
   refreshPuppyLink: vi.fn(),
   startPairing: vi.fn(),
@@ -22,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/services/puppy-link-store", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/services/puppy-link-store")>(),
+  ...(await importOriginal<typeof import("@/lib/services/puppy-link-store")>()),
   watchPuppyPairing: () => {
     mocks.startPairing();
     return mocks.stopPairing;
@@ -50,7 +52,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ vaultOwnerToken: mocks.ownerToken }),
 }));
 
-vi.mock("@/lib/hermes/use-puppy-link", () => ({
+vi.mock("@/lib/services/use-puppy-link", () => ({
   usePuppyLink: () => mocks.link,
 }));
 
@@ -77,6 +79,8 @@ vi.mock("@/lib/services/api-service", () => ({
     streamPuppyPodTurn: mocks.streamPuppyPodTurn,
     getPuppyRelayStatus: mocks.getPuppyRelayStatus,
     getPersonalAgentStatus: mocks.getPersonalAgentStatus,
+    setPuppyAccess: mocks.setPuppyAccess,
+    revokeTrustedDevice: mocks.revokeTrustedDevice,
     getPodMemoryStatus: async () => null,
   },
 }));
@@ -94,11 +98,14 @@ vi.mock("@/components/agent/puppy-remote-model-picker", () => ({
 }));
 
 import { PrivatePuppyInferencePanel } from "@/components/agent/private-puppy-inference-panel";
-import { PUPPY_ONE_INSTALL_URL } from "@/lib/services/puppy-one-service";
+import {
+  HermesSwitchCard,
+  isHermesPairedDevice,
+} from "@/components/agent/puppy-pairing-card";
+import { RELAY_SETTING_LABEL } from "@/lib/desktop/relay";
 
 beforeEach(() => {
   window.sessionStorage.clear();
-  // Reset only transport stubs. vi.resetAllMocks() wipes Vitest's matchMedia stub.
   for (const mock of Object.values(mocks)) {
     if (vi.isMockFunction(mock)) mock.mockReset();
   }
@@ -110,6 +117,7 @@ beforeEach(() => {
   mocks.searchParams = new URLSearchParams();
   mocks.pendingRevocations.mockResolvedValue([]);
   mocks.refreshPuppyLink.mockResolvedValue({ state: "unlinked", device: null });
+  mocks.setPuppyAccess.mockResolvedValue({ enabled: false, revocationPending: false });
   mocks.getPersonalAgentStatus.mockResolvedValue({
     hostingMode: "byoc",
     state: "active",
@@ -123,7 +131,7 @@ beforeEach(() => {
         model: "local-model",
         modelReported: true,
         provider: "puppy",
-        runtimeMode: "device-relay",
+        runtimeMode: "puppy_relay",
       };
     },
   );
@@ -186,24 +194,19 @@ describe("PrivatePuppyInferencePanel setup timing", () => {
 });
 
 describe("PrivatePuppyInferencePanel pairing flow", () => {
-  it("renders shared PuppyPairingCard, copies command, opens Trusted devices, and locks composer when unlinked", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText },
-    });
-
+  it("renders native desktop pairing copy without Hermes CLI or LM Studio instructions", async () => {
     render(<PrivatePuppyInferencePanel />);
 
-    expect(screen.getByTestId("puppy-pairing-card")).toBeInTheDocument();
+    const card = screen.getByTestId("puppy-pairing-card");
+    expect(card).toBeInTheDocument();
+    expect(card).toHaveTextContent("Open the One desktop app");
+    expect(card).toHaveTextContent(RELAY_SETTING_LABEL);
+    expect(card.textContent).not.toMatch(/hermes/i);
+    expect(card.textContent).not.toMatch(/lm studio/i);
+    expect(card.textContent).not.toMatch(/\/hussh-one connect/i);
     expect(screen.queryByTestId("puppy-greeting")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
-    // Deployed origins time setup too, and the start survives a reload.
     expect(window.sessionStorage.getItem("puppy.setup.started:pod:owner-1")).not.toBeNull();
-    expect(screen.getByRole("link", { name: "Get Puppy One on GitHub" })).toHaveAttribute(
-      "href",
-      PUPPY_ONE_INSTALL_URL,
-    );
 
     const trustedDevices = screen.getByRole("link", { name: "Trusted devices" });
     expect(trustedDevices).toHaveAttribute(
@@ -218,35 +221,30 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
       { returnsToOrigin: true },
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Copy hermes model" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("hermes model"));
-    fireEvent.click(screen.getByRole("button", { name: "Copy /hussh-one connect dev" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("/hussh-one connect dev"));
-
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
     await waitFor(() => expect(mocks.refreshPuppyLink).toHaveBeenCalledTimes(1));
     expect(
       await screen.findByText(
-        "No linked Mac found yet. Run /hussh-one connect dev in Hermes on your Mac first, signed in with this account.",
+        `No linked computer found yet. Turn on "${RELAY_SETTING_LABEL}" in the One desktop app first.`,
       ),
     ).toBeInTheDocument();
   });
 
-  it("renders revoked pairing state without install link and unlocks when link recovers", async () => {
+  it("renders revoked pairing state and unlocks when link recovers", async () => {
     mocks.link = { state: "revoked", device: null };
     mocks.refreshPuppyLink.mockResolvedValueOnce({ state: "revoked", device: null });
 
     const { rerender } = render(<PrivatePuppyInferencePanel />);
 
     expect(screen.getByTestId("puppy-pairing-card")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Get Puppy One on GitHub" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("puppy-pairing-card")).toHaveTextContent("This computer was unlinked.");
     expect(screen.getByRole("link", { name: "Trusted devices" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
     expect(
       await screen.findByText(
-        "That Mac was unlinked. Run /hussh-one connect dev in Hermes on that Mac to pair again.",
+        `That computer was unlinked. Turn on "${RELAY_SETTING_LABEL}" in the One desktop app to pair again.`,
       ),
     ).toBeInTheDocument();
 
@@ -258,7 +256,7 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeEnabled();
   });
 
-  it("keeps transcript visible and shows reconnect card if Mac is revoked mid-conversation", async () => {
+  it("keeps transcript visible and shows reconnect card if computer is revoked mid-conversation", async () => {
     mocks.link = { state: "live", device: { id: "device-1", name: "MacBook Pro" } };
     mocks.refreshPuppyLink.mockResolvedValue({
       state: "live",
@@ -305,7 +303,7 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
 
     expect(
       screen.queryByText(
-        "No linked Mac found yet. Run /hussh-one connect dev in Hermes on your Mac first, signed in with this account.",
+        `No linked computer found yet. Turn on "${RELAY_SETTING_LABEL}" in the One desktop app first.`,
       ),
     ).not.toBeInTheDocument();
   });
@@ -331,5 +329,66 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
     expect(screen.queryByTestId("puppy-pairing-card")).not.toBeInTheDocument();
     expect(screen.getByTestId("puppy-greeting")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeEnabled();
+  });
+});
+
+describe("HermesSwitchCard", () => {
+  it("detects Hermes-paired devices and excludes One desktop relay devices", () => {
+    expect(isHermesPairedDevice(null)).toBe(false);
+    expect(isHermesPairedDevice({ heartbeat: null })).toBe(false);
+    expect(isHermesPairedDevice({ heartbeat: { current_model: "qwen3-8b" } })).toBe(false);
+    expect(
+      isHermesPairedDevice({ heartbeat: { agent_version: "one-desktop/26.12.20" } }),
+    ).toBe(false);
+    expect(isHermesPairedDevice({ heartbeat: { agent_version: "0.9.1" } })).toBe(true);
+    expect(isHermesPairedDevice({ heartbeat: { scheduled: [] } })).toBe(true);
+    expect(isHermesPairedDevice({ heartbeat: { conversations: [] } })).toBe(true);
+    expect(isHermesPairedDevice({ heartbeat: { next_cron_at: 123 } })).toBe(true);
+  });
+
+  it("disables only the Hermes model relay and never unlinks the trusted device", async () => {
+    const onSwitched = vi.fn();
+    render(
+      <HermesSwitchCard
+        deviceId="tdv-hermes-1"
+        deviceName="Bryan's Mac"
+        onSwitched={onSwitched}
+      />,
+    );
+
+    const card = screen.getByTestId("hermes-switch-card");
+    expect(card).toHaveTextContent("WhatsApp");
+    expect(card).toHaveTextContent("Source Library");
+    expect(card).toHaveTextContent("saving to One's memory");
+    expect(card).toHaveTextContent("form filling");
+    expect(card).toHaveTextContent("scheduled jobs");
+    expect(card).toHaveTextContent(RELAY_SETTING_LABEL);
+    expect(screen.queryByRole("button", { name: /unlink|revoke/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch off Hermes model relay" }));
+
+    await waitFor(() => expect(mocks.setPuppyAccess).toHaveBeenCalledTimes(1));
+    expect(mocks.setPuppyAccess).toHaveBeenCalledWith(
+      "tdv-hermes-1",
+      false,
+      "owner-capability",
+      expect.any(Function),
+      "owner-1",
+    );
+    expect(mocks.revokeTrustedDevice).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("hermes-switch-done")).toHaveTextContent(
+      "vault link is still active for WhatsApp and Source Library",
+    );
+    expect(onSwitched).toHaveBeenCalledWith({ revocationPending: false });
+  });
+
+  it("keeps the button disabled when the vault is locked", () => {
+    mocks.ownerToken = null;
+    render(<HermesSwitchCard deviceId="tdv-hermes-1" deviceName="Bryan's Mac" />);
+    expect(
+      screen.getByRole("button", { name: "Switch off Hermes model relay" }),
+    ).toBeDisabled();
+    expect(mocks.setPuppyAccess).not.toHaveBeenCalled();
+    expect(mocks.revokeTrustedDevice).not.toHaveBeenCalled();
   });
 });

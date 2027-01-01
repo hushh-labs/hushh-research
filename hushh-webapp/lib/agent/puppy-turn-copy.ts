@@ -72,16 +72,13 @@ export function puppyThoughtLabel(milliseconds: number | null): string {
   return seconds < 1 ? "Thought for a moment" : `Thought for ${seconds}s`;
 }
 
-/** The Hermes command that picks the model Puppy answers with. */
-export const PUPPY_MODEL_COMMAND = "hermes model";
-
-/** Asleep, disconnected and "no local model, so Puppy never started" look the same from here, so name all of them. */
+/** Asleep, disconnected and "no local model selected" look the same from here, so name all of them. */
 function offlineMessage(machine: string): string {
   return `Puppy isn't answering on ${machine}. Check that it's awake and has a local model selected, then try again.`;
 }
 
 function noModelMessage(machine: string): string {
-  return `${capitalized(machine)} is connected but has no local model ready. Choose one there with ${PUPPY_MODEL_COMMAND}, then try again.`;
+  return `${capitalized(machine)} is connected but has no local model ready. Pick a local model in the One desktop app, then try again.`;
 }
 
 /** Refusals from your Mac or the model on it. */

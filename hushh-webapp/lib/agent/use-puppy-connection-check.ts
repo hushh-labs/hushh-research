@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { puppyMachineNoun } from "@/lib/agent/puppy-turn-copy";
+import { RELAY_SETTING_LABEL } from "@/lib/desktop/relay";
 import {
-  puppyConnectCommand,
   refreshPuppyLink,
   type PuppyLink,
 } from "@/lib/services/puppy-one-service";
@@ -12,13 +12,12 @@ const CHECK_FAILED = "Couldn't check your Puppy link right now. Try again in a m
 
 /** One copy for what a manual "Check connection" found, on every Puppy surface. */
 export function puppyLinkCheckNote(link: PuppyLink, waitingForLocalBridge = false): string {
-  const command = puppyConnectCommand();
   const machine = link.device?.name || puppyMachineNoun(null);
   switch (link.state) {
     case "unlinked":
-      return `No linked Mac found yet. Run ${command} in Hermes on your Mac first, signed in with this account.`;
+      return `No linked computer found yet. Turn on "${RELAY_SETTING_LABEL}" in the One desktop app first.`;
     case "revoked":
-      return `That Mac was unlinked. Run ${command} in Hermes on that Mac to pair again.`;
+      return `That computer was unlinked. Turn on "${RELAY_SETTING_LABEL}" in the One desktop app to pair again.`;
     case "quiet":
       return `Found ${machine}, waiting for it to check in.`;
     case "live":

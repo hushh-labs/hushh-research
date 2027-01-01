@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import TrustedDevicesPage from "@/components/profile/trusted-devices-page";
 import { PUPPY_SETUP, type TrustedDevicesModel } from "@/components/profile/use-trusted-devices-model";
+import { RELAY_SETTING_LABEL } from "@/lib/desktop/relay";
 
 function makeModel(overrides: Partial<TrustedDevicesModel> = {}): TrustedDevicesModel {
   return {
@@ -54,7 +55,7 @@ describe("TrustedDevicesPage Puppy pairing guidance", () => {
     expect(screen.queryByTestId("puppy-pairing-card")).not.toBeInTheDocument();
   });
 
-  it("shows guided unlinked Puppy pairing below empty state without starting setup timing", () => {
+  it("shows desktop pairing guidance below empty state without Hermes CLI copy", () => {
     window.sessionStorage.clear();
     const refresh = vi.fn();
     render(
@@ -66,34 +67,25 @@ describe("TrustedDevicesPage Puppy pairing guidance", () => {
     );
 
     expect(screen.getByText("No trusted devices are connected.")).toBeInTheDocument();
-    expect(screen.getByTestId("puppy-pairing-card")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Get Puppy One on GitHub" })).toBeInTheDocument();
-    expect(screen.getByTestId("puppy-pairing-card")).toHaveTextContent("Choose a local model on your Mac");
-    expect(screen.getByText("hermes model")).toBeInTheDocument();
+    const card = screen.getByTestId("puppy-pairing-card");
+    expect(card).toBeInTheDocument();
+    expect(card).toHaveTextContent("Open the One desktop app");
+    expect(card).toHaveTextContent(RELAY_SETTING_LABEL);
+    expect(card.textContent).not.toMatch(/hermes/i);
+    expect(card.textContent).not.toMatch(/lm studio/i);
     expect(window.sessionStorage.length).toBe(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("explains local setup, linking and separate approval in the settings summary", () => {
+  it("explains desktop app setup, relay switch, and separate approval in the settings summary", () => {
     const steps = PUPPY_SETUP.split("\n");
     expect(steps).toHaveLength(3);
-    expect(steps[0]).toContain("hermes model");
-    expect(steps[1]).toContain("/hussh-one connect dev");
-    expect(steps[1]).toContain("Puppy relay");
+    expect(steps[0]).toContain("One desktop app");
+    expect(steps[1]).toContain(RELAY_SETTING_LABEL);
     expect(steps[2]).toMatch(/Refresh devices.*Enable Puppy.*Test model/);
-  });
-
-  it("shows one connect command when the pod is ready but no Mac is linked", () => {
-    render(
-      <TrustedDevicesPage
-        panePresentation
-        renderConfirmation={false}
-        model={makeModel({ puppyReady: true })}
-      />,
-    );
-    expect(screen.getAllByText(/\/hussh-one connect/)).toHaveLength(1);
+    expect(PUPPY_SETUP).not.toMatch(/hermes/i);
   });
 
   it("hides pairing guidance when the device list failed to load", () => {
@@ -129,7 +121,7 @@ describe("TrustedDevicesPage Puppy pairing guidance", () => {
     );
 
     expect(screen.getByTestId("puppy-pairing-card")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Get Puppy One on GitHub" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("puppy-pairing-card")).toHaveTextContent("This computer was unlinked.");
 
     rerender(
       <TrustedDevicesPage

@@ -1,7 +1,7 @@
 "use client";
 
-import { PUPPY_MODEL_COMMAND, puppyCatalogMessage } from "@/lib/agent/puppy-turn-copy";
-import { puppyConnectCommand } from "@/lib/services/puppy-one-service";
+import { puppyCatalogMessage } from "@/lib/agent/puppy-turn-copy";
+import { RELAY_SETTING_LABEL } from "@/lib/desktop/relay";
 import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
 import { isPuppyLiveOnBuild, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
@@ -32,9 +32,9 @@ const UNLINK_WARNING = "Stops new account access. Pod access and device sealing 
 export { UNLINK_WARNING };
 let nextReadScope = 0;
 export const PUPPY_SETUP = [
-  `1. Install Puppy One on your Mac. Start your local model server and run ${PUPPY_MODEL_COMMAND} to choose a model.`,
-  `2. In Hermes, run ${puppyConnectCommand()}. Approve the link in your browser and keep the Puppy relay running on your Mac.`,
-  "3. Refresh devices. Turn on Enable Puppy for your Mac, then tap Test model. Linking alone does not give One access to your model.",
+  "1. Open the One desktop app on your computer and sign in with this account.",
+  `2. Turn on ${RELAY_SETTING_LABEL}. Approve the device link when prompted.`,
+  "3. Refresh devices. Turn on Enable Puppy for your computer, then tap Test model. Linking alone does not give One access to your model.",
 ].join("\n");
 
 function createReadScope(ownerId: string | null, epoch: number, enabled: boolean, authGeneration: number | undefined,
@@ -142,10 +142,10 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
       if (canAct()) patch({ puppyNotice: result === "ready" ? "Your Mac answered the test. Open Puppy to chat."
         : result === "no-model" ? puppyCatalogMessage("no-model", "your Mac", false)
         : result === "busy" ? "Your Mac is busy. Try again when it finishes."
-        : "No response from the local model. Check Hermes and try again." });
+        : "No response from the local model. Check the One desktop app and try again." });
     } catch (error) {
       if (canAct()) patch({ puppyNotice: error instanceof Error && error.message === "LOCAL_MODEL_OVERLOADED"
-        ? "Your Mac is busy. Try again when it finishes." : "Couldn’t reach Puppy. Check that your Mac is awake, Hermes is running and a local model is selected." });
+        ? "Your Mac is busy. Try again when it finishes." : "Couldn't reach Puppy. Check that your Mac is awake, the One desktop app is running, and a local model is selected." });
     } finally {
       deadline.clear();
       scope.probe = null;

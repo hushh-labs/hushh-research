@@ -51,7 +51,7 @@ const SHEET_CONSUMERS = [
   "components/agent/agent-thought-process-sheet.tsx",
   "components/agent/drive-background-search.tsx",
   "components/agent/model-runtime-combobox.tsx",
-  "components/agent/puppy-resource-monitor.tsx",
+  "components/agent/puppy-machine-sheet.tsx",
   "components/app-ui/action-menu.tsx",
   "components/app-ui/settings-ui.tsx",
   "components/computer-use/computer-use-task-card.tsx",

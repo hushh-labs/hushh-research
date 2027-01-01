@@ -173,7 +173,7 @@ import { useComposerExpansion, useComposerFieldSize, useComposerMotion } from "@
 import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/model-switch-notice";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { formatNonDefaultHeaderModelLabel } from "@/components/agent/one-model-connection";
-import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
+import { usePuppyLink } from "@/lib/services/use-puppy-link";
 import { useExchangeDeleteReview } from "./workspace/use-exchange-delete-review";
 import { createPuppyModelMenu, puppyConnectionLabel } from "@/lib/agent/puppy-model-menu";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
