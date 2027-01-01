@@ -4080,10 +4080,16 @@ class ProductionVerificationTests(unittest.TestCase):
         sentinel_replicas: int,
         sentinel_ready: int | None = None,
         sentinel_updated: int | None = None,
+        sentinel_available: int | None = None,
         include_hpa: bool = True,
+        include_pdb: bool = False,
         include_discovery_annotation: bool = True,
         standby_pod_digests: tuple[str, ...] | None = None,
         claimed_pod_digests: tuple[str, ...] = (),
+        template_env: list[dict[str, object]] | None = None,
+        template_spot: bool = False,
+        template_spot_toleration: bool = False,
+        template_memory: str = "6Gi",
     ):
         repo = verify.SANDBOX_RECONCILE_261219_POD_REPO
         pod_image = f"{repo}@{pod_digest}"
@@ -4092,6 +4098,8 @@ class ProductionVerificationTests(unittest.TestCase):
             sentinel_ready = sentinel_replicas
         if sentinel_updated is None:
             sentinel_updated = sentinel_replicas
+        if sentinel_available is None:
+            sentinel_available = sentinel_ready
         if standby_pod_digests is None:
             standby_pod_digests = (pod_digest, pod_digest)
 
@@ -4143,7 +4151,14 @@ class ProductionVerificationTests(unittest.TestCase):
             },
             "spec": {
                 "serviceAccountName": "hussh-sandbox-edge-prod@hushh-pda.iam.gserviceaccount.com",
-                "containers": [{"name": "edge", "image": edge_image, "env": edge_env}],
+                "containers": [
+                    {
+                        "name": "edge",
+                        "image": edge_image,
+                        "resources": {"limits": {"cpu": "2", "memory": "2Gi"}},
+                        "env": edge_env,
+                    }
+                ],
             },
             "status": {
                 "conditions": [{"type": "Ready", "status": "True"}],
@@ -4232,6 +4247,38 @@ class ProductionVerificationTests(unittest.TestCase):
                 sentinel_replicas
             )
 
+        template_pod_spec: dict[str, object] = {
+            "containers": [
+                {
+                    "name": "sandbox",
+                    "image": pod_image,
+                    "resources": {
+                        "requests": {"cpu": "2000m", "memory": template_memory},
+                        "limits": {"cpu": "2000m", "memory": template_memory},
+                    },
+                    "env": (
+                        list(template_env)
+                        if template_env is not None
+                        else [
+                            {"name": "HUSSH_POD_MODE", "value": "1"},
+                            {"name": "HUSSH_SANDBOX_PROFILE", "value": "virgin_pool_v1"},
+                        ]
+                    ),
+                }
+            ]
+        }
+        if template_spot:
+            template_pod_spec["nodeSelector"] = {"cloud.google.com/gke-spot": "true"}
+        if template_spot_toleration:
+            template_pod_spec["tolerations"] = [
+                {
+                    "key": "cloud.google.com/gke-spot",
+                    "operator": "Equal",
+                    "value": "true",
+                    "effect": "NoSchedule",
+                }
+            ]
+
         k8s = {
             verify.K8S_SANDBOX_TEMPLATE_PATH: {
                 "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
@@ -4243,9 +4290,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 },
                 "spec": {
                     "podTemplate": {
-                        "spec": {
-                            "containers": [{"name": "sandbox", "image": pod_image}]
-                        }
+                        "spec": template_pod_spec,
                     }
                 },
             },
@@ -4281,7 +4326,16 @@ class ProductionVerificationTests(unittest.TestCase):
                     "replicas": sentinel_replicas,
                     "template": {
                         "spec": {
-                            "containers": [{"name": "sentinel", "image": pod_image}]
+                            "containers": [
+                                {
+                                    "name": "sentinel",
+                                    "image": pod_image,
+                                    "resources": {
+                                        "requests": {"cpu": "500m", "memory": "1Gi"},
+                                        "limits": {"cpu": "1", "memory": "1Gi"},
+                                    },
+                                }
+                            ]
                         }
                     },
                 },
@@ -4290,6 +4344,7 @@ class ProductionVerificationTests(unittest.TestCase):
                     "replicas": sentinel_replicas,
                     "readyReplicas": sentinel_ready,
                     "updatedReplicas": sentinel_updated,
+                    "availableReplicas": sentinel_available,
                 },
             },
             verify.K8S_SENTINEL_SERVICE_PATH: {
@@ -4315,7 +4370,19 @@ class ProductionVerificationTests(unittest.TestCase):
                 if include_hpa
                 else None
             ),
-            verify.K8S_SENTINEL_PDB_PATH: None,
+            verify.K8S_SENTINEL_PDB_PATH: (
+                {
+                    "apiVersion": "policy/v1",
+                    "kind": "PodDisruptionBudget",
+                    "metadata": {
+                        "name": "sentinel-egress-proxy",
+                        "namespace": "hussh-sandbox-system",
+                    },
+                    "spec": {"minAvailable": 2},
+                }
+                if include_pdb
+                else None
+            ),
         }
         cloud_run = {
             ("services", "sandbox-edge-gateway"): edge_service,
@@ -4513,9 +4580,11 @@ class ProductionVerificationTests(unittest.TestCase):
                             timeout_seconds=0, interval_seconds=1
                         )
 
-    def test_snapshot_sandbox_261219_sanitizes_secrets_and_never_reads_secrets_or_claims(
+    def test_snapshot_sandbox_261219_allowlist_only_blocks_all_public_repo_leaks(
         self,
     ):
+        import re
+
         k8s, cloud_run = self._sandbox_cluster_fixtures(
             pod_digest=verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
             edge_digest=verify.SANDBOX_ROLLBACK_26125_EDGE_DIGEST,
@@ -4523,18 +4592,37 @@ class ProductionVerificationTests(unittest.TestCase):
             dynamic_discovery=False,
             sentinel_replicas=2,
             include_hpa=False,
+            include_pdb=False,
             include_discovery_annotation=False,
+            template_spot=True,
+            template_memory="4Gi",
         )
-        # Plant leak canaries across env, valueFrom, envFrom, annotations, volumes, and managedFields.
+        # Plant realistic Production infrastructure, network, cert, email, URL, and secret canaries.
+        pem_cert = (
+            "-----BEGIN CERTIFICATE-----\n"
+            "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1234567890abcdef\n"
+            "-----END CERTIFICATE-----"
+        )
+        b64_cert = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJJamFOQmdrcWhraUc5dzBC"
         canaries = [
+            "10.128.0.5",
+            "34.120.1.2",
+            "34.118.227.191",
+            "https://34.120.1.2",
+            "https://sandbox-edge-gateway-rpphvsc3tq-uc.a.run.app",
+            "https://dark-53092292654-1---sandbox-edge-gateway-rpphvsc3tq-uc.a.run.app",
+            "http://sentinel-egress-proxy.hussh-sandbox-system.svc.cluster.local:8080",
+            "us-central1-docker.pkg.dev",
+            "hussh-sandbox-edge-prod@hushh-pda.iam.gserviceaccount.com",
+            "hussh-sandbox-task-worker@hushh-pda.iam.gserviceaccount.com",
+            "consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com",
+            "api.openai.com,generativelanguage.googleapis.com",
+            "BEGIN CERTIFICATE",
+            b64_cert,
             "CANARY_SECRET_VALUE_1",
             "CANARY_TOKEN_VALUE_2",
             "CANARY_KEY_VALUE_3",
             "CANARY_PASSWORD_VALUE_4",
-            "CANARY_DSN_VALUE_5",
-            "CANARY_AUTH_VALUE_6",
-            "CANARY_COOKIE_VALUE_7",
-            "CANARY_CRED_VALUE_8",
             "canary-k8s-secret-ref-name",
             "canary-envfrom-secret",
             "canary-last-applied-secret",
@@ -4543,16 +4631,27 @@ class ProductionVerificationTests(unittest.TestCase):
             "canary-managed-fields",
         ]
         k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["metadata"]["annotations"] = {
-            "kubectl.kubernetes.io/last-applied-configuration": '{"secret":"canary-last-applied-secret"}',
+            "kubectl.kubernetes.io/last-applied-configuration": '{"secret":"canary-last-applied-secret","ip":"10.128.0.5"}',
             "example.io/auth-header": "canary-annotation-secret",
             "cluster-autoscaler.kubernetes.io/safe-to-evict": "false",
         }
         k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["metadata"]["managedFields"] = [
             {"manager": "canary-managed-fields"}
         ]
+        k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["spec"]["podTemplate"]["spec"]["hostAliases"] = [
+            {"ip": "10.128.0.5", "hostnames": ["sentinel-egress-proxy.hussh-sandbox-system.svc.cluster.local"]}
+        ]
         k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["spec"]["podTemplate"]["spec"]["volumes"] = [
             {"name": "secret-vol", "secret": {"secretName": "canary-volume-secret"}},
             {"name": "runtime-tmp", "emptyDir": {"medium": "Memory"}},
+        ]
+        k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["spec"]["podTemplate"]["spec"]["containers"][
+            0
+        ]["env"] = [
+            {"name": "HUSSH_POD_MODE", "value": "1"},
+            {"name": "HTTP_PROXY", "value": "http://10.128.0.5:3128"},
+            {"name": "HUSSH_SANDBOX_PROFILE", "value": "virgin_pool_v1"},
+            {"name": "GOOGLE_WEB_OAUTH_CLIENT_ID", "valueFrom": {"secretKeyRef": {"name": "canary-k8s-secret-ref-name", "key": "id"}}},
         ]
         k8s[verify.K8S_SENTINEL_DEPLOYMENT_PATH]["spec"]["template"]["spec"]["containers"][
             0
@@ -4561,14 +4660,11 @@ class ProductionVerificationTests(unittest.TestCase):
             0
         ]["env"] = [
             {"name": "ENVIRONMENT", "value": "production"},
+            {"name": "SENTINEL_SYSTEM_ALLOW_HOSTS", "value": "api.openai.com,generativelanguage.googleapis.com"},
             {"name": "API_SECRET", "value": "CANARY_SECRET_VALUE_1"},
             {"name": "CONTROL_TOKEN", "value": "CANARY_TOKEN_VALUE_2"},
             {"name": "HMAC_KEY", "value": "CANARY_KEY_VALUE_3"},
             {"name": "DB_PASSWORD", "value": "CANARY_PASSWORD_VALUE_4"},
-            {"name": "SENTRY_DSN", "value": "CANARY_DSN_VALUE_5"},
-            {"name": "OAUTH_CLIENT", "value": "CANARY_AUTH_VALUE_6"},
-            {"name": "SESSION_COOKIE", "value": "CANARY_COOKIE_VALUE_7"},
-            {"name": "GCP_CRED", "value": "CANARY_CRED_VALUE_8"},
             {
                 "name": "PLAID_CLIENT_ID",
                 "valueFrom": {
@@ -4577,8 +4673,29 @@ class ProductionVerificationTests(unittest.TestCase):
             },
         ]
         edge_rev = cloud_run[("revisions", verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION)]
-        edge_rev["spec"]["containers"][0]["env"].append(
-            {"name": "HUSSH_SANDBOX_TASK_WORKER_EMAIL"}
+        edge_rev["spec"]["containers"][0]["env"].extend(
+            [
+                {"name": "HUSSH_K8S_API_SERVER", "value": "https://34.120.1.2"},
+                {"name": "HUSSH_K8S_CA_CERT_B64", "value": b64_cert},
+                {"name": "HUSSH_K8S_CA_PEM", "value": pem_cert},
+                {
+                    "name": "HUSSH_SANDBOX_TASK_WORKER_EMAIL",
+                    "value": "hussh-sandbox-task-worker@hushh-pda.iam.gserviceaccount.com",
+                },
+                {
+                    "name": "HUSHH_SCHEDULER_CALLER_EMAILS",
+                    "value": "consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com",
+                },
+                {
+                    "name": "SENTINEL_MODEL_GATEWAY_URL",
+                    "value": "http://sentinel-egress-proxy.hussh-sandbox-system.svc.cluster.local:8080",
+                },
+                {
+                    "name": "HUSSH_SANDBOX_EDGE_PUBLIC_URL",
+                    "value": "https://sandbox-edge-gateway-rpphvsc3tq-uc.a.run.app",
+                },
+                {"name": "CORS_ALLOWED_ORIGINS", "value": "https://one.hussh.si,https://api.hushh.ai"},
+            ]
         )
 
         read_paths: list[str] = []
@@ -4593,7 +4710,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 mock.patch.object(
                     verify,
                     "_gke_cluster_connection",
-                    return_value=("192.0.2.1", "PEM", "tok"),
+                    return_value=("34.120.1.2", pem_cert, "tok"),
                 ),
                 mock.patch.object(verify, "_read_k8s_json", side_effect=fake_k8s),
                 mock.patch.object(
@@ -4613,34 +4730,179 @@ class ProductionVerificationTests(unittest.TestCase):
             self.assertNotIn("secrets", path)
             self.assertNotIn("sandboxclaims", path)
             self.assertNotIn("/pods", path)
-        self.assertIsNone(snapshot["sentinel_hpa"])
+
+        # Strict public-repo regex leak guard over serialized artifact JSON.
+        leak_regexes = {
+            "ipv4": re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
+            "url": re.compile(r"https?://", re.IGNORECASE),
+            "pkg_or_run_host": re.compile(
+                r"\.(?:pkg\.dev|run\.app|gserviceaccount\.com|svc\.cluster\.local|googleapis\.com)\b",
+                re.IGNORECASE,
+            ),
+            "email_or_at": re.compile(r"@"),
+            "certificate": re.compile(
+                r"BEGIN\s+(?:[A-Z ]+)?(?:CERTIFICATE|PRIVATE KEY|PUBLIC KEY)|LS0tLS1|\bMII[A-Za-z0-9+/]{24,}",
+                re.IGNORECASE,
+            ),
+        }
+        for label, pattern in leak_regexes.items():
+            self.assertIsNone(
+                pattern.search(raw),
+                f"Public-repo snapshot leaked {label}: {pattern.search(raw)}",
+            )
         for canary in canaries:
             self.assertNotIn(canary, raw)
-        self.assertNotIn("valueFrom", raw)
-        self.assertNotIn("secretKeyRef", raw)
-        self.assertNotIn("last-applied-configuration", raw)
 
-        sentinel_env = {
-            row["name"]: row["value"]
-            for row in snapshot["sentinel_deployment"]["spec"]["template"]["spec"][
-                "containers"
-            ][0]["env"]
-        }
-        self.assertEqual(sentinel_env["ENVIRONMENT"], "production")
-        for sensitive_name in (
-            "API_SECRET",
-            "CONTROL_TOKEN",
-            "HMAC_KEY",
-            "DB_PASSWORD",
-            "SENTRY_DSN",
-            "OAUTH_CLIENT",
-            "SESSION_COOKIE",
-            "GCP_CRED",
-            "PLAID_CLIENT_ID",
+        # Verify allowlisted fields are accurately captured.
+        self.assertTrue(snapshot["allowlist_only"])
+        self.assertEqual(
+            snapshot["sandbox_edge_gateway"]["revision_name"],
+            verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+        )
+        self.assertEqual(
+            snapshot["sandbox_edge_gateway"]["image_digest"],
+            verify.SANDBOX_ROLLBACK_26125_EDGE_DIGEST,
+        )
+        self.assertEqual(
+            snapshot["sandbox_edge_gateway"]["resources"],
+            {"cpu": "2", "memory": "2Gi"},
+        )
+        self.assertEqual(
+            snapshot["sandbox_edge_gateway"]["traffic"],
+            [
+                {
+                    "revision_name": verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+                    "percent": 100,
+                    "tag_present": False,
+                },
+                {
+                    "revision_name": "sandbox-edge-gateway-dark-53092292654-1",
+                    "percent": 0,
+                    "tag_present": True,
+                    "tag": "dark-53092292654-1",
+                },
+            ],
+        )
+        self.assertIn("HUSSH_K8S_API_SERVER", snapshot["sandbox_edge_gateway"]["env_names"])
+        self.assertIn("HUSSH_K8S_CA_CERT_B64", snapshot["sandbox_edge_gateway"]["env_names"])
+        self.assertEqual(
+            snapshot["sandbox_template"],
+            {
+                "image_digest": verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+                "resources": {"cpu": "2000m", "memory": "4Gi"},
+                "resource_requests": {"cpu": "2000m", "memory": "4Gi"},
+                "spot": True,
+                "env_names": [
+                    "GOOGLE_WEB_OAUTH_CLIENT_ID",
+                    "HTTP_PROXY",
+                    "HUSSH_POD_MODE",
+                    "HUSSH_SANDBOX_PROFILE",
+                ],
+            },
+        )
+        self.assertEqual(
+            snapshot["sandbox_warm_pool"],
+            {"replicas": 2, "ready_replicas": 2},
+        )
+        self.assertEqual(
+            snapshot["sentinel_deployment"],
+            {
+                "image_digest": verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+                "replicas": 2,
+                "ready_replicas": 2,
+                "updated_replicas": 2,
+                "available_replicas": 2,
+                "resources": {"cpu": "1", "memory": "1Gi"},
+                "resource_requests": {"cpu": "500m", "memory": "1Gi"},
+                "spot": False,
+                "env_names": [
+                    "API_SECRET",
+                    "CONTROL_TOKEN",
+                    "DB_PASSWORD",
+                    "ENVIRONMENT",
+                    "HMAC_KEY",
+                    "PLAID_CLIENT_ID",
+                    "SENTINEL_SYSTEM_ALLOW_HOSTS",
+                ],
+            },
+        )
+        self.assertEqual(
+            snapshot["sentinel_posture"],
+            {
+                "has_hpa": False,
+                "has_pdb": False,
+                "has_discovery_annotation": False,
+                "hpa_min_replicas": None,
+                "hpa_max_replicas": None,
+                "pdb_min_available": None,
+            },
+        )
+
+        # Spot detection also recognizes tolerations and non-Spot standard machines + HPA/PDB/annotation true.
+        k8s_std, _ = self._sandbox_cluster_fixtures(
+            pod_digest=verify.SANDBOX_RECONCILE_261219_POD_DIGEST,
+            edge_digest=verify.SANDBOX_RECONCILE_261219_EDGE_DIGEST,
+            edge_revision="sandbox-edge-gateway-00050-abc",
+            dynamic_discovery=True,
+            sentinel_replicas=3,
+            include_hpa=True,
+            include_pdb=True,
+            include_discovery_annotation=True,
+            template_spot=False,
+            template_spot_toleration=False,
+            template_memory="6Gi",
+        )
+        self.assertFalse(
+            verify._allowlisted_sandbox_template_summary(
+                k8s_std[verify.K8S_SANDBOX_TEMPLATE_PATH]
+            )["spot"]
+        )
+        self.assertEqual(
+            verify._allowlisted_sentinel_posture_summary(
+                sentinel_service=k8s_std[verify.K8S_SENTINEL_SERVICE_PATH],
+                sentinel_hpa=k8s_std[verify.K8S_SENTINEL_HPA_PATH],
+                sentinel_pdb=k8s_std[verify.K8S_SENTINEL_PDB_PATH],
+            ),
+            {
+                "has_hpa": True,
+                "has_pdb": True,
+                "has_discovery_annotation": True,
+                "hpa_min_replicas": 3,
+                "hpa_max_replicas": 12,
+                "pdb_min_available": 2,
+            },
+        )
+        k8s_tol, _ = self._sandbox_cluster_fixtures(
+            pod_digest=verify.SANDBOX_RECONCILE_261219_POD_DIGEST,
+            edge_digest=verify.SANDBOX_RECONCILE_261219_EDGE_DIGEST,
+            edge_revision="sandbox-edge-gateway-00050-abc",
+            dynamic_discovery=True,
+            sentinel_replicas=3,
+            template_spot=False,
+            template_spot_toleration=True,
+        )
+        self.assertTrue(
+            verify._allowlisted_sandbox_template_summary(
+                k8s_tol[verify.K8S_SANDBOX_TEMPLATE_PATH]
+            )["spot"]
+        )
+
+        # Defense-in-depth leak guard fails closed on any IP, URL, email, or certificate.
+        for leak_name, dirty_payload in (
+            ("ipv4", {"x": "10.128.0.5"}),
+            ("url", {"x": "https://example.invalid/path"}),
+            ("pkg_dev", {"x": "us-central1-docker.pkg.dev/hushh-pda/img"}),
+            ("email", {"x": "sa@hushh-pda.iam.gserviceaccount.com"}),
+            ("pem", {"x": pem_cert}),
+            ("b64_cert", {"x": b64_cert}),
         ):
-            self.assertEqual(sentinel_env[sensitive_name], "<redacted>")
+            with self.subTest(defense_in_depth=leak_name):
+                with self.assertRaisesRegex(
+                    verify.VerificationError, "sandbox_snapshot_leak_detected"
+                ):
+                    verify._assert_sandbox_snapshot_leak_free(dirty_payload)
 
-        # Allowlist boundary rejects Secret and SandboxClaim reads & sanitization.
+        # Allowlist boundary rejects Secret and SandboxClaim reads & processing.
         for forbidden_path in (
             "/api/v1/namespaces/hussh-sandbox-system/secrets",
             "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/hussh-agents/sandboxclaims",
@@ -4653,7 +4915,9 @@ class ProductionVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 verify.VerificationError, "forbidden_snapshot_kind"
             ):
-                verify._sanitize_k8s_resource({"kind": forbidden_kind, "metadata": {}})
+                verify._assert_allowed_snapshot_resource(
+                    {"kind": forbidden_kind, "metadata": {}}
+                )
 
     def test_rollback_sandbox_261219_dispatch_before_after_and_workflow_isolation(self):
         pinned_sha = verify.SANDBOX_RECONCILE_261219_SHA
@@ -4764,6 +5028,7 @@ class ProductionVerificationTests(unittest.TestCase):
             verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
         )
         self.assertEqual(after_rb["sentinel_deployment"]["ready_replicas"], 2)
+        self.assertFalse(after_rb["sandbox_template"]["has_pod_image_tag_env"])
 
         for label, extra, expected_err in (
             ("hpa_left_behind", {"include_hpa": True}, "sentinel_hpa_still_present"),
@@ -4776,6 +5041,28 @@ class ProductionVerificationTests(unittest.TestCase):
                 "gateway_not_00044",
                 {"edge_revision": "sandbox-edge-gateway-00050-abc"},
                 "sandbox_edge_revision_mismatch",
+            ),
+            (
+                "template_image_tag_left_behind_value",
+                {
+                    "template_env": [
+                        {"name": "HUSSH_POD_MODE", "value": "1"},
+                        {
+                            "name": "HUSSH_POD_IMAGE_TAG",
+                            "value": verify.SANDBOX_RECONCILE_261219_POD_TAG,
+                        },
+                    ]
+                },
+                "sandbox_template_image_tag_present",
+            ),
+            (
+                "template_image_tag_left_behind_empty_or_ref",
+                {
+                    "template_env": [
+                        {"name": "HUSSH_POD_IMAGE_TAG"},
+                    ]
+                },
+                "sandbox_template_image_tag_present",
             ),
         ):
             with self.subTest(rollback_defect=label):
@@ -4791,6 +5078,7 @@ class ProductionVerificationTests(unittest.TestCase):
                     include_discovery_annotation=extra.get(
                         "include_discovery_annotation", False
                     ),
+                    template_env=extra.get("template_env"),
                 )
                 with (
                     mock.patch.object(
@@ -4868,6 +5156,7 @@ class ProductionVerificationTests(unittest.TestCase):
             f'HUSSH_EXPECTED_POD_TAG="{verify.SANDBOX_RECONCILE_261219_POD_TAG}"',
             "bash scripts/deploy/reconcile-sandbox-cluster.sh",
             "verify-sandbox-261219-after",
+            "--timeout-seconds 600",
         ):
             self.assertIn(required, job)
 
@@ -4905,9 +5194,12 @@ class ProductionVerificationTests(unittest.TestCase):
             "verify-sandbox-261219-rollback-before",
             verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
             verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+            "HUSSH_POD_IMAGE_TAG",
+            '"op": "remove"',
             "delete horizontalpodautoscaler sentinel-egress-proxy",
             "hussh.ai/sentinel-discovery-replicas",
             "verify-sandbox-261219-rollback-after",
+            "--timeout-seconds 600",
         ):
             self.assertIn(required, rollback_job)
         self.assertLess(
@@ -4917,6 +5209,94 @@ class ProductionVerificationTests(unittest.TestCase):
         self.assertLess(
             rollback_job.index("update-traffic sandbox-edge-gateway"),
             rollback_job.index("verify-sandbox-261219-rollback-after"),
+        )
+
+        # Exercise the exact inline Python JSON-patch generator from rollback-sandbox-261219
+        # for both present (26.12.19 template) and absent (idempotent rerun) HUSSH_POD_IMAGE_TAG.
+        import subprocess as _subprocess
+        import textwrap as _textwrap
+
+        patch_match = re.search(
+            r"get sandboxtemplate hussh-one-sandbox-v1 -o json \| python3 -c '\n(.*?)\n\s+' \"\$\{ROLLBACK_POD_IMAGE\}\"",
+            rollback_job,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(patch_match, "rollback template JSON-patch script missing")
+        patch_script = _textwrap.dedent(patch_match.group(1))
+        rollback_image = (
+            f"{verify.SANDBOX_RECONCILE_261219_POD_REPO}"
+            f"@{verify.SANDBOX_ROLLBACK_26125_POD_DIGEST}"
+        )
+        tpl_with_tag = {
+            "spec": {
+                "podTemplate": {
+                    "spec": {
+                        "containers": [
+                            {
+                                "name": "sandbox",
+                                "image": f"{verify.SANDBOX_RECONCILE_261219_POD_REPO}@{verify.SANDBOX_RECONCILE_261219_POD_DIGEST}",
+                                "resources": {"limits": {"cpu": "2000m", "memory": "6Gi"}},
+                                "env": [
+                                    {"name": "HUSSH_POD_MODE", "value": "1"},
+                                    {
+                                        "name": "HUSSH_POD_IMAGE_TAG",
+                                        "value": verify.SANDBOX_RECONCILE_261219_POD_TAG,
+                                    },
+                                    {"name": "ONE_MAIL_ENABLED", "value": "true"},
+                                ],
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+        proc_with = _subprocess.run(
+            [sys.executable, "-c", patch_script, rollback_image],
+            input=json.dumps(tpl_with_tag),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(
+            json.loads(proc_with.stdout),
+            [
+                {
+                    "op": "replace",
+                    "path": "/spec/podTemplate/spec/containers/0/image",
+                    "value": rollback_image,
+                },
+                {
+                    "op": "test",
+                    "path": "/spec/podTemplate/spec/containers/0/env/1/name",
+                    "value": "HUSSH_POD_IMAGE_TAG",
+                },
+                {
+                    "op": "remove",
+                    "path": "/spec/podTemplate/spec/containers/0/env/1",
+                },
+            ],
+        )
+        tpl_without_tag = copy.deepcopy(tpl_with_tag)
+        tpl_without_tag["spec"]["podTemplate"]["spec"]["containers"][0]["env"] = [
+            {"name": "HUSSH_POD_MODE", "value": "1"},
+            {"name": "ONE_MAIL_ENABLED", "value": "true"},
+        ]
+        proc_without = _subprocess.run(
+            [sys.executable, "-c", patch_script, rollback_image],
+            input=json.dumps(tpl_without_tag),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(
+            json.loads(proc_without.stdout),
+            [
+                {
+                    "op": "replace",
+                    "path": "/spec/podTemplate/spec/containers/0/image",
+                    "value": rollback_image,
+                }
+            ],
         )
 
         # Neither sandbox job may touch API deploy, web deploy, DB migrations, or maintenance scripts.

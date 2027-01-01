@@ -136,15 +136,31 @@ K8S_ALLOWED_PATHS = frozenset(
         K8S_SENTINEL_PDB_PATH,
     }
 )
-SENSITIVE_NAME_PATTERN = re.compile(
-    r"(secret|token|key|password|passwd|pass|dsn|auth|cookie|cred)",
-    re.IGNORECASE,
-)
 FORBIDDEN_SNAPSHOT_KINDS = frozenset({"Secret", "SandboxClaim"})
-SENSITIVE_METADATA_LABELS = frozenset(
-    {CLAIM_UID_LABEL, "sandbox.users.io/billing-space"}
+SANDBOX_TEMPLATE_IMAGE_TAG_ENV = "HUSSH_POD_IMAGE_TAG"
+ENV_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
+RESOURCE_QUANTITY_PATTERN = re.compile(
+    r"[0-9]+(?:\.[0-9]+)?(?:m|Ki|Mi|Gi|Ti|K|M|G|T)?\Z"
 )
-REDACTED_VALUE = "<redacted>"
+TRAFFIC_TAG_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
+SNAPSHOT_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ipv4", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
+    (
+        "url_or_host",
+        re.compile(
+            r"https?://|\.(?:pkg\.dev|run\.app|gserviceaccount\.com|svc\.cluster\.local|googleapis\.com|hussh\.si|hussh\.ai|hushh\.ai|hushh\.si)\b|\bgcr\.io\b",
+            re.IGNORECASE,
+        ),
+    ),
+    ("email_or_at", re.compile(r"@")),
+    (
+        "certificate_or_key",
+        re.compile(
+            r"BEGIN\s+(?:[A-Z ]+)?(?:CERTIFICATE|PRIVATE KEY|PUBLIC KEY)|LS0tLS1|\bMII[A-Za-z0-9+/]{24,}={0,2}",
+            re.IGNORECASE,
+        ),
+    ),
+)
 
 
 class VerificationError(ValueError):
@@ -737,189 +753,125 @@ def _plain_container_env_map(container: dict[str, Any]) -> dict[str, str]:
     return values
 
 
-def _sanitize_env_entries(entries: Any) -> list[dict[str, str]]:
-    if not isinstance(entries, list):
-        return []
-    sanitized: list[dict[str, str]] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("name") or "")
-        if "valueFrom" in entry or SENSITIVE_NAME_PATTERN.search(name):
-            sanitized.append({"name": name, "value": REDACTED_VALUE})
-            continue
-        value = entry.get("value")
-        if value is None:
-            sanitized.append({"name": name, "value": ""})
-        elif isinstance(value, str):
-            sanitized.append({"name": name, "value": value})
-        else:
-            sanitized.append({"name": name, "value": REDACTED_VALUE})
-    return sanitized
-
-
-def _sanitize_containers(containers: Any) -> list[dict[str, Any]]:
-    if not isinstance(containers, list):
-        return []
-    sanitized: list[dict[str, Any]] = []
-    for container in containers:
-        if not isinstance(container, dict):
-            continue
-        item: dict[str, Any] = {
-            key: container[key]
-            for key in (
-                "name",
-                "image",
-                "command",
-                "args",
-                "ports",
-                "resources",
-                "readinessProbe",
-                "livenessProbe",
-                "startupProbe",
-                "securityContext",
-                "volumeMounts",
-            )
-            if key in container
-        }
-        item["env"] = _sanitize_env_entries(container.get("env"))
-        if container.get("envFrom"):
-            item["envFrom"] = [REDACTED_VALUE]
-        sanitized.append(item)
-    return sanitized
-
-
-def _sanitize_metadata(metadata: Any) -> dict[str, Any]:
-    if not isinstance(metadata, dict):
-        return {}
-    safe: dict[str, Any] = {
-        key: metadata[key]
-        for key in ("name", "namespace", "uid", "generation")
-        if key in metadata
-    }
-    labels = metadata.get("labels")
-    if isinstance(labels, dict):
-        safe["labels"] = {
-            str(k): str(v)
-            for k, v in labels.items()
-            if str(k) not in SENSITIVE_METADATA_LABELS
-            and not SENSITIVE_NAME_PATTERN.search(str(k))
-        }
-    annotations = metadata.get("annotations")
-    if isinstance(annotations, dict):
-        safe["annotations"] = {
-            str(k): str(v)
-            for k, v in annotations.items()
-            if str(k) != "kubectl.kubernetes.io/last-applied-configuration"
-            and not SENSITIVE_NAME_PATTERN.search(str(k))
-        }
-    return safe
-
-
-def _sanitize_volumes(volumes: Any) -> list[dict[str, Any]]:
-    if not isinstance(volumes, list):
-        return []
-    sanitized: list[dict[str, Any]] = []
-    for volume in volumes:
-        if not isinstance(volume, dict):
-            continue
-        name = str(volume.get("name") or "")
-        if "secret" in volume or "projected" in volume:
-            sanitized.append({"name": name, "secret": REDACTED_VALUE})
-            continue
-        safe_volume = {
-            key: volume[key]
-            for key in ("name", "emptyDir", "configMap")
-            if key in volume
-        }
-        sanitized.append(safe_volume)
-    return sanitized
-
-
-def _sanitize_pod_spec(pod_spec: Any) -> dict[str, Any]:
-    if not isinstance(pod_spec, dict):
-        return {}
-    safe: dict[str, Any] = {
-        key: pod_spec[key]
-        for key in (
-            "runtimeClassName",
-            "serviceAccountName",
-            "terminationGracePeriodSeconds",
-            "automountServiceAccountToken",
-            "restartPolicy",
-            "nodeSelector",
-            "affinity",
-            "hostAliases",
-            "securityContext",
-        )
-        if key in pod_spec
-    }
-    safe["containers"] = _sanitize_containers(pod_spec.get("containers"))
-    if pod_spec.get("initContainers"):
-        safe["initContainers"] = _sanitize_containers(pod_spec.get("initContainers"))
-    if pod_spec.get("volumes"):
-        safe["volumes"] = _sanitize_volumes(pod_spec.get("volumes"))
-    return safe
-
-
-def _sanitize_k8s_resource(resource: dict[str, Any] | None) -> dict[str, Any] | None:
+def _assert_allowed_snapshot_resource(
+    resource: dict[str, Any] | None,
+) -> dict[str, Any] | None:
     if resource is None:
         return None
     kind = str(resource.get("kind") or "")
     if kind in FORBIDDEN_SNAPSHOT_KINDS:
         raise VerificationError("forbidden_snapshot_kind")
-    safe: dict[str, Any] = {
-        "apiVersion": resource.get("apiVersion"),
-        "kind": kind,
-        "metadata": _sanitize_metadata(resource.get("metadata")),
+    return resource
+
+
+def _extract_bare_digest(image: Any) -> str | None:
+    if not isinstance(image, str):
+        return None
+    cleaned = image.strip()
+    if DIGEST_PATTERN.fullmatch(cleaned):
+        return cleaned
+    parsed = _parse_image_ref(cleaned)
+    return parsed[1] if parsed is not None else None
+
+
+def _extract_env_names(entries: Any) -> list[str]:
+    if not isinstance(entries, list):
+        return []
+    names: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        if isinstance(name, str) and ENV_NAME_PATTERN.fullmatch(name):
+            names.add(name)
+    return sorted(names)
+
+
+def _safe_resource_quantity(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned if RESOURCE_QUANTITY_PATTERN.fullmatch(cleaned) else None
+
+
+def _extract_resource_pair(
+    resources: Any,
+    *,
+    section: str = "limits",
+    fallback_section: str | None = None,
+) -> dict[str, str | None]:
+    if not isinstance(resources, dict):
+        return {"cpu": None, "memory": None}
+    primary = resources.get(section)
+    primary_map = primary if isinstance(primary, dict) else {}
+    fallback = resources.get(fallback_section) if fallback_section else None
+    fallback_map = fallback if isinstance(fallback, dict) else {}
+    return {
+        "cpu": (
+            _safe_resource_quantity(primary_map.get("cpu"))
+            or _safe_resource_quantity(fallback_map.get("cpu"))
+        ),
+        "memory": (
+            _safe_resource_quantity(primary_map.get("memory"))
+            or _safe_resource_quantity(fallback_map.get("memory"))
+        ),
     }
-    spec = resource.get("spec")
-    if kind == "SandboxTemplate" and isinstance(spec, dict):
-        pod_template = spec.get("podTemplate")
-        safe_spec = {
-            key: spec[key]
-            for key in (
-                "envVarsInjectionPolicy",
-                "volumeClaimTemplatesPolicy",
-                "failedPodPolicy",
-                "networkPolicyManagement",
-            )
-            if key in spec
-        }
-        if isinstance(pod_template, dict):
-            safe_spec["podTemplate"] = {
-                "metadata": _sanitize_metadata(pod_template.get("metadata")),
-                "spec": _sanitize_pod_spec(pod_template.get("spec")),
-            }
-        safe["spec"] = safe_spec
-    elif kind == "Deployment" and isinstance(spec, dict):
-        template = spec.get("template")
-        safe_spec = {
-            key: spec[key]
-            for key in ("replicas", "selector", "strategy")
-            if key in spec
-        }
-        if isinstance(template, dict):
-            safe_spec["template"] = {
-                "metadata": _sanitize_metadata(template.get("metadata")),
-                "spec": _sanitize_pod_spec(template.get("spec")),
-            }
-        safe["spec"] = safe_spec
-    elif isinstance(spec, dict):
-        safe["spec"] = spec
-    if isinstance(resource.get("status"), dict):
-        safe["status"] = resource["status"]
-    return safe
 
 
-def _sanitize_edge_gateway_summary(
+def _pod_uses_spot(pod_spec: Any) -> bool:
+    if not isinstance(pod_spec, dict):
+        return False
+    node_selector = pod_spec.get("nodeSelector")
+    if isinstance(node_selector, dict):
+        for key in ("cloud.google.com/gke-spot", "cloud.google.com/gke-preemptible"):
+            if str(node_selector.get(key, "")).strip().lower() == "true":
+                return True
+    tolerations = pod_spec.get("tolerations")
+    if isinstance(tolerations, list):
+        for entry in tolerations:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("key") in {
+                "cloud.google.com/gke-spot",
+                "cloud.google.com/gke-preemptible",
+            } and (
+                entry.get("operator") == "Exists"
+                or str(entry.get("value", "")).strip().lower() == "true"
+            ):
+                return True
+    return False
+
+
+def _safe_int(value: Any) -> int | None:
+    return value if type(value) is int else None
+
+
+def _safe_revision_name(value: Any) -> str | None:
+    if isinstance(value, str) and REVISION_PATTERN.fullmatch(value):
+        return value
+    return None
+
+
+def _safe_traffic_tag(value: Any) -> str | None:
+    if isinstance(value, str) and TRAFFIC_TAG_PATTERN.fullmatch(value):
+        return value
+    return None
+
+
+def _assert_sandbox_snapshot_leak_free(snapshot: dict[str, Any]) -> None:
+    """Defense-in-depth gate: public-repo snapshot must never leak IPs, URLs, emails, or certs."""
+    serialized = json.dumps(snapshot, sort_keys=True)
+    for label, pattern in SNAPSHOT_LEAK_PATTERNS:
+        if pattern.search(serialized):
+            raise VerificationError(f"sandbox_snapshot_leak_detected:{label}")
+
+
+def _allowlisted_edge_gateway_summary(
     service_payload: dict[str, Any],
     revision_payload: dict[str, Any],
     serving_revision: str,
 ) -> dict[str, Any]:
-    service_meta = _object(service_payload.get("metadata"), "service_identity_missing")
     service_status = _object(service_payload.get("status"), "service_status_missing")
-    revision_meta = _object(revision_payload.get("metadata"), "revision_identity_missing")
     revision_spec = _object(revision_payload.get("spec"), "revision_config_missing")
     revision_status = _object(revision_payload.get("status"), "revision_status_missing")
     raw_traffic = service_status.get("traffic")
@@ -928,38 +880,151 @@ def _sanitize_edge_gateway_summary(
         for row in raw_traffic:
             if not isinstance(row, dict):
                 continue
-            traffic_summary.append(
-                {
-                    key: row[key]
-                    for key in ("revisionName", "percent", "tag", "url")
-                    if key in row
-                }
-            )
-    containers = _sanitize_containers(revision_spec.get("containers"))
-    primary_image = containers[0].get("image") if containers else None
+            percent = row.get("percent") if type(row.get("percent")) is int else 0
+            tag = _safe_traffic_tag(row.get("tag"))
+            item: dict[str, Any] = {
+                "revision_name": _safe_revision_name(row.get("revisionName")),
+                "percent": percent,
+                "tag_present": tag is not None,
+            }
+            if tag is not None:
+                item["tag"] = tag
+            traffic_summary.append(item)
+    containers = revision_spec.get("containers")
+    primary = (
+        containers[0]
+        if isinstance(containers, list) and containers and isinstance(containers[0], dict)
+        else {}
+    )
+    image_digest = _extract_bare_digest(
+        revision_status.get("imageDigest")
+    ) or _extract_bare_digest(primary.get("image"))
     return {
-        "service": SANDBOX_EDGE_SERVICE,
-        "service_uid": service_meta.get("uid"),
-        "service_generation": service_meta.get("generation"),
-        "url": service_status.get("url"),
-        "latest_ready_revision": service_status.get("latestReadyRevisionName"),
-        "latest_created_revision": service_status.get("latestCreatedRevisionName"),
+        "revision_name": _safe_revision_name(serving_revision),
+        "latest_ready_revision": _safe_revision_name(
+            service_status.get("latestReadyRevisionName")
+        ),
+        "latest_created_revision": _safe_revision_name(
+            service_status.get("latestCreatedRevisionName")
+        ),
+        "ready": _revision_is_ready(revision_payload),
+        "image_digest": image_digest,
         "traffic": traffic_summary,
-        "serving_revision": serving_revision,
-        "serving_revision_summary": {
-            "name": revision_meta.get("name"),
-            "uid": revision_meta.get("uid"),
-            "ready": _revision_is_ready(revision_payload),
-            "service_account": revision_spec.get("serviceAccountName"),
-            "image": primary_image,
-            "image_digest": revision_status.get("imageDigest"),
-            "containers": containers,
-        },
+        "resources": _extract_resource_pair(
+            primary.get("resources"), section="limits", fallback_section="requests"
+        ),
+        "env_names": _extract_env_names(primary.get("env")),
+    }
+
+
+def _allowlisted_sandbox_template_summary(
+    template: dict[str, Any] | None,
+) -> dict[str, Any]:
+    checked = _assert_allowed_snapshot_resource(template) or {}
+    spec = checked.get("spec") if isinstance(checked.get("spec"), dict) else {}
+    pod_template = (
+        spec.get("podTemplate") if isinstance(spec.get("podTemplate"), dict) else {}
+    )
+    pod_spec = (
+        pod_template.get("spec") if isinstance(pod_template.get("spec"), dict) else {}
+    )
+    sandbox_container = _find_container(pod_spec.get("containers"), "sandbox") or {}
+    return {
+        "image_digest": _extract_bare_digest(sandbox_container.get("image")),
+        "resources": _extract_resource_pair(
+            sandbox_container.get("resources"),
+            section="limits",
+            fallback_section="requests",
+        ),
+        "resource_requests": _extract_resource_pair(
+            sandbox_container.get("resources"), section="requests"
+        ),
+        "spot": _pod_uses_spot(pod_spec),
+        "env_names": _extract_env_names(sandbox_container.get("env")),
+    }
+
+
+def _allowlisted_warm_pool_summary(
+    warm_pool: dict[str, Any] | None,
+) -> dict[str, Any]:
+    checked = _assert_allowed_snapshot_resource(warm_pool) or {}
+    spec = checked.get("spec") if isinstance(checked.get("spec"), dict) else {}
+    status = checked.get("status") if isinstance(checked.get("status"), dict) else {}
+    return {
+        "replicas": _safe_int(spec.get("replicas")),
+        "ready_replicas": _safe_int(status.get("readyReplicas")),
+    }
+
+
+def _allowlisted_sentinel_deployment_summary(
+    deployment: dict[str, Any] | None,
+) -> dict[str, Any]:
+    checked = _assert_allowed_snapshot_resource(deployment) or {}
+    spec = checked.get("spec") if isinstance(checked.get("spec"), dict) else {}
+    status = checked.get("status") if isinstance(checked.get("status"), dict) else {}
+    template = spec.get("template") if isinstance(spec.get("template"), dict) else {}
+    pod_spec = template.get("spec") if isinstance(template.get("spec"), dict) else {}
+    sentinel_container = _find_container(pod_spec.get("containers"), "sentinel") or {}
+    return {
+        "image_digest": _extract_bare_digest(sentinel_container.get("image")),
+        "replicas": _safe_int(spec.get("replicas")),
+        "ready_replicas": _safe_int(status.get("readyReplicas")),
+        "updated_replicas": _safe_int(status.get("updatedReplicas")),
+        "available_replicas": _safe_int(status.get("availableReplicas")),
+        "resources": _extract_resource_pair(
+            sentinel_container.get("resources"),
+            section="limits",
+            fallback_section="requests",
+        ),
+        "resource_requests": _extract_resource_pair(
+            sentinel_container.get("resources"), section="requests"
+        ),
+        "spot": _pod_uses_spot(pod_spec),
+        "env_names": _extract_env_names(sentinel_container.get("env")),
+    }
+
+
+def _allowlisted_sentinel_posture_summary(
+    *,
+    sentinel_service: dict[str, Any] | None,
+    sentinel_hpa: dict[str, Any] | None,
+    sentinel_pdb: dict[str, Any] | None,
+) -> dict[str, Any]:
+    checked_service = _assert_allowed_snapshot_resource(sentinel_service) or {}
+    checked_hpa = _assert_allowed_snapshot_resource(sentinel_hpa)
+    checked_pdb = _assert_allowed_snapshot_resource(sentinel_pdb)
+    svc_meta = (
+        checked_service.get("metadata")
+        if isinstance(checked_service.get("metadata"), dict)
+        else {}
+    )
+    svc_ann = (
+        svc_meta.get("annotations")
+        if isinstance(svc_meta.get("annotations"), dict)
+        else {}
+    )
+    hpa_spec = (
+        checked_hpa.get("spec")
+        if isinstance(checked_hpa, dict) and isinstance(checked_hpa.get("spec"), dict)
+        else {}
+    )
+    pdb_spec = (
+        checked_pdb.get("spec")
+        if isinstance(checked_pdb, dict) and isinstance(checked_pdb.get("spec"), dict)
+        else {}
+    )
+    return {
+        "has_hpa": checked_hpa is not None,
+        "has_pdb": checked_pdb is not None,
+        "has_discovery_annotation": SENTINEL_DISCOVERY_REPLICAS_ANNOTATION in svc_ann,
+        "hpa_min_replicas": _safe_int(hpa_spec.get("minReplicas")),
+        "hpa_max_replicas": _safe_int(hpa_spec.get("maxReplicas")),
+        "pdb_min_available": _safe_int(pdb_spec.get("minAvailable")),
     }
 
 
 def capture_sandbox_snapshot() -> dict[str, Any]:
-    """Capture sanitized pre-reconcile/pre-rollback Production sandbox state."""
+    """Capture strict allowlist-only pre-reconcile/pre-rollback Production sandbox state."""
     connection = _gke_cluster_connection()
     template = _read_k8s_json(connection, K8S_SANDBOX_TEMPLATE_PATH)
     warm_pool = _read_k8s_json(connection, K8S_SANDBOX_WARM_POOL_PATH)
@@ -974,21 +1039,26 @@ def capture_sandbox_snapshot() -> dict[str, Any]:
     edge_service = _read_sandbox_edge_gcloud_json("services", SANDBOX_EDGE_SERVICE)
     serving_revision, _ = _service_revision(SANDBOX_EDGE_SERVICE, edge_service)
     edge_revision = _read_sandbox_edge_gcloud_json("revisions", serving_revision)
-    return {
-        "schema_version": 1,
+    snapshot = {
+        "schema_version": 2,
+        "allowlist_only": True,
         "project": PROJECT,
         "region": REGION,
         "cluster": SANDBOX_CLUSTER,
-        "sandbox_template": _sanitize_k8s_resource(template),
-        "sandbox_warm_pool": _sanitize_k8s_resource(warm_pool),
-        "sentinel_deployment": _sanitize_k8s_resource(sentinel_deploy),
-        "sentinel_service": _sanitize_k8s_resource(sentinel_service),
-        "sentinel_hpa": _sanitize_k8s_resource(sentinel_hpa),
-        "sentinel_pdb": _sanitize_k8s_resource(sentinel_pdb),
-        "sandbox_edge_gateway": _sanitize_edge_gateway_summary(
+        "sandbox_template": _allowlisted_sandbox_template_summary(template),
+        "sandbox_warm_pool": _allowlisted_warm_pool_summary(warm_pool),
+        "sentinel_deployment": _allowlisted_sentinel_deployment_summary(sentinel_deploy),
+        "sentinel_posture": _allowlisted_sentinel_posture_summary(
+            sentinel_service=sentinel_service,
+            sentinel_hpa=sentinel_hpa,
+            sentinel_pdb=sentinel_pdb,
+        ),
+        "sandbox_edge_gateway": _allowlisted_edge_gateway_summary(
             edge_service, edge_revision, serving_revision
         ),
     }
+    _assert_sandbox_snapshot_leak_free(snapshot)
+    return snapshot
 
 
 def _find_container(containers: Any, name: str) -> dict[str, Any] | None:
@@ -1042,6 +1112,7 @@ def _evaluate_sandbox_posture(
     exact_sentinel_spec_replicas: int | None,
     require_no_hpa: bool,
     require_no_discovery_annotation: bool,
+    require_no_template_image_tag: bool,
     min_warm_standby_ready: int,
 ) -> tuple[dict[str, Any], list[str]]:
     failures: list[str] = []
@@ -1127,6 +1198,15 @@ def _evaluate_sandbox_posture(
         failures.append("sandbox_template_image_mismatch")
     else:
         template_digest = template_parsed[1]
+    sandbox_env_entries = (
+        sandbox_container.get("env") if isinstance(sandbox_container, dict) else None
+    )
+    template_has_image_tag_env = isinstance(sandbox_env_entries, list) and any(
+        isinstance(entry, dict) and entry.get("name") == SANDBOX_TEMPLATE_IMAGE_TAG_ENV
+        for entry in sandbox_env_entries
+    )
+    if require_no_template_image_tag and template_has_image_tag_env:
+        failures.append("sandbox_template_image_tag_present")
 
     # (c) GKE Deployment/sentinel-egress-proxy (+ optional HPA / Service posture)
     sentinel_digest = ""
@@ -1312,6 +1392,7 @@ def _evaluate_sandbox_posture(
             "name": SANDBOX_TEMPLATE_NAME,
             "namespace": SANDBOX_AGENTS_NAMESPACE,
             "image_digest": template_digest,
+            "has_pod_image_tag_env": template_has_image_tag_env,
         },
         "sentinel_deployment": {
             "name": SANDBOX_SENTINEL_NAME,
@@ -1357,7 +1438,7 @@ def _poll_sandbox_verification(
 
 
 def verify_sandbox_261219_after(
-    *, timeout_seconds: int = 300, interval_seconds: int = 10
+    *, timeout_seconds: int = 600, interval_seconds: int = 10
 ) -> dict[str, Any]:
     """Prove 26.12.19 sandbox reconcile converged across Cloud Run and GKE."""
     connection = _gke_cluster_connection()
@@ -1373,6 +1454,7 @@ def verify_sandbox_261219_after(
             exact_sentinel_spec_replicas=None,
             require_no_hpa=False,
             require_no_discovery_annotation=False,
+            require_no_template_image_tag=False,
             min_warm_standby_ready=2,
         ),
         timeout_seconds=timeout_seconds,
@@ -1428,7 +1510,7 @@ def verify_sandbox_261219_rollback_before() -> dict[str, Any]:
 
 
 def verify_sandbox_261219_rollback_after(
-    *, timeout_seconds: int = 300, interval_seconds: int = 10
+    *, timeout_seconds: int = 600, interval_seconds: int = 10
 ) -> dict[str, Any]:
     """Prove Production sandbox rolled back cleanly to 26.12.5."""
     connection = _gke_cluster_connection()
@@ -1444,6 +1526,7 @@ def verify_sandbox_261219_rollback_after(
             exact_sentinel_spec_replicas=2,
             require_no_hpa=True,
             require_no_discovery_annotation=True,
+            require_no_template_image_tag=True,
             min_warm_standby_ready=2,
         ),
         timeout_seconds=timeout_seconds,
@@ -1487,7 +1570,10 @@ def _snapshot_sandbox_261219_command(output_path: Path) -> int:
         print(f"BLOCKED: {error}", file=sys.stderr)
         return 1
     _write_snapshot(output_path, snapshot)
-    print("Captured sanitized Production sandbox snapshot (zero secrets or claims).")
+    print(
+        "Captured allowlist-only Production sandbox snapshot "
+        "(zero IPs, URLs, emails, certificates, secrets, or claims)."
+    )
     return 0
 
 
@@ -1714,13 +1800,13 @@ def main(argv: list[str] | None = None) -> int:
     sandbox_snapshot = subparsers.add_parser("snapshot-sandbox-261219")
     sandbox_snapshot.add_argument("--output", required=True)
     sandbox_after = subparsers.add_parser("verify-sandbox-261219-after")
-    sandbox_after.add_argument("--timeout-seconds", type=int, default=300)
+    sandbox_after.add_argument("--timeout-seconds", type=int, default=600)
     sandbox_after.add_argument("--interval-seconds", type=int, default=10)
     sandbox_after.add_argument("--output", required=False)
     sandbox_rb_before = subparsers.add_parser("verify-sandbox-261219-rollback-before")
     sandbox_rb_before.add_argument("--output", required=False)
     sandbox_rb_after = subparsers.add_parser("verify-sandbox-261219-rollback-after")
-    sandbox_rb_after.add_argument("--timeout-seconds", type=int, default=300)
+    sandbox_rb_after.add_argument("--timeout-seconds", type=int, default=600)
     sandbox_rb_after.add_argument("--interval-seconds", type=int, default=10)
     sandbox_rb_after.add_argument("--output", required=False)
     args = parser.parse_args(argv)

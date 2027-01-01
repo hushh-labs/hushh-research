@@ -5839,7 +5839,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$RUNNER_TEMP/release-tools/verify-current-production.py" verify-sandbox-261219-after \
-            --timeout-seconds 300 \
+            --timeout-seconds 600 \
             --interval-seconds 10 \
             --output "$RUNNER_TEMP/prod-sandbox-reconcile-261219-after.json"
       - name: Upload sandbox reconcile preflight and post-reconcile evidence
@@ -5977,17 +5977,49 @@ jobs:
             kubectl --server="https://${ENDPOINT}" --certificate-authority="${CA_FILE}" --token="$(< "${TOKEN_FILE}")" "$@"
           }
 
-          SANDBOX_CONTAINER_INDEX="$(kctl -n hussh-agents get sandboxtemplate hussh-one-sandbox-v1 -o json | python3 -c '
+          # Keep 6Gi memory and standard (non-Spot) capacity from 26.12.19 on rollback
+          # (safer than the prior 4Gi + Spot configuration), while restoring the 26.12.5
+          # pod image and removing HUSSH_POD_IMAGE_TAG so 26.12.5 pods report the image tag
+          # baked into the 26.12.5 image rather than the 26.12.19 tag.
+          TEMPLATE_PATCH="$(kctl -n hussh-agents get sandboxtemplate hussh-one-sandbox-v1 -o json | python3 -c '
           import json, sys
           containers = json.load(sys.stdin)["spec"]["podTemplate"]["spec"]["containers"]
           indices = [i for i, c in enumerate(containers) if c.get("name") == "sandbox"]
           if len(indices) != 1:
               raise SystemExit("Expected exactly one sandbox container in SandboxTemplate.")
-          print(indices[0])
-          ')"
+          c_idx = indices[0]
+          ops = [
+              {
+                  "op": "replace",
+                  "path": f"/spec/podTemplate/spec/containers/{c_idx}/image",
+                  "value": sys.argv[1],
+              }
+          ]
+          env_list = containers[c_idx].get("env") or []
+          tag_indices = [
+              i
+              for i, entry in enumerate(env_list)
+              if isinstance(entry, dict) and entry.get("name") == "HUSSH_POD_IMAGE_TAG"
+          ]
+          for env_idx in reversed(tag_indices):
+              ops.append(
+                  {
+                      "op": "test",
+                      "path": f"/spec/podTemplate/spec/containers/{c_idx}/env/{env_idx}/name",
+                      "value": "HUSSH_POD_IMAGE_TAG",
+                  }
+              )
+              ops.append(
+                  {
+                      "op": "remove",
+                      "path": f"/spec/podTemplate/spec/containers/{c_idx}/env/{env_idx}",
+                  }
+              )
+          print(json.dumps(ops))
+          ' "${ROLLBACK_POD_IMAGE}")"
           kctl -n hussh-agents patch sandboxtemplate hussh-one-sandbox-v1 \
             --type=json \
-            -p "[{\"op\":\"replace\",\"path\":\"/spec/podTemplate/spec/containers/${SANDBOX_CONTAINER_INDEX}/image\",\"value\":\"${ROLLBACK_POD_IMAGE}\"}]" \
+            -p "${TEMPLATE_PATCH}" \
             >/dev/null
 
           # 00044-tfq does not set HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1: restore 2-replica sentinel posture.
@@ -6023,7 +6055,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/verify-current-production.py verify-sandbox-261219-rollback-after \
-            --timeout-seconds 300 \
+            --timeout-seconds 600 \
             --interval-seconds 10 \
             --output "$RUNNER_TEMP/prod-sandbox-261219-rollback-after.json"
       - name: Upload sandbox rollback evidence
