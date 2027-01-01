@@ -196,15 +196,30 @@ def _open(deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return False
+    command = [
+        sys.executable,
+        "scripts/ops/verify_passkey_domain_associations.py",
+        "--origin",
+        "https://" + WEB[0],
+    ]
+    if cfg.current.passkey_associations:
+        ios_app_id, android_package, android_fingerprints = (
+            cfg.current.passkey_associations
+        )
+        command.extend(
+            [
+                "--ios-app-id",
+                ios_app_id,
+                "--android-package",
+                android_package,
+                "--android-cert-fingerprints",
+                android_fingerprints,
+            ]
+        )
+    else:
+        command.extend(["--project", cfg.current.project])
     result = subprocess.run(
-        [
-            sys.executable,
-            "scripts/ops/verify_passkey_domain_associations.py",
-            "--project",
-            cfg.current.project,
-            "--origin",
-            "https://" + WEB[0],
-        ],
+        command,
         timeout=min(45, remaining),
         check=False,
     )
