@@ -1,5 +1,6 @@
 import {
   COUNT_BUCKETS,
+  DESKTOP_TIME_ACTIONS,
   DURATION_BUCKETS,
   MEMORY_OPERATIONS,
   MEMORY_INPUTS,
@@ -72,6 +73,10 @@ export const GOVERNED_RESULTS_BY_EVENT: Partial<Record<ObservabilityEventName, R
  * record id in `kind` or a raw count in a bucket can never reach analytics.
  */
 const COUNT_BUCKET_SET: ReadonlySet<string> = new Set(COUNT_BUCKETS);
+const DESKTOP_HEALTH_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["action", new Set<string>(DESKTOP_TIME_ACTIONS)],
+  ["result", GOVERNED_RESULTS],
+]);
 export const GOVERNED_VALUES_BY_EVENT: Partial<
   Record<ObservabilityEventName, ReadonlyMap<string, ReadonlySet<string>>>
 > = {
@@ -115,6 +120,10 @@ export const GOVERNED_VALUES_BY_EVENT: Partial<
     ["outcome", new Set(LIVE_ACTIVITY_CONSOLIDATION_OUTCOMES)],
     ["saved_bucket", COUNT_BUCKET_SET],
   ]),
+  desktop_engine_start: DESKTOP_HEALTH_VALUES,
+  desktop_first_word: DESKTOP_HEALTH_VALUES,
+  desktop_download: DESKTOP_HEALTH_VALUES,
+  desktop_update: DESKTOP_HEALTH_VALUES,
   puppy_setup_completed: new Map([["duration_bucket", new Set(MINUTE_DURATION_BUCKETS)]]),
 };
 

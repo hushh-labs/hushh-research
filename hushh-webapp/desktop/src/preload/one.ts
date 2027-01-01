@@ -147,5 +147,6 @@ const bridge: Partial<DesktopBridge> = {
     onPush: answers("push"),
     onCall: answers("call"),
   },
+  onUpdate: on("update:done"),
 };
 contextBridge.exposeInMainWorld("__HUSHH_DESKTOP__", Object.freeze(bridge));

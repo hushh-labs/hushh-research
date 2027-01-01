@@ -69,14 +69,30 @@ export function addUpdates(desktop: Desktop) {
     const release = latest;
     if (ready?.release.version === release.version) return "ready";
     ready = null;
-    const [file] = await updater.downloadUpdate();
-    if (process.platform === "darwin") {
-      // The Mac has the file now. It unpacks it and checks the app's own signature.
-      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(UNPACK_LIMIT_MS)]);
-      await once(autoUpdater, "update-downloaded", { signal });
-    }
-    ready = { release, file };
+    await timed(async () => {
+      const [file] = await updater.downloadUpdate();
+      if (process.platform === "darwin") {
+        // The Mac has the file now. It unpacks it and checks the app's own signature.
+        const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(UNPACK_LIMIT_MS)]);
+        await once(autoUpdater, "update-downloaded", { signal });
+      }
+      ready = { release, file };
+    });
     return "ready";
+  }
+
+  /** Tells One's page how it went, for the health numbers of someone who is signed in. */
+  async function timed(fetchUpdate: () => Promise<void>) {
+    const start = performance.now();
+    const tell = (result: "success" | "error") =>
+      desktop.tell("update:done", { result, ms: performance.now() - start });
+    try {
+      await fetchUpdate();
+    } catch (error) {
+      if (!stop.signal.aborted) tell("error");
+      throw error;
+    }
+    tell("success");
   }
 
   const check = () => (looking ??= look().finally(() => (looking = null)));
@@ -119,7 +135,7 @@ export function addUpdates(desktop: Desktop) {
     const directory = await mkdtemp(path.join(app.getPath("downloads"), "One-"));
     const file = path.join(directory, release.file);
     try {
-      await saveInstaller(await request(release.file, 600_000), release, file);
+      await timed(async () => saveInstaller(await request(release.file, 600_000), release, file));
     } catch (error) {
       await rmdir(directory);
       throw error;

@@ -77,6 +77,7 @@ Without an account, nothing about the person leaves this computer: `/api` answer
 - **One's servers** (`cloud.ts`): `/api` goes to One's website as it streams, without cookies. The person's private agent is reached directly.
 - **Google and other providers** (`returns.ts`, `waiting-popup.ts`): their page opens in the system browser. It returns to One's website as on the web, and `proxy.ts` hands the answer back to the popup that waits in the app. A provider whose address doesn't carry its own return calls `expectPopupReturn` or `leaveForProvider` first. Use `oneWebOrigin()` instead of `window.location.origin` for an address that a server or a provider sees.
 - **Not there yet:** a new account's phone check and Google Drive's file picker need the browser.
+- **Health numbers** (`lib/desktop/health.ts`): while someone is signed in, One's page sends One's own server how long the engine, the first word, a model download and an update took, each as a result and a time range. Nothing goes to Google, and nothing is sent without an account.
 
 ## The vault's entries
 

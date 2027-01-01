@@ -8,7 +8,7 @@ import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
 import type { DesktopBankBridge } from "./bank";
 import type { DesktopLocationBridge } from "./location";
 import type { DesktopNotifications, DesktopPageQuestions } from "./notifications";
-import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
+import type { DesktopKeyringStatus, DesktopLocalPrincipalState, DesktopUpdateResult } from "./runtime";
 import type { LocalVoiceBridge, LocalVoiceStatus } from "./voice";
 import type { LocalVaultBridge, LocalVaultState } from "./vault";
 
@@ -106,4 +106,5 @@ export interface DesktopEvents {
   "agent:notice": LocalNotice;
   "notifications:push": DesktopPageQuestions["push"];
   "notifications:call": DesktopPageQuestions["call"];
+  "update:done": DesktopUpdateResult;
 }

@@ -29,6 +29,12 @@ export interface DesktopKeyringStatus {
   ephemeralSessionOnly: boolean;
 }
 
+/** Whether an update arrived and passed every check, and how long that took. */
+export interface DesktopUpdateResult {
+  result: "success" | "error";
+  ms: number;
+}
+
 export interface DesktopBridge {
   readonly bridgeVersion: typeof DESKTOP_BRIDGE_VERSION;
   readonly platform: DesktopPlatform;
@@ -50,6 +56,7 @@ export interface DesktopBridge {
   readonly location: DesktopLocationBridge;
   readonly voice: LocalVoiceBridge;
   readonly notifications: DesktopNotifications;
+  onUpdate(listener: (update: DesktopUpdateResult) => void): () => void;
 }
 
 declare global {

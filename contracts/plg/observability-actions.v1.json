@@ -15,6 +15,46 @@
       "deny",
       "revoke"
     ],
+    "desktop_download": [
+      "under_1s",
+      "under_3s",
+      "under_10s",
+      "under_30s",
+      "under_2m",
+      "under_10m",
+      "under_1h",
+      "over_1h"
+    ],
+    "desktop_engine_start": [
+      "under_1s",
+      "under_3s",
+      "under_10s",
+      "under_30s",
+      "under_2m",
+      "under_10m",
+      "under_1h",
+      "over_1h"
+    ],
+    "desktop_first_word": [
+      "under_1s",
+      "under_3s",
+      "under_10s",
+      "under_30s",
+      "under_2m",
+      "under_10m",
+      "under_1h",
+      "over_1h"
+    ],
+    "desktop_update": [
+      "under_1s",
+      "under_3s",
+      "under_10s",
+      "under_30s",
+      "under_2m",
+      "under_10m",
+      "under_1h",
+      "over_1h"
+    ],
     "gmail_connect_result": [
       "start",
       "complete"
@@ -139,6 +179,6 @@
     "recommendation_viewed": [],
     "ria_activation_completed": []
   },
-  "sourceDigest": "63b6f6e59446ac5cdb9ecf33ceee7691750db00b4fb64e0a4d0030033311f4e7",
+  "sourceDigest": "960ff725561ac602b6245f47057238f350f3d96d3d34c09522bca4dade1e8f86",
   "version": 1
 }
