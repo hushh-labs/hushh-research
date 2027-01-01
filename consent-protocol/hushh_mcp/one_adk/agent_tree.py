@@ -142,6 +142,17 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     timed_one_before_agent,
     timed_one_before_model,
 )
+from hushh_mcp.one_adk.capability_contract import (
+    READ_ONLY_PRIVATE_CAPABILITY,
+    REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+    ConfirmationPolicy,
+    ExternalDispatchClass,
+    PrivacyScope,
+    ReversibleUntil,
+    ToolCapability,
+    attach_tool_capability,
+    tool_capability,
+)
 from hushh_mcp.one_adk.card_answer import answer_waiting_card
 from hushh_mcp.one_adk.connector_continuation import record_hidden_continuation_turn
 from hushh_mcp.one_adk.consent_continuation import (
@@ -1022,6 +1033,199 @@ def _compose_one_instruction_parts(
     return blocks.stable + blocks.context, blocks.legacy_draft, blocks.volatile
 
 
+_LOCATION_PRIVATE_SHARE_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_LIVE_SHARE_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope", "duration"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_PUBLIC_LINK_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PUBLIC_EXPLICIT_ONLY,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_ASK_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
+_LOCATION_SOS_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_PRIVATE_REVIEW_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
+_LOCATION_CHAT_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+    action_overrides={
+        "share_options": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+            required_clarifications=("audience_scope",),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "share_private": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "share_pin": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "share_live": _LOCATION_LIVE_SHARE_CAPABILITY,
+        "share_public": _LOCATION_PUBLIC_LINK_CAPABILITY,
+        "nearby_check_in": _LOCATION_PUBLIC_LINK_CAPABILITY,
+        "check_in": _LOCATION_PUBLIC_LINK_CAPABILITY,
+        "ask": _LOCATION_ASK_CAPABILITY,
+        "ask_extension": _LOCATION_ASK_CAPABILITY,
+        "approve": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "extend": _LOCATION_LIVE_SHARE_CAPABILITY,
+        "set_duration": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+            required_clarifications=("duration",),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "refer_location_share": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "invite_to_one": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("recipient",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "sos_review": _LOCATION_SOS_CAPABILITY,
+        "emergency_share": _LOCATION_SOS_CAPABILITY,
+        "sos_stop": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=(),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "sos_test": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "stop": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "decline": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "withdraw_request": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "disable_auto_approve": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "pause_updates": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "checkout_nearby": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "stop_viewing": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "view": READ_ONLY_PRIVATE_CAPABILITY,
+        "view_self": READ_ONLY_PRIVATE_CAPABILITY,
+        "list_shares": READ_ONLY_PRIVATE_CAPABILITY,
+        "list_requests": READ_ONLY_PRIVATE_CAPABILITY,
+        "sharing_history": READ_ONLY_PRIVATE_CAPABILITY,
+        "setup_location": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "enable_location": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "enable_device_location": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "resume_updates": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "sms_contacts": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_circles": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_places": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_ratings": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_contacts": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_settings": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_links": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "set_geofence": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_geofences": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "block_location_peer": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "enable_auto_approve": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+            required_clarifications=(),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "forget_location_history": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=(),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+    },
+)
+
+# Attach capability metadata directly onto existing root-registered tools without
+# creating a parallel shadow registry or mutating connector implementation files.
+attach_tool_capability(propose_location_action, _LOCATION_CHAT_CAPABILITY)
+for _read_tool in (
+    get_my_location,
+    read_my_day,
+    open_screen,
+    suggest_follow_ups,
+    offer_file_download,
+    react_to_message,
+    get_market_quotes,
+    get_ticker_news,
+    get_cached_stock_verdict,
+    inspect_private_connectors,
+    show_save_login_card,
+    show_stock_preview,
+    show_portfolio_card,
+    show_portfolio_upload,
+    show_market_gainers,
+):
+    attach_tool_capability(_read_tool, READ_ONLY_PRIVATE_CAPABILITY)
+attach_tool_capability(
+    show_share_login_card,
+    ToolCapability(
+        external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+        reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+        default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+        required_clarifications=("recipient",),
+        confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+    ),
+)
+attach_tool_capability(
+    probe_private_connector,
+    ToolCapability(
+        external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+        reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+        default_privacy_scope=PrivacyScope.PRIVATE,
+        required_clarifications=("endpoint",),
+        confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+    ),
+)
+attach_tool_capability(
+    propose_style_settings,
+    ToolCapability(
+        external_dispatch_class=ExternalDispatchClass.NONE,
+        reversible_until=ReversibleUntil.ALWAYS,
+        default_privacy_scope=PrivacyScope.PRIVATE,
+        required_clarifications=(),
+        confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+    ),
+)
+
+
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def resolve_onboarding_goal(
     tool_context: ToolContext,
     intent: Literal[
@@ -1822,6 +2026,13 @@ async def _specialist_turn(
     return payload
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("recipient", "subject_or_body"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def open_gmail_email_draft(
     request: str,
     tool_context: ToolContext,
@@ -2047,6 +2258,13 @@ async def open_gmail_email_draft(
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("body",),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def open_gmail_information_request_reply(
     body: str,
     tool_context: ToolContext,
@@ -2159,6 +2377,12 @@ _MAIL_READ_NOT_COUNTED = (
 )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -2255,6 +2479,13 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Outside inline Location review, call first for public links or help fixing device permissions.
 
@@ -2295,6 +2526,12 @@ async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[st
     return await _specialist_turn("agent_location", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Answer about the owner's authorized Drive files; never share or mutate them."""
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
@@ -2322,6 +2559,12 @@ async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[s
     return await _specialist_turn("agent_documents", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Ask the Data Marketplace specialist strictly about published data slices, marketplace pricing, seller earnings, buyer access requests, and marketplace refunds.
     NEVER call this tool for personal savings, bills, receipts, subscriptions, or restaurant/grocery/occasion order memory: use get_savings_ledger, record_savings_entry, list_bill_rules, upsert_bill_rule, lookup_order_preferences, record_order_preference, prepare_bill_payment, or saved receipt tools instead.
@@ -2331,11 +2574,23 @@ async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str,
     return await _specialist_turn("agent_personal_information", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def ask_connected_systems_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Ask the Connected Systems specialist about CRM records and external system workflows."""
     return await _specialist_turn("agent_connected_systems", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def ask_consent_agent(
     request: str,
     tool_context: ToolContext,
@@ -2448,6 +2703,12 @@ def _intro_navigable(entry: dict[str, Any] | None, action_id: str) -> bool:
     )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def run_intro_navigation_action(action_id: str, tool_context: ToolContext) -> dict[str, Any]:
     """Offer one low-risk route action from One's anonymous, pre-vault surface.
 
@@ -2465,6 +2726,12 @@ async def run_intro_navigation_action(action_id: str, tool_context: ToolContext)
     return await run_app_action(clean_id, {}, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_intro_navigation_actions() -> dict[str, Any]:
     """List the generated, directly-wired routes available before vault unlock.
 
