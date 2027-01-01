@@ -139,7 +139,9 @@ export async function requestHostedBrowserGoogleCode(
           scope: scopes.join(" "),
           ux_mode: "popup",
           select_account: true,
-          include_granted_scopes: false,
+          // Keep existing permissions. The Pod verifies and stores only this
+          // connector's approved capabilities from Google's combined response.
+          include_granted_scopes: true,
           callback: (result) => {
             if (!retired && assumedClosed && result.error !== "access_denied" && attempt === latestAttempt && current()) {
               // The window was still open after all, and its answer came too late to use.
