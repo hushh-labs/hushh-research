@@ -8,7 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from hushh_mcp.services.document_delivery import approval, intake
+from api.routes.document_delivery import _delivery_error_detail
+from hushh_mcp.services.document_delivery import approval, checkout, intake, payment_integration
 from hushh_mcp.services.document_delivery.contracts import (
     DeliveryError,
     FinalApproval,
@@ -17,6 +18,7 @@ from hushh_mcp.services.document_delivery.contracts import (
 from hushh_mcp.services.document_delivery.intake import (
     DRIVE_DELIVERY_UNAVAILABLE_CODE,
     DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    DriveDeliveryUnavailableError,
     require_drive_delivery_available,
 )
 from hushh_mcp.services.document_delivery.store import iso
@@ -377,3 +379,143 @@ async def test_approval_allows_both_channel_when_drive_sharing_on(monkeypatch, p
 
     assert called == [phase]
     assert result["receiveThrough"] == "both"
+
+
+class _FakeCheckoutStore:
+    def __init__(self, *, receive_through: str):
+        self.connection = MagicMock()
+        self.authority_calls = 0
+        self.request = {
+            "request_id": str(uuid4()),
+            "user_id": "owner",
+            "recipient_user_id": "recipient",
+        }
+        self.contract = {
+            "request_id": self.request["request_id"],
+            "owner_user_id": "owner",
+            "recipient_user_id": "recipient",
+            "receive_through": receive_through,
+        }
+
+    async def _transaction(self, operation):
+        return operation(self.connection)
+
+    def _locked(self, connection, *, request_id, actor, owner_only=False):
+        return self.request, self.contract
+
+    def _row(self, connection, query, params):
+        return self.contract
+
+    def checkout_authority(self, connection, *, request_id, requester, acceptance=None):
+        self.authority_calls += 1
+        return self.request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["both", "drive"])
+async def test_accept_checkout_refuses_drive_channels_before_checkout_authority(
+    monkeypatch, channel
+):
+    _clear_feature_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("PROTECTED_DOCUMENT_DELIVERY_ENABLED", "true")
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "false")
+    monkeypatch.setattr(checkout, "has_contract", lambda connection, request_id: True)
+
+    store = _FakeCheckoutStore(receive_through=channel)
+    with pytest.raises(DeliveryError, match="drive_delivery_unavailable") as exc_info:
+        await checkout.accept_checkout(
+            store,
+            request_id=store.request["request_id"],
+            actor="recipient",
+            acceptance={"acceptedTermsRevision": 1},
+        )
+    assert exc_info.value.status == 409
+    assert exc_info.value.message == DRIVE_DELIVERY_UNAVAILABLE_MESSAGE
+    assert store.authority_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_accept_checkout_allows_one_when_drive_off_and_both_when_drive_on(monkeypatch):
+    _clear_feature_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("PROTECTED_DOCUMENT_DELIVERY_ENABLED", "true")
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "false")
+    monkeypatch.setattr(checkout, "has_contract", lambda connection, request_id: True)
+
+    one_store = _FakeCheckoutStore(receive_through="one")
+    assert (
+        await checkout.accept_checkout(
+            one_store,
+            request_id=one_store.request["request_id"],
+            actor="recipient",
+            acceptance={"acceptedTermsRevision": 1},
+        )
+        is True
+    )
+    assert one_store.authority_calls == 1
+
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "true")
+    monkeypatch.setenv("CONNECTOR_PRODUCTION_OWNER_COHORT", "owner,recipient")
+    both_store = _FakeCheckoutStore(receive_through="both")
+    assert (
+        await checkout.accept_checkout(
+            both_store,
+            request_id=both_store.request["request_id"],
+            actor="recipient",
+            acceptance={"acceptedTermsRevision": 1},
+        )
+        is True
+    )
+    assert both_store.authority_calls == 1
+
+
+@pytest.mark.parametrize("channel", ["both", "drive"])
+def test_payment_integration_locked_guard_refuses_drive_channels_and_allows_one(
+    monkeypatch, channel
+):
+    _clear_feature_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("PROTECTED_DOCUMENT_DELIVERY_ENABLED", "true")
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "false")
+    monkeypatch.setattr(
+        "hushh_mcp.services.document_delivery.state.has_contract",
+        lambda connection, request_id: True,
+    )
+
+    store = _FakeCheckoutStore(receive_through=channel)
+    with pytest.raises(DeliveryError, match="drive_delivery_unavailable") as exc_info:
+        payment_integration.require_drive_delivery_available_locked(
+            store, store.connection, request_id=store.request["request_id"]
+        )
+    assert exc_info.value.status == 409
+    assert exc_info.value.message == DRIVE_DELIVERY_UNAVAILABLE_MESSAGE
+
+    one_store = _FakeCheckoutStore(receive_through="one")
+    payment_integration.require_drive_delivery_available_locked(
+        one_store, one_store.connection, request_id=one_store.request["request_id"]
+    )
+
+
+def test_delivery_error_detail_returns_clear_message_only_for_drive_delivery_unavailable():
+    assert _delivery_error_detail(DriveDeliveryUnavailableError()) == {
+        "code": DRIVE_DELIVERY_UNAVAILABLE_CODE,
+        "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    }
+    assert _delivery_error_detail(
+        DriveDeliveryUnavailableError(),
+        default_message="The document delivery could not be completed.",
+    ) == {
+        "code": DRIVE_DELIVERY_UNAVAILABLE_CODE,
+        "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    }
+    assert _delivery_error_detail(DeliveryError("delivery_revision_changed")) == {
+        "code": "delivery_revision_changed",
+    }
+    assert _delivery_error_detail(
+        DeliveryError("delivery_revision_changed"),
+        default_message="The document delivery could not be completed.",
+    ) == {
+        "code": "delivery_revision_changed",
+        "message": "The document delivery could not be completed.",
+    }

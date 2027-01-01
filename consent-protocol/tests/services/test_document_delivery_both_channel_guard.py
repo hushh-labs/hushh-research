@@ -28,6 +28,8 @@ from tests.helpers.document_delivery_client import (
     assert_local_watermarked_read,
     new_request,
     pay,
+    prove_key,
+    signed_payment_callback,
     stage,
 )
 from tests.services.test_document_delivery import (  # noqa: F401
@@ -90,7 +92,10 @@ async def test_drive_off_refuses_both_and_drive_intake_and_allows_one_end_to_end
             },
         )
     assert refused.status_code == 409
-    assert refused.json()["detail"]["code"] == DRIVE_DELIVERY_UNAVAILABLE_CODE
+    assert refused.json()["detail"] == {
+        "code": DRIVE_DELIVERY_UNAVAILABLE_CODE,
+        "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    }
     assert "no-store" in refused.headers["cache-control"]
 
     with system.db.engine.connect() as connection:
@@ -158,7 +163,10 @@ async def test_drive_off_refuses_prepare_approval_for_existing_both_contract_and
             json=prepare_payload,
         )
     assert refused.status_code == 409
-    assert refused.json()["detail"]["code"] == DRIVE_DELIVERY_UNAVAILABLE_CODE
+    assert refused.json()["detail"] == {
+        "code": DRIVE_DELIVERY_UNAVAILABLE_CODE,
+        "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    }
 
     # Refusal rolled back completely: no status change, no receipts, no stale idempotency row.
     with system.db.engine.connect() as connection:
@@ -241,7 +249,10 @@ async def test_drive_off_refuses_final_approval_for_staged_both_contract_and_que
             json=final_payload,
         )
     assert refused.status_code == 409
-    assert refused.json()["detail"]["code"] == DRIVE_DELIVERY_UNAVAILABLE_CODE
+    assert refused.json()["detail"] == {
+        "code": DRIVE_DELIVERY_UNAVAILABLE_CODE,
+        "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    }
 
     # Contract remains staged, request remains pending, and zero Drive grants are queued.
     with system.db.engine.connect() as connection:
@@ -364,3 +375,252 @@ async def test_production_posture_refuses_both_via_service_and_allows_one_and_re
     )
     assert both_created["delivery"]["receiveThrough"] == "both"
     await stage(system, both_created["requestId"])
+
+
+@pytest.mark.asyncio
+async def test_approved_both_order_refuses_checkout_when_drive_turns_off_before_accept_or_reserve(
+    delivery_system, delivery_app, monkeypatch
+):
+    system = delivery_system
+    request_id = (await new_request(system, mode="both"))["requestId"]
+    staged = await stage(system, request_id)
+    await prove_key(system, request_id)
+    accepted = {
+        "acceptedTermsRevision": 1,
+        "acceptedTermsDigest": staged.package["termsDigest"],
+        "acceptedPackageDigest": staged.package["packageDigest"],
+    }
+
+    # Turn Drive sharing off before recipient accepts terms or opens checkout.
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "false")
+    with pytest.raises(DeliveryError, match=DRIVE_DELIVERY_UNAVAILABLE_CODE) as exc_info:
+        await system.payment.checkout(
+            requester_user_id="recipient", request_id=request_id, accepted_contract=accepted
+        )
+    assert exc_info.value.status == 409
+    assert exc_info.value.message == DRIVE_DELIVERY_UNAVAILABLE_MESSAGE
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=delivery_app), base_url="https://one.invalid"
+    ) as client:
+        refused = await client.post(
+            f"/api/connectors/google_drive/sharing/requests/{request_id}/payment/checkout",
+            headers={"Authorization": "Bearer recipient"},
+            json=accepted,
+        )
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {
+        "code": DRIVE_DELIVERY_UNAVAILABLE_CODE,
+        "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    }
+    assert "no-store" in refused.headers["cache-control"]
+    assert system.provider.checkout.Session.create.call_count == 0
+
+    with system.db.engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT COUNT(*) FROM drive_request_payment_orders WHERE request_id=:id"),
+                {"id": request_id},
+            ).scalar()
+            == 0
+        )
+        assert (
+            connection.execute(
+                text(
+                    "SELECT COUNT(*) FROM document_delivery_financial_bindings WHERE request_id=:id"
+                ),
+                {"id": request_id},
+            ).scalar()
+            == 0
+        )
+        assert (
+            connection.execute(
+                text("SELECT COUNT(*) FROM drive_request_owner_payouts WHERE request_id=:id"),
+                {"id": request_id},
+            ).scalar()
+            == 0
+        )
+        assert (
+            connection.execute(
+                text("SELECT accepted_at FROM document_delivery_contracts WHERE request_id=:id"),
+                {"id": request_id},
+            ).scalar_one()
+            is None
+        )
+
+    # Also verify the reserve gate: accept succeeds while Drive is ON, then Drive turns OFF
+    # during payout verification immediately before reserve runs.
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "true")
+    from hushh_mcp.services.document_delivery import payment_integration
+
+    original_verify = payment_integration.verify_payout_account
+
+    async def flip_drive_off_before_reserve(state):
+        account_id = await original_verify(state)
+        monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "false")
+        return account_id
+
+    monkeypatch.setattr(payment_integration, "verify_payout_account", flip_drive_off_before_reserve)
+    with pytest.raises(DeliveryError, match=DRIVE_DELIVERY_UNAVAILABLE_CODE) as reserve_exc:
+        await system.payment.checkout(
+            requester_user_id="recipient", request_id=request_id, accepted_contract=accepted
+        )
+    assert reserve_exc.value.status == 409
+    assert reserve_exc.value.message == DRIVE_DELIVERY_UNAVAILABLE_MESSAGE
+    assert system.provider.checkout.Session.create.call_count == 0
+    with system.db.engine.connect() as connection:
+        order = (
+            connection.execute(
+                text(
+                    "SELECT status, checkout_attempt_id, stripe_checkout_session_id, stripe_checkout_url "
+                    "FROM drive_request_payment_orders WHERE request_id=:id"
+                ),
+                {"id": request_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert order["status"] == "awaiting_payment"
+        assert order["checkout_attempt_id"] is None
+        assert order["stripe_checkout_session_id"] is None
+        assert order["stripe_checkout_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_drive_turned_off_between_reserve_and_bind_refuses_bind_and_returns_no_link(
+    delivery_system, delivery_app, monkeypatch
+):
+    system = delivery_system
+    request_id = (await new_request(system, mode="both"))["requestId"]
+    staged = await stage(system, request_id)
+    await prove_key(system, request_id)
+    accepted = {
+        "acceptedTermsRevision": 1,
+        "acceptedTermsDigest": staged.package["termsDigest"],
+        "acceptedPackageDigest": staged.package["packageDigest"],
+    }
+
+    original_create = system.provider.checkout.Session.create.side_effect
+
+    def flip_drive_off_after_reserve(**kwargs):
+        session = original_create(**kwargs)
+        monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "false")
+        return session
+
+    system.provider.checkout.Session.create.side_effect = flip_drive_off_after_reserve
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=delivery_app), base_url="https://one.invalid"
+    ) as client:
+        refused = await client.post(
+            f"/api/connectors/google_drive/sharing/requests/{request_id}/payment/checkout",
+            headers={"Authorization": "Bearer recipient"},
+            json=accepted,
+        )
+
+    assert refused.status_code == 409
+    body = refused.json()
+    assert "checkoutUrl" not in body
+    assert body["detail"] == {
+        "code": DRIVE_DELIVERY_UNAVAILABLE_CODE,
+        "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+    }
+    assert "no-store" in refused.headers["cache-control"]
+    assert system.provider.checkout.Session.create.call_count == 1
+
+    with system.db.engine.connect() as connection:
+        order = (
+            connection.execute(
+                text(
+                    "SELECT status, checkout_attempt_id, stripe_checkout_session_id, stripe_checkout_url "
+                    "FROM drive_request_payment_orders WHERE request_id=:id"
+                ),
+                {"id": request_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert order["status"] == "awaiting_payment"
+        assert order["checkout_attempt_id"] is not None
+        assert order["stripe_checkout_session_id"] is None
+        assert order["stripe_checkout_url"] is None
+
+    # Positive control: restoring Drive sharing lets the reserved attempt bind cleanly.
+    system.provider.checkout.Session.create.side_effect = original_create
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "true")
+    checkout = await system.payment.checkout(
+        requester_user_id="recipient", request_id=request_id, accepted_contract=accepted
+    )
+    assert checkout["checkoutUrl"].startswith("https://checkout.stripe.com/")
+
+
+@pytest.mark.asyncio
+async def test_payment_completed_before_drive_turned_off_still_settles_cleanly(
+    delivery_system, monkeypatch
+):
+    system = delivery_system
+    request_id = (await new_request(system, mode="both"))["requestId"]
+    staged = await stage(system, request_id)
+    await prove_key(system, request_id)
+    accepted = {
+        "acceptedTermsRevision": 1,
+        "acceptedTermsDigest": staged.package["termsDigest"],
+        "acceptedPackageDigest": staged.package["packageDigest"],
+    }
+
+    # Checkout completes and buyer pays while Drive sharing is still ON.
+    checkout = await system.payment.checkout(
+        requester_user_id="recipient", request_id=request_id, accepted_contract=accepted
+    )
+    assert checkout["checkoutUrl"].startswith("https://checkout.stripe.com/")
+    system.provider.charge["transfer_group"] = f"drive-request-{request_id}"
+
+    # Drive sharing turns OFF before the Stripe settlement webhook arrives.
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "false")
+    await signed_payment_callback(system, request_id)
+
+    with system.db.engine.connect() as connection:
+        order = (
+            connection.execute(
+                text(
+                    "SELECT status, paid_at, reconciliation_required, reconciliation_reason "
+                    "FROM drive_request_payment_orders WHERE request_id=:id"
+                ),
+                {"id": request_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert order["status"] == "paid"
+        assert order["paid_at"] is not None
+        assert order["reconciliation_required"] is False
+        assert order["reconciliation_reason"] is None
+
+        obligation = (
+            connection.execute(
+                text(
+                    "SELECT status, reconciliation_required "
+                    "FROM drive_request_payment_obligations WHERE request_id=:id"
+                ),
+                {"id": request_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert obligation["status"] == "paid"
+        assert obligation["reconciliation_required"] is False
+        assert (
+            connection.execute(
+                text("SELECT COUNT(*) FROM drive_request_payment_refunds WHERE request_id=:id"),
+                {"id": request_id},
+            ).scalar()
+            == 0
+        )
+
+    # Refund reconciliation must NOT treat this completed payment as authority_changed.
+    outcome = await system.payment.reconcile_refunds(max_orders=1)
+    assert outcome["succeeded"] == 0
+
+    # Paid release stays available for the settled order.
+    held = await system.store.release(request_id=request_id, actor="recipient")
+    assert len(held["wraps"]) == 1
