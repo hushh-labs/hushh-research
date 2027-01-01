@@ -3,7 +3,7 @@
 
 import { existsSync } from "node:fs";
 
-import { release, version, updateKey } from "./scripts/release.mjs";
+import { release, requireSigning, updateKey, version, windowsSigning } from "./scripts/release.mjs";
 import { oneSite } from "./scripts/site.mjs";
 import { assertProductionElectronFuses } from "./src/main/security-policy.mjs";
 
@@ -17,8 +17,11 @@ const electronFuses = {
   grantFileProtocolExtraPrivileges: false,
 };
 assertProductionElectronFuses(electronFuses);
-if (!existsSync(new URL("../out/one/index.html", import.meta.url)))
-  throw new Error("One's pages are missing. Run `npm run desktop:build` in hushh-webapp first.");
+
+function needPages() {
+  if (!existsSync(new URL("../out/one/index.html", import.meta.url)))
+    throw new Error("One's pages are missing. Run `npm run desktop:build` in hushh-webapp first.");
+}
 
 /** A separate identity keeps team builds out of the release profile. */
 const config = {
@@ -39,12 +42,14 @@ const config = {
   extraMetadata: { desktopName: "one-dev.desktop", productName: "One Dev" },
   electronLanguages: ["en", "en-US"],
   publish: null,
+  beforePack: needPages,
   electronFuses,
   icon: "../ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   mac: {
     target: ["dmg"],
     identity: "-",
     category: "public.app-category.productivity",
+    hardenedRuntime: true,
     entitlements: "mac-entitlements.plist",
     entitlementsInherit: "mac-entitlements.plist",
     extendInfo: {
@@ -81,6 +86,7 @@ const config = {
 
 if (release) {
   updateKey();
+  requireSigning();
   config.appId = "ai.hussh.one.desktop";
   config.productName = "One";
   config.artifactName = "one-${version}-${platform}-${arch}.${ext}";
@@ -94,8 +100,7 @@ if (release) {
   config.forceCodeSigning = process.platform !== "linux";
   delete config.mac.identity;
   config.mac.notarize = true;
-  if (process.platform === "darwin" && !(process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER))
-    throw new Error("Apple notarization credentials are required.");
+  if (process.platform === "win32") config.win.azureSignOptions = windowsSigning();
 }
 
 export default config;
