@@ -348,6 +348,11 @@ describe("ContactSyncResultsSheet", () => {
       });
       fireEvent.click(recovery);
       expect(onSyncAgain).toHaveBeenCalledTimes(1);
+      expect(onSyncAgain).toHaveBeenCalledWith(
+        partial.recoveryLabel === "Choose Google account"
+          ? { chooseGoogleAccount: true }
+          : undefined,
+      );
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
       expect(onOpenChange).toHaveBeenCalledWith(false);
       view.rerender(<ContactSyncResultsSheet {...props} syncing />);

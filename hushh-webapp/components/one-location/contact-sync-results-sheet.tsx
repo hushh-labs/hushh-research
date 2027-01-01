@@ -93,7 +93,7 @@ export function ContactSyncResultsSheet({
   onOpenChange: (open: boolean) => void;
   result: OneLocationContactSignalResult | null;
   syncing: boolean;
-  onSyncAgain: () => void | Promise<void>;
+  onSyncAgain: (options?: { chooseGoogleAccount?: boolean }) => void | Promise<void>;
   onInvite: () => void | Promise<void>;
   onRequestConnection: (userId: string) => Promise<void>;
   /** Use the existing Location onboarding layer for its nested results. */
@@ -174,7 +174,10 @@ export function ContactSyncResultsSheet({
           ) : null}
           <div className="mt-6 flex flex-wrap gap-2">
             {!googleSync.busy ? (
-              <Button type="button" onClick={() => void onSyncAgain()}>
+              <Button
+                type="button"
+                onClick={() => void onSyncAgain({ chooseGoogleAccount: true })}
+              >
                 Choose Google account
               </Button>
             ) : null}
@@ -320,7 +323,13 @@ export function ContactSyncResultsSheet({
               type="button"
               size="prominent"
               disabled={syncing}
-              onClick={() => void onSyncAgain()}
+              onClick={() =>
+                void onSyncAgain(
+                  recoveryLabel === "Choose Google account"
+                    ? { chooseGoogleAccount: true }
+                    : undefined,
+                )
+              }
               className="min-h-11 w-full max-w-[244px]"
             >
               {syncing ? (

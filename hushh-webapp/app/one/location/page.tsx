@@ -186,7 +186,10 @@ import {
 import {
   preloadGoogleContactsAuth,
 } from "@/lib/contacts/google-contacts-token";
-import { resolveContactSourceProbeFailure } from "@/lib/contacts/contact-source-availability";
+import {
+  resolveContactSourceProbeFailure,
+  shouldUseGoogleContactsFallbackBeforeProbe,
+} from "@/lib/contacts/contact-source-availability";
 import { createContactSyncAccountPhoneResolver } from "@/lib/contacts/contact-sync-identity";
 import { useContactDiscoverabilityConsent } from "@/lib/contacts/use-contact-discoverability-consent";
 import { isWeb } from "@/lib/capacitor/platform";
@@ -8426,7 +8429,9 @@ export function OneLocationAgentPageContent({
 
   // Lets the "Check more" remedy re-run the sync (and so reopen the web
   // Contact Picker) without the callback having to reference itself.
-  const handleSyncContactSignalRef = useRef<(() => Promise<void>) | null>(null);
+  const handleSyncContactSignalRef = useRef<
+    ((options?: { chooseGoogleAccount?: boolean }) => Promise<void>) | null
+  >(null);
 
   /**
    * True from the moment we hand somebody to the OS settings app for contact
@@ -8515,6 +8520,7 @@ export function OneLocationAgentPageContent({
   // Safari can block a popup when script loading happens after that gesture.
   const [contactsStepAvailable, setContactsStepAvailable] = useState(true);
   const [googleContactsFallback, setGoogleContactsFallback] = useState(false);
+  const contactSourceProbeSettledRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
     const googleConfigured = googleContactsAvailability() === "connectable";
@@ -8528,6 +8534,7 @@ export function OneLocationAgentPageContent({
     void HushhContacts.getPermissionState()
       .then((state) => {
         if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
         const useGoogle = state?.state === "unavailable" && googleConfigured;
         setGoogleContactsFallback(useGoogle);
         setContactsStepAvailable(state?.state !== "unavailable" || useGoogle);
@@ -8535,6 +8542,7 @@ export function OneLocationAgentPageContent({
       })
       .catch(() => {
         if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
         const fallback = resolveContactSourceProbeFailure({
           native: !isWeb(),
           googleConfigured,
@@ -8638,7 +8646,12 @@ export function OneLocationAgentPageContent({
       if (
         options?.chooseGoogleAccount ||
         googleContactsFallback ||
-        googleContactSync.phase !== "idle"
+        googleContactSync.phase !== "idle" ||
+        (!contactSourceProbeSettledRef.current &&
+          shouldUseGoogleContactsFallbackBeforeProbe({
+            native: !isWeb(),
+            googleConfigured: googleContactsAvailability() === "connectable",
+          }))
       ) {
         const result = await runGoogleContactSync({
           routeId: "one_location", resolveIdToken: () => auth.user!.getIdToken(),
@@ -8876,31 +8889,46 @@ export function OneLocationAgentPageContent({
     }
   }, [contactInvitations.enabled, contactInvitations.candidates.length, setContactSyncResultsOpen, openContactInvitations, prepareContactInvitation]);
 
-  const handleSyncContactSignal = useCallback(async () => {
-    if (!auth.user?.getIdToken) {
-      const message = "Sign in before syncing contacts.";
-      setContactSignal((current) => ({
-        ...current,
-        status: "error",
-        error: message,
-      }));
-      toast.error(message);
-      return;
-    }
-    if (!requestContactCheck()) return;
-    if (googleContactsFallback || googleContactSync.phase !== "idle") {
-      await runGoogleContactSync({
-        routeId: "one_location", resolveIdToken: () => auth.user!.getIdToken(),
-        accountEmail: auth.user.email, accountPhoneNumber,
-        resolveAccountPhoneNumber: createContactSyncAccountPhoneResolver({
-          initiatingUserId: contactSyncUserId,
-          getCurrentIdentity: () => contactSyncIdentityRef.current,
-          hydrateAccountPhoneNumber: auth.resolveVerifiedPhoneNumber,
-        }),
-        beginInvites: beginContactInvites,
-      });
-      return;
-    }
+  const handleSyncContactSignal = useCallback(
+    async (options?: { chooseGoogleAccount?: boolean }) => {
+      if (!auth.user?.getIdToken) {
+        const message = "Sign in before syncing contacts.";
+        setContactSignal((current) => ({
+          ...current,
+          status: "error",
+          error: message,
+        }));
+        toast.error(message);
+        return;
+      }
+      if (!requestContactCheck()) return;
+      if (
+        options?.chooseGoogleAccount ||
+        googleContactsFallback ||
+        googleContactSync.phase !== "idle" ||
+        (!contactSourceProbeSettledRef.current &&
+          shouldUseGoogleContactsFallbackBeforeProbe({
+            native: !isWeb(),
+            googleConfigured: googleContactsAvailability() === "connectable",
+          }))
+      ) {
+        await runGoogleContactSync({
+          routeId: "one_location",
+          resolveIdToken: () => auth.user!.getIdToken(),
+          accountEmail: auth.user.email,
+          accountPhoneNumber,
+          resolveAccountPhoneNumber: createContactSyncAccountPhoneResolver({
+            initiatingUserId: contactSyncUserId,
+            getCurrentIdentity: () => contactSyncIdentityRef.current,
+            hydrateAccountPhoneNumber: auth.resolveVerifiedPhoneNumber,
+          }),
+          beginInvites: beginContactInvites,
+          ...(options?.chooseGoogleAccount
+            ? { promptAccountPicker: true as const }
+            : {}),
+        });
+        return;
+      }
     if (contactSyncInFlightRef.current) return;
     contactSyncInFlightRef.current = true;
     const onInviteCandidates = beginContactInvites();
@@ -15540,8 +15568,8 @@ export function OneLocationAgentPageContent({
           onOpenChange={setContactSyncResultsOpen}
           result={contactSyncResult}
           syncing={busy === "contactSync"}
-          onSyncAgain={async () => {
-            const result = await handleSyncOnboardingContacts();
+          onSyncAgain={async (options) => {
+            const result = await handleSyncOnboardingContacts(options);
             if (result.status === "failed") toast.error(result.message);
           }}
           onInvite={handleInviteContactCandidates}
