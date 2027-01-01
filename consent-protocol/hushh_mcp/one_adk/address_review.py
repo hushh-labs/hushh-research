@@ -71,6 +71,7 @@ def valid(slots: Any) -> bool:
         isinstance(slots, dict)
         and set(slots) == {"choices", "expires"}
         and type(slots["expires"]) is int
+        and now() < slots["expires"] <= now() + _TTL + 5
         and isinstance(slots["choices"], list)
         and 1 <= len(slots["choices"]) <= 5
         and all(
@@ -86,11 +87,17 @@ def valid(slots: Any) -> bool:
     )
 
 
+def retire(context: Any) -> None:
+    write_private(context.state, ACTION, None)
+    if context.state.get(DIRECTIVE):
+        context.state[DIRECTIVE] = None
+
+
 async def offer(context: Any, owner: str, people: list[Any]) -> bool:
     chat = context.state.get("hussh:conversation_id")
     if not chat or context.state.get("temp:one_execution_surface") != "typed_chat":
         return False
-    write_private(context.state, ACTION, None)
+    retire(context)
     rows = [
         (p.name, row) for p in people if p.status == "address_from_history" for row in p.history
     ]
@@ -115,6 +122,7 @@ async def offer(context: Any, owner: str, people: list[Any]) -> bool:
             "expires": expires,
             "source": source,
             "query": name,
+            "hint": hint,
             "turn": getattr(context, "invocation_id", ""),
             "grant": _digest(handle, bindings[source]),
             "choice": _digest(handle, row["email"], row["name"]),
