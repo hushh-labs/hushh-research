@@ -152,4 +152,48 @@ describe("TrustedDevicesPage Puppy pairing guidance", () => {
 
     expect(screen.queryByTestId("puppy-pairing-card")).not.toBeInTheDocument();
   });
+
+  it("shows Windows and Linux labels and Puppy actions for active non-Mac computers", () => {
+    const changePuppyAccess = vi.fn();
+    render(
+      <TrustedDevicesPage
+        panePresentation
+        renderConfirmation={false}
+        model={makeModel({
+          puppyReady: true,
+          puppyAccess: { "win-1": false, "lin-1": true },
+          showPuppyAccess: () => true,
+          changePuppyAccess,
+          devices: [
+            {
+              device_id: "win-1",
+              device_name: "Bryan's PC",
+              platform: "windows",
+              status: "active",
+              created_at: 1,
+              last_used_at: 1,
+            },
+            {
+              device_id: "lin-1",
+              device_name: "Ubuntu Box",
+              platform: "linux",
+              status: "active",
+              created_at: 1,
+              last_used_at: 1,
+            },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByText(/Windows · Trusted/)).toBeInTheDocument();
+    expect(screen.getByText(/Linux · Trusted/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enable Puppy" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disable Puppy" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Test model" })).toBeInTheDocument();
+    expect(screen.queryByTestId("puppy-pairing-card")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Enable Puppy" }));
+    expect(changePuppyAccess).toHaveBeenCalledWith("win-1");
+  });
 });

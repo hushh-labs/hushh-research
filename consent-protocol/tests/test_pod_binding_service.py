@@ -471,6 +471,91 @@ async def test_puppy_scope_is_refused_for_non_byoc_pod(hub_key):
     assert service._registry.bindings == []
 
 
+async def test_record_heartbeat_persists_and_clears_pod_capabilities():
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+    from hushh_mcp.services.pod_binding_contract import (
+        POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS,
+        pod_supports_device_platform,
+    )
+
+    state = {"hushh_id": OWNER, "backend_metadata": {"source_image": "img-old"}}
+    raw_calls: list[tuple[str, dict]] = []
+
+    class _Table:
+        def update(self, _vals):
+            return self
+
+        def eq(self, _k, _v):
+            return self
+
+        def execute(self):
+            return SimpleNamespace(
+                data=[{**state, "backend_metadata": dict(state["backend_metadata"])}]
+            )
+
+    class _Db:
+        def table(self, _name):
+            return _Table()
+
+        def execute_raw(self, sql: str, params: dict):
+            raw_calls.append((sql, params))
+            return SimpleNamespace(data=[])
+
+    repo = PersonalAgentRegistryRepo(client=_Db())
+
+    # Spoofed string value is ignored and does not unlock Windows/Linux.
+    spoofed = await repo.record_heartbeat(
+        hushh_id=OWNER,
+        observed={"podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: "true"}},
+    )
+    assert spoofed is not None
+    assert pod_supports_device_platform(spoofed, "windows") is False
+    assert pod_supports_device_platform(spoofed, "linux") is False
+    assert pod_supports_device_platform(spoofed, "macos") is True
+    assert raw_calls == []
+
+    # Updated pod heartbeat persists boolean capability under backend_metadata.podCapabilities.
+    updated = await repo.record_heartbeat(
+        hushh_id=OWNER,
+        observed={
+            "imageTag": "dev-2",
+            "podCapabilities": {
+                POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: True,
+                "unknown": True,
+            },
+        },
+    )
+    assert updated is not None
+    assert updated["backend_metadata"]["observed"] == {"imageTag": "dev-2"}
+    assert updated["backend_metadata"]["podCapabilities"] == {
+        POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: True
+    }
+    assert pod_supports_device_platform(updated, "windows") is True
+    assert pod_supports_device_platform(updated, "linux") is True
+
+    # Unchanged heartbeat performs no extra JSONB writes.
+    state["backend_metadata"] = dict(updated["backend_metadata"])
+    before = len(raw_calls)
+    await repo.record_heartbeat(
+        hushh_id=OWNER,
+        observed={
+            "imageTag": "dev-2",
+            "podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: True},
+        },
+    )
+    assert len(raw_calls) == before
+
+    # Rollback to older pod (no podCapabilities) clears backend_metadata.podCapabilities.
+    rolled_back = await repo.record_heartbeat(hushh_id=OWNER, observed={"imageTag": "dev-1"})
+    assert rolled_back is not None
+    assert "podCapabilities" not in rolled_back["backend_metadata"]
+    assert pod_supports_device_platform(rolled_back, "windows") is False
+    assert pod_supports_device_platform(rolled_back, "linux") is False
+    assert pod_supports_device_platform(rolled_back, "macos") is True
+
+
 async def test_refusals_are_exact_and_record_nothing(hub_key):
     _, public = _p256_public_b64()
     devices = _Devices({"tdv_web": {"platform": "web", "device_public_key": public}})

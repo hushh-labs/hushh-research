@@ -19,6 +19,9 @@ const CONNECTION_FAILURES = new Map([
 
 /** Only locally authored labels and references may reach the owner-facing toast. */
 export function puppyAccessError(error: unknown, enabling: boolean): string {
+  if (error instanceof Error && error.message === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM") {
+    return "Update your private agent before enabling a Windows or Linux computer.";
+  }
   if (error instanceof OwnerPodError) {
     const code = error.code.split(":")[0] ?? "";
     const label = CONNECTION_FAILURES.get(code);

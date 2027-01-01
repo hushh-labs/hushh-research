@@ -24,6 +24,7 @@ ROLE_APP = "app"
 DEVICE_PLATFORMS: frozenset[str] = frozenset({"macos", "windows", "linux"})
 CROSS_PLATFORM_DESKTOP_PLATFORMS: frozenset[str] = frozenset({"windows", "linux"})
 POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS = "desktop_device_platforms_v1"
+POD_CAPABILITY_KEYS: frozenset[str] = frozenset({POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS})
 ROLE_BY_PLATFORM: dict[str, str] = {
     "macos": ROLE_DEVICE,
     "windows": ROLE_DEVICE,
@@ -81,6 +82,18 @@ def canonical_json(value: Mapping[str, Any]) -> str:
 
 def role_for_platform(platform: str) -> Optional[str]:
     return ROLE_BY_PLATFORM.get(_clean(platform).lower())
+
+
+def sanitize_pod_capabilities(raw: Any) -> dict[str, bool] | None:
+    """Return allowlisted boolean pod capabilities, or None when absent or invalid."""
+    if not isinstance(raw, Mapping):
+        return None
+    sanitized = {
+        key: value
+        for key, value in raw.items()
+        if key in POD_CAPABILITY_KEYS and isinstance(value, bool)
+    }
+    return sanitized or None
 
 
 def pod_supports_device_platform(row: Mapping[str, Any], platform: str) -> bool:

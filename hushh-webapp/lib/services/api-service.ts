@@ -4806,7 +4806,15 @@ export class ApiService {
         body: JSON.stringify({ enabled }),
       },
     );
-    if (!response.ok) throw new Error(`PUPPY_ACCESS_CHANGE_FAILED:${response.status}`);
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as {
+        detail?: { code?: unknown };
+      } | null;
+      if (body?.detail?.code === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM") {
+        throw new Error("TRUSTED_DEVICE_UNSUPPORTED_PLATFORM");
+      }
+      throw new Error(`PUPPY_ACCESS_CHANGE_FAILED:${response.status}`);
+    }
     if (!enabled) {
       const changed = (await response.json()) as { bindingVersion?: number };
       if (changed.bindingVersion === 0) return { enabled, revocationPending: false };

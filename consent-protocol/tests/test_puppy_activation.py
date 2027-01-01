@@ -95,3 +95,60 @@ async def test_activation_wait_subscribes_before_read_and_rechecks_revocation():
     activation.signal_activation("owner", "device")
     assert (await asyncio.wait_for(task, 1))["status"] == "revoked"
     assert ("owner", "device") not in activation._waiters
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
+async def test_request_activation_gates_windows_and_linux_on_pod_capability(
+    monkeypatch, platform: str
+):
+    from types import SimpleNamespace
+
+    from db import db_client
+    from hushh_mcp.services import (
+        personal_agent_registry_repo,
+        pod_binding_service,
+        puppy_activation,
+        trusted_device_service,
+    )
+
+    row = approved_row()
+    captured: list[tuple[str, dict]] = []
+
+    class _FakeDb:
+        def execute_raw(self, sql: str, params: dict):
+            captured.append((sql, params))
+            return SimpleNamespace(data=[{"user_id": "owner"}])
+
+    class _FakeRepo:
+        async def get(self, _user_id: str):
+            return row
+
+    class _FakeDevices:
+        def active_device(self, *, user_id: str, device_id: str):
+            return {"device_id": device_id, "user_id": user_id, "platform": platform}
+
+    monkeypatch.setattr(db_client, "get_db", lambda: _FakeDb())
+    monkeypatch.setattr(personal_agent_registry_repo, "PersonalAgentRegistryRepo", _FakeRepo)
+    monkeypatch.setattr(trusted_device_service, "TrustedDeviceService", _FakeDevices)
+    monkeypatch.setattr(
+        pod_binding_service.PodBindingService,
+        "puppy_access_approved",
+        staticmethod(lambda *_: True),
+    )
+
+    if platform in {"windows", "linux"}:
+        with pytest.raises(
+            pod_binding_service.PodBindingError, match="Update your private agent"
+        ) as exc:
+            await puppy_activation.request_activation("owner", "device")
+        assert exc.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
+        assert exc.value.status == 409
+        assert captured == []
+        row["backend_metadata"]["podCapabilities"] = {"desktop_device_platforms_v1": True}
+
+    hint = await puppy_activation.request_activation("owner", "device")
+    assert hint["deviceId"] == "device"
+    sql, params = captured[-1]
+    assert "d.platform IN ('macos', 'windows', 'linux')" in sql
+    assert params["desktop_platforms_cap"] == "desktop_device_platforms_v1"
