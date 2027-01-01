@@ -38,6 +38,7 @@ import {
   ANSWER_REQUEST_HELPER,
   type AnswerFormatPreference,
 } from "@/lib/services/answer-request-service";
+import type { DirectMessageAnswerRequestPresentation } from "@/lib/services/direct-messages-service";
 import {
   PersonProfileService,
   type InformationRequestPrice,
@@ -156,12 +157,16 @@ export function DirectMessageAnswerRequestDialog({
   onOpenChange: (open: boolean) => void;
   peerPersonRef: string;
   peerDisplayName: string;
-  onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
+  onSendOpaqueMessage: (
+    content: string,
+    clientMessageId: string,
+    requestPresentation?: DirectMessageAnswerRequestPresentation,
+  ) => Promise<void>;
   /** Messages exposes a single-purpose card; existing callers retain format choice. */
   presentation?: "question" | "document";
 }) {
   const { user, userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const scope = useRef({ user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation });
   scope.current = { user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation };
   const lifetime = useRef(0);
@@ -230,7 +235,7 @@ export function DirectMessageAnswerRequestDialog({
     setError(null);
     try {
       if (presentation === "question") {
-        await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, isCurrent });
+        await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, vaultKey, isCurrent });
         if (!isCurrent()) return;
       }
       const idToken = await user.getIdToken();
@@ -250,6 +255,15 @@ export function DirectMessageAnswerRequestDialog({
       await onSendOpaqueMessage(
         formatAnswerRequestReference(requestId),
         peopleShareMessageId(userId, peerPersonRef, formatAnswerRequestReference(requestId)),
+        {
+          kind: "answer",
+          requestId,
+          role: "requester",
+          requestStatus: "awaiting_owner_engagement",
+          question: trimmed,
+          formatPreference,
+          ownerDisplayName: peerDisplayName,
+        },
       );
       if (!isCurrent()) return;
       idempotencyRef.current = null;
@@ -391,7 +405,11 @@ export function DirectMessageInfoRequestLauncher({
   onOpenChange: (open: boolean) => void;
   peerPersonRef: string;
   peerDisplayName: string;
-  onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
+  onSendOpaqueMessage: (
+    content: string,
+    clientMessageId: string,
+    requestPresentation?: DirectMessageAnswerRequestPresentation,
+  ) => Promise<void>;
 }) {
   const { user, userId } = useAuth();
   const { isVaultUnlocked } = useVault();
@@ -657,7 +675,11 @@ export function DirectMessageLocationShareDialog({
   onOpenChange: (open: boolean) => void;
   peerPersonRef: string;
   peerDisplayName: string;
-  onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
+  onSendOpaqueMessage: (
+    content: string,
+    clientMessageId: string,
+    requestPresentation?: DirectMessageAnswerRequestPresentation,
+  ) => Promise<void>;
 }) {
   const { userId } = useAuth();
   const { vaultOwnerToken, isVaultUnlocked } = useVault();

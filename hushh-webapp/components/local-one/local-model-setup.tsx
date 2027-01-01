@@ -7,10 +7,10 @@ import { ModelScreen } from "@/components/one-ui/screens/desktop/LocalStart";
 import type { LocalModel, LocalModelError, LocalModelsStatus } from "@/lib/desktop/models";
 
 const GB = 1e9;
-const size = (bytes: number) =>
+export const modelSize = (bytes: number) =>
   `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(bytes / GB)} GB`;
 
-const ERRORS: Record<LocalModelError, string> = {
+export const MODEL_ERRORS: Record<LocalModelError, string> = {
   offline: "You’re offline. Connect to the internet to finish the download.",
   no_disk_space: "There isn’t enough free space on this computer.",
   damaged_file: "The download was damaged, so One removed it. Please try again.",
@@ -23,7 +23,7 @@ const memory = (bytes: number) => `${Math.round(bytes / 2 ** 30)} GB of memory`;
 
 /** What the person needs to know to choose, from the model and this computer alone. */
 function describe(model: LocalModel, { graphics, memoryBytes, freeDiskBytes }: LocalModelsStatus["computer"]) {
-  const lines = [`${model.summary}. ${size(model.bytes)}`];
+  const lines = [`${model.summary}. ${modelSize(model.bytes)}`];
   if (model.fit === "recommended") {
     const onGraphics = graphics && model.needsMemoryBytes <= graphics.memoryBytes;
     const place = `your ${onGraphics ? graphics.name : memory(memoryBytes)}`;
@@ -31,8 +31,13 @@ function describe(model: LocalModel, { graphics, memoryBytes, freeDiskBytes }: L
   }
   if (runsHere(model) && model.speed === "slow") lines.push("Answers slowly on this computer.");
   if (runsHere(model) && model.closeApps) lines.push("Close some apps first to free up memory.");
-  if (model.fit === "too_large") lines.push(`Too large here. It needs ${memory(model.needsMemoryBytes)}.`);
-  if (model.fit === "no_disk_space") lines.push(`Free up ${size(missingSpace(model, freeDiskBytes))} to download it.`);
+  if (model.fit === "too_large") {
+    const needs = memory(model.needsMemoryBytes);
+    // Rounded, both can be the same number.
+    const close = needs === memory(memoryBytes);
+    lines.push(`Too large here. It needs ${close ? "a little more memory than this computer has" : needs}.`);
+  }
+  if (model.fit === "no_disk_space") lines.push(`Free up ${modelSize(missingSpace(model, freeDiskBytes))} to download it.`);
   if (!model.tested) lines.push("Not fully tested with One yet.");
   return { id: model.id, name: model.displayName, lines, blocked: !runsHere(model) };
 }
@@ -50,7 +55,7 @@ function nothingFits({ computer, models }: LocalModelsStatus) {
     return "One’s models need more memory than this computer has.";
   }
   const least = Math.min(...blocked.map((model) => missingSpace(model, computer.freeDiskBytes)));
-  return `Free up ${size(least)} on this computer to download a model.`;
+  return `Free up ${modelSize(least)} on this computer to download a model.`;
 }
 
 /** Shows the models that run on this computer, downloads one, and later changes it. */
@@ -114,7 +119,7 @@ export function LocalModelSetup({
           part: checking ? 1 : busy.receivedBytes / busy.bytes,
           label: checking
             ? "Checking the download"
-            : `${size(busy.receivedBytes)} of ${size(busy.bytes)}`,
+            : `${modelSize(busy.receivedBytes)} of ${modelSize(busy.bytes)}`,
         },
         main: checking
           ? undefined
@@ -140,9 +145,9 @@ export function LocalModelSetup({
       ...shared,
       title: "Choose a model",
       text: `One needs a model to think with. Your computer: ${describeComputer(status.computer)}.`,
-      error: chosen.error ? ERRORS[chosen.error] : undefined,
+      error: chosen.error ? MODEL_ERRORS[chosen.error] : undefined,
       main: {
-        label: chosen.receivedBytes ? "Continue download" : `Download ${size(chosen.bytes)}`,
+        label: chosen.receivedBytes ? "Continue download" : `Download ${modelSize(chosen.bytes)}`,
         onClick: () => void bridge.download(chosen.id),
       },
     };

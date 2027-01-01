@@ -22,7 +22,12 @@ export type ActivePodRunSummary = {
 };
 
 export type PodChatRunEvent =
-  | { type: "snapshot"; active: ActivePodRunSummary[] }
+  | {
+      type: "snapshot";
+      active: ActivePodRunSummary[];
+      /** An earlier connection ended, so turns may have finished unseen. */
+      resumed: boolean;
+    }
   | { type: "conversation_title_changed"; conversationId: string }
   | {
       type: "run_started";
@@ -50,7 +55,54 @@ export type PodChatMirrorHandlers = {
   onError?: (code?: string) => void;
 };
 
+/** Keeps every update back until `released`, then passes them on in order, or drops them on `false`. */
+export function holdMirrorUpdates(
+  handlers: PodChatMirrorHandlers,
+  released: Promise<boolean>,
+  onStart: () => void,
+): PodChatMirrorHandlers {
+  let held: Array<() => void> | null = [];
+  void released.then((wanted) => {
+    const updates = wanted && held ? held : [];
+    held = null;
+    for (const update of updates) update();
+  });
+  return Object.fromEntries(Object.entries(handlers).map(([name, handler]) => [
+    name,
+    (...values: unknown[]) => {
+      if (name === "onStart") onStart();
+      const update = () => Reflect.apply(handler, undefined, values);
+      if (held) held.push(update);
+      else update();
+    },
+  ])) as PodChatMirrorHandlers;
+}
+
 const BACKOFF_MS = [1_500, 3_000, 6_000, 15_000] as const;
+/** Two missed keepalives from the pod, plus a margin. */
+export const POD_EVENTS_SILENT_MS = 60_000;
+
+const STOP_RETRIES = 3;
+
+/** Waits 1.5, 3, then 6 seconds: quick enough to follow a chat, slow enough for a full gateway. */
+export const busyRetryDelayMs = (attempt: number) => Math.min(1_500 * 2 ** attempt, 6_000);
+
+/**
+ * The newest saved question, when this device doesn't show it yet. A question sent from here has
+ * another id until the chat reloads, so equal texts in a row are counted instead.
+ */
+export function findRemoteQuestion<Message extends { id: string; role: string; text: string }>(
+  saved: Message[],
+  shown: Message[],
+): Message | undefined {
+  const question = saved.findLast(({ role }) => role === "user");
+  if (!question || shown.some(({ id }) => id === question.id)) return undefined;
+  const repeats = (messages: Message[]) => {
+    const questions = messages.filter(({ role }) => role === "user");
+    return questions.length - 1 - questions.findLastIndex(({ text }) => text !== question.text);
+  };
+  return repeats(saved) > repeats(shown) ? question : undefined;
+}
 
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -89,6 +141,29 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Ends a connection that sleep or a network change left open but dead. */
+function watchEventsConnection(signal: AbortSignal) {
+  const connection = new AbortController();
+  const end = () => connection.abort();
+  let lastBytesAtMs = Date.now();
+  const timer = setInterval(() => {
+    if (Date.now() - lastBytesAtMs >= POD_EVENTS_SILENT_MS) end();
+  }, 5_000);
+  signal.addEventListener("abort", end, { once: true });
+  window.addEventListener("online", end);
+  return {
+    signal: connection.signal,
+    touch: () => {
+      lastBytesAtMs = Date.now();
+    },
+    stop: () => {
+      clearInterval(timer);
+      signal.removeEventListener("abort", end);
+      window.removeEventListener("online", end);
+    },
+  };
+}
+
 /**
  * Subscribe to the owner's pod-scoped live turn lifecycle stream (`GET /agent-chat/events`)
  * so other signed-in devices (e.g. Web while iPhone sends a turn) mirror turns in real time.
@@ -102,8 +177,12 @@ export async function subscribePodChatRunEvents(input: {
 }): Promise<void> {
   const { vaultOwnerToken, isCurrent, signal, onEvent } = input;
   let attempt = 0;
+  let connectedBefore = false;
+  let interrupted = false;
 
   while (!signal.aborted && isCurrent()) {
+    const connection = watchEventsConnection(signal);
+    let endedByServer = false;
     try {
       const response = await ApiService.ownerPodRequest(
         "agent-chat/events",
@@ -113,13 +192,13 @@ export async function subscribePodChatRunEvents(input: {
             Authorization: `Bearer ${vaultOwnerToken}`,
             Accept: "text/event-stream",
           },
-          signal,
+          signal: connection.signal,
           cache: "no-store",
         },
         true,
         undefined,
         undefined,
-        () => isCurrent() && !signal.aborted,
+        () => isCurrent() && !connection.signal.aborted,
       );
 
       if (!response || typeof response.status !== "number") {
@@ -136,13 +215,20 @@ export async function subscribePodChatRunEvents(input: {
       }
 
       attempt = 0;
+      connection.touch();
       const reader = response.body.pipeThrough(boundedAgentEvents()).getReader();
+      const endRead = () => void reader.cancel().catch(() => undefined);
+      connection.signal.addEventListener("abort", endRead, { once: true });
       const decoder = new TextDecoder("utf-8", { fatal: false });
       let remainder = "";
       try {
         while (!signal.aborted && isCurrent()) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done) {
+            endedByServer = !connection.signal.aborted;
+            break;
+          }
+          connection.touch();
           const parsed = parseSSEBlocks(decoder.decode(value, { stream: true }), remainder, "message");
           remainder = parsed.remainder;
           for (const block of parsed.events) {
@@ -159,7 +245,9 @@ export async function subscribePodChatRunEvents(input: {
               const active = payload.active
                 .map(parseActiveSummary)
                 .filter((item): item is ActivePodRunSummary => item !== null);
-              onEvent({ type: "snapshot", active });
+              onEvent({ type: "snapshot", active, resumed: connectedBefore && interrupted });
+              connectedBefore = true;
+              interrupted = false;
             } else if (block.event === "conversation_title_changed") {
               const conversationId = payload.conversationId;
               if (typeof conversationId === "string" && conversationId.trim() && conversationId.length <= 256) {
@@ -188,12 +276,17 @@ export async function subscribePodChatRunEvents(input: {
           }
         }
       } finally {
+        connection.signal.removeEventListener("abort", endRead);
         await reader.cancel().catch(() => undefined);
         reader.releaseLock();
       }
     } catch {
       if (signal.aborted || !isCurrent()) return;
+    } finally {
+      connection.stop();
     }
+    // The gateway ends a healthy stream on purpose now and then; nothing is missed in between.
+    if (!endedByServer) interrupted = true;
     if (signal.aborted || !isCurrent()) return;
     const waitMs = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15_000;
     attempt += 1;
@@ -308,6 +401,7 @@ async function consumeMirroredAgUiStream(input: {
  */
 export async function attachPodChatLiveStream(input: {
   conversationId: string;
+  transport: PodChatTransportKind;
   vaultOwnerToken: string;
   isCurrent: () => boolean;
   signal: AbortSignal;
@@ -316,7 +410,7 @@ export async function attachPodChatLiveStream(input: {
 }): Promise<{ attached: boolean; completed: boolean }> {
   const { conversationId, vaultOwnerToken, isCurrent, signal, handlers } = input;
   const active = () => isCurrent() && !signal.aborted;
-  const response = await ApiService.ownerPodRequest(
+  const attach = () => ApiService.ownerPodRequest(
     `agent-chat/runs/${encodeURIComponent(conversationId)}/stream`,
     {
       method: "GET",
@@ -332,6 +426,13 @@ export async function attachPodChatLiveStream(input: {
     undefined,
     active,
   );
+  let response = await attach();
+  // Busy is temporary, and once the turn ends the agent answers 204.
+  for (let attempt = 0; response.status === 503 && active(); attempt += 1) {
+    await sleepWithAbort(busyRetryDelayMs(attempt), signal);
+    if (!active()) break;
+    response = await attach();
+  }
 
   if (response.status === 204 || response.status === 404 || response.status === 405) {
     await response.body?.cancel().catch(() => undefined);
@@ -343,8 +444,7 @@ export async function attachPodChatLiveStream(input: {
     return { attached: false, completed: false };
   }
 
-  const transport = parseTransport(response.headers.get("x-one-chat-transport"));
-  if (transport === "ag-ui") {
+  if (input.transport === "ag-ui") {
     const completed = await consumeMirroredAgUiStream({
       response,
       conversationId,
@@ -482,7 +582,7 @@ export async function stopMirroredPodTurn(input: {
   conversationId: string;
   vaultOwnerToken: string;
 }): Promise<boolean> {
-  const response = await ApiService.ownerPodRequest(
+  const stop = () => ApiService.ownerPodRequest(
     `agent-chat/runs/${encodeURIComponent(input.conversationId)}/stop`,
     {
       method: "POST",
@@ -492,6 +592,12 @@ export async function stopMirroredPodTurn(input: {
     },
     false,
   );
+  let response = await stop();
+  // The gateway answers 503 when this person's request slots are full. Stop is safe to repeat.
+  for (let attempt = 0; response.status === 503 && attempt < STOP_RETRIES; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    response = await stop();
+  }
   if (!response.ok) return false;
   const payload = (await response.json().catch(() => null)) as { stopped?: unknown } | null;
   return payload?.stopped === true;

@@ -1,10 +1,14 @@
-import { apiJson } from "@/lib/services/api-client";
+import { ApiError, apiJson } from "@/lib/services/api-client";
 import { observeSpecialistChatTurn } from "@/lib/observability/product-activity-client";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { ownerContentIsPrivate, privateAgentSpecialistTurn } from "@/lib/services/private-agent-specialist-chat";
 import { type PkmSectionPreviewPresentation } from "@/lib/profile/pkm-section-preview";
 import type { KycScopedExportPackage } from "@/lib/services/one-kyc-client-zk-service";
-import { type MarketplaceEncryptedEnvelope } from "@/lib/one-marketplace/encryption";
+import {
+  type EncryptedRecipientPrivateKey,
+  type MarketplaceEncryptedEnvelope,
+  type MarketplaceKeyBackup,
+} from "@/lib/one-marketplace/encryption";
 
 /** A durable Information Marketplace access request (migration 075). */
 export interface MarketplaceRequest {
@@ -143,13 +147,14 @@ export class OneMarketplaceService {
   /**
    * Publish this device's marketplace recipient public key so sellers can seal
    * delivered slices for this buyer. Idempotent: the server upserts on
-   * (user_id, key_id). Only the public JWK is ever sent.
+   * (user_id, key_id). The private half is sent only sealed with the vault key.
    */
   static async registerRecipientKey(params: {
     vaultOwnerToken: string;
     keyId: string;
     publicKeyJwk: JsonWebKey;
     algorithm: string;
+    encryptedPrivateKey?: EncryptedRecipientPrivateKey;
   }): Promise<MarketplaceRecipient> {
     const res = await apiJson<{ recipientKey: MarketplaceRecipient }>(
       "/api/one/marketplace/recipient-keys",
@@ -160,10 +165,30 @@ export class OneMarketplaceService {
           keyId: params.keyId,
           publicKeyJwk: params.publicKeyJwk,
           algorithm: params.algorithm,
+          encryptedPrivateKey: params.encryptedPrivateKey,
         }),
       },
     );
     return res.recipientKey;
+  }
+
+  /** The caller's own shared key. `supported` is false on a server that cannot keep one yet. */
+  static async getRecipientKeyBackup(vaultOwnerToken: string): Promise<{
+    supported: boolean;
+    backup: (MarketplaceRecipient & MarketplaceKeyBackup) | null;
+  }> {
+    try {
+      const res = await apiJson<{ recipientKey: (MarketplaceRecipient & MarketplaceKeyBackup) | null }>(
+        "/api/one/marketplace/recipient-keys",
+        { headers: jsonAuthHeaders(vaultOwnerToken) },
+      );
+      return { supported: true, backup: res.recipientKey };
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+        return { supported: false, backup: null };
+      }
+      throw error;
+    }
   }
 
   static async chat(params: {

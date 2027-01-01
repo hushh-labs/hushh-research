@@ -151,6 +151,197 @@ export function toSentenceCase(label: string): string {
     .join(" ");
 }
 
+type PlainEnglishConsentInfo = {
+  label: string;
+  explanation: string;
+};
+
+const PLAIN_ENGLISH_CONSENT_LEAF_PATTERNS: ReadonlyArray<{
+  match: RegExp;
+  label: string;
+  explanation: string;
+}> = [
+  {
+    match: /(?:^|[.\s_])investment[_\s]+gain[_\s]+loss$/i,
+    label: "Portfolio investment gain or loss",
+    explanation:
+      "Your overall investment gain or loss from your portfolio account summary.",
+  },
+  {
+    match: /(?:^|[.\s_])beginning[_\s]+(?:market[_\s]+)?value$/i,
+    label: "Starting portfolio balance",
+    explanation:
+      "Your starting balance from your portfolio account summary.",
+  },
+  {
+    match: /(?:^|[.\s_])ending[_\s]+(?:market[_\s]+)?value$/i,
+    label: "Ending portfolio balance",
+    explanation:
+      "Your ending balance from your portfolio account summary.",
+  },
+  {
+    match: /(?:^|[.\s_])cash[_\s]+balance$/i,
+    label: "Portfolio cash balance",
+    explanation:
+      "The cash balance shown in your portfolio account summary.",
+  },
+  {
+    match: /(?:^|[.\s_])change[_\s]+in[_\s]+value$/i,
+    label: "Portfolio change in value",
+    explanation:
+      "How much your portfolio value changed over the statement period.",
+  },
+  {
+    match: /(?:^|[.\s_])net[_\s]+deposits(?:[_\s]+(?:withdrawals|period))?$/i,
+    label: "Net deposits and withdrawals",
+    explanation:
+      "Net cash deposited into or withdrawn from your portfolio.",
+  },
+  {
+    match: /(?:^|[.\s_])total[_\s]+income[_\s]+ytd$/i,
+    label: "Year-to-date portfolio income",
+    explanation:
+      "Total dividends and interest earned in your portfolio year to date.",
+  },
+  {
+    match: /(?:^|[.\s_])total[_\s]+income(?:[_\s]+period)?$/i,
+    label: "Portfolio income",
+    explanation:
+      "Total dividends and interest earned in your portfolio.",
+  },
+  {
+    match: /(?:^|[.\s_])total[_\s]+fees$/i,
+    label: "Portfolio fees",
+    explanation:
+      "Total fees recorded on your portfolio account summary.",
+  },
+  {
+    match: /(?:^|[.\s_])account[_\s]+summary$/i,
+    label: "Portfolio account summary",
+    explanation:
+      "High-level balances and totals from your portfolio account summary.",
+  },
+  {
+    match: /^attr\.financial\.portfolio(?:\.\*)?$/i,
+    label: "Portfolio overview",
+    explanation:
+      "Overview of your financial portfolio and account balances.",
+  },
+  {
+    match: /^attr\.financial\.holdings(?:\.equities)?$/i,
+    label: "Portfolio holdings",
+    explanation:
+      "Investments held in your financial portfolio.",
+  },
+  {
+    match: /^attr\.financial\.(?:risk_profile|profile\.risk_score)$/i,
+    label: "Investment risk profile",
+    explanation:
+      "Your saved investment risk tolerance and profile.",
+  },
+  {
+    match: /^attr\.financial\.statements(?:\.\*)?$/i,
+    label: "Account statements",
+    explanation:
+      "Saved account statements from your financial records.",
+  },
+  {
+    match: /^attr\.identity\.identity_profile\.full_name$/i,
+    label: "Full name",
+    explanation: "Your full name from your profile.",
+  },
+  {
+    match: /^attr\.identity\.identity_profile\.declared_age$/i,
+    label: "Age",
+    explanation: "Your age from your profile.",
+  },
+  {
+    match: /^attr\.identity\.identity_profile\.sex$/i,
+    label: "Sex",
+    explanation: "Your sex from your profile.",
+  },
+  {
+    match: /^attr\.identity\.identity_profile\.profile_photo_url$/i,
+    label: "Profile photo",
+    explanation: "Your profile photo.",
+  },
+  {
+    match: /^attr\.identity\.identity_profile\.date_of_birth$/i,
+    label: "Date of birth",
+    explanation: "Your date of birth from your profile.",
+  },
+];
+
+function matchPlainEnglishConsentInfo(input: {
+  scope?: string | null;
+  label?: string | null;
+}): PlainEnglishConsentInfo | null {
+  const scope = String(input.scope || "").trim();
+  const label = String(input.label || "").trim();
+  for (const candidate of [scope, label]) {
+    if (!candidate) continue;
+    for (const pattern of PLAIN_ENGLISH_CONSENT_LEAF_PATTERNS) {
+      if (pattern.match.test(candidate)) {
+        return { label: pattern.label, explanation: pattern.explanation };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Plain-English 1-line explanation of what information a consent entry shares,
+ * returned when a specific nested item benefits from extra clarity in the
+ * Active Access detail sheet.
+ */
+export function plainEnglishConsentAccessExplanation(entry: {
+  scope?: string | null;
+  scope_description?: string | null;
+}): string | null {
+  return matchPlainEnglishConsentInfo({
+    scope: entry.scope,
+    label: entry.scope_description,
+  })?.explanation ?? null;
+}
+
+/**
+ * Plain-English label for history trails and timeline rows: upgrades raw
+ * nested scope slugs (like "Account summary investment gain loss") into clear
+ * wording while preserving authored short labels (like "Receipts").
+ */
+export function plainEnglishConsentTrailLabel(input: {
+  scope?: string | null;
+  label?: string | null;
+}): string | null {
+  const plain = matchPlainEnglishConsentInfo(input);
+  if (plain) return plain.label;
+  const label = String(input.label || "").trim();
+  if (label && !label.toLowerCase().startsWith("attr.")) {
+    return label;
+  }
+  const scope = String(input.scope || "").trim();
+  if (scope) {
+    return consentInformationLabel({ scope });
+  }
+  return null;
+}
+
+const DEEP_STRUCTURAL_SEGMENT =
+  /^_?(?:entities|items|\*|as_of|updated_at|created_at|recorded_at|observed_at|captured_at|schema_version)$/i;
+
+function compactDeepScopeLabel(scope: string): string | null {
+  const match = scope.match(/^attr\.([a-zA-Z0-9_]+)\.(.+)$/);
+  if (!match?.[1] || !match[2]) return null;
+  const domain = match[1];
+  const rest = match[2]
+    .split(".")
+    .filter((segment) => segment && !DEEP_STRUCTURAL_SEGMENT.test(segment));
+  if (rest.length < 3) return null;
+  const leaf = rest[rest.length - 1]!.replace(/_/g, " ");
+  const context = (rest[0] === "account_summary" ? domain : rest[0]!).replace(/_/g, " ");
+  return `${toSentenceCase(leaf)} (${toSentenceCase(context)})`;
+}
+
 /**
  * The one human name for a piece of information.
  *
@@ -167,7 +358,13 @@ export function consentInformationLabel(input: {
   const scope = String(input.scope || "").trim();
   if (scope === "pkm.read") return "Everything in your memory";
   if (scope === "pkm.write") return "Updates to your memory";
-  if (scope) return toSentenceCase(humanizeConsentScope(scope));
+  const plain = matchPlainEnglishConsentInfo(input);
+  if (plain) return plain.label;
+  if (scope) {
+    const compact = compactDeepScopeLabel(scope);
+    if (compact) return compact;
+    return toSentenceCase(humanizeConsentScope(scope));
+  }
   // Every sentence that uses a label already says "your", so a stored name
   // that opens with it would read "your Your work email". Also strip trailing
   // record-timestamp suffixes ("Financial liabilities as of") from legacy rows.
@@ -197,6 +394,11 @@ export function consentEntryInformationLabel(entry: {
     ? (entry.metadata as Record<string, unknown>)
     : {};
   const described = String(entry.scope_description || "").trim();
+  const plain = matchPlainEnglishConsentInfo({
+    scope: entry.scope,
+    label: described,
+  });
+  if (plain) return plain.label;
   if (metadata.request_source === "one_person_profile" && described) {
     return consentInformationLabel({ label: described });
   }

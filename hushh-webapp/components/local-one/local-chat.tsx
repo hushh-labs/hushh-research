@@ -5,18 +5,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
-import { Menu } from "@/components/icons";
+import { LocalBackupDialog } from "@/components/local-one/local-backup-dialog";
 import { LocalConversation } from "@/components/local-one/local-conversation";
 import type { LocalConversationHandle } from "@/components/local-one/local-conversation";
-import { LocalFilesSheet } from "@/components/local-one/local-files-sheet";
-import { LocalPage } from "@/components/local-one/local-page";
+import { type FilesTab, LocalPage } from "@/components/local-one/local-page";
+import type { PersonalDrafts } from "@/components/local-one/local-personal-files";
 import { LocalPlansSheet } from "@/components/local-one/local-plans-sheet";
+import { LocalShell } from "@/components/local-one/local-shell";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
 import { LocalToolsSheet } from "@/components/local-one/local-tools-sheet";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import { localPageOf, openLocalPage } from "@/lib/desktop/local-pages";
-import { Button } from "@hushh/morphy/ui/morphy";
 
 /** One on this computer: the sidebar, and the chat or page beside it. */
 export function LocalChat({
@@ -30,10 +29,11 @@ export function LocalChat({
 }) {
   const [chats, setChats] = useState<LocalChatSummary[]>();
   const [chatId, setChatId] = useState<string>();
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [drafts, setDrafts] = useState<PersonalDrafts>({});
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [filesTab, setFilesTab] = useState<FilesTab>("files");
   const [plansOpen, setPlansOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const page = localPageOf(usePathname()) ?? "chat";
   const conversation = useRef<LocalConversationHandle>(null);
 
@@ -45,12 +45,17 @@ export function LocalChat({
   const refresh = useCallback(async () => void (await readChats()), [readChats]);
 
   useEffect(() => {
-    void readChats().then(([newest]) => newest && conversation.current?.openChat(newest.id));
+    void readChats().then((found) => conversation.current?.openLast(found));
     return agent.onNotice(() => void readChats());
   }, [agent, readChats]);
 
   async function change(work: Promise<void>) {
     await work.finally(refresh);
+  }
+
+  function openFiles(tab: FilesTab) {
+    setFilesTab(tab);
+    if (page !== "files") openLocalPage("files");
   }
 
   const sidebar = (close?: () => void) => {
@@ -82,30 +87,17 @@ export function LocalChat({
         }}
         onTasks={go(() => setPlansOpen(true))}
         onTools={go(() => setToolsOpen(true))}
-        onFiles={go(() => setFilesOpen(true))}
+        onFiles={go(() => openFiles("files"))}
         onChangeModel={onChangeModel}
-        onLock={onLock}
+        onBackUp={go(() => setBackupOpen(true))}
+        onLock={() => void conversation.current?.keepDraft().finally(onLock)}
       />
     );
   };
 
   return (
-    <div className="flex h-dvh min-h-0 bg-background text-foreground">
-      <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
-      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-        <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
-          {sidebar(() => setMenuOpen(false))}
-        </SheetContent>
-      </Sheet>
-
-      <main data-one-chat-surface className="flex min-w-0 flex-1 flex-col">
-        <div className="p-2 md:hidden">
-          <Button variant="muted" size="icon" aria-label="Menu" onClick={() => setMenuOpen(true)}>
-            <Menu aria-hidden className="size-5" />
-          </Button>
-        </div>
+    <LocalShell sidebar={sidebar}>
+      <main data-one-chat-surface className="flex min-h-0 min-w-0 flex-1 flex-col">
         <LocalConversation
           ref={conversation}
           agent={agent}
@@ -114,8 +106,27 @@ export function LocalChat({
           onChanged={refresh}
           onVoiceSetUp={() => setToolsOpen(true)}
         />
-        {page === "chat" ? null : <LocalPage name={page} />}
+        {page === "chat" ? null : (
+          <LocalPage
+            name={page}
+            agent={agent}
+            onAsk={(prompt) => {
+              openLocalPage("chat");
+              void conversation.current?.ask(prompt);
+            }}
+            onAttach={(file) => {
+              openLocalPage("chat");
+              conversation.current?.attach(file);
+            }}
+            onFiles={openFiles}
+            filesTab={filesTab}
+            onTasks={() => setPlansOpen(true)}
+            drafts={drafts}
+            onDrafts={setDrafts}
+          />
+        )}
       </main>
+      <LocalBackupDialog open={backupOpen} onOpenChange={setBackupOpen} />
       <LocalPlansSheet agent={agent} open={plansOpen} onOpenChange={setPlansOpen} />
       <LocalToolsSheet
         agent={agent}
@@ -123,7 +134,6 @@ export function LocalChat({
         open={toolsOpen}
         onOpenChange={setToolsOpen}
       />
-      <LocalFilesSheet agent={agent} open={filesOpen} onOpenChange={setFilesOpen} />
-    </div>
+    </LocalShell>
   );
 }

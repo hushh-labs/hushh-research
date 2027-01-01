@@ -2,14 +2,41 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { classifyClientAttachmentLane, normalizeClientMimeType } from "@/lib/agent/chat-attachments";
+import { LOCAL_PICTURE_CHARS } from "@/lib/desktop/agent";
 import type { LocalAttachment } from "@/lib/desktop/agent";
 import { parseDocxPreview, parsePptxPreview, parseXlsxPreview } from "@/lib/files/ooxml-preview-parser";
 
-/** What the file picker offers. Pictures and sound need a model that can see and hear. */
+/** What the file picker offers. Sound needs a model that can hear. */
 export const READABLE_FILES =
-  ".txt,.md,.csv,.tsv,.json,.xml,.html,.yaml,.yml,.log,.pdf,.docx,.xlsx,.pptx,text/*";
+  ".txt,.md,.csv,.tsv,.json,.xml,.html,.yaml,.yml,.log,.pdf,.docx,.xlsx,.pptx,text/*,image/jpeg,image/png,image/webp,image/gif,image/bmp,image/avif";
+/** Enough to read a page of text. Models make larger pictures smaller anyway. */
+const PICTURE_EDGE = 1_600;
 const FILE_MAX_BYTES = 50 * 1024 * 1024;
 const OFFICE = "application/vnd.openxmlformats-officedocument.";
+
+export const isPicture = (file: Pick<File, "name" | "type">) => {
+  const type = normalizeClientMimeType(file.type, file.name);
+  return type.startsWith("image/") && type !== "image/svg+xml";
+};
+
+/** A picture small enough for a model, without the place and time a camera writes into it. */
+export async function readPicture(file: File): Promise<LocalAttachment> {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error(`${file.name} couldn't be opened. Save it as a JPEG or PNG and try again.`);
+  });
+  const scale = Math.min(1, PICTURE_EDGE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const picture = canvas.toDataURL("image/jpeg", 0.86);
+  if (picture.length > LOCAL_PICTURE_CHARS) throw new Error(`${file.name} is too large.`);
+  return { name: file.name, text: "", picture };
+}
 
 /** The words of a file, up to `room` characters. Throws a sentence for the person when it can't. */
 export async function readAttachment(file: File, room: number): Promise<LocalAttachment> {
@@ -19,7 +46,10 @@ export async function readAttachment(file: File, room: number): Promise<LocalAtt
     throw new Error(`${file.name} couldn't be read. It may be damaged or have a password.`);
   }))?.trim();
   if (words === undefined) throw new Error(`One can't read ${file.name} on this computer yet.`);
-  if (!words) throw new Error(`${file.name} has no text to read. It may be a scan.`);
+  if (!words)
+    throw new Error(
+      /\.pdf$/i.test(file.name) ? `${file.name} has no text to read. It may be a scan.` : `${file.name} is empty.`,
+    );
   return { name: file.name, text: words.slice(0, room), cut: words.length > room };
 }
 

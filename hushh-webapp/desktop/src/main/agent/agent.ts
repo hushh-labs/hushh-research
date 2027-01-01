@@ -3,11 +3,17 @@
 
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 
-import { LOCAL_ATTACHMENTS_MAX, LOCAL_FILE_NAMES } from "../../../../lib/desktop/agent";
+import {
+  LOCAL_ATTACHMENTS_MAX,
+  LOCAL_FILE_NAMES,
+  LOCAL_PICTURE_CHARS,
+  LOCAL_PICTURES_MAX,
+} from "../../../../lib/desktop/agent";
 import type {
   LocalAttachment,
   LocalChatMessage,
   LocalChatSummary,
+  LocalDraft,
   LocalFileName,
   LocalFileSave,
   LocalPlans,
@@ -18,9 +24,19 @@ import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inferen
 import type { Change } from "../vault/store";
 import type { LocalVault } from "../vault/vault";
 import { card } from "./cards";
-import { fileChange, messageChange, readFile, readFiles, taskChange } from "./records";
-import type { Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
-import { excerpt, FILE_MAX, oneLine, runTool } from "./tools";
+import { hideCard, makeFeed, readFeed } from "./feed";
+import {
+  fileChange,
+  messageChange,
+  pictureChange,
+  picturesOf,
+  readFile,
+  readFiles,
+  taskChange,
+} from "./records";
+import type { Draft, Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
+import { excerpt, oneLine } from "./text";
+import { FILE_MAX, runTool } from "./tools";
 import { reviewChat, runTurn, warmUp } from "./turn";
 import { choose, readChoice } from "./web-search";
 
@@ -32,6 +48,7 @@ const TITLE_MAX = 48;
 const RENAMED_MAX = 160;
 const SEARCH_MAX = 128;
 const FOUND_MAX = 50;
+const PICTURE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 /** A chat this quiet counts as finished. */
 const REVIEW_AFTER = 120_000;
 
@@ -46,6 +63,8 @@ export class LocalAgent {
   private active: ActiveTurn | null = null;
   /** Work nobody waits for. A question ends it. */
   private background = new AbortController();
+  /** The versions of the files that the model has read. */
+  private read = "";
   private changing: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -55,10 +74,28 @@ export class LocalAgent {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  /** Lets the model read the fixed instructions before the next question, which ends this. */
+  /** Lets the model read the instructions and the files before the next question. */
   async warmUp() {
+    const files = await this.listFiles();
+    const { service } = await readChoice(this.opened);
+    const versions = [service !== null, ...files.map(({ version }) => version)].join();
+    if (this.active || versions === this.read) return;
+    this.read = versions;
+    // The model reads one thing at a time, so an older version would hold this one up.
+    this.background.abort();
+    await warmUp(this.engine, this.opened, files, this.whenIdle()).catch(() => {
+      if (this.read === versions) this.read = "";
+    });
+  }
+
+  private whenIdle() {
     if (this.background.signal.aborted) this.background = new AbortController();
-    await warmUp(this.engine, this.opened, this.background.signal).catch(() => {});
+    return this.background.signal;
+  }
+
+  /** The answer is out already, so nobody waits for this. */
+  private readFilesAgain() {
+    void this.warmUp().catch(() => {});
   }
 
   async listChats() {
@@ -113,8 +150,12 @@ export class LocalAgent {
     this.background.abort();
     await this.inOrder(async () => {
       const left = (await this.opened.list("message", chatId)).length - exchange.length;
-      await this.opened.write(left > 0 ? exchange.map(removal) : [{ id: chatId, remove: true }]);
+      await this.opened.write(left > 0 ? exchange.flatMap(removal) : [{ id: chatId, remove: true }]);
     });
+  }
+
+  async readPicture(id: string) {
+    return id.startsWith("picture:") ? this.opened.get<string>(id) : null;
   }
 
   /** Not for a reply with cards: what its tools did would be done twice. */
@@ -139,15 +180,18 @@ export class LocalAgent {
     attachments: LocalAttachment[] = [],
     title?: string,
     replaced: StoredMessage[] = [],
+    scheduled = false,
   ) {
     const text = given.trim().slice(0, MESSAGE_MAX);
     if (!text && !attachments.length) throw new Error("MESSAGE_EMPTY");
     if (attachments.reduce((sum, file) => sum + file.text.length, 0) > LOCAL_ATTACHMENTS_MAX)
       throw new Error("ATTACHMENTS_TOO_LONG");
+    const pictures = await this.takePictures(attachments);
     if (this.active) throw new Error("AGENT_BUSY");
     const now = new Date().toISOString();
-    const chat: StoredChat = (chatId &&
-      (await this.opened.get<StoredChat>(chatId))) || {
+    const found = chatId ? await this.opened.get<StoredChat>(chatId) : null;
+    if (chatId && !found) throw new Error("CHAT_UNKNOWN");
+    const chat: StoredChat = found ?? {
       id: `chat:${crypto.randomUUID()}`,
       title: title ?? titleOf(text || attachments[0].name),
       updatedAt: now,
@@ -156,7 +200,8 @@ export class LocalAgent {
     const history = (await this.messages(chat.id)).filter(({ id }) => !gone.has(id));
     if (this.active) throw new Error("AGENT_BUSY");
     const question = message(chat.id, "user", text, "done");
-    if (attachments.length) question.attachments = attachments;
+    if (attachments.length) question.attachments = pictures.attachments;
+    if (scheduled) question.scheduled = true;
     const reply = message(chat.id, "assistant", "", "running");
     const stop = new AbortController();
     const turn: ActiveTurn = { reply, stop, finished: Promise.resolve() };
@@ -164,8 +209,9 @@ export class LocalAgent {
     this.background.abort();
     try {
       await this.change([
-        ...replaced.map(removal),
+        ...replaced.flatMap(removal),
         { id: chat.id, kind: "chat", value: { ...chat, updatedAt: now } },
+        ...pictures.found.map(({ id, data }) => pictureChange(id, chat.id, data)),
         messageChange(question),
         messageChange(reply),
       ]);
@@ -183,24 +229,23 @@ export class LocalAgent {
 
   /** Runs in a chat of its own. Says whether an answer came. */
   async runScheduled({ title, prompt }: Schedule) {
-    const [, { id }] = await this.send(prompt, undefined, [], title);
+    const [, { id }] = await this.send(prompt, undefined, [], title, [], true);
     await this.active?.finished;
     return (await this.opened.get<StoredMessage>(id))?.status === "done";
   }
 
-  /** Saves lasting facts from one finished chat, on a card that can be undone. */
+  /** Saves lasting facts from one finished chat, on a card that can be undone. False when no chat waits for that. */
   async reviewOne(now: Date) {
     const chats = await this.opened.list<StoredChat>("chat");
     const chat = chats.find(
       ({ updatedAt, reviewedAt }) =>
         reviewedAt !== updatedAt && now.getTime() - Date.parse(updatedAt) > REVIEW_AFTER,
     );
-    if (!chat || this.active) return;
-    this.background = new AbortController();
-    const { signal } = this.background;
+    if (!chat || this.active) return false;
+    const signal = this.whenIdle();
     const history = await this.messages(chat.id);
     const last = history.findLast(({ role }) => role === "assistant");
-    const found = last?.status === "done" ? await reviewChat(this.engine, this.opened, history, signal) : null;
+    const found = last?.status === "done" ? await this.review(history, signal) : null;
     await this.inOrder(async () => {
       const now = await this.opened.get<StoredChat>(chat.id);
       if (signal.aborted || !now) return;
@@ -213,6 +258,37 @@ export class LocalAgent {
       await this.opened.write([...changes, ...(saved.changes ?? []), messageChange(reply)]);
       this.tell(forPage(reply));
     });
+    return true;
+  }
+
+  getFeed() {
+    return readFeed(this.opened, new Date());
+  }
+
+  async hideFeedCard(id: string) {
+    await this.inOrder(async () => this.opened.write(await hideCard(this.opened, id)));
+  }
+
+  /** Makes today's ideas when they are missing. Says whether the Feed is different now. */
+  async makeFeed(now: Date) {
+    if (this.active) return false;
+    this.background = new AbortController();
+    const { signal } = this.background;
+    // A question or a lock ends this, and it starts again in the next quiet moment.
+    const change = await makeFeed(this.engine, this.opened, now, signal).catch(() => null);
+    if (!change || signal.aborted) return false;
+    await this.change([change]);
+    return true;
+  }
+
+  /** A question that comes first ends it, and that is not an error. */
+  private async review(history: StoredMessage[], signal: AbortSignal) {
+    try {
+      return await reviewChat(this.engine, this.opened, history, signal);
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
+    }
   }
 
   async listPlans(): Promise<LocalPlans> {
@@ -266,6 +342,26 @@ export class LocalAgent {
       Object.assign(found, settled);
       this.tell(forPage(found));
     });
+    this.readFilesAgain();
+  }
+
+  /** Newest first. */
+  async listDrafts(): Promise<LocalDraft[]> {
+    const drafts = await this.opened.list<Draft>("draft");
+    return drafts
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+      .map(({ chatId, text }) => ({ chatId, text }));
+  }
+
+  async saveDraft(chatId: string | null, text: string) {
+    await this.inOrder(async () => {
+      if (chatId && !(await this.opened.get<StoredChat>(chatId))) return;
+      const id = `draft:${chatId ?? "new"}`;
+      const value: Draft = { chatId, text: text.slice(0, MESSAGE_MAX), savedAt: new Date().toISOString() };
+      await this.opened.write([
+        text ? { id, kind: "draft", parent: chatId ?? "", value } : { id, remove: true },
+      ]);
+    });
   }
 
   listFiles() {
@@ -276,12 +372,14 @@ export class LocalAgent {
     if (!LOCAL_FILE_NAMES.includes(name)) throw new Error("FILE_UNKNOWN");
     if (text.length > FILE_MAX) return { status: "refused", reason: "too_long" };
     if (containsSecretSpan(text)) return { status: "refused", reason: "secret" };
-    return this.inOrder(async () => {
+    const result = await this.inOrder<LocalFileSave>(async () => {
       const file = await readFile(this.opened, name);
       if (file.version !== version) return { status: "changed", file };
       await this.opened.write([fileChange(file, text)]);
       return { status: "saved", file: await readFile(this.opened, name) };
     });
+    this.readFilesAgain();
+    return result;
   }
 
   getWebSearch() {
@@ -304,6 +402,25 @@ export class LocalAgent {
     return this.vault.opened;
   }
 
+  /** Gives each picture its own place in the vault, also one that is sent a second time. */
+  private async takePictures(attachments: LocalAttachment[]) {
+    const found: { id: string; data: string }[] = [];
+    const kept: LocalAttachment[] = [];
+    for (const { picture, pictureId, ...file } of attachments) {
+      if (picture === undefined && !pictureId) {
+        kept.push(file);
+        continue;
+      }
+      const data = picture ?? (await this.readPicture(pictureId!));
+      if (!data || data.length > LOCAL_PICTURE_CHARS || !PICTURE.test(data)) throw new Error("PICTURE_INVALID");
+      const id = `picture:${crypto.randomUUID()}`;
+      found.push({ id, data });
+      kept.push({ ...file, pictureId: id });
+    }
+    if (found.length > LOCAL_PICTURES_MAX) throw new Error("TOO_MANY_PICTURES");
+    return { attachments: kept, found };
+  }
+
   /** The changes behind a button, or null when what it would change is different by now. */
   private async fulfil({ expects, changes, edit }: Offer): Promise<Change[] | null> {
     if (expects) {
@@ -318,11 +435,18 @@ export class LocalAgent {
 
   /** The chat as saved. A reply that was running when the app died is marked, never run again. */
   private async messages(chatId: string) {
-    const messages = await this.opened.list<StoredMessage>("message", chatId);
+    const read = () => this.opened.list<StoredMessage>("message", chatId);
+    const isBroken = ({ id, status }: StoredMessage) => status === "running" && id !== this.active?.reply.id;
+    let messages = await read();
+    if (messages.some(isBroken))
+      await this.inOrder(async () => {
+        // An answer that ended meanwhile is saved by now, and must not be written over.
+        messages = await read();
+        const broken = messages.filter(isBroken);
+        for (const reply of broken) Object.assign(reply, { status: "interrupted", activity: undefined });
+        if (broken.length) await this.opened.write(broken.map(messageChange));
+      });
     const running = this.active?.reply;
-    const broken = messages.filter(({ id, status }) => status === "running" && id !== running?.id);
-    for (const reply of broken) Object.assign(reply, { status: "interrupted", activity: undefined });
-    if (broken.length) await this.change(broken.map(messageChange));
     return messages.map((saved) => (saved.id === running?.id ? running : saved));
   }
 
@@ -376,6 +500,8 @@ export class LocalAgent {
     clearTimeout(quiet);
     clearTimeout(shown);
     reply.activity = undefined;
+    // Stopped in the middle of a thought.
+    if (reply.thinkingMs === null) delete reply.thinkingMs;
     try {
       await this.change([], reply);
     } catch {
@@ -383,6 +509,7 @@ export class LocalAgent {
     }
     this.active = null;
     this.tell(forPage(reply));
+    this.readFilesAgain();
   }
 
   private change(changes: Change[], reply?: StoredMessage) {
@@ -409,9 +536,10 @@ function message(
   return { id: `message:${crypto.randomUUID()}`, chatId, role, text, createdAt, status, cards: [], offers: {} };
 }
 
-const removal = ({ id }: StoredMessage): Change => ({ id, remove: true });
+const removal = (message: StoredMessage): Change[] =>
+  [message.id, ...picturesOf(message)].map((id) => ({ id, remove: true }));
 
-const forPage = ({ offers: _offers, steps: _steps, ...shown }: StoredMessage): LocalChatMessage => shown;
+const forPage = ({ offers: _offers, steps: _steps, scheduled: _scheduled, ...shown }: StoredMessage): LocalChatMessage => shown;
 
 /** The first words of the chat. Cut between words. */
 function titleOf(text: string) {

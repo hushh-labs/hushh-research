@@ -28,10 +28,13 @@ export interface LocalEngineOptions {
   /** Where llama-server is. */
   engineDir: string;
   onStatus?: (status: LocalEngineStatus) => void;
+  /** The running server's process, or null once it has ended. */
+  onServer?: (pid: number | null) => void;
 }
 
 interface Running {
   sha256: string;
+  visionPath?: string;
   onProcessor: boolean;
   server: LlamaServer;
   ready: Promise<void>;
@@ -56,6 +59,7 @@ export class LocalEngine implements LocalInferenceEngine {
       state: this.running ? "loaded" : "unloaded",
       contextTokens: CONTEXT_TOKENS,
       sizeBytes: model.bytes,
+      vision: Boolean(this.visionPath(model)),
     };
     return [summary];
   }
@@ -75,7 +79,8 @@ export class LocalEngine implements LocalInferenceEngine {
       let answered = false;
       try {
         for await (const chunk of this.ask(used.server, model, request, signal)) {
-          answered = true;
+          // An empty chunk only says that the model is still reading.
+          answered ||= Object.keys(chunk).length > 0;
           yield chunk;
         }
         return;
@@ -138,6 +143,7 @@ export class LocalEngine implements LocalInferenceEngine {
         reasoning_effort: reasoningEffort,
         reasoning_budget_tokens: THINKING_TOKENS,
         stream: true,
+        return_progress: true,
       },
       signal,
     );
@@ -164,7 +170,9 @@ export class LocalEngine implements LocalInferenceEngine {
   }
 
   private async serve(model: SelectedModel): Promise<Running> {
-    if (this.running && this.running.sha256 !== model.sha256) await this.stop();
+    const { sha256, visionPath } = this.running ?? {};
+    if (this.running && (sha256 !== model.sha256 || visionPath !== this.visionPath(model)))
+      await this.stop();
     const running = this.running ?? this.launch(model);
     try {
       await running.ready;
@@ -176,18 +184,28 @@ export class LocalEngine implements LocalInferenceEngine {
     }
   }
 
-  private launch({ id, sha256, extra = [] }: SelectedModel) {
+  /** Only once it is on this computer. */
+  private visionPath({ vision }: SelectedModel) {
+    const file = vision && modelFile(this.options.dataDir, vision);
+    return file && existsSync(file) ? file : undefined;
+  }
+
+  private launch(model: SelectedModel) {
+    const { id, sha256, extra = [] } = model;
+    const visionPath = this.visionPath(model);
     const { dataDir, engineDir } = this.options;
     const server = new LlamaServer({
       engineDir,
       modelPath: modelFile(dataDir, sha256),
       extraPaths: extra.map((part) => modelFile(dataDir, part)),
+      visionPath,
       modelId: id,
       contextTokens: CONTEXT_TOKENS,
       processorOnly: this.onProcessor,
     });
     const running: Running = {
       sha256,
+      visionPath,
       onProcessor: this.onProcessor,
       server,
       ready: server.ready(),
@@ -199,7 +217,9 @@ export class LocalEngine implements LocalInferenceEngine {
       () => this.running === running && this.tell("ready"),
       () => {},
     );
+    this.options.onServer?.(server.pid);
     void server.closed.then(() => {
+      if (!this.running || this.running === running) this.options.onServer?.(null);
       if (this.running !== running) return;
       this.running = null;
       this.tell("failed");

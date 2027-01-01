@@ -3,12 +3,15 @@
  * One Location (`lib/one-location/encryption.ts`), mirrored for the Information
  * Marketplace so a buyer can receive an encrypted data slice.
  *
- * A buyer publishes an ECDH P-256 public "lock"; the private half never leaves
- * this device (IndexedDB). The seller encrypts a slice against that public key
+ * A buyer publishes an ECDH P-256 public "lock"; the private half stays in
+ * IndexedDB and leaves the device only sealed with the vault key, so the buyer's
+ * other devices can open the same slices. The seller encrypts a slice against that public key
  * with an ephemeral keypair (ECDH -> AES-256-GCM), so the server only ever
  * relays ciphertext. Kept in a marketplace-scoped IndexedDB store, separate from
  * One Location, so the two systems' keys never collide.
  */
+
+import { decryptData, encryptData, type EncryptedPayload } from "@/lib/vault/encrypt";
 
 const DB_NAME = "hushh-one-marketplace-keys";
 const STORE_NAME = "recipientKeys";
@@ -30,6 +33,18 @@ type StoredRecipientKey = {
   publicKeyJwk: JsonWebKey;
   privateKey: CryptoKey;
   createdAt: string;
+  /** Keys this device used before it took over the shared one. They still open what was sent to them. */
+  previous?: { keyId: string; privateKey: CryptoKey }[];
+};
+
+export type EncryptedRecipientPrivateKey = Omit<EncryptedPayload, "encoding">;
+
+/** The account's shared key as the server keeps it. */
+export type MarketplaceKeyBackup = {
+  keyId: string;
+  publicKeyJwk: JsonWebKey;
+  active: boolean;
+  encryptedPrivateKey: EncryptedRecipientPrivateKey;
 };
 
 function requireCrypto(): Crypto {
@@ -84,7 +99,7 @@ async function readStoredKey(userId: string): Promise<StoredRecipientKey | null>
   });
 }
 
-async function writeStoredKey(record: StoredRecipientKey): Promise<StoredRecipientKey> {
+async function writeStoredKey(record: StoredRecipientKey, replace = false): Promise<StoredRecipientKey> {
   const db = await openKeyDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
@@ -98,8 +113,14 @@ async function writeStoredKey(record: StoredRecipientKey): Promise<StoredRecipie
     read.onsuccess = () => {
       // Read and insert in the same write transaction. Another tab may have
       // committed its first key while this tab was generating a pair.
-      if (read.result) chosen = read.result as StoredRecipientKey;
-      else store.add(record);
+      const current = read.result as StoredRecipientKey | undefined;
+      if (!current) store.add(record);
+      else if (!replace || current.keyId === record.keyId) chosen = current;
+      else {
+        const { keyId, privateKey, previous = [] } = current;
+        chosen = { ...record, previous: [{ keyId, privateKey }, ...previous] };
+        store.put(chosen);
+      }
     };
     tx.onabort = () => { clearTimeout(timer); db.close(); reject(tx.error || new Error("Unable to store key.")); };
     tx.oncomplete = () => {
@@ -165,8 +186,7 @@ async function deriveAesKey(privateKey: CryptoKey, publicKey: CryptoKey, usage: 
 
 /**
  * Return this device's marketplace recipient key, generating and persisting a
- * fresh ECDH P-256 keypair on first use. Only the public JWK ever leaves the
- * device; the private key stays in IndexedDB. Idempotent per user.
+ * fresh ECDH P-256 keypair on first use. Idempotent per user.
  */
 type PublicRecipientKey = {
   keyId: string;
@@ -176,9 +196,53 @@ type PublicRecipientKey = {
 
 const recipientKeyCreations = new Map<string, Promise<PublicRecipientKey>>();
 
+async function findPrivateKey(userId: string, keyId: string): Promise<CryptoKey | null> {
+  const stored = await readStoredKey(userId);
+  if (stored?.keyId === keyId) return stored.privateKey;
+  return stored?.previous?.find(key => key.keyId === keyId)?.privateKey ?? null;
+}
+
 /** Inspect custody without creating or replacing a key for an existing answer. */
-export async function marketplaceRecipientKeyId(userId: string): Promise<string | null> {
-  return (await readStoredKey(userId))?.keyId ?? null;
+export async function hasMarketplaceRecipientKey(userId: string, keyId: string): Promise<boolean> {
+  return Boolean(await findPrivateKey(userId, keyId));
+}
+
+/** Take over the account's shared key. False when this vault key does not open it. */
+export async function adoptMarketplaceRecipientKey(params: {
+  userId: string;
+  vaultKey: string;
+  backup: MarketplaceKeyBackup;
+}): Promise<boolean> {
+  const { userId, vaultKey, backup } = params;
+  let privateKey: CryptoKey;
+  try {
+    const jwk = JSON.parse(
+      await decryptData({ ...backup.encryptedPrivateKey, encoding: "base64" }, vaultKey),
+    ) as JsonWebKey;
+    if (jwk.x !== backup.publicKeyJwk.x || jwk.y !== backup.publicKeyJwk.y) return false;
+    privateKey = await requireCrypto().subtle.importKey(
+      "jwk", jwk, { name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"],
+    );
+  } catch {
+    return false;
+  }
+  await writeStoredKey({
+    userId, keyId: backup.keyId, publicKeyJwk: backup.publicKeyJwk, privateKey,
+    createdAt: new Date().toISOString(),
+  }, true);
+  return true;
+}
+
+/** Seal this device's private key with the vault key, for the account's other devices. */
+export async function sealMarketplaceRecipientKey(
+  userId: string,
+  vaultKey: string,
+): Promise<EncryptedRecipientPrivateKey> {
+  const stored = await readStoredKey(userId);
+  if (!stored) throw new Error("Recipient key unavailable on this device.");
+  const jwk = await requireCrypto().subtle.exportKey("jwk", stored.privateKey);
+  const { ciphertext, iv, tag, algorithm } = await encryptData(JSON.stringify(jwk), vaultKey);
+  return { ciphertext, iv, tag, algorithm };
 }
 
 export function ensureMarketplaceRecipientKey(userId: string): Promise<PublicRecipientKey> {
@@ -276,17 +340,14 @@ export async function decryptEnvelopeWithPrivateKey(
 }
 
 /**
- * Decrypt an envelope delivered to this device using the buyer's on-device
- * private key. Throws if the envelope was sealed for a different key than the
- * one stored here (e.g. a different browser/device).
+ * Decrypt a delivered envelope using the buyer's on-device private key. Throws
+ * if the envelope was sealed for a key this device does not hold.
  */
 export async function decryptMarketplaceEnvelope(params: {
   userId: string;
   envelope: MarketplaceEncryptedEnvelope;
 }): Promise<unknown> {
-  const stored = await readStoredKey(params.userId);
-  if (!stored || stored.keyId !== params.envelope.recipientKeyId) {
-    throw new Error("Recipient key unavailable for this delivered slice.");
-  }
-  return decryptEnvelopeWithPrivateKey(stored.privateKey, params.envelope);
+  const privateKey = await findPrivateKey(params.userId, params.envelope.recipientKeyId);
+  if (!privateKey) throw new Error("Recipient key unavailable for this delivered slice.");
+  return decryptEnvelopeWithPrivateKey(privateKey, params.envelope);
 }

@@ -407,4 +407,110 @@ describe("chat history body gesture", () => {
     touch("touchmove", 190, 300, drawer);
     expect(Number(/\((-?[\d.]+)px/.exec(drawer.style.transform)![1])).toBeCloseTo(caught - 10, 5);
   });
+
+  it("registers non-passive touchmove and calls preventDefault only after horizontal drag locks", () => {
+    const { transcript, drawer } = mountGesture();
+    const dispatchTouch = (type: string, x: number, y: number, target: EventTarget) => {
+      clock += 60;
+      const point = { identifier: 2, clientX: x, clientY: y, target } as unknown as Touch;
+      const event = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [point] });
+      Object.defineProperty(event, "changedTouches", { value: [point] });
+      Object.defineProperty(event, "timeStamp", { value: clock });
+      act(() => { target.dispatchEvent(event); });
+      kit.paintFrame();
+      return event.defaultPrevented;
+    };
+
+    // Vertical scroll stays unblocked (defaultPrevented === false).
+    dispatchTouch("touchstart", 80, 300, transcript);
+    expect(dispatchTouch("touchmove", 82, 340, transcript)).toBe(false);
+    dispatchTouch("touchend", 82, 340, transcript);
+
+    // Small undecided horizontal wiggle does not block scroll prematurely.
+    dispatchTouch("touchstart", 80, 300, transcript);
+    expect(dispatchTouch("touchmove", 88, 301, transcript)).toBe(false);
+
+    // Once horizontal drag crosses axis lock, preventDefault locks out vertical scroll & overscroll.
+    expect(dispatchTouch("touchmove", 140, 302, transcript)).toBe(true);
+    expect(drawer.style.transform).toBe("translate3d(-276px, 0, 0)");
+    expect(dispatchTouch("touchmove", 180, 303, transcript)).toBe(true);
+    dispatchTouch("touchend", 180, 303, transcript);
+  });
+
+  it("supports full touch pointer drag parity (open, close, mouse ignore, and paired touchmove preventDefault)", () => {
+    const { drawer, overlay, transcript, onOpen, onClose, view } = mountGesture(false);
+    drawer.dataset.slot = "sheet-content";
+    drawer.dataset.state = "closed";
+
+    const pointer = (
+      type: string,
+      x: number,
+      y: number,
+      target: EventTarget,
+      pointerType = "touch",
+      pointerId = 7,
+    ) => {
+      clock += 60;
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+      }) as PointerEvent;
+      Object.defineProperty(event, "pointerId", { value: pointerId });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      Object.defineProperty(event, "isPrimary", { value: true });
+      Object.defineProperty(event, "timeStamp", { value: clock });
+      act(() => { target.dispatchEvent(event); });
+      kit.paintFrame();
+      act(() => { vi.advanceTimersByTime(0); });
+      return event;
+    };
+
+    // Mouse drags never steal text selection.
+    pointer("pointerdown", 80, 300, transcript, "mouse", 99);
+    pointer("pointermove", 200, 300, transcript, "mouse", 99);
+    pointer("pointerup", 200, 300, transcript, "mouse", 99);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(drawer.style.transform).toBe("");
+
+    // Touch pointer drag opens 1:1 with the finger and prevents paired touchmove scroll once locked.
+    pointer("pointerdown", 80, 300, transcript, "touch", 7);
+    pointer("pointermove", 140, 301, transcript, "touch", 7);
+    expect(drawer.style.transform).toBe("translate3d(-276px, 0, 0)");
+    expect(Number(overlay.style.opacity)).toBeCloseTo(44 / 320, 3);
+
+    // Paired browser touchmove while pointer gesture is horizontally locked must still preventDefault.
+    const pairedTouch = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(pairedTouch, "touches", {
+      value: [{ identifier: 7, clientX: 140, clientY: 301, target: transcript }],
+    });
+    act(() => { transcript.dispatchEvent(pairedTouch); });
+    expect(pairedTouch.defaultPrevented).toBe(true);
+
+    pointer("pointerup", 180, 302, transcript, "touch", 7);
+    expect(onOpen).toHaveBeenCalledOnce();
+    kit.finishAnimations();
+
+    // Open drawer with RetainedSidePane's data-slot="sheet-content" can still swipe-close via pointer drag.
+    drawer.setAttribute("aria-hidden", "false");
+    drawer.dataset.state = "open";
+    view.rerender(
+      <AppChatHistoryEdgeGesture
+        enabled
+        open
+        onOpen={onOpen}
+        onClose={onClose}
+        surfaceRef={{ current: transcript }}
+        drawerRef={{ current: drawer }}
+        scrimRef={{ current: overlay }}
+      />,
+    );
+    pointer("pointerdown", 250, 300, drawer, "touch", 8);
+    pointer("pointermove", 150, 301, drawer, "touch", 8);
+    expect(drawer.style.transform).toBe("translate3d(-90px, 0, 0)");
+    pointer("pointerup", 100, 302, drawer, "touch", 8);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

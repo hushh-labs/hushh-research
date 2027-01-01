@@ -15,10 +15,6 @@ import { AppBackgroundTaskService } from "@/lib/services/app-background-task-ser
 import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
-import {
-  isDesktopMarketplaceMultiDeviceEnabled,
-  isDesktopRuntime,
-} from "@/lib/desktop/runtime";
 import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { runMarketplaceDeliverySweep } from "@/lib/one-marketplace/delivery-sweep";
 import { warmAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
@@ -367,20 +363,20 @@ export class UnlockWarmOrchestrator {
 
   // Eagerly provision the Information Marketplace recipient key right after vault
   // unlock so EVERY signed-in user can receive a delivered data slice without
-  // opening the marketplace page first. Same ECDH P-256 on-device keypair pattern
-  // as One Location above; only the public half is registered. Idempotent:
-  // ensureMarketplaceRecipientKey reuses the device key and the backend upserts
-  // on (user_id, key_id), so it is safe to attempt once per session.
+  // opening the marketplace page first. Same vault-synced ECDH P-256 keypair
+  // pattern as One Location above. Idempotent: a device that holds the shared key
+  // has nothing to register, so it is safe to attempt once per session.
   private static queueMarketplaceRecipientKeyBootstrap(params: {
     userId: string;
+    vaultKey: string;
     vaultOwnerToken: string;
   }): void {
     if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
-    if (isDesktopRuntime() && !isDesktopMarketplaceMultiDeviceEnabled()) return;
     if (this.marketplaceKeyBootstrappedByUser.has(params.userId)) return;
     this.marketplaceKeyBootstrappedByUser.add(params.userId);
     void bootstrapCurrentUserMarketplaceRecipientKey({
       userId: params.userId,
+      vaultKey: params.vaultKey,
       vaultOwnerToken: params.vaultOwnerToken,
     }).catch((error) => {
       // Never block unlock warming; allow a later retry this session.
@@ -981,6 +977,7 @@ export class UnlockWarmOrchestrator {
       // key on unlock so a seller can deliver a slice to them at approve time.
       this.queueMarketplaceRecipientKeyBootstrap({
         userId: params.userId,
+        vaultKey: params.vaultKey,
         vaultOwnerToken: params.vaultOwnerToken,
       });
       // Deliver any slices an agent approved without a browser to seal.

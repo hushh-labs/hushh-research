@@ -68,6 +68,10 @@ def _fingerprint_public_key(public_key_jwk: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+# Where a recipient key's metadata keeps the private half, sealed with the vault key.
+_KEY_BACKUP = "encryptedPrivateKey"
+
+
 def _recipient_key_row(row: dict) -> dict[str, Any]:
     """Shape a recipient-key DB row into the camelCase contract the client uses."""
     return {
@@ -458,6 +462,7 @@ class MarketplaceRequestService:
         public_key_jwk: dict,
         key_id: str | None = None,
         algorithm: str = _DEFAULT_KEY_ALGORITHM,
+        encrypted_private_key: dict | None = None,
     ) -> dict:
         if (
             not user_id
@@ -489,15 +494,39 @@ class MarketplaceRequestService:
                 normalized_key_id,
             )
             row = await conn.fetchrow(
-                """INSERT INTO marketplace_recipient_keys(user_id,key_id,public_key_jwk,public_key_fingerprint,algorithm,status)
-                   VALUES($1,$2,$3::jsonb,$4,$5,'active') ON CONFLICT(user_id,key_id) DO UPDATE SET status='active',revoked_at=NULL,updated_at=now() RETURNING *""",
+                """INSERT INTO marketplace_recipient_keys(user_id,key_id,public_key_jwk,public_key_fingerprint,algorithm,status,metadata)
+                   VALUES($1,$2,$3::jsonb,$4,$5,'active',$6::jsonb) ON CONFLICT(user_id,key_id) DO UPDATE SET status='active',revoked_at=NULL,updated_at=now(),metadata=marketplace_recipient_keys.metadata || EXCLUDED.metadata RETURNING *""",
                 user_id,
                 normalized_key_id,
                 json.dumps(public_key_jwk),
                 fingerprint,
                 algorithm,
+                json.dumps({_KEY_BACKUP: encrypted_private_key} if encrypted_private_key else {}),
             )
             return _recipient_key_row(dict(row))
+
+    async def get_recipient_key_backup(self, *, user_id: str) -> dict[str, Any] | None:
+        """The owner's key that has a sealed private half, or None.
+
+        A device without the shared key can make its own key active. The shared
+        one is then rotated but still the one to return to, so it is found too.
+        """
+        pool = self._pool or await get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT * FROM marketplace_recipient_keys
+                   WHERE user_id=$1 AND status<>'revoked' AND metadata->$2::text IS NOT NULL
+                   ORDER BY status='active' DESC, updated_at DESC LIMIT 1""",
+                user_id,
+                _KEY_BACKUP,
+            )
+        if not row:
+            return None
+        return {
+            **_recipient_key_row(dict(row)),
+            "active": row["status"] == "active",
+            "encryptedPrivateKey": _parse_metadata(row["metadata"]).get(_KEY_BACKUP),
+        }
 
     async def get_recipient_key(self, *, user_id: str) -> dict[str, Any] | None:
         """Fetch a buyer's current active recipient key (newest first), or None."""

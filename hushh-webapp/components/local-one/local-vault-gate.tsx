@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import {
   LOCAL_VAULT_PASSWORD_MIN,
   type LocalVaultBridge,
+  type LocalVaultProof,
   type LocalVaultState,
 } from "@/lib/desktop/vault";
 import { VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
@@ -31,9 +32,37 @@ export function LocalVaultGate({
   onRecoveryKey: (key: string) => void;
 }) {
   const [forgot, setForgot] = useState(false);
+  /** The name of the backup file to restore. */
+  const [backup, setBackup] = useState("");
+
+  /** A recovery key that was never confirmed as saved may be lost, so a new one takes its place. */
+  async function open(password: string) {
+    if (await vault.needsRecoveryKey()) {
+      const made = await vault.renewRecoveryKey(password);
+      if (!made) return false;
+      onRecoveryKey(made.recoveryKey);
+    }
+    return vault.unlock(password);
+  }
 
   if (recoveryKey)
-    return <RecoveryKeyDialog open recoveryKey={recoveryKey} onContinue={() => onRecoveryKey("")} />;
+    return <RecoveryKeyDialog open recoveryKey={recoveryKey} onContinue={() => void vault.confirmRecoveryKey().then(() => onRecoveryKey(""))} />;
+
+  if (state === "newer")
+    return (
+      <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-2 px-6 py-10">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Update One</h1>
+        <p className="text-[15px] leading-6 text-muted-foreground">
+          A newer version of One made the vault on this computer. Install that version to open it.
+          Your chats and files are still there.
+        </p>
+      </main>
+    );
+
+  if (backup)
+    return (
+      <RestoreForm vault={vault} backup={backup} replaces={state !== "none"} onCancel={() => setBackup("")} />
+    );
 
   if (state === "none")
     return (
@@ -47,7 +76,9 @@ export function LocalVaultGate({
           onRecoveryKey((await vault.create(fresh)).recoveryKey);
           return "";
         }}
-      />
+      >
+        <ChooseBackup vault={vault} onChosen={setBackup} />
+      </GateForm>
     );
 
   if (forgot)
@@ -76,11 +107,90 @@ export function LocalVaultGate({
       fields={["password"]}
       action="Unlock"
       onSubmit={async ({ password }) =>
-        (await vault.unlock(password)) ? "" : "That password doesn't open this vault."
+        (await open(password)) ? "" : "That password doesn't open this vault."
       }
     >
       <Button variant="link" type="button" onClick={() => setForgot(true)}>
         I forgot my password
+      </Button>
+      <ChooseBackup vault={vault} onChosen={setBackup} />
+    </GateForm>
+  );
+}
+
+function ChooseBackup({ vault, onChosen }: { vault: LocalVaultBridge; onChosen: (name: string) => void }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      <Button
+        variant="link"
+        type="button"
+        onClick={() => {
+          setFailed(false);
+          vault.chooseBackup().then(
+            (name) => name && onChosen(name),
+            () => setFailed(true),
+          );
+        }}
+      >
+        Restore a backup
+      </Button>
+      {failed ? (
+        <p role="alert" className="text-sm text-destructive">
+          Your files didn&apos;t open. Try again.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function RestoreForm({
+  vault,
+  backup,
+  replaces,
+  onCancel,
+}: {
+  vault: LocalVaultBridge;
+  backup: string;
+  /** There is a vault on this computer already. */
+  replaces: boolean;
+  onCancel: () => void;
+}) {
+  const [forgot, setForgot] = useState(false);
+  const aside = replaces ? " The vault that is here now is set aside on this computer, not deleted." : "";
+
+  async function restore(proof: LocalVaultProof, wrong: string) {
+    try {
+      return (await vault.restore(proof)) ? "" : wrong;
+    } catch (error) {
+      if (String(error).includes("BACKUP_NEWER")) return "This backup is from a newer One. Update One and try again.";
+      if (String(error).includes("BACKUP_INVALID")) return "This file isn't a backup of One, or it is damaged.";
+      return "The backup wasn't restored. Check that there is enough space, then try again.";
+    }
+  }
+
+  return (
+    <GateForm
+      key={forgot ? "key" : "password"}
+      title="Restore a backup"
+      text={
+        forgot
+          ? `Enter the recovery key for ${backup}, and choose a new password.${aside}`
+          : `Enter the password you had when you saved ${backup}.${aside}`
+      }
+      fields={forgot ? ["key", "new", "again"] : ["password"]}
+      action="Restore"
+      onSubmit={({ password, key, fresh }) =>
+        forgot
+          ? restore({ recoveryKey: key, newPassword: fresh }, "That recovery key doesn't fit this backup.")
+          : restore({ password }, "That password doesn't open this backup.")
+      }
+    >
+      <Button variant="link" type="button" onClick={() => setForgot(!forgot)}>
+        {forgot ? "Use my password" : "I forgot my password"}
+      </Button>
+      <Button variant="link" type="button" onClick={onCancel}>
+        Cancel
       </Button>
     </GateForm>
   );
@@ -166,7 +276,7 @@ function GateForm({
           {action}
         </Button>
       </form>
-      {children ? <div className="flex justify-center">{children}</div> : null}
+      {children ? <div className="flex flex-col items-center gap-1">{children}</div> : null}
     </main>
   );
 }

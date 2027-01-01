@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { ElementType } from "react";
 
 import { AgentHistorySidebar } from "@/components/agent/agent-history-sidebar";
-import { ClipboardList, Cpu, FileText, Globe, Lock } from "@/components/icons";
+import { ClipboardList, Cpu, Download, FileText, Globe, Lock } from "@/components/icons";
 import { BOTTOM_NAVIGATION_ICONS } from "@/components/icons/bottom-navigation-icons";
 import { LOCAL_PAGE_TITLES } from "@/components/local-one/local-page";
 import { asConversation, useLocalChatSearch } from "@/components/local-one/use-local-chat-search";
@@ -36,6 +36,7 @@ export function LocalSidebar({
   onFiles,
   onTools,
   onChangeModel,
+  onBackUp,
   onLock,
 }: {
   agent: LocalAgentBridge;
@@ -52,13 +53,24 @@ export function LocalSidebar({
   onFiles: () => void;
   onTools: () => void;
   onChangeModel: () => void;
+  onBackUp: () => void;
   onLock: () => void;
 }) {
   const search = useLocalChatSearch(agent);
   const conversations = useMemo(() => (chats ?? []).map(asConversation), [chats]);
+  const box = useRef<HTMLDivElement>(null);
+  const opened = chats?.some(({ id }) => id === chatId) ? chatId : undefined;
+
+  // The open chat may be out of view, such as a new one at the top of a list that is scrolled down.
+  useEffect(() => {
+    if (opened)
+      box.current
+        ?.querySelector("[data-agent-history-row][data-state=active]")
+        ?.scrollIntoView({ block: "nearest" });
+  }, [opened]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-one-chat-surface>
+    <div ref={box} className="flex h-full min-h-0 flex-col" data-one-chat-surface>
       <nav aria-label="Pages" className="shrink-0 space-y-0.5 px-2.5 py-3">
         {PAGES.map(({ name, label }) => {
           const { icon, activeIcon } = BOTTOM_NAVIGATION_ICONS[name];
@@ -86,10 +98,11 @@ export function LocalSidebar({
         onRenameConversation={onRenameChat}
         onDeleteConversation={onDeleteChat}
       />
-      <div className="shrink-0 space-y-0.5 border-t border-[color:var(--one-chat-divider)] px-2.5 py-2">
+      <div className="grid shrink-0 gap-0.5 border-t border-[color:var(--one-chat-divider)] px-2.5 py-2 [@media(max-height:760px)]:grid-cols-[repeat(2,minmax(0,auto))] [@media(max-height:760px)]:px-1.5">
         <SidebarRow icon={ClipboardList} label="Tasks" small onClick={onTasks} />
-        <SidebarRow icon={FileText} label="Your files" small onClick={onFiles} />
+        <SidebarRow icon={FileText} label="Your files" small active={page === "files"} onClick={onFiles} />
         <SidebarRow icon={Globe} label="Search and voice" small onClick={onTools} />
+        <SidebarRow icon={Download} label="Back up" small onClick={onBackUp} />
         <SidebarRow icon={Cpu} label="Change model" small onClick={onChangeModel} />
         <SidebarRow icon={Lock} label="Lock" small onClick={onLock} />
       </div>
@@ -116,13 +129,13 @@ function SidebarRow({
       aria-current={active ? "page" : undefined}
       onClick={onClick}
       className={cn(
-        "flex w-full items-center rounded-[12px] px-3 text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
-        small ? "min-h-8 gap-2.5 text-one-caption text-[color:var(--one-chat-meta)]" : "min-h-9 gap-3 text-one-label",
+        "flex w-full items-center rounded-[12px] text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+        small ? "min-h-8 gap-2 px-2.5 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 text-one-caption text-[color:var(--one-chat-meta)]" : "min-h-9 gap-3 px-3 text-one-label",
         active && "bg-[color:var(--one-chat-row-active)] font-medium",
       )}
     >
       <Icon aria-hidden className={cn("shrink-0", small ? "size-4" : "size-[18px]")} />
-      {label}
+      <span className="min-w-0">{label}</span>
     </button>
   );
 }

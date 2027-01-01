@@ -68,6 +68,7 @@ from hushh_mcp.services.calendar_rsvp_batch import (
     restore_receipts,
 )
 from hushh_mcp.services.calendar_schedule_service import whole_local_day
+from hushh_mcp.services.calendar_series_reply import SeriesScope
 from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
@@ -158,6 +159,8 @@ class MeetingReply(BaseModel):
     event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     response_status: Literal["accepted", "declined", "tentative"]
+    # This date, this and the later ones, or the whole repeating meeting.
+    scope: SeriesScope = "instance"
 
     @model_validator(mode="after")
     def real_day(self) -> MeetingReply:
@@ -236,6 +239,7 @@ def _invitation(item: dict[str, Any], owner: str, account: str) -> dict[str, Any
         "review_ref",
         "review_revision",
         "series_available",
+        "following_available",
         "instance_count",
         "recurrence_summary",
         "conflict_summary",
@@ -281,6 +285,24 @@ async def _snapshot(schedule: Any, owner: str, window: InvitationWindow) -> dict
     return dict(
         await schedule.invitations(
             user_id=owner, start_at=start, end_at=end, time_zone=window.time_zone
+        )
+    )
+
+
+async def _every_date(schedule: Any, owner: str, window: InvitationWindow) -> dict[str, Any]:
+    """The same window with each date of a repeating invitation on its own.
+
+    The list folds a repeating invitation into its first open date. A named invitation can be any
+    of its dates, so it is found here and never in the folded list.
+    """
+    start, end = _bounds(window)
+    return dict(
+        await schedule.invitations(
+            user_id=owner,
+            start_at=start,
+            end_at=end,
+            time_zone=window.time_zone,
+            include_window_events=True,
         )
     )
 
@@ -339,7 +361,7 @@ async def _resolve_provider_ids(
     )
     if cached is not None:
         return (str(cached[0]), str(cached[1]))
-    snapshot = await _snapshot(schedule, owner, window)
+    snapshot = await _every_date(schedule, owner, window)
     _remember_snapshot_digests(snapshot, owner=owner, account_id=account_id, subject=subject)
     return _provider_ids(snapshot, owner, subject, digest)
 
@@ -717,6 +739,11 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
         if ids is None:
             raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
         calendar_id, event_id = ids
+
+        async def current() -> None:
+            # Every date, the first one too, is written only while the owner still holds this pod.
+            await _admit_act(door)
+
         result = await schedule.respond_direct(
             user_id=owner,
             event_id=event_id,
@@ -725,6 +752,8 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
             time_zone=reply.time_zone,
             # The meeting is already on the owner's calendar; any clash is shown on their day.
             accept_conflicts=True,
+            before_write=current,
+            **({"scope": reply.scope} if reply.scope != "instance" else {}),
         )
         await _admit_act(door)
         await read_login(calendar.connections.require_current)
@@ -733,6 +762,7 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
             "email": "not_sent",
             "calendar_error": result.get("calendar_error"),
             "email_error": None,
+            **({"series": result["series"]} if result.get("series") else {}),
         }
     except HTTPException:
         raise
@@ -786,7 +816,7 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
     calendar, schedule = _schedule(draft.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, draft)
+        snapshot = await _every_date(schedule, owner, draft)
         item = _find(snapshot, owner, held.account_subject, draft.id)
         email, name = _organizer(item)
         offered = None
@@ -838,7 +868,7 @@ async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str,
     calendar, schedule = _schedule(offer.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, offer)
+        snapshot = await _every_date(schedule, owner, offer)
         item = _find(snapshot, owner, held.account_subject, offer.id)
         if item.get("response_status") != "needsAction" or item.get("can_respond") is not True:
             raise _refuse(409, "CALENDAR_INVITATION_NOT_OPEN")

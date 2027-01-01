@@ -17,6 +17,7 @@ import asyncio
 import pytest
 
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+from hushh_mcp.services.pod_binding_contract import pod_supports_device_platform
 from hushh_mcp.services.pod_request_identity_store import PodRequestIdentityStore
 from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
 from tests.test_byoc_setup_job_azure_admission_postgres import HUSHH_ID, OWNER, _Client, _server
@@ -97,3 +98,20 @@ def test_without_953_the_live_refusal_reproduces(monkeypatch):
             _claim(server, now_ms=1_000_000)
     finally:
         server.stop()
+
+
+def test_a_first_heartbeat_with_capabilities_lands_while_connecting(pg):
+    """An updated pod reports its capabilities on its first beat, before its key is pulled."""
+    _connecting(pg)
+    before = _row(pg)["backend_metadata"]
+    repo = PersonalAgentRegistryRepo(client=_Client(pg))
+    report = {"imageTag": "dev-2", "podCapabilities": {"desktop_device_platforms_v1": True}}
+    row = asyncio.run(repo.record_heartbeat(hushh_id=HUSHH_ID, observed=report))
+    assert row is not None and pod_supports_device_platform(row, "windows")
+    after = _row(pg)
+    assert after["status"] == "connecting"
+    assert after["backend_metadata"] == {**before, "observed": report}
+
+    # An older pod's beat withdraws the capability, still during the attach.
+    asyncio.run(repo.record_heartbeat(hushh_id=HUSHH_ID, observed={"imageTag": "dev-1"}))
+    assert not pod_supports_device_platform(_row(pg), "windows")

@@ -908,12 +908,14 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       });
       expect(registry.isMailProposalSettled(proposalId)).toBe(true);
 
-      // Rendered surface reflects settled disabled state & inline receipt banner.
+      // Rendered surface flips title in place from Review reply -> Sent with disabled button & inline receipt banner.
       render(<A2uiSurfaceView surfaceId="mail_draft_settle_1" surface={surface} />);
       expect(screen.getByText(msg!)).toBeInTheDocument();
+      expect(screen.queryByText("Review reply")).not.toBeInTheDocument();
       const sentBtn = screen.getByRole("button", { name: "Sent" });
       expect(sentBtn).toBeDisabled();
       expect(screen.queryByRole("button", { name: "Open composer" })).not.toBeInTheDocument();
+      expect(msg).not.toContain("—");
 
       // Replaying an already-settled mail proposal never re-sends.
       const replay = await dispatchOnce();
@@ -929,6 +931,128 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
     } finally {
       window.removeEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onWindowSettled);
       confirmSpy.mockRestore();
+      registry.resetSettledMailProposalsForTests();
+    }
+  });
+
+  it("extracts mail.open_draft fields from KeyValueList/TextBlock and settles Review email draft in place on typed send", async () => {
+    const registry = await import("@/lib/a2ui/intent-registry");
+    registry.resetSettledMailProposalsForTests();
+
+    const proposalId = "gmod_TypedSendSyncDraft_1234567890";
+    const store = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "mail_draft_typed_sync_1",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Review email draft",
+            subtitle: "Staged for your review. Nothing is sent until you confirm.",
+            capabilityAccent: "mail",
+            children: ["draft_meta", "draft_body", "actions"],
+          },
+          {
+            id: "draft_meta",
+            component: "KeyValueList",
+            rows: [
+              { label: "From", value: "owner@hussh.si" },
+              { label: "To", value: "maya@example.com" },
+              { label: "Subject", value: "Launch Checklist" },
+            ],
+          },
+          {
+            id: "draft_body",
+            component: "TextBlock",
+            text: "Everything is ready for tomorrow morning.",
+            emphasis: "body",
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            align: "end",
+            actions: [
+              {
+                label: "Open composer",
+                intent: `mail.open_draft:${proposalId}`,
+                variant: "outline",
+                density: "default",
+              },
+              {
+                label: "Review and send",
+                intent: `mail.review_send:${proposalId}`,
+                variant: "primary",
+                semanticRole: "action",
+                density: "default",
+              },
+            ],
+          },
+        ],
+        dataModel: {
+          surfaceKind: "mail_draft",
+          proposalId,
+        },
+      },
+    });
+    const surface = store.get("mail_draft_typed_sync_1")!;
+
+    // 1. Open composer recovers To / Subject / Body / Account from KeyValueList + TextBlock even when dataModel omits them.
+    const onOpenProgressiveEditor = vi.fn();
+    const openOutcome = await dispatchA2uiSurfaceIntent({
+      surfaceId: "mail_draft_typed_sync_1",
+      intent: `mail.open_draft:${proposalId}`,
+      surface,
+      onOpenProgressiveEditor,
+    });
+    expect(openOutcome.handled).toBe(true);
+    expect(onOpenProgressiveEditor).toHaveBeenCalledWith({
+      kind: "mail",
+      surfaceId: "mail_draft_typed_sync_1",
+      target: proposalId,
+      title: "Edit email draft",
+      accountEmail: "owner@hussh.si",
+      to: "maya@example.com",
+      subject: "Launch Checklist",
+      body: "Everything is ready for tomorrow morning.",
+    });
+
+    // 2. Typed send emits A2UI_SURFACE_SETTLED_EVENT and flips the card in place from Review email draft -> Sent with local timestamp receipt.
+    const settledEvents: Array<Record<string, unknown>> = [];
+    const onSettled = (event: Event) => {
+      settledEvents.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onSettled);
+    try {
+      const receipt = registry.dispatchTypedMailSendSettlement({
+        proposalId,
+        status: "sent",
+        sentAt: "Today, 9:14 AM IST",
+        surface,
+        surfaceId: "mail_draft_typed_sync_1",
+      });
+      expect(receipt).not.toBeNull();
+      expect(receipt!.message).toBe('Sent "Launch Checklist" to maya@example.com at Today, 9:14 AM IST.');
+      expect(receipt!.message).not.toContain("—");
+      expect(registry.isMailProposalSettled(proposalId)).toBe(true);
+      expect(settledEvents).toHaveLength(1);
+      expect(settledEvents[0]).toMatchObject({
+        domain: "mail",
+        proposalId,
+        status: "confirmed",
+        mailStatus: "sent",
+        message: receipt!.message,
+      });
+
+      render(<A2uiSurfaceView surfaceId="mail_draft_typed_sync_1" surface={surface} />);
+      expect(screen.queryByText("Review email draft")).not.toBeInTheDocument();
+      expect(screen.queryByText("Staged for your review. Nothing is sent until you confirm.")).not.toBeInTheDocument();
+      expect(screen.getByText(receipt!.message)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sent" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Open composer" })).not.toBeInTheDocument();
+    } finally {
+      window.removeEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onSettled);
       registry.resetSettledMailProposalsForTests();
     }
   });

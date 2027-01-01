@@ -198,10 +198,21 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 24px;
-  margin-bottom: 8px;
+  margin-top: 20px;
+  margin-bottom: 6px;
+  padding-inline: 4px;
 }
-.circleSectionLabel h3 {
+.circleSectionLabelFirst {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 0;
+  margin-bottom: 6px;
+  padding-inline: 4px;
+}
+.circleSectionLabel h3,
+.circleSectionLabelFirst h3 {
   font-size: var(--one-type-heading-size);
   font-weight: var(--one-type-heading-weight);
   line-height: var(--one-type-heading-line);
@@ -230,12 +241,18 @@
 }
 .circleIcon {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border-radius: 9999px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+@media (max-width: 350px) {
+  .circleIcon {
+    width: 32px;
+    height: 32px;
+  }
 }
 .circleText {
   flex: 1;
@@ -268,27 +285,35 @@
   color: var(--app-secondary-label);
 }
 .ideas {
-  border-top: 1px solid var(--app-separator);
-  margin-top: 24px;
-  padding-top: 8px;
+  margin-top: 20px;
 }
 .ideaHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 4px;
+  padding-inline: 4px;
 }
-.ideaToggle {
-  display: flex;
-  min-height: 44px;
-  align-items: center;
-  gap: 8px;
+.ideaHeading {
   font-size: var(--one-type-heading-size);
   font-weight: var(--one-type-heading-weight);
   line-height: var(--one-type-heading-line);
   letter-spacing: var(--one-type-heading-tracking);
-  color: var(--foreground);
-  text-align: left;
+  color: var(--app-secondary-label);
+}
+.ideaToggle {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 4px;
+  font-size: var(--one-type-action-size);
+  font-weight: var(--one-type-action-weight);
+  line-height: var(--one-type-action-line);
+  letter-spacing: var(--one-type-action-tracking);
+  color: var(--app-accent);
+  text-align: right;
 }
 .optional {
   font-size: var(--one-type-caption-size);
@@ -298,14 +323,19 @@
 .ideaRow {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 76px;
+  gap: 8px;
+  min-height: 60px;
+  padding-inline: 16px 8px;
   border-bottom: 1px solid var(--app-separator);
+}
+.ideaRow:last-child {
+  border-bottom: 0;
 }
 .ideaRow > button:first-child {
   flex: 1;
   min-width: 0;
-  min-height: 76px;
+  min-height: 60px;
+  padding-block: 10px;
   text-align: left;
 }
 .ideaRow strong {

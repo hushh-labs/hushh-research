@@ -65,7 +65,10 @@ export class Planner {
     if (this.agent.busy) return;
     const schedules = await opened.list<Schedule>("schedule");
     const schedule = schedules.find((entry) => entry.nextAt <= time);
-    if (!schedule) return this.agent.reviewOne(now);
+    if (!schedule) {
+      if (!(await this.agent.reviewOne(now)) && (await this.agent.makeFeed(now))) this.tell("feed_ready");
+      return;
+    }
     const nextAt = nextRun(schedule.nextAt, schedule.repeat, now);
     // Moved on first, so a prompt that crashes One doesn't run again at every start.
     await opened.write([
@@ -73,7 +76,13 @@ export class Planner {
         ? scheduleChange({ ...schedule, nextAt, version: schedule.version + 1 })
         : { id: schedule.id, remove: true },
     ]);
-    const done = await this.agent.runScheduled(schedule);
+    const done = await this.agent.runScheduled(schedule).catch(async (error: Error) => {
+      if (error.message !== "AGENT_BUSY") throw error;
+      // A question came first. The next look tries again.
+      await opened.write([scheduleChange(schedule)]);
+      return null;
+    });
+    if (done === null) return;
     this.tell(done ? "schedule_done" : "schedule_failed");
   }
 }

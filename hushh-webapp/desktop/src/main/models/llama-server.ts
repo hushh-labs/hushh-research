@@ -23,6 +23,7 @@ export interface LlamaServerOptions {
   engineDir: string;
   modelPath: string;
   extraPaths?: string[];
+  visionPath?: string;
   projectorPath?: string;
   modelId: string;
   contextTokens: number;
@@ -71,6 +72,10 @@ export class LlamaServer {
         if (NO_MEMORY.test(line)) this.outOfMemory = true;
       });
     });
+  }
+
+  get pid() {
+    return this.process.pid ?? null;
   }
 
   get running() {

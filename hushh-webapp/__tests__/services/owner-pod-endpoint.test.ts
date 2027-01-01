@@ -782,4 +782,6 @@ it("exposes only known connection references, never raw Puppy failure details", 
     expect(puppyAccessError(error, true)).not.toContain("synthetic-private-detail");
     expect(puppyAccessError(error, true)).not.toContain("Reference:");
   }
+  expect(puppyAccessError(new Error("TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"), true))
+    .toBe("Update your private agent before using a Windows or Linux computer.");
 });

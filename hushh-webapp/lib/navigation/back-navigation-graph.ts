@@ -26,6 +26,7 @@ import {
   resolveOnboardingCapabilityForRoute,
   ROUTES,
 } from "@/lib/navigation/routes";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { goalHref } from "@/lib/goals/goal-navigation";
 import { getOneSetupCapability } from "@/lib/onboarding/one-capabilities";
 import { resolvePublicKnowledgeTopShellTabSet } from "@/lib/navigation/top-shell-tabs";
@@ -274,7 +275,8 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     resolve: (pathname) => {
       if (pathname !== ROUTES.TERMS && pathname !== ROUTES.PRIVACY) return undefined;
       return {
-        backHref: ROUTES.LOGIN,
+        // The desktop app opens without an account, so its first screen links here, not sign-in.
+        backHref: isDesktopRuntime() ? ROUTES.HOME : ROUTES.LOGIN,
         width: "profile",
         align: "center",
         items: [

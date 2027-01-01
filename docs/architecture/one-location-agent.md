@@ -71,12 +71,16 @@ Receiving readiness requests no GPS permission and enables no location sharing.
 
 Share and Ask use the same account-ID recipient directory. Workspace refreshes
 reconcile both visible pages and retained selections, fence older page responses,
-and reload the directory. A connected person's missing receiving key is shown as
-`Connected · Location receiving unavailable`, never as an invitation requirement.
-The person's action sheet retains Ask and Manage connection. Ask may still send a
-consent request to that person without disclosing coordinates; private sharing
-requires their registered public key and revalidates the complete audience before
-submission. Contact matches never merge different account IDs by display name.
+and reload the directory. A connected person's missing receiving key is shown
+plainly as `Needs to open One` in a separated `Not ready yet` section at the
+bottom of Share (never with a public `Send link` override or an invitation
+requirement). On People, unready connected people omit the unavailable `Share`
+quick action while keeping `Ask` active; tapping the person opens their action
+sheet with `Ask for location` and `Manage connection` without discarding an
+in-progress Share selection. Ask may still send a consent request to that person
+without disclosing coordinates; private sharing requires their registered public
+key and revalidates the complete audience before submission. Contact matches
+never merge different account IDs by display name.
 
 After a material recipient-key change commits, a fresh read captures direct and
 Circle viewers and sends the existing silent `connection_graph_changed` doorbell.

@@ -52,9 +52,9 @@ desktop/src/main/     the app's own process
   account/            signing in, One's servers, and answers from the browser
   models/             hardware check, model download and the model server
   vault/              the key store and encrypted storage
+  agent/              One's own work without the internet: tools, cards, files and folders, the Feed and backups
   bank/               Plaid, in a window of its own that can't reach One or its sign-in
   location/           where the person is: the Mac's own service, or Chromium's on Windows
-  agent/              One's own work without the internet: files, tools and cards
   voice/              the listening model, and turning speech into text
   notifications/      One's messages and calls, also while the window is hidden
 desktop/src/preload/  what One's pages can see of the app
@@ -76,6 +76,14 @@ Without an account, nothing leaves this computer: `/api` answers 404 and other s
 - **One's servers** (`cloud.ts`): `/api` goes to One's website as it streams, without cookies. The person's private agent is reached directly.
 - **Google and other providers** (`returns.ts`, `waiting-popup.ts`): their page opens in the system browser. It returns to One's website as on the web, and `proxy.ts` hands the answer back to the popup that waits in the app. A provider whose address doesn't carry its own return calls `expectPopupReturn` or `leaveForProvider` first. Use `oneWebOrigin()` instead of `window.location.origin` for an address that a server or a provider sees.
 - **Not there yet:** a new account's phone check and Google Drive's file picker need the browser.
+
+## The vault's entries
+
+Everything is one sealed entry in `one.db`, with a kind and a parent. Removing an entry removes what belongs to it.
+
+- **Files** (`agent/library.ts`): an `item` is a file or a folder. Its `content` is kept in parts, and its `words` are what One and the search read. Pictures sent in a chat are entries of their own, so the chat stays quick to open.
+- **Backups** (`agent/backup.ts`, `vault/store.ts`): a backup is a sealed copy that opens with the password or recovery key of that day. The app's own process asks for the file, so a page never names one. Restoring sets the old vault aside as `one-before-<time>.db` and never deletes it.
+- **The Feed** (`agent/feed.ts`): once a day, when nobody waits, the model writes a few ideas from memory. Lines about health, money and similar things are left out before it reads them.
 
 ## Local models
 
