@@ -65614,14 +65614,13 @@
   ],
   "semantic_diff": {
     "added": [
-      "screens:screen:/desktop/continue",
-      "screens:screen:/desktop/sign-in"
+      "screens:screen:/desktop/continue"
     ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": "6906115c581de4b2",
+    "from_revision": "d9f6108dbe6547cc",
     "migrated": [],
     "removed": []
   },
