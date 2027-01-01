@@ -34,7 +34,7 @@ from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 from hushh_mcp.services.pod_config import record_pod_config
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_REDACTION_CATALOG_SHA256 = "9e59eaed4cdc522819af08fe14057b2bd15ecdbe06a8c1571cf06b2eb9dd031f"
+_REDACTION_CATALOG_SHA256 = "574312316dc4f2ec8a266ec2380e01c730511d31c826e48d462bd57efa69f407"
 
 _OWNER = {"hushh_id": "test-pod", "owner_user_id": "test-owner"}
 # Legacy 47c209a982b2 writers guaranteed only these three core pages (predating style.md).
@@ -80,7 +80,11 @@ async def _put(markdown, when):
 @pytest.mark.asyncio
 async def test_legacy_three_page_replacement_cannot_erase_style_or_advance_deletions(owner_log):
     original = _LEGACY_THREE + _STYLE + _TOPIC
-    assert (await _put(original, _EARLY)).json() == {"stored": True, "provenanceVersion": 1}
+    assert (await _put(original, _EARLY)).json() == {
+        "stored": True,
+        "provenanceVersion": 1,
+        "sensitivityVersion": 1,
+    }
     keys = (documents.MEMORY_DOCUMENT_KEY, documents.MEMORY_DELETIONS_KEY)
     before = [await owner_log.object_store.get_with_generation(key) for key in keys]
     proposal = (
@@ -96,21 +100,32 @@ async def test_legacy_three_page_replacement_cannot_erase_style_or_advance_delet
 
 @pytest.mark.asyncio
 async def test_legacy_three_page_create_upgrade_explicit_edit_and_clear(owner_log):
-    assert (await _put(_LEGACY_THREE, _EARLY)).json() == {"stored": True, "provenanceVersion": 1}
+    assert (await _put(_LEGACY_THREE, _EARLY)).json() == {
+        "stored": True,
+        "provenanceVersion": 1,
+        "sensitivityVersion": 1,
+    }
     assert (await _put(_LEGACY_THREE + _STYLE, _LATE)).json() == {
         "stored": True,
         "provenanceVersion": 1,
+        "sensitivityVersion": 1,
     }
-    assert (await _put(_LEGACY_THREE, _EARLY)).json() == {"stored": False, "provenanceVersion": 1}
+    assert (await _put(_LEGACY_THREE, _EARLY)).json() == {
+        "stored": False,
+        "provenanceVersion": 1,
+        "sensitivityVersion": 1,
+    }
     edited = _LEGACY_THREE + "<!-- PAGE: style -->\n# style.md\n"
     assert (await _put(edited, "2026-01-01T03:00:00Z")).json() == {
         "stored": True,
         "provenanceVersion": 1,
+        "sensitivityVersion": 1,
     }
     assert (await documents.read_memory_document(owner_log, **_OWNER)).markdown == edited
     assert (await _put(None, "2026-01-01T04:00:00Z")).json() == {
         "stored": True,
         "provenanceVersion": 1,
+        "sensitivityVersion": 1,
     }
     assert (await documents.read_memory_document(owner_log, **_OWNER)).markdown is None
 
@@ -119,7 +134,11 @@ async def test_legacy_three_page_create_upgrade_explicit_edit_and_clear(owner_lo
 async def test_legacy_stale_writer_rechecks_style_after_another_device_upgrades(
     owner_log, monkeypatch
 ):
-    assert (await _put(_LEGACY_THREE, _EARLY)).json() == {"stored": True, "provenanceVersion": 1}
+    assert (await _put(_LEGACY_THREE, _EARLY)).json() == {
+        "stored": True,
+        "provenanceVersion": 1,
+        "sensitivityVersion": 1,
+    }
     objects = owner_log.object_store
     put = objects.put_if_generation
 
@@ -128,6 +147,7 @@ async def test_legacy_stale_writer_rechecks_style_after_another_device_upgrades(
         assert (await _put(_LEGACY_THREE + _STYLE, _LATE)).json() == {
             "stored": True,
             "provenanceVersion": 1,
+            "sensitivityVersion": 1,
         }
         return await put(key, value, generation)
 
@@ -151,7 +171,11 @@ async def test_four_core_file_pages_parity_with_memory_core_5e693d3bed29(owner_l
     for slug in CORE_PAGES:
         assert f"<!-- PAGE: {slug} -->" in manifest.system_instruction
 
-    assert (await _put(_FOUR_CORE, _EARLY)).json() == {"stored": True, "provenanceVersion": 1}
+    assert (await _put(_FOUR_CORE, _EARLY)).json() == {
+        "stored": True,
+        "provenanceVersion": 1,
+        "sensitivityVersion": 1,
+    }
     stored = await documents.read_memory_document(owner_log, **_OWNER)
     assert stored is not None and stored.markdown == _FOUR_CORE
 
@@ -168,7 +192,11 @@ async def test_four_core_file_pages_parity_with_memory_core_5e693d3bed29(owner_l
     updated = _FOUR_CORE.replace("Likes tea.", "Likes oolong tea.").replace(
         "Lead with dates.", "Lead with dates and action items."
     )
-    assert (await _put(updated, _LATE)).json() == {"stored": True, "provenanceVersion": 1}
+    assert (await _put(updated, _LATE)).json() == {
+        "stored": True,
+        "provenanceVersion": 1,
+        "sensitivityVersion": 1,
+    }
     reloaded = await documents.read_memory_document(owner_log, **_OWNER)
     assert reloaded is not None and reloaded.markdown == updated
 
@@ -316,6 +344,7 @@ async def test_pod_hermes_flat_v1_positive_parity_vectors_and_four_core_pages(
         assert (await _put(opened["markdown"], _EARLY)).json() == {
             "stored": True,
             "provenanceVersion": 1,
+            "sensitivityVersion": 1,
         }
         stored = await documents.read_memory_document(owner_log, **_OWNER)
         assert stored is not None and stored.markdown == opened["markdown"]

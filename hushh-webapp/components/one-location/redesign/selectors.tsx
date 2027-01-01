@@ -9,7 +9,6 @@
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 import { CheckIcon, ChevronDownIcon, Search } from "@/components/icons";
 
 import {
@@ -20,10 +19,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+  Popover,
+  PopoverContent as UnscopedPopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   FormLabel,
   InputValue,
@@ -47,6 +46,7 @@ import {
 import { withLocationTypography } from "./location-typography";
 
 const SelectContent = withLocationTypography(UnscopedSelectContent);
+const PopoverContent = withLocationTypography(UnscopedPopoverContent);
 
 export const LOCATION_SEARCH_INPUT_CLASSNAME =
   "ui-text-input-value h-11 w-full rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-10 pr-4 text-[color:var(--app-label)] shadow-none outline-none transition-shadow placeholder:text-[color:var(--app-secondary-label)] focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-inset focus:ring-[color:var(--app-accent-ring)] [&::-webkit-search-cancel-button]:appearance-none";
@@ -440,24 +440,25 @@ export function ReasonChips({
   onChange: (next: ReasonValue) => void;
   label?: string;
   optional?: boolean;
-  /** Both legacy presentations now use the same inline picker. */
+  /** Both legacy presentations now use the same floating dropdown menu. */
   presentation?: "buttons" | "select";
   placeholder?: string;
 }) {
   const labelId = useId();
   const valueId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const listboxId = useId();
+  const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const optionsRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const closePicker = useCallback(() => {
-    setExpanded(false);
+    setOpen(false);
     triggerRef.current?.focus();
   }, []);
 
-  // Ask details owns depth 2. Its inline choice closes before that step unwinds.
+  // Ask details owns depth 2. Its dropdown closes before that step unwinds.
   useBackLayer(
     ROUTES.ONE_LOCATION,
-    expanded ? 3 : 0,
+    open ? 3 : 0,
     () => {
       closePicker();
       return true;
@@ -466,27 +467,32 @@ export function ReasonChips({
   );
 
   useEffect(() => {
-    if (!expanded) return;
-    const selected = optionsRef.current?.querySelector<HTMLButtonElement>(
-      '[role="radio"][aria-checked="true"]',
+    if (!open) return;
+    const selected = listRef.current?.querySelector<HTMLButtonElement>(
+      '[role="option"][aria-selected="true"]',
     );
     (
-      selected ?? optionsRef.current?.querySelector<HTMLButtonElement>("button")
-    )?.focus();
-  }, [expanded]);
+      selected ?? listRef.current?.querySelector<HTMLButtonElement>('[role="option"]')
+    )?.focus({ preventScroll: true });
+  }, [open]);
+
+  const moveFocus = (delta: number) => {
+    const items = Array.from(
+      listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [],
+    );
+    if (!items.length) return;
+    const currentIndex = items.findIndex((item) => item === document.activeElement);
+    const nextIndex =
+      currentIndex < 0
+        ? delta > 0
+          ? 0
+          : items.length - 1
+        : (currentIndex + delta + items.length) % items.length;
+    items[nextIndex]?.focus({ preventScroll: true });
+  };
 
   return (
-    <Collapsible
-      open={expanded}
-      onOpenChange={setExpanded}
-      className="flex flex-col gap-2"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !expanded) return;
-        event.preventDefault();
-        event.stopPropagation();
-        closePicker();
-      }}
-    >
+    <div className="flex flex-col gap-2">
       {label ? (
         <div className="flex flex-wrap items-baseline gap-x-1.5">
           <FormLabel as="p" id={labelId}>
@@ -499,75 +505,122 @@ export function ReasonChips({
           ) : null}
         </div>
       ) : null}
-      <CollapsibleTrigger
-        ref={triggerRef}
-        aria-label={label || "Reason"}
-        aria-describedby={valueId}
-        className="flex h-11 w-full items-center justify-between gap-2 rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
-          setExpanded(true);
-        }}
-      >
-        <InputValue as="span" id={valueId}>
-          {value ?? placeholder}
-        </InputValue>
-        <ChevronDownIcon
-          aria-hidden="true"
-          className={cn(
-            "size-4 shrink-0 text-[color:var(--app-secondary-label)]",
-            expanded && "rotate-180",
-          )}
-        />
-      </CollapsibleTrigger>
-      {expanded ? (
-        <CollapsibleContent>
-          <ToggleGroupPrimitive.Root
-            ref={optionsRef}
-            type="single"
-            value={value ?? ""}
-            onValueChange={(next) => {
-              if (next) onChange(next as ReasonValue);
-              closePicker();
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            ref={triggerRef}
+            type="button"
+            role="combobox"
+            aria-label={label || "Reason"}
+            aria-describedby={valueId}
+            aria-expanded={open}
+            aria-haspopup="listbox"
+            aria-controls={listboxId}
+            className="flex h-11 w-full items-center justify-between gap-2 rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              event.preventDefault();
+              setOpen(true);
             }}
-            role="radiogroup"
+          >
+            <InputValue
+              as="span"
+              id={valueId}
+              className={cn(!value && "text-[color:var(--app-secondary-label)]")}
+            >
+              {value ?? placeholder}
+            </InputValue>
+            <ChevronDownIcon
+              aria-hidden="true"
+              className={cn(
+                "size-4 shrink-0 text-[color:var(--app-secondary-label)]",
+                open && "rotate-180",
+              )}
+            />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          swipeToDismiss={false}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            const selected = listRef.current?.querySelector<HTMLButtonElement>(
+              '[role="option"][aria-selected="true"]',
+            );
+            (
+              selected ?? listRef.current?.querySelector<HTMLButtonElement>('[role="option"]')
+            )?.focus({ preventScroll: true });
+          }}
+          onEscapeKeyDown={(event) => {
+            event.preventDefault();
+            closePicker();
+          }}
+          className="w-[var(--radix-popover-trigger-width)] min-w-[12rem] overflow-hidden rounded-[14px] border border-[color:var(--app-separator)] bg-popover p-1.5 text-popover-foreground shadow-md"
+        >
+          <div
+            ref={listRef}
+            id={listboxId}
+            role="listbox"
             aria-labelledby={label ? labelId : undefined}
             aria-label={label ? undefined : "Reason"}
-            className="grid grid-cols-1 gap-2 min-[390px]:grid-cols-2"
+            className="flex flex-col gap-0.5"
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                moveFocus(1);
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                moveFocus(-1);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closePicker();
+              }
+            }}
           >
-            {REASON_CHIPS.map((reason) => (
-              <ToggleGroupPrimitive.Item
-                key={reason}
-                value={reason}
-                className={cn(
-                  "flex min-h-11 min-w-0 items-center justify-between gap-1 rounded-[14px] border px-2 py-2 text-left transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
-                  reason === value
-                    ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
-                    : "border-[color:var(--app-separator)] bg-[color:var(--app-neutral-fill)] text-foreground hover:border-[color:var(--app-accent-ring)] hover:bg-[color:var(--app-neutral-fill-strong)]",
-                )}
-              >
-                <InputValue
-                  as="span"
-                  data-connect-role="choice-option"
-                  data-selected={reason === value}
+            {REASON_CHIPS.map((reason) => {
+              const selected = reason === value;
+              return (
+                <button
+                  key={reason}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    if (reason !== value) onChange(reason);
+                    closePicker();
+                  }}
                   className={cn(
-                    "shrink-0 whitespace-nowrap",
-                    reason === value && "[--app-label:var(--app-accent)]",
+                    "flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left transition-colors touch-manipulation outline-none focus-visible:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)]",
+                    selected
+                      ? "bg-[color-mix(in_srgb,var(--app-accent)_10%,transparent)] text-[color:var(--app-accent)]"
+                      : "text-popover-foreground hover:bg-[color-mix(in_srgb,var(--app-accent)_8%,transparent)]",
                   )}
                 >
-                  {reason}
-                </InputValue>
-                <CheckIcon
-                  aria-hidden="true"
-                  className={cn("size-3.5 shrink-0", reason !== value && "invisible")}
-                />
-              </ToggleGroupPrimitive.Item>
-            ))}
-          </ToggleGroupPrimitive.Root>
-        </CollapsibleContent>
-      ) : null}
-    </Collapsible>
+                  <InputValue
+                    as="span"
+                    data-connect-role="choice-option"
+                    data-selected={selected}
+                    className={cn(
+                      "min-w-0 flex-1 break-words",
+                      selected && "[--app-label:var(--app-accent)]",
+                    )}
+                  >
+                    {reason}
+                  </InputValue>
+                  <CheckIcon
+                    aria-hidden="true"
+                    className={cn("size-4 shrink-0", !selected && "invisible")}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
 

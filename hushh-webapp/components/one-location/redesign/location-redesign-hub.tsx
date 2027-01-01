@@ -46,6 +46,7 @@ import { resolveLocationRecoveryGuide } from "@/lib/one-location/location-permis
 
 import {
   Loader2,
+  ContactsBookIcon,
   Copy,
   Link2,
   Pencil,
@@ -68,6 +69,10 @@ import {
 import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 import { isLocationRequestPending } from "@/lib/one-location/request-expiry";
 import { filterPeopleByQuery } from "@/lib/one-location/people-search";
+import {
+  formatPhoneLastFourHint,
+  hasHumanPersonName,
+} from "@/lib/connections/person-label";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import {
   formatLocationDurationLabel,
@@ -93,7 +98,6 @@ import {
   shareReplacementsLosingTime,
 } from "@/lib/one-location/share-replacement";
 import {
-  FindPersonSearchIcon,
   ManageConnectionsIcon,
 } from "@/components/icons/ui/people-action-icons";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
@@ -1159,9 +1163,24 @@ function recipientDisambiguator(
     typeof recipient.maskedPhone === "string"
       ? recipient.maskedPhone.trim()
       : "";
-  if (phone) return phone;
+  if (phone) return formatPhoneLastFourHint(phone) ?? phone;
   return null;
 }
+
+function recipientRowIdentityHint(
+  recipient: OneLocationRecipient,
+  hasDuplicateName: boolean,
+): string | null {
+  if (!hasHumanPersonName(recipient)) {
+    return (
+      formatPhoneLastFourHint(recipient.maskedPhone) ??
+      recipientDisambiguator(recipient)
+    );
+  }
+  return hasDuplicateName ? recipientDisambiguator(recipient) : null;
+}
+
+const UNREADY_RECIPIENT_STATUS_COPY = "Needs to open One";
 
 function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
   if (!circleCount && !contactCount) {
@@ -1827,10 +1846,8 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
             setStep={setShareStep}
             onClose={closeShareFlow}
             onOpenCircle={(circleId) => openCircleDetail(circleId, "push")}
-            onSendTemporaryLink={() => {
-              resetShareDraft();
-              closeFlow("links");
-            }}
+            onAskPerson={openAskFlowForPerson}
+            onManageConnections={() => router.push(ROUTES.CONNECT)}
           />
         ) : flow === "ask" ? (
           <AskFlow
@@ -4596,6 +4613,7 @@ function LocationSettingsFlow({
                   variant="text"
                   size="standard"
                   onClick={() => setScopeSheetOpen(false)}
+                  className="bg-transparent text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
                 >
                   Cancel
                 </Button>
@@ -5381,12 +5399,14 @@ function PersonActionsDialog({
   userId,
   open,
   name,
+  identityHint,
   photoUrl,
   verified,
   status,
   shareReady,
   pendingRequest,
   withdrawingRequestId,
+  nativeFlow,
   onOpenChange,
   onShare,
   onAsk,
@@ -5398,12 +5418,14 @@ function PersonActionsDialog({
   userId?: string;
   open: boolean;
   name: string;
+  identityHint?: string | null;
   photoUrl?: string | null;
   verified?: boolean;
   status: PeopleDirectoryStatus;
   shareReady: boolean;
   pendingRequest: OneLocationAccessRequest | null;
   withdrawingRequestId: string | null;
+  nativeFlow?: "share";
   onOpenChange: (open: boolean) => void;
   onShare: () => void;
   onAsk: () => void;
@@ -5512,7 +5534,39 @@ function PersonActionsDialog({
   }
 
   return (
-    <NativeLocationLayer tab="people" nested when={open} title={name} viewKey={`person:${name}`} sections={[{ key: "identity", rows: [{ key: "person", label: name, detail: [status.label, !shareReady ? "Location receiving unavailable" : undefined].filter(Boolean).join(" · "), person: { name, photoUrl, verified } }] }, { key: "actions", rows: [...nativeRows, { key: "close", label: "Close", run: () => onOpenChange(false) }] }]}><Dialog modal open={open && !native} onOpenChange={onOpenChange}>
+    <NativeLocationLayer
+      {...(nativeFlow ? { flow: nativeFlow } : { tab: "people" as const })}
+      nested
+      when={open}
+      title={name}
+      viewKey={`person:${name}`}
+      sections={[
+        {
+          key: "identity",
+          rows: [
+            {
+              key: "person",
+              label: name,
+              detail: [
+                identityHint,
+                status.label,
+                !shareReady ? UNREADY_RECIPIENT_STATUS_COPY : undefined,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              person: { name, photoUrl, verified },
+            },
+          ],
+        },
+        {
+          key: "actions",
+          rows: [
+            ...nativeRows,
+            { key: "close", label: "Close", run: () => onOpenChange(false) },
+          ],
+        },
+      ]}
+    ><Dialog modal open={open && !native} onOpenChange={onOpenChange}>
       <DialogContent
         aria-label={`Location actions for ${name}`}
         className="max-w-[420px] rounded-[24px] p-0 [&>[data-slot=dialog-close]]:min-h-11 [&>[data-slot=dialog-close]]:min-w-11"
@@ -5529,12 +5583,13 @@ function PersonActionsDialog({
               <DialogTitle data-location-type-role="overlay-title" className="break-words text-[20px] font-semibold leading-[25px] tracking-[-0.3px]">
                 {name}
               </DialogTitle>
-              {status.label || !shareReady ? (
+              {identityHint || status.label || !shareReady ? (
                 <DialogDescription data-location-type-role="task-description" className="mt-0.5 space-y-2 text-[15px] leading-5 text-[color:var(--app-secondary-label)]">
+                  {identityHint ? <span className="block">{identityHint}</span> : null}
                   {status.label ? <span className="block">{status.label}</span> : null}
                   {!shareReady ? (
                     <span className="block">
-                      {`${name} is connected on One. Location receiving is unavailable.`}
+                      {`${name} is connected on One, but needs to open One before you can share your location privately. You can still ask for their location.`}
                     </span>
                   ) : null}
                 </DialogDescription>
@@ -5801,12 +5856,12 @@ export function PeopleHub({
         onClick={() => vm.onSyncContacts()}
         className="min-h-11 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill)]"
       >
-        <FindPersonSearchIcon aria-hidden="true" className="mr-1.5 size-5 shrink-0" />
+        <ContactsBookIcon aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
         {vm.busy === "contactSync"
-          ? "Finding contacts"
+          ? "Syncing contacts"
           : vm.contactSyncSummary
             ? "Sync contacts again"
-            : "Find contacts"}
+            : "Sync contacts"}
       </Button>
       {vm.contactSyncSummary && vm.onViewContactSyncResults ? (
         <Button
@@ -5843,6 +5898,13 @@ export function PeopleHub({
         pendingRequest: pendingRequestByOwnerId.get(person.userId) ?? null, countdownLabel: vm.expiresCountdownLabel, locationPaused: isPeopleLocationPaused });
       const pending = pendingRequestByOwnerId.get(person.userId) ?? null;
       const ready = vm.isRecipientShareReady(person);
+      const personIdentityHint = recipientRowIdentityHint(person, false);
+      const nativeDetail = [
+        personIdentityHint,
+        status.label ?? (!ready ? UNREADY_RECIPIENT_STATUS_COPY : null),
+      ]
+        .filter(Boolean)
+        .join(" · ") || undefined;
       const command = (key: string, label: string, run: () => unknown, destructive = false) => ({ key: `menu:${key}:${person.userId}`, label, run, placement: "menu" as const, tone: destructive ? "danger" as const : "ghost" as const });
       const menu = status.kind === "both" ? [command("view", "View their location", onOpenSharedWithMe), command("manage", "Manage my sharing", onOpenActiveShares)] :
         status.kind === "outgoing" ? [command("manage", "Manage my sharing", onOpenActiveShares), ...(!pending ? [command("ask", "Ask for location", () => onStartAsk(person.userId))] : [])] :
@@ -5850,11 +5912,11 @@ export function PeopleHub({
         status.kind === "pending" && pending ? [{ ...command("cancel", "Cancel request", () => vm.onWithdrawRequest(pending.id), true), enabled: vm.withdrawingRequestId !== pending.id, pending: vm.withdrawingRequestId === pending.id }, ...(ready ? [command("share", "Share my location", () => onStartShare(person.userId))] : [])] :
         ready ? [command("share", "Share my location", () => onStartShare(person.userId)), command("ask", "Ask for location", () => onStartAsk(person.userId))] :
         [command("ask", "Ask for location", () => onStartAsk(person.userId)), command("connection", "Manage connection", onAddConnections)];
-      return { key: person.userId, label: vm.recipientLabel(person), detail: status.label ?? undefined, menuOnTap: true,
+      return { key: person.userId, label: vm.recipientLabel(person), detail: nativeDetail, menuOnTap: true,
         person: { name: vm.recipientLabel(person), photoUrl: person.photoUrl, verified: Boolean(person.isRia), active: status.active },
         run: () => setSelectedPersonId(person.userId),
         inlineActions: [
-          { key: `share:${person.userId}`, label: "Share", tone: "ghost" as const, run: () => vm.isRecipientShareReady(person) ? onStartShare(person.userId) : setSelectedPersonId(person.userId) },
+          ...(ready ? [{ key: `share:${person.userId}`, label: "Share", tone: "ghost" as const, run: () => onStartShare(person.userId) }] : []),
           { key: `ask:${person.userId}`, label: "Ask", tone: "ghost" as const, run: () => onStartAsk(person.userId) },
           ...menu,
         ] };
@@ -5864,7 +5926,7 @@ export function PeopleHub({
       ...((currentNativePage + 1) * 24 < filtered.length ? [{ key: "next-page", label: "Next people", run: () => setNativePage(currentNativePage + 1) }] : []),
       ...(!filtered.length ? [{ key: "find-people", label: "Find or invite someone", run: () => hasSearch ? requestInternalAppNavigation({ href: peopleConnectRecoveryHref(vm.recipientSearch), replace: false, scroll: false, source: "tap", transitionMode: "full" }) : onAddConnections(), web: true }] : []),
       ...(vm.recipientPageHasMore ? [{ key: "more", label: vm.recipientPageLoading ? "Loading more" : "Load more people", pending: vm.recipientPageLoading, enabled: !vm.recipientPageLoading, run: vm.onLoadMoreRecipients }] : []),
-      { key: "sync", label: vm.contactSyncSummary ? "Sync contacts again" : "Find contacts", pending: vm.busy === "contactSync", enabled: vm.busy !== "contactSync", run: vm.onSyncContacts, web: true },
+      { key: "sync", label: vm.contactSyncSummary ? "Sync contacts again" : "Sync contacts", pending: vm.busy === "contactSync", enabled: vm.busy !== "contactSync", run: vm.onSyncContacts, web: true },
       ...(vm.contactSyncSummary && vm.onViewContactSyncResults ? [{ key: "sync-results", label: "View contact sync results", run: vm.onViewContactSyncResults, web: true }] : []),
       { key: "invite", label: "Invite to One", run: onInvite },
       { key: "connections", label: "Manage connections", run: onAddConnections, web: true },
@@ -5947,9 +6009,11 @@ export function PeopleHub({
                 const needsDisambiguator =
                   (peopleDisplayNameCounts.get(nameKey) ?? 0) >= 2 ||
                   (Boolean(ownerDisplayKey) && nameKey === ownerDisplayKey);
-                const disambiguator = needsDisambiguator
-                  ? recipientDisambiguator(recipient)
-                  : null;
+                const shareReady = vm.isRecipientShareReady(recipient);
+                const identityHint = recipientRowIdentityHint(
+                  recipient,
+                  needsDisambiguator,
+                );
                 const outgoingGroup =
                   ownerGroupsByUserId.get(recipient.userId) ?? null;
                 const status = peopleDirectoryStatus({
@@ -5971,11 +6035,12 @@ export function PeopleHub({
                   status.label && outgoingEndsAtMs !== null
                     ? `${status.label} · Ends ${formatShareEndsAt(outgoingEndsAtMs, vm.nowMs)}`
                     : status.label;
-                const composedSubtitle = disambiguator
-                  ? statusWithEnd
-                    ? `${disambiguator} · ${statusWithEnd}`
-                    : disambiguator
-                  : statusWithEnd;
+                const effectiveStatus =
+                  statusWithEnd ??
+                  (!shareReady ? UNREADY_RECIPIENT_STATUS_COPY : null);
+                const composedSubtitle =
+                  [identityHint, effectiveStatus].filter(Boolean).join(" · ") ||
+                  null;
                 const isActivelySharing =
                   Boolean(outgoingGroup) &&
                   (status.kind === "outgoing" || status.kind === "both");
@@ -5994,7 +6059,11 @@ export function PeopleHub({
                     first={index === 0}
                     onOpen={() => setSelectedPersonId(recipient.userId)}
                     onAsk={() => onStartAsk(recipient.userId)}
-                    onShare={!isActivelySharing ? () => onStartShare(recipient.userId) : undefined}
+                    onShare={
+                      !isActivelySharing && shareReady
+                        ? () => onStartShare(recipient.userId)
+                        : undefined
+                    }
                     onStop={
                       isActivelySharing
                         ? () =>
@@ -6016,8 +6085,7 @@ export function PeopleHub({
                       vm.revokingGrantId === singleOutgoingGrant?.id
                     }
                     stopLabel={singleOutgoingGrant ? "Stop" : "Manage"}
-                    onShareUnavailable={() => setSelectedPersonId(recipient.userId)}
-                    shareReady={vm.isRecipientShareReady(recipient)}
+                    shareReady={shareReady}
                   />
                 );
               })}
@@ -6072,6 +6140,7 @@ export function PeopleHub({
         <PersonActionsDialog userId={selectedPerson.userId}
           open={Boolean(selectedPerson)}
           name={selectedPersonName}
+          identityHint={recipientRowIdentityHint(selectedPerson, false)}
           photoUrl={selectedPerson.photoUrl}
           verified={Boolean(selectedPerson.isRia)}
           status={selectedPersonStatus}
@@ -7119,14 +7188,16 @@ function ShareFlow({
   setStep,
   onClose,
   onOpenCircle,
-  onSendTemporaryLink,
+  onAskPerson,
+  onManageConnections,
 }: {
   vm: LocationHubViewModel;
   step: "person" | "details";
   setStep: (s: "person" | "details") => void;
   onClose: () => void;
   onOpenCircle?: (circleId: string) => void;
-  onSendTemporaryLink?: () => void;
+  onAskPerson?: (recipientId: string) => void;
+  onManageConnections?: () => void;
 }) {
   // Ticks the "access ends" line so a screen left open for a while does not
   // quote a time that has already slipped past.
@@ -7219,10 +7290,24 @@ function ShareFlow({
   const notSharing = filtered.filter(
     (recipient) => !activeOrdinaryGrantByRecipientId.has(recipient.userId),
   );
+  const readyToShare = notSharing.filter((recipient) =>
+    vm.isRecipientShareReady(recipient),
+  );
+  const notReadyToShare = notSharing.filter(
+    (recipient) => !vm.isRecipientShareReady(recipient),
+  );
+  const [inspectedUnreadyId, setInspectedUnreadyId] = useState<string | null>(
+    null,
+  );
+  const inspectedUnreadyPerson = inspectedUnreadyId
+    ? (notReadyToShare.find(
+        (recipient) => recipient.userId === inspectedUnreadyId,
+      ) ?? null)
+    : null;
   /**
-   * One row shape for both groups. Two copies of this JSX would be two places
-   * for the select behaviour, the disabled rule and the accessible name to
-   * drift apart, on a control whose whole job is to be unambiguous.
+   * One row shape for all three Share picker sections (Already sharing,
+   * ready People, and quiet Not ready yet). Keeping selection, accessibility,
+   * and unready inspection in one renderer prevents drift across sections.
    */
   const renderShareRecipientRow = (
     r: OneLocationRecipient,
@@ -7237,13 +7322,13 @@ function ShareFlow({
     const hasDuplicateName =
       (displayNameCounts.get(labelKey) ?? 0) >= 2 ||
       (Boolean(ownerDisplayKey) && labelKey === ownerDisplayKey);
-    const disambiguator = hasDuplicateName ? recipientDisambiguator(r) : null;
+    const identityHint = recipientRowIdentityHint(r, hasDuplicateName);
     const secondaryDescription = activeGrant ? (
       activeGrant.durationMode === "until_stopped" ? (
-        disambiguator ? `${disambiguator} · Until you stop` : "Until you stop"
-      ) : disambiguator ? (
+        identityHint ? `${identityHint} · Until you stop` : "Until you stop"
+      ) : identityHint ? (
         <>
-          <span>{disambiguator}</span>
+          <span>{identityHint}</span>
           <span aria-hidden="true"> · </span>
           <ShareCountdownText expiresAt={activeGrant.expiresAt} />
         </>
@@ -7251,30 +7336,30 @@ function ShareFlow({
         <ShareCountdownText expiresAt={activeGrant.expiresAt} />
       )
     ) : includedThroughCircle ? (
-      disambiguator
-        ? `${disambiguator} · Included through ${includedThroughCircle.circle.name}`
+      identityHint
+        ? `${identityHint} · Included through ${includedThroughCircle.circle.name}`
         : `Included through ${includedThroughCircle.circle.name}`
     ) : ready ? (
-      disambiguator ?? undefined
-    ) : disambiguator ? (
-      `${disambiguator} · Connected · Location receiving unavailable`
+      identityHint ?? undefined
     ) : (
-      "Connected · Location receiving unavailable"
+      [identityHint, UNREADY_RECIPIENT_STATUS_COPY].filter(Boolean).join(" · ")
     );
     return (
       <SettingsRow leadingInteractive
-        trailingInteractive={!ready && !alreadyHasLocationShare && Boolean(onSendTemporaryLink)}
         key={r.userId}
         layout="person"
-        disabled={alreadyHasLocationShare || (!ready && !onSendTemporaryLink)}
+        disabled={alreadyHasLocationShare}
         className={cn(
           "[&>.grid]:!min-h-[48px] [&>.grid]:!px-3.5 [&>.grid]:!py-1.5 after:!left-[62px]",
           selected && ready && !alreadyHasLocationShare && "bg-[color:var(--app-accent)]/[0.06]",
+          !ready && !alreadyHasLocationShare && "opacity-85",
         )}
         onClick={
-          ready && !alreadyHasLocationShare
-            ? () => vm.toggleShareRecipient(r.userId, "share_flow")
-            : undefined
+          alreadyHasLocationShare
+            ? undefined
+            : ready
+              ? () => vm.toggleShareRecipient(r.userId, "share_flow")
+              : () => setInspectedUnreadyId(r.userId)
         }
         ariaPressed={
           ready && !alreadyHasLocationShare ? selected : undefined
@@ -7283,14 +7368,14 @@ function ShareFlow({
           alreadyHasLocationShare
             ? `${label} is already sharing your location`
             : ready
-            ? selected
-              ? includedThroughCircle
-                ? `Remove ${label} as an individual contact; they will still be included through ${includedThroughCircle.circle.name}`
-                : `Deselect ${label} for private sharing`
-              : includedThroughCircle
-                ? `Also select ${label} as an individual contact; already included through ${includedThroughCircle.circle.name}`
-                : `Select ${label} for private sharing`
-            : undefined
+              ? selected
+                ? includedThroughCircle
+                  ? `Remove ${label} as an individual contact; they will still be included through ${includedThroughCircle.circle.name}`
+                  : `Deselect ${label} for private sharing`
+                : includedThroughCircle
+                  ? `Also select ${label} as an individual contact; already included through ${includedThroughCircle.circle.name}`
+                  : `Select ${label} for private sharing`
+              : `${label} needs to open One before receiving private location shares`
         }
         leading={
           <ConnectionPersonAvatar userId={r.userId}
@@ -7334,20 +7419,12 @@ function ShareFlow({
               ) : (
                 <SelectionDot selected={false} />
               )
-            ) : !ready && onSendTemporaryLink ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={onSendTemporaryLink}
-                data-testid="one-location-share-send-link-fallback"
-                aria-label={`Send a temporary link to ${label}`}
-                className="min-h-11 rounded-full px-3 text-[13px] font-semibold"
-              >
-                <Link2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                Send link
-              </Button>
-            ) : null}
+            ) : (
+              <ChevronRight
+                className="h-4 w-4 shrink-0 text-[color:var(--app-tertiary-label)]"
+                aria-hidden="true"
+              />
+            )}
           </span>
         }
       />
@@ -7492,12 +7569,24 @@ function ShareFlow({
     { key: "selection", rows: [{ key: "selection-summary", label: "Who can see you?", detail: shareAudienceSelectionCopy(vm.selectedShareCircleSelections.length, vm.selectedDirectRecipientIds.length) }] },
     ...shareCircleGroups.map(group => ({ key: group.key, title: group.title, rows: group.circles.map(circle => ({ key: circle.id, label: circle.name, detail: circle.systemKind === "sms" ? circleSharePickerCountLabel(circle) : circleMemberCountLabel(circle.memberCount),
       selected: vm.selectedShareCircleSelections.some(selection => selection.circle.id === circle.id), pending: vm.pendingShareCircleIds.includes(circle.id), enabled: !vm.pendingShareCircleIds.includes(circle.id), run: () => vm.onSelectShareCircle(circle.id) })) })),
-    ...[alreadySharing, notSharing].filter(people => people.length).map((people, index) => ({ key: `recipients-${index}`, title: people === alreadySharing ? "Already sharing" : "People", layout: "cards" as const, rows: people.map(person => {
+    ...[
+      { key: "already-sharing", title: "Already sharing", people: alreadySharing },
+      { key: "people", title: alreadySharing.length ? "Other people" : "People", people: readyToShare },
+      { key: "not-ready", title: "Not ready yet", people: notReadyToShare },
+    ].filter(group => group.people.length).map((group, index) => ({ key: `recipients-${index}`, title: group.title, layout: "cards" as const, rows: group.people.map(person => {
       const active = activeOrdinaryGrantByRecipientId.get(person.userId), included = selectedCircleByRecipientId.get(person.userId);
+      const ready = vm.isRecipientShareReady(person);
+      const personIdentityHint = recipientRowIdentityHint(person, false);
       return { key: person.userId, label: vm.recipientLabel(person), person: { name: vm.recipientLabel(person), photoUrl: person.photoUrl, verified: Boolean(person.isRia) },
-        selected: vm.selectedDirectRecipientIds.includes(person.userId), enabled: vm.isRecipientShareReady(person) && !active,
-        detail: active ? active.durationMode === "until_stopped" ? "Until you stop" : vm.expiresCountdownLabel(active.expiresAt) : included ? `Included through ${included.circle.name}` : vm.isRecipientShareReady(person) ? undefined : "Location receiving unavailable",
-        run: () => vm.toggleShareRecipient(person.userId, "share_flow") };
+        selected: ready && !active && vm.selectedDirectRecipientIds.includes(person.userId), enabled: !active,
+        detail: active
+          ? active.durationMode === "until_stopped" ? "Until you stop" : vm.expiresCountdownLabel(active.expiresAt)
+          : included
+            ? `Included through ${included.circle.name}`
+            : ready
+              ? personIdentityHint ?? undefined
+              : [personIdentityHint, UNREADY_RECIPIENT_STATUS_COPY].filter(Boolean).join(" · "),
+        run: () => ready ? vm.toggleShareRecipient(person.userId, "share_flow") : setInspectedUnreadyId(person.userId) };
     }) })),
     ...(!filtered.length ? [{ key: "empty", rows: [{ key: "empty", label: vm.shareRecipientSearch.trim() ? "No matching people" : "No trusted people yet", detail: vm.shareRecipientSearch.trim() ? "Try a different name." : "Invite someone first." }] }] : []),
     { key: "continue", rows: [{ key: "continue", label: vm.shareDeliveryPending ? "Sharing" : "Continue", prominent: true,
@@ -7606,7 +7695,7 @@ function ShareFlow({
               )}
             </SettingsGroup>
           ) : null}
-          {notSharing.length ? (
+          {readyToShare.length ? (
             <SettingsGroup
               title={alreadySharing.length ? "Other people" : undefined}
               testId="one-location-share-people"
@@ -7614,7 +7703,24 @@ function ShareFlow({
               className="[&>div:first-child]:mt-0"
               contentClassName="max-h-[240px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
             >
-              {notSharing.map((r) => renderShareRecipientRow(r, undefined))}
+              {readyToShare.map((r) => renderShareRecipientRow(r, undefined))}
+            </SettingsGroup>
+          ) : null}
+          {notReadyToShare.length ? (
+            <SettingsGroup
+              title="Not ready yet"
+              titleAction={
+                <span className="ui-text-section-label font-normal text-muted-foreground tabular-nums">
+                  {notReadyToShare.length}
+                </span>
+              }
+              headingClassName="items-center"
+              testId="one-location-share-not-ready"
+              separatorInset
+              className="[&>div:first-child]:mt-0"
+              contentClassName="max-h-[200px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
+            >
+              {notReadyToShare.map((r) => renderShareRecipientRow(r, undefined))}
             </SettingsGroup>
           ) : null}
         </div>
@@ -7632,7 +7738,8 @@ function ShareFlow({
                 disabled={vm.busy === "contactSync"}
                 onClick={() => vm.onSyncContacts()}
               >
-                {vm.busy === "contactSync" ? "Finding contacts" : "Find contacts"}
+                <ContactsBookIcon aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
+                {vm.busy === "contactSync" ? "Syncing contacts" : "Sync contacts"}
               </Button>
               <Button asChild size="sm" className="min-h-11 rounded-full px-4">
                 <Link href={peopleConnectRecoveryHref(vm.shareRecipientSearch)}>
@@ -7656,7 +7763,8 @@ function ShareFlow({
                 disabled={vm.busy === "contactSync"}
                 onClick={() => vm.onSyncContacts()}
               >
-                {vm.busy === "contactSync" ? "Finding contacts" : "Find contacts"}
+                <ContactsBookIcon aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
+                {vm.busy === "contactSync" ? "Syncing contacts" : "Sync contacts"}
               </Button>
               <Button asChild size="sm" className="min-h-11 rounded-full px-4">
                 <Link href={ROUTES.CONNECT}>Find or invite</Link>
@@ -7959,6 +8067,37 @@ function ShareFlow({
           vm.onConfirmShare();
         }}
       />
+      {inspectedUnreadyPerson ? (
+        <PersonActionsDialog
+          userId={inspectedUnreadyPerson.userId}
+          open={Boolean(inspectedUnreadyPerson)}
+          name={vm.recipientLabel(inspectedUnreadyPerson)}
+          identityHint={recipientRowIdentityHint(inspectedUnreadyPerson, false)}
+          photoUrl={inspectedUnreadyPerson.photoUrl}
+          verified={Boolean(inspectedUnreadyPerson.isRia)}
+          status={{ kind: "neutral", label: null, active: false }}
+          shareReady={false}
+          pendingRequest={null}
+          withdrawingRequestId={vm.withdrawingRequestId}
+          nativeFlow="share"
+          onOpenChange={(open) => {
+            if (!open) setInspectedUnreadyId(null);
+          }}
+          onShare={() => setInspectedUnreadyId(null)}
+          onAsk={() => {
+            const personId = inspectedUnreadyPerson.userId;
+            setInspectedUnreadyId(null);
+            onAskPerson?.(personId);
+          }}
+          onManageSharing={() => setInspectedUnreadyId(null)}
+          onViewLocation={() => setInspectedUnreadyId(null)}
+          onManageConnection={() => {
+            setInspectedUnreadyId(null);
+            onManageConnections?.();
+          }}
+          onCancelRequest={() => setInspectedUnreadyId(null)}
+        />
+      ) : null}
     </div></>)
   );
 }
@@ -8061,6 +8200,7 @@ function LiveShareDurationEditor({
             onClick={onCancel}
             disabled={saving}
             data-testid="one-location-live-share-duration-cancel"
+            className="bg-transparent text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
           >
             Cancel
           </Button>
@@ -8673,9 +8813,6 @@ function AskFlow({
                 optional
                 presentation="buttons"
               />
-              <p className="text-xs text-muted-foreground -mt-4">
-                The person you ask will see your selected reason.
-              </p>
               {reason === "Other" ? (
                 <div className="min-w-0 space-y-2.5">
                   <FormLabel as="label" htmlFor="one-location-ask-other-reason">
@@ -8709,7 +8846,7 @@ function AskFlow({
             <FlowActionGroup
               stacked
               separateSecondary={false}
-              className="mx-auto max-w-[244px]"
+              className="mx-auto max-w-[244px] [&>div]:gap-2"
               primary={
                 <Button
                   onClick={sendRequest}
@@ -8727,7 +8864,7 @@ function AskFlow({
                   variant="text"
                   size="standard"
                   onClick={() => onClose()}
-                  className="h-[50px] min-h-[50px] bg-transparent text-[color:var(--app-accent)] hover:bg-transparent"
+                  className="h-9 min-h-9 w-full justify-center bg-transparent px-4 text-center text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
                 >
                   Cancel
                 </Button>
@@ -8796,9 +8933,10 @@ function AskFlow({
                   0) >= 2 ||
                 (Boolean(askOwnerDisplayKey) &&
                   recipientLabel.trim().toLowerCase() === askOwnerDisplayKey);
-              const askDisambiguator = askDuplicateName
-                ? recipientDisambiguator(r)
-                : null;
+              const askDisambiguator = recipientRowIdentityHint(
+                r,
+                askDuplicateName,
+              );
               const exactStatusSearch =
                 searchActive &&
                 recipientLabel

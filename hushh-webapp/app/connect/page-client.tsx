@@ -2,6 +2,7 @@
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
+import { ConnectTypeScale } from "@hushh/morphy/ui/connect-type-scale";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
@@ -3168,7 +3169,7 @@ export default function ConnectPageClient() {
     return { status: "succeeded", summary: "Connect people opened." };
   });
   useLocalOnboardingActionHandler("connect.explore_network", () => {
-    const opened = openPersonProfilePreview({ networkList: "discovery" });
+    const opened = openPersonProfilePreview({ networkList: "discovery", presentation: "connect" });
     return { status: opened ? "succeeded" : "blocked", summary: opened ? "Your network opened." : "Open Connect and try again." };
   });
   useLocalOnboardingActionHandler("connect.open_connections", () => {
@@ -3850,7 +3851,7 @@ export default function ConnectPageClient() {
         className="min-h-11 rounded-none bg-transparent px-1 font-medium text-[color:var(--app-accent)] underline decoration-[color:var(--app-accent)]/60 underline-offset-4 hover:bg-transparent hover:text-[color:var(--app-accent-hover)] hover:decoration-[color:var(--app-accent-hover)]"
         aria-haspopup="dialog"
         data-voice-control-id="connect-explore-network"
-        onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
+        onClick={(event) => openPersonProfilePreview({ networkList: "discovery", presentation: "connect" }, event.currentTarget)}
       >
         Explore the network
         <ArrowRight aria-hidden="true" className="ml-1 size-3.5 shrink-0" />
@@ -3891,6 +3892,7 @@ export default function ConnectPageClient() {
   };
 
   const renderPage = (circleBody?: React.ReactNode) => (
+    <ConnectTypeScale>
     <AppPageShell
       as="main"
       data-connect-page=""
@@ -4116,7 +4118,7 @@ export default function ConnectPageClient() {
                                 aria-label="Explore the network"
                                 aria-haspopup="dialog"
                                 data-voice-control-id="connect-explore-network"
-                                onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
+                                onClick={(event) => openPersonProfilePreview({ networkList: "discovery", presentation: "connect" }, event.currentTarget)}
                                 className="min-h-11 rounded-none bg-transparent px-1 font-medium text-[color:var(--app-accent)] underline decoration-[color:var(--app-accent)]/60 underline-offset-4 hover:bg-transparent hover:text-[color:var(--app-accent-hover)] hover:decoration-[color:var(--app-accent-hover)]"
                               >
                                 Explore Network
@@ -4407,10 +4409,10 @@ export default function ConnectPageClient() {
                               data-testid="connect-connections-no-matches"
                               className="flex flex-col gap-2 py-2"
                             >
-                              <p className="text-[14px] font-medium text-foreground">
+                              <p data-connect-role="section" className="text-foreground">
                                 No matches found
                               </p>
-                              <p className="text-[12px] text-muted-foreground">
+                              <p data-connect-role="description" className="text-muted-foreground">
                                 Try another spelling, clear your search, or look in Find people.
                               </p>
                               <div className="flex flex-wrap gap-2">
@@ -5379,6 +5381,7 @@ export default function ConnectPageClient() {
         )}
       </SettingsPresentationProvider>
     </AppPageShell>
+    </ConnectTypeScale>
   );
   if (!nativeInterface) return renderPage();
 
@@ -5441,7 +5444,7 @@ export default function ConnectPageClient() {
     error: roster ? (connectionSearch.error || connectionsRefreshError ? "Could not refresh connections. Your list may be out of date." : null) : error,
     empty: roster ? connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet" : hasQuery ? isShortDirectoryQuery ? "Type at least 2 characters to search people." : `No one matches "${trimmedQuery}"` : isAdvisorTab ? "No RIAs found" : "No people found",
     actions: roster ? [{ key: "refresh", label: connectionsRefreshingFirstPage ? "Refreshing" : "Refresh", enabled: !connectionsRefreshingFirstPage, run: connectionSearch.active ? connectionSearch.retry : handleRefreshConnections }] : [
-      { key: "explore-network", label: "Explore your network", web: true, run: () => openPersonProfilePreview({ networkList: "discovery" }) },
+      { key: "explore-network", label: "Explore your network", web: true, run: () => openPersonProfilePreview({ networkList: "discovery", presentation: "connect" }) },
       ...(!isAdvisorTab && contactSync.available ? [{ key: "sync", label: contactSync.syncing ? "Syncing" : "Sync contacts", enabled: !contactSync.syncing, web: true, run: contactSync.sync }] : []),
       ...(error && !errorRateLimited ? [{ key: "retry", label: "Try again", enabled: !loading, run: loadNextDirectoryBatch }] : []),
       ...(hasQuery && !isShortDirectoryQuery && !people.length && canInviteToOne ? [{ key: "invite", label: "Invite to One", run: handleInviteToOne }] : []),

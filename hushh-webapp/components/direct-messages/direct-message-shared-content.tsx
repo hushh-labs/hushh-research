@@ -202,7 +202,12 @@ export function DirectMessageSharedContent({
   if (card) {
     return (
       <SharedCardErrorBoundary key={`card-access:${card}`} fallbackLabel="This wallet card">
-        <WalletCardAccessMessage grantId={card} senderIsViewer={senderIsViewer} />
+        <div
+          data-testid={`dm-wallet-access-card-${card}`}
+          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+        >
+          <WalletCardAccessMessage grantId={card} senderIsViewer={senderIsViewer} />
+        </div>
       </SharedCardErrorBoundary>
     );
   }
@@ -224,11 +229,16 @@ export function DirectMessageSharedContent({
   if (isWalletCardShare(content)) {
     return (
       <SharedCardErrorBoundary key={`wallet-share:${content}`} fallbackLabel="This wallet card">
-        <WalletSharedCardMessage
-          content={content}
-          peerPersonRef={peerPersonRef ?? null}
-          senderIsViewer={senderIsViewer}
-        />
+        <div
+          data-testid="dm-wallet-shared-card"
+          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+        >
+          <WalletSharedCardMessage
+            content={content}
+            peerPersonRef={peerPersonRef ?? null}
+            senderIsViewer={senderIsViewer}
+          />
+        </div>
       </SharedCardErrorBoundary>
     );
   }

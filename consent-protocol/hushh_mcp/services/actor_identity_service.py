@@ -22,6 +22,7 @@ from hushh_mcp.runtime_settings import (
 from hushh_mcp.services import account_firebase_mutations
 from hushh_mcp.services.account_generation_service import AccountGenerationService
 from hushh_mcp.services.phone_holder_release import deleted_full_account_holders
+from hushh_mcp.services.requester_identity import looks_technical_label
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,61 @@ def resolve_firebase_email(user_record: Any) -> str | None:
 
     for email in by_provider.values():
         return email
+    return None
+
+
+def resolve_firebase_display_name(user_record: Any) -> str | None:
+    """The best human display name Firebase knows for this account.
+
+    Mirrors ``resolve_firebase_email``: top-level ``display_name`` wins when it
+    is a real name (not a raw UID or technical identifier), then Google, Apple,
+    and any other linked provider entry. Prevents phone-first or Apple accounts
+    whose provider profile holds a real name from collapsing to a masked phone.
+    """
+    uid = str(getattr(user_record, "uid", "") or "").strip() or None
+    direct = str(getattr(user_record, "display_name", "") or "").strip()
+    if direct and not looks_technical_label(direct, user_id=uid):
+        return direct
+
+    providers = getattr(user_record, "provider_data", None) or []
+    by_provider: dict[str, str] = {}
+    for entry in providers:
+        name = str(getattr(entry, "display_name", "") or "").strip()
+        if not name or looks_technical_label(name, user_id=uid):
+            continue
+        provider_id = str(getattr(entry, "provider_id", "") or "").strip().lower()
+        by_provider.setdefault(provider_id, name)
+
+    for provider_id in ("google.com", "apple.com"):
+        if by_provider.get(provider_id):
+            return by_provider[provider_id]
+
+    for name in by_provider.values():
+        return name
+    return None
+
+
+def resolve_firebase_photo_url(user_record: Any) -> str | None:
+    """The best profile photo URL Firebase knows for this account."""
+    direct = str(getattr(user_record, "photo_url", "") or "").strip()
+    if direct:
+        return direct
+
+    providers = getattr(user_record, "provider_data", None) or []
+    by_provider: dict[str, str] = {}
+    for entry in providers:
+        photo = str(getattr(entry, "photo_url", "") or "").strip()
+        if not photo:
+            continue
+        provider_id = str(getattr(entry, "provider_id", "") or "").strip().lower()
+        by_provider.setdefault(provider_id, photo)
+
+    for provider_id in ("google.com", "apple.com"):
+        if by_provider.get(provider_id):
+            return by_provider[provider_id]
+
+    for photo in by_provider.values():
+        return photo
     return None
 
 
@@ -1777,12 +1833,14 @@ class ActorIdentityService:
     ) -> dict[str, Any] | None:
         firebase_phone_number = getattr(user_record, "phone_number", None)
         resolved_email = resolve_firebase_email(user_record)
+        resolved_display_name = resolve_firebase_display_name(user_record)
+        resolved_photo_url = resolve_firebase_photo_url(user_record)
         updated = await self.upsert_identity(
             user_id=user_id,
-            display_name=getattr(user_record, "display_name", None),
+            display_name=resolved_display_name,
             email=resolved_email,
             phone_number=firebase_phone_number,
-            photo_url=getattr(user_record, "photo_url", None),
+            photo_url=resolved_photo_url,
             email_verified=getattr(user_record, "email_verified", None),
             phone_verified=True if firebase_phone_number else None,
             source="firebase_auth",

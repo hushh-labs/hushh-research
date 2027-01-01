@@ -29,10 +29,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { LOGIN_SHARE_TIMERS, LOGIN_SHARE_VISIBLE_SECONDS, timeLeftLabel, websiteOriginFrom } from "@/lib/secrets/login-share";
 
-const SURFACE =
-  "w-full max-w-[34rem] rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 text-foreground";
+const SURFACE = `${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4 text-foreground`;
 const INSET = "overflow-hidden rounded-xl border border-[color:var(--app-card-border-standard)]";
 const FIELD =
   "h-11 w-full min-w-0 rounded-xl border border-[color:var(--app-card-border-standard)] bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 disabled:opacity-60";

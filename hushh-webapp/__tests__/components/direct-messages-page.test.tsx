@@ -172,11 +172,15 @@ vi.mock("@/components/connections/connection-person-avatar", () => ({
   ConnectionPersonAvatar: ({ label }: { label: string }) => <span>{label}</span>,
 }));
 
-vi.mock("@/components/agent/chat-message-styles", () => ({
-  OneChatBubble: ({ children, tone: _tone, ...props }: { children: React.ReactNode; tone?: string } & React.HTMLAttributes<HTMLDivElement>) => (
-    <div {...props}>{children}</div>
-  ),
-}));
+vi.mock("@/components/agent/chat-message-styles", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/agent/chat-message-styles")>();
+  return {
+    ...actual,
+    OneChatBubble: ({ children, tone: _tone, ...props }: { children: React.ReactNode; tone?: string } & React.HTMLAttributes<HTMLDivElement>) => (
+      <div {...props}>{children}</div>
+    ),
+  };
+});
 
 vi.mock("@/lib/direct-messages/direct-message-events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/direct-messages/direct-message-events")>();

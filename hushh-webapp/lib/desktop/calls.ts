@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+import type { LocalModelsBridge, LocalModelsStatus } from "./models";
+import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
+import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
+import type { LocalVaultBridge, LocalVaultState } from "./vault";
+
+/**
+ * Every call One's pages can make to the desktop app, by its channel name. The app answers it with
+ * `desktop.answer`, and the preload exposes it. Give each call one narrow purpose.
+ */
+export interface DesktopCalls {
+  "keyring:status"(): DesktopKeyringStatus;
+  "models:status": LocalModelsBridge["getStatus"];
+  "models:download": LocalModelsBridge["download"];
+  "models:cancel-download": LocalModelsBridge["cancelDownload"];
+  "models:remove": LocalModelsBridge["remove"];
+  "models:select": LocalModelsBridge["select"];
+  "vault:status": LocalVaultBridge["status"];
+  "vault:create": LocalVaultBridge["create"];
+  "vault:unlock": LocalVaultBridge["unlock"];
+  "vault:recover": LocalVaultBridge["recover"];
+  "vault:lock": LocalVaultBridge["lock"];
+  "agent:list-chats": LocalAgentBridge["listChats"];
+  "agent:open-chat": LocalAgentBridge["openChat"];
+  "agent:rename-chat": LocalAgentBridge["renameChat"];
+  "agent:delete-chat": LocalAgentBridge["deleteChat"];
+  "agent:search-chats": LocalAgentBridge["searchChats"];
+  "agent:send": LocalAgentBridge["send"];
+  "agent:regenerate": LocalAgentBridge["regenerate"];
+  "agent:delete-exchange": LocalAgentBridge["deleteExchange"];
+  "agent:rate-reply": LocalAgentBridge["rateReply"];
+  "agent:stop": LocalAgentBridge["stop"];
+  "agent:card-action": LocalAgentBridge["cardAction"];
+  "agent:list-files": LocalAgentBridge["listFiles"];
+  "agent:save-file": LocalAgentBridge["saveFile"];
+  "agent:list-plans": LocalAgentBridge["listPlans"];
+  "agent:set-task-completed": LocalAgentBridge["setTaskCompleted"];
+  "agent:remove-plan": LocalAgentBridge["removePlan"];
+  "profile:state"(): DesktopLocalPrincipalState;
+  "profile:start"(): DesktopLocalPrincipalState;
+}
+
+/** Everything the desktop app tells One's pages without being asked, such as download progress. */
+export interface DesktopEvents {
+  "models:status": LocalModelsStatus;
+  "vault:state": LocalVaultState;
+  "agent:message": LocalChatMessage;
+  "agent:notice": LocalNotice;
+}

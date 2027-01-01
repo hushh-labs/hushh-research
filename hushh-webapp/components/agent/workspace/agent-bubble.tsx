@@ -73,7 +73,16 @@ import {
 } from "@/components/files/files-media-preview-sheet";
 import { downloadChatAttachment, fetchChatAttachmentBytes } from "@/lib/agent/chat-attachments";
 import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
-import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
+import {
+  A2UI_SURFACE_SETTLED_EVENT,
+  createSettledMailProposalSurface,
+  dispatchA2uiSurfaceIntent,
+  formatMailConfirmationMessage,
+  getSettledMailProposal,
+  isPendingMailProposalSurface,
+  normalizeValidatedMailProposalId,
+  readMailSurfaceField,
+} from "@/lib/a2ui/intent-registry";
 import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
 import {
   A2uiEphemeralCodeBanner,
@@ -606,15 +615,195 @@ export const AgentBubble = memo(function AgentBubble({
     writing,
   );
   const rawAssistantText = isUser ? message.text : animated.displayedText;
+  const [settledMailSurfaces, setSettledMailSurfaces] = useState<Map<string, A2uiSurface> | null>(
+    null,
+  );
+  const resolveMailSettledSurface = useCallback(
+    (surfaceId: string, surface: A2uiSurface): A2uiSurface => {
+      const localSettled = settledMailSurfaces?.get(surfaceId);
+      if (localSettled) return localSettled;
+      const proposalId =
+        normalizeValidatedMailProposalId(surface.dataModel?.proposalId) ??
+        (() => {
+          for (const comp of surface.components.values()) {
+            if (comp.component === "ActionRow") {
+              for (const item of comp.actions) {
+                if (item.intent.startsWith("mail.review_send:")) {
+                  const candidate = normalizeValidatedMailProposalId(
+                    item.intent.slice("mail.review_send:".length),
+                  );
+                  if (candidate) return candidate;
+                }
+              }
+            }
+          }
+          return undefined;
+        })();
+      if (proposalId && isPendingMailProposalSurface(surface, proposalId)) {
+        const existing = getSettledMailProposal(proposalId);
+        if (existing) {
+          const mailStatus =
+            typeof existing.result.status === "string" && existing.result.status.trim()
+              ? existing.result.status.trim().toLowerCase()
+              : "sent";
+          const confirmationMessage = formatMailConfirmationMessage(existing.result, surface);
+          return createSettledMailProposalSurface(surface, {
+            mailStatus,
+            confirmationMessage,
+          });
+        }
+      }
+      return surface;
+    },
+    [settledMailSurfaces],
+  );
+  const effectiveNativeSurfaces = !isUser && nativeSurfaces?.size
+    ? (() => {
+        let changed = false;
+        const next = new Map<string, A2uiSurface>();
+        for (const [sid, surf] of nativeSurfaces.entries()) {
+          const resolved = resolveMailSettledSurface(sid, surf);
+          if (resolved !== surf) changed = true;
+          next.set(sid, resolved);
+        }
+        return changed ? next : nativeSurfaces;
+      })()
+    : nativeSurfaces;
+  const effectiveStructuredExperiences = !isUser && structuredExperiences.length > 0
+    ? (() => {
+        let changed = false;
+        const mapped = structuredExperiences.map((item) => {
+          if (item.experience.type !== "one.a2ui_surface.v1") return item;
+          const resolved = resolveMailSettledSurface(
+            item.experience.surfaceId,
+            item.experience.surface,
+          );
+          if (resolved === item.experience.surface) return item;
+          changed = true;
+          return {
+            ...item,
+            experience: {
+              ...item.experience,
+              surface: resolved,
+            },
+          };
+        });
+        return changed ? mapped : structuredExperiences;
+      })()
+    : structuredExperiences;
+  const hasPendingMailDraftSurface = !isUser && (
+    Boolean(
+      effectiveNativeSurfaces &&
+        [...effectiveNativeSurfaces.values()].some(
+          (surf) =>
+            surf.dataModel?.settledStatus !== "confirmed" &&
+            surf.dataModel?.settledStatus !== "dismissed" &&
+            (surf.dataModel?.surfaceKind === "mail_draft" ||
+              [...surf.components.values()].some(
+                (comp) =>
+                  comp.component === "ActionRow" &&
+                  comp.actions.some((item) => !item.disabled && item.intent.startsWith("mail.review_send")),
+              )),
+        ),
+    ) ||
+    effectiveStructuredExperiences.some(
+      (item) =>
+        item.experience.type === "one.a2ui_surface.v1" &&
+        item.experience.surface.dataModel?.settledStatus !== "confirmed" &&
+        item.experience.surface.dataModel?.settledStatus !== "dismissed" &&
+        (item.experience.surface.dataModel?.surfaceKind === "mail_draft" ||
+          [...item.experience.surface.components.values()].some(
+            (comp) =>
+              comp.component === "ActionRow" &&
+              comp.actions.some((act) => !act.disabled && act.intent.startsWith("mail.review_send")),
+          )),
+    )
+  );
+  const mailSurfaceSourcesRef = useRef({
+    nativeSurfaces,
+    structuredExperiences,
+  });
+  useLayoutEffect(() => {
+    mailSurfaceSourcesRef.current = { nativeSurfaces, structuredExperiences };
+  });
+  useEffect(() => {
+    if (!hasPendingMailDraftSurface || typeof window === "undefined") return;
+    const handleMailSettled = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          surfaceId?: string;
+          proposalId?: string;
+          domain?: string;
+          status?: "confirmed" | "dismissed";
+          mailStatus?: string;
+          message?: string;
+          result?: Record<string, unknown>;
+        }>
+      ).detail;
+      if (detail?.domain !== "mail") return;
+      const { nativeSurfaces: liveNative, structuredExperiences: liveStructured } =
+        mailSurfaceSourcesRef.current;
+      const candidates: Array<[string, A2uiSurface]> = [];
+      if (liveNative?.size) {
+        for (const entry of liveNative.entries()) candidates.push(entry);
+      }
+      for (const item of liveStructured) {
+        if (item.experience.type === "one.a2ui_surface.v1") {
+          candidates.push([item.experience.surfaceId, item.experience.surface]);
+        }
+      }
+      const updates: Array<[string, A2uiSurface]> = [];
+      for (const [sid, surf] of candidates) {
+        const matchesSurface = Boolean(detail.surfaceId && detail.surfaceId === sid);
+        const matchesProposal = isPendingMailProposalSurface(surf, detail.proposalId);
+        if (!matchesSurface && !matchesProposal) continue;
+        const mailStatus =
+          detail.mailStatus ||
+          (typeof detail.result?.status === "string" && detail.result.status.trim()
+            ? detail.result.status.trim().toLowerCase()
+            : "sent");
+        const confirmationMessage = formatMailConfirmationMessage(
+          {
+            status: mailStatus,
+            ...(detail.result ?? {}),
+          },
+          surf,
+        );
+        const surfaceRecipient = readMailSurfaceField(surf, "to");
+        const finalMessage =
+          detail.message &&
+          (!surfaceRecipient || detail.message.includes(surfaceRecipient))
+            ? detail.message
+            : confirmationMessage;
+        updates.push([
+          sid,
+          createSettledMailProposalSurface(surf, {
+            mailStatus,
+            confirmationMessage: finalMessage,
+          }),
+        ]);
+      }
+      if (updates.length === 0) return;
+      setSettledMailSurfaces((prev) => {
+        const next = new Map(prev ?? []);
+        for (const [sid, settled] of updates) {
+          next.set(sid, settled);
+        }
+        return next;
+      });
+    };
+    window.addEventListener(A2UI_SURFACE_SETTLED_EVENT, handleMailSettled);
+    return () => window.removeEventListener(A2UI_SURFACE_SETTLED_EVENT, handleMailSettled);
+  }, [hasPendingMailDraftSurface]);
   const combinedA2uiSurfaces = !isUser
     ? (() => {
         const merged = new Map<string, A2uiSurface>();
-        if (nativeSurfaces?.size) {
-          for (const [sid, surf] of nativeSurfaces.entries()) {
+        if (effectiveNativeSurfaces?.size) {
+          for (const [sid, surf] of effectiveNativeSurfaces.entries()) {
             merged.set(sid, surf);
           }
         }
-        for (const item of structuredExperiences) {
+        for (const item of effectiveStructuredExperiences) {
           if (item.experience.type === "one.a2ui_surface.v1") {
             merged.set(item.experience.surfaceId, item.experience.surface);
           }
@@ -972,11 +1161,44 @@ export const AgentBubble = memo(function AgentBubble({
     return () => window.clearTimeout(t);
   }, [inlineA2uiNotice]);
 
+  const handleA2uiSurfaceActionRef = useRef<
+    | ((
+        surfaceId: string,
+        intent: string,
+        payload?: {
+          fieldValues: A2uiSurfaceFieldValues;
+          secretRefsPresent: string[];
+          onCalendarError?: (message: string) => void;
+        },
+      ) => Promise<void>)
+    | null
+  >(null);
+
   const handleProgressiveEditorSubmit = useCallback(
     (sub: A2uiProgressiveEditorSubmission) => {
-      if (!onMailQuickAction) return;
+      const submitPrompt = onA2uiFollowUpPrompt ?? onMailQuickAction;
       const acctSuffix = sub.accountEmail ? ` using account ${sub.accountEmail}` : "";
       if (sub.kind === "mail") {
+        const req = progressiveEditorReq;
+        const sealedProposalId = normalizeValidatedMailProposalId(sub.target ?? req?.target);
+        const fieldsUnchanged =
+          req?.kind === "mail" &&
+          sub.to === (req.to ?? "").trim() &&
+          sub.subject === (req.subject ?? "").trim() &&
+          sub.body === (req.body ?? "").trim() &&
+          sub.accountEmail === (req.accountEmail ?? req.accountOptions?.[0] ?? "").trim();
+        if (
+          sealedProposalId &&
+          fieldsUnchanged &&
+          req?.surfaceId &&
+          handleA2uiSurfaceActionRef.current
+        ) {
+          void handleA2uiSurfaceActionRef.current(
+            req.surfaceId,
+            `mail.review_send:${sealedProposalId}`,
+          );
+          return;
+        }
         const parts = [
           sub.to ? `To: ${sub.to}` : "",
           sub.subject ? `Subject: ${sub.subject}` : "",
@@ -984,30 +1206,53 @@ export const AgentBubble = memo(function AgentBubble({
         ]
           .filter(Boolean)
           .join(" · ");
-        onMailQuickAction(
-          `Confirm and send updated email draft${acctSuffix}${parts ? ` (${parts})` : ""}.`,
-        );
-      } else if (sub.kind === "calendar") {
-        onMailQuickAction(
+        const prompt = `Confirm and send updated email draft${acctSuffix}${parts ? ` (${parts})` : ""}.`;
+        if (submitPrompt) {
+          submitPrompt(prompt);
+        } else {
+          const reply = onReplyMessage ?? dispatchOneChatReplyMessage;
+          reply({
+            messageId: message.id,
+            role: "assistant",
+            text: prompt,
+            conversationId,
+          });
+          setInlineA2uiNotice({
+            tone: "ok",
+            text: "Loaded your updated email draft in the reply box.",
+          });
+        }
+        return;
+      }
+      if (!submitPrompt) return;
+      if (sub.kind === "calendar") {
+        submitPrompt(
           `Confirm updated calendar event "${sub.subject || "Meeting"}"${
             sub.startTime ? ` at ${sub.startTime}` : ""
           } (${sub.durationMinutes || "30"} minutes)${acctSuffix}.`,
         );
       } else if (sub.kind === "goals") {
-        onMailQuickAction(
+        submitPrompt(
           `Save and activate updated goal plan${
             sub.cadence ? ` (${sub.cadence})` : ""
           }${sub.milestones ? `: ${sub.milestones}` : ""}.`,
         );
       } else if (sub.kind === "location") {
-        onMailQuickAction(
+        submitPrompt(
           `Confirm place "${sub.placeLabel || "Location"}"${
             sub.notes ? ` (${sub.notes})` : ""
           }.`,
         );
       }
     },
-    [onMailQuickAction],
+    [
+      conversationId,
+      message.id,
+      onA2uiFollowUpPrompt,
+      onMailQuickAction,
+      onReplyMessage,
+      progressiveEditorReq,
+    ],
   );
 
   const handleA2uiSurfaceAction = async (
@@ -1019,13 +1264,13 @@ export const AgentBubble = memo(function AgentBubble({
       onCalendarError?: (message: string) => void;
     },
   ) => {
-    const restoredA2ui = structuredExperiences?.find(
+    const restoredA2ui = effectiveStructuredExperiences?.find(
       (item) =>
         item.experience.type === "one.a2ui_surface.v1" &&
         item.experience.surfaceId === surfaceId,
     );
     const surface =
-      nativeSurfaces?.get(surfaceId) ??
+      effectiveNativeSurfaces?.get(surfaceId) ??
       (restoredA2ui?.experience.type === "one.a2ui_surface.v1"
         ? restoredA2ui.experience.surface
         : null);
@@ -1039,6 +1284,7 @@ export const AgentBubble = memo(function AgentBubble({
             getFirebaseIdToken: () => AuthService.getIdToken(),
           }
         : null;
+    let settledInline = false;
     await dispatchA2uiSurfaceIntent({
       surfaceId,
       intent,
@@ -1143,14 +1389,29 @@ export const AgentBubble = memo(function AgentBubble({
           return false;
         }
       },
+      onUpdateSurface: (updated) => {
+        settledInline = true;
+        setSettledMailSurfaces((prev) => {
+          const next = new Map(prev ?? []);
+          next.set(surfaceId, {
+            ...updated,
+            components: new Map(updated.components),
+            dataModel: { ...updated.dataModel },
+          });
+          return next;
+        });
+      },
       onSettleSurface: onA2uiSettleSurface
         ? (detail) => onA2uiSettleSurface({ ...detail, messageId: message.id })
         : undefined,
       onAppendConfirmationMessage: onA2uiAppendConfirmationMessage,
-      notifySuccess: (msg) => setInlineA2uiNotice({ tone: "ok", text: msg }),
+      notifySuccess: (msg) => {
+        if (!settledInline) setInlineA2uiNotice({ tone: "ok", text: msg });
+      },
       notifyError: payload?.onCalendarError ?? ((msg) => setInlineA2uiNotice({ tone: "err", text: msg })),
     });
   };
+  handleA2uiSurfaceActionRef.current = handleA2uiSurfaceAction;
 
   return (
     <div
@@ -1247,8 +1508,8 @@ export const AgentBubble = memo(function AgentBubble({
             <AgentTurnStreamPanel
               showAgentTrace={showAgentTrace}
               conversationId={conversationId}
-              nativeSurfaces={nativeSurfaces}
-              allowNativePortfolioRead={Boolean(nativeSurfaces?.size)}
+              nativeSurfaces={effectiveNativeSurfaces}
+              allowNativePortfolioRead={Boolean(effectiveNativeSurfaces?.size)}
               nativeFinanceActionMessageId={allowNativeFinanceActions ? message.id : undefined}
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
@@ -1257,8 +1518,18 @@ export const AgentBubble = memo(function AgentBubble({
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}
-              structuredExperience={message.structuredExperience}
-              structuredExperiences={structuredExperiences}
+              structuredExperience={
+                message.structuredExperience?.type === "one.a2ui_surface.v1"
+                  ? {
+                      ...message.structuredExperience,
+                      surface: resolveMailSettledSurface(
+                        message.structuredExperience.surfaceId,
+                        message.structuredExperience.surface,
+                      ),
+                    }
+                  : message.structuredExperience
+              }
+              structuredExperiences={effectiveStructuredExperiences}
               onOpenConnections={onOpenConnections}
               activeConnectorActionId={activeConnectorActionId}
               onInformationRequestSubmitted={onInformationRequestSubmitted}

@@ -298,7 +298,7 @@ describe("PeopleHub requests sent manage surface", () => {
     { canReceiveLocation: false, keyId: "recipient-key", publicKeyJwk: { kty: "EC" } },
     { canReceiveLocation: true, keyId: null, publicKeyJwk: { kty: "EC" } },
     { canReceiveLocation: true, keyId: "recipient-key", publicKeyJwk: null },
-  ])("explains blocked sharing and offers recovery without opening Share: %j", (readiness) => {
+  ])("hides unavailable Share action, explains readiness cleanly, and keeps Ask active: %j", (readiness) => {
     const blockedRecipient = { ...recipient, ...readiness };
     const { onStartShare, onStartAsk, onInvite } = renderPeopleHub({
       viewModel: vm({
@@ -311,15 +311,24 @@ describe("PeopleHub requests sent manage surface", () => {
       }),
     });
 
-    const share = within(screen.getByTestId("one-location-people-list"))
-      .getByRole("button", { name: "Share your location with Roopmann V" });
-    expect(share).toBeEnabled();
-    expect(share).toHaveAttribute("aria-haspopup", "dialog");
-    fireEvent.click(share);
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Needs to open One")).toBeInTheDocument();
+    expect(
+      within(peopleList).queryByRole("button", { name: "Share your location with Roopmann V" }),
+    ).toBeNull();
+    expect(
+      within(peopleList).getByRole("button", { name: "Ask Roopmann V for their location" }),
+    ).toBeEnabled();
+
+    fireEvent.click(
+      within(peopleList).getByRole("button", {
+        name: /Open Location actions for Roopmann V/i,
+      }),
+    );
 
     const dialog = screen.getByRole("dialog", { name: "Roopmann V" });
     expect(within(dialog).getByText(
-      "Roopmann V is connected on One. Location receiving is unavailable.",
+      "Roopmann V is connected on One, but needs to open One before you can share your location privately. You can still ask for their location.",
     )).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Share my location" })).toBeNull();
     expect(onStartShare).not.toHaveBeenCalled();
@@ -329,6 +338,41 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(onStartAsk).toHaveBeenCalledExactlyOnceWith("owner_roopmann");
     expect(onInvite).not.toHaveBeenCalled();
     expect(onStartShare).not.toHaveBeenCalled();
+  });
+
+  it("renders unnamed masked-phone contacts with clean One member label, last-four hint, and no asterisk initials", () => {
+    const unnamedUnready: OneLocationRecipient = {
+      userId: "owner_phone_only",
+      displayName: "********4854",
+      maskedPhone: "********4854",
+      phoneVerified: true,
+      canReceiveLocation: false,
+      keyId: null,
+      publicKeyJwk: null,
+    };
+    renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        editingGrantId: null,
+        recipients: [unnamedUnready],
+        visibleRecipients: [unnamedUnready],
+        recipientLabel: () => "One member",
+        isRecipientShareReady: isShareReadyRecipient,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("One member")).toBeInTheDocument();
+    expect(within(peopleList).getByText("Ending in 4854 · Needs to open One")).toBeInTheDocument();
+    expect(peopleList.textContent).not.toContain("********4854");
+    expect(peopleList.textContent).not.toContain("**");
+    expect(
+      within(peopleList).queryByRole("button", { name: /Share your location/i }),
+    ).toBeNull();
+    expect(
+      within(peopleList).getByRole("button", { name: "Ask One member for their location" }),
+    ).toBeEnabled();
   });
 
   it("keeps the Circles summary free of stacked system identity icons and shows clear people counts per circle", () => {
@@ -414,9 +458,11 @@ describe("PeopleHub requests sent manage surface", () => {
     const secondaryActions = screen.getByTestId(
       "one-location-people-secondary-actions",
     );
-    expect(
-      within(secondaryActions).getByRole("button", { name: "Find contacts" }),
-    ).toBeTruthy();
+    const syncContactsButton = within(secondaryActions).getByRole("button", {
+      name: "Sync contacts",
+    });
+    expect(syncContactsButton).toBeTruthy();
+    expect(syncContactsButton.querySelector('svg[viewBox="0 0 16 16"]')).toBeTruthy();
     expect(
       within(secondaryActions).getByRole("button", {
         name: "Manage connections",

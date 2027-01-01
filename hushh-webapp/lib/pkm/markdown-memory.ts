@@ -23,9 +23,9 @@ import {
 
 import { readLabelledSoulFacts, rewriteOwnerLabels, setLabelledSoulFact, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
 import type { PwmClaim } from "@/lib/services/world-model-decision-service";
-import { emptyMemoryV2, hasStylePageV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, withStylePageV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
+import { emptyMemoryV2, hasStylePageV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_FEED_PAGE, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, withStylePageV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
 import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
-import { MEMORY_V3_SLOT, memoryProvenance, reconcileMemoryV3, uploadsCitedBy, type MemoryProvenance, type MemoryV3SourceKind } from "@/lib/pkm/memory-v3";
+import { filterMarkdownAgainstTombstones, MEMORY_SENSITIVITY_SLOT, MEMORY_V3_SLOT, memoryProvenance, readMemorySensitivity, readMemoryV3, reconcileMemorySensitivityWithIds, reconcileMemoryV3WithScrub, scrubRevisionsAgainstTombstones, uploadsCitedBy, type MemoryPageSensitivity, type MemoryProvenance, type MemoryV3SourceKind } from "@/lib/pkm/memory-v3";
 import { noteStoredMemoryV2, resolveMemoryFormat } from "@/lib/pkm/memory-format";
 
 export const MARKDOWN_MEMORY_DOMAIN = "one_memory";
@@ -74,6 +74,10 @@ type CachedMarkdownMemory = {
   chatMemoryCheckpoint?: ChatMemoryCheckpoint;
   /** Owner decisions on research statements; private, never model context. */
   pwmClaims?: PwmClaims;
+  /** Paired sensitivity snapshot captured alongside this markdown document. */
+  pageSensitivity?: Record<string, MemoryPageSensitivity>;
+  /** Paired provenance snapshot captured alongside this markdown document. */
+  provenance?: MemoryProvenance;
 };
 
 type PwmClaims = Record<string, PwmClaim>;
@@ -227,11 +231,20 @@ export const asksBeforeSavingMemory = (userId: string): boolean => askBeforeSavi
 
 /** When today's facts were first saved and which uploaded files they came from, as last read or saved. */
 const provenanceByOwner = new Map<string, MemoryProvenance>();
+const sensitivityByOwner = new Map<string, Record<string, MemoryPageSensitivity>>();
 export const peekMemoryProvenance = (userId: string): MemoryProvenance | undefined => provenanceByOwner.get(userId);
+export const peekMemorySensitivity = (userId: string): Record<string, MemoryPageSensitivity> | undefined => sensitivityByOwner.get(userId);
 const noteProvenance = (userId: string, data: unknown) => {
-  const index = record(data)[MEMORY_V3_SLOT];
+  const root = record(data);
+  const index = root[MEMORY_V3_SLOT];
   const known = memoryProvenance(index);
+  // Clear stale provenance whenever a loaded/saved revision omits the V3 index.
   if (known) provenanceByOwner.set(userId, known);
+  else provenanceByOwner.delete(userId);
+  const sensitivity = readMemorySensitivity(root[MEMORY_SENSITIVITY_SLOT]);
+  // Bind an explicit empty fail-closed policy whenever the sensitivity slot is absent on a loaded
+  // revision so stale "standard" labels from a prior revision never carry forward.
+  sensitivityByOwner.set(userId, sensitivity ? { ...sensitivity.pages } : {});
 };
 
 type StoredDocument = NonNullable<ReturnType<typeof readStoredDocument>>;
@@ -242,13 +255,20 @@ type StoredDocument = NonNullable<ReturnType<typeof readStoredDocument>>;
  * was. A Confidential Sandbox owner without that slot starts fresh, with only
  * their onboarding answers carried over; own-cloud owners keep the classic one.
  */
-async function openStoredDocument(userId: string, data: unknown): Promise<StoredDocument | null> {
+async function openStoredDocument(
+  userId: string,
+  data: unknown,
+  options: { mutateCache?: boolean } = {},
+): Promise<StoredDocument | null> {
+  const mutateCache = options.mutateCache !== false;
   const root = record(data);
-  askBeforeSaving.set(userId, root[ASK_BEFORE_SAVING_KEY] === true);
-  noteProvenance(userId, root);
+  if (mutateCache) {
+    askBeforeSaving.set(userId, root[ASK_BEFORE_SAVING_KEY] === true);
+    noteProvenance(userId, root);
+  }
   const slot = record(root[MEMORY_V2_SLOT]);
   if (typeof slot.markdown === "string") {
-    noteStoredMemoryV2(userId);
+    if (mutateCache) noteStoredMemoryV2(userId);
     return pagedDocument(root, withStylePageV2(omitCredentialsFromMemory(slot.markdown), savedStyleText(root)),
       readSourceSummaries(slot._source_summaries), readChatCheckpoint(slot._chat_memory));
   }
@@ -305,6 +325,7 @@ function onboardingMemoryV2(stored: StoredDocument, savedStyle: string): string 
 async function storedDocumentFields(current: unknown, document: {
   markdown: string; sourceSummaries: SourceSummaries; checkpoint?: ChatMemoryCheckpoint;
   revisions?: MemoryV2Revision[]; updatedAt: string; origin?: MemoryV3SourceKind;
+  forget?: boolean;
   upload?: { name: string; text: string };
 }): Promise<Record<string, unknown>> {
   const root = record(current);
@@ -318,20 +339,48 @@ async function storedDocumentFields(current: unknown, document: {
   const before = typeof slot.markdown === "string" ? omitCredentialsFromMemory(slot.markdown) : "";
   const revisions = before && !hasStylePageV2(before)
     ? pushMemoryV2Revision(slot._revisions, before, "style_page") : document.revisions;
-  // Commit the document and deletion history together. A failed guard must abort the write.
-  const index = await reconcileMemoryV3({ previous: root[MEMORY_V3_SLOT], previousMarkdown: before,
-    markdown: document.markdown, source: document.origin ?? "app", upload: document.upload });
+  // Commit the document, deletion history, scrubbed revisions, and sensitivity slot together.
+  // Scrub Feed and revisions using the FULL unbounded removal set before bounding stored metadata.
+  const reconciled = await reconcileMemoryV3WithScrub({ previous: root[MEMORY_V3_SLOT], previousMarkdown: before,
+    markdown: document.markdown, source: document.origin ?? "app", forget: document.forget, upload: document.upload });
+  const index = reconciled.index;
+  const exemptLiveAndReadded = new Set<string>([
+    ...Object.keys(index.claims),
+    ...(index.readded_over_bloom ?? []),
+  ]);
+  const feedClean = reconciled.scrubTombstones.length || index.overflow_bloom
+    ? (await filterMarkdownAgainstTombstones(document.markdown, reconciled.scrubTombstones, {
+        onlySlug: MEMORY_V2_FEED_PAGE,
+        overflowBloom: index.overflow_bloom,
+        exemptIds: exemptLiveAndReadded,
+      })).markdown
+    : document.markdown;
+  // Drop pre-overflow revisions ONCE on transition into overflow (so subsequent corrections retain
+  // safe newer revisions while continuing to scrub forgotten facts via scrubForgotten + overflow_bloom).
+  const scrubbedRevisions = reconciled.justOverflowed
+    ? []
+    : revisions && (reconciled.scrubForgotten.length || index.overflow_bloom)
+      ? await scrubRevisionsAgainstTombstones(revisions, reconciled.scrubForgotten, {
+          overflowBloom: index.overflow_bloom,
+          exemptIds: exemptLiveAndReadded,
+        })
+      : revisions;
+  const sensitivity = await reconcileMemorySensitivityWithIds({
+    previous: root[MEMORY_SENSITIVITY_SLOT],
+    markdown: feedClean,
+  });
   return {
     // Apps from before the paged document need the classic field to exist.
     markdown: typeof root.markdown === "string" ? root.markdown : "",
     [MEMORY_V2_SLOT]: {
-      ...slot, schema_version: MEMORY_V2_SCHEMA, markdown: document.markdown,
+      ...slot, schema_version: MEMORY_V2_SCHEMA, markdown: feedClean,
       _source_summaries: document.sourceSummaries,
       ...(document.checkpoint ? { _chat_memory: document.checkpoint } : {}),
-      ...(revisions ? { _revisions: revisions } : {}),
+      ...(scrubbedRevisions ? { _revisions: scrubbedRevisions } : {}),
       updated_at: document.updatedAt,
     },
     [MEMORY_V3_SLOT]: index,
+    [MEMORY_SENSITIVITY_SLOT]: sensitivity,
   };
 }
 
@@ -350,10 +399,23 @@ async function blankDocument(userId: string): Promise<string> {
 }
 
 /** Keeps the sandbox's copy current for scheduled tasks and voice. */
-function copyToSandbox(userId: string, markdown: string, updatedAt: string): void {
+function copyToSandbox(
+  userId: string,
+  markdown: string,
+  updatedAt: string,
+  pageSensitivity?: Record<string, MemoryPageSensitivity>,
+  provenance?: MemoryProvenance,
+): void {
   if (!isMemoryV2Markdown(markdown)) return;
+  const cached = peekMarkdownMemory(userId);
+  const boundSensitivity = pageSensitivity ?? cached?.pageSensitivity ?? {};
+  const boundProvenance = arguments.length >= 5 ? provenance : cached?.provenance;
   void import("@/lib/services/pod-memory-document-sync")
-    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown, updatedAt, provenance: peekMemoryProvenance(userId) }))
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({
+      userId, markdown, updatedAt,
+      ...(boundProvenance ? { provenance: boundProvenance } : {}),
+      pageSensitivity: boundSensitivity,
+    }))
     .catch(() => undefined);
 }
 
@@ -640,8 +702,14 @@ function cacheDocument(params: {
   deletedFactLabels?: string[];
   pwmClaims?: PwmClaims;
   chatMemoryCheckpoint?: ChatMemoryCheckpoint;
+  pageSensitivity?: Record<string, MemoryPageSensitivity>;
+  provenance?: MemoryProvenance;
 }): CachedMarkdownMemory {
   const prior = cache.get(params.userId);
+  // Bind the policy and provenance captured for THIS revision (explicit {} / undefined when absent);
+  // never inherit prior?.pageSensitivity or stale provenance across refreshes.
+  const currentSensitivity = "pageSensitivity" in params ? (params.pageSensitivity ?? {}) : (peekMemorySensitivity(params.userId) ?? {});
+  const currentProvenance = "provenance" in params ? params.provenance : peekMemoryProvenance(params.userId);
   const entry = {
     ...params,
     identityMarkdown: params.identityMarkdown !== undefined ? params.identityMarkdown : prior?.identityMarkdown,
@@ -651,6 +719,8 @@ function cacheDocument(params: {
     deletedFactLabels: params.deletedFactLabels ?? prior?.deletedFactLabels ?? [],
     pwmClaims: params.pwmClaims ?? prior?.pwmClaims ?? {},
     chatMemoryCheckpoint: params.chatMemoryCheckpoint ?? prior?.chatMemoryCheckpoint ?? readChatCheckpoint(null),
+    pageSensitivity: { ...currentSensitivity },
+    ...(currentProvenance ? { provenance: currentProvenance } : {}),
     vaultEpoch: snapshotVaultSessionEpoch(),
   };
   cache.set(params.userId, entry);
@@ -728,6 +798,8 @@ async function readMarkdownMemory(params: {
   const current = peekMarkdownMemory(params.userId);
   if (current !== beforeRead && !pendingJobs.length) return current;
   const pending = applyPendingMemory(stored?.markdown ?? blank, stored?.sourceSummaries ?? {}, pendingJobs);
+  const snapshotSensitivity = readMemorySensitivity(record(snapshot?.data)[MEMORY_SENSITIVITY_SLOT]);
+  const snapshotProvenance = memoryProvenance(record(snapshot?.data)[MEMORY_V3_SLOT]);
   return cacheDocument({
     userId: params.userId,
     markdown: pending.markdown,
@@ -743,6 +815,8 @@ async function readMarkdownMemory(params: {
     dataVersion: snapshot?.key?.contentRevision ?? undefined,
     persisted: Boolean(stored),
     syncStatus: syncStatus(params.userId),
+    pageSensitivity: snapshotSensitivity ? { ...snapshotSensitivity.pages } : {},
+    provenance: snapshotProvenance,
     kycIntakeCompletedAt: syncQueues.get(params.userId)?.jobs.some(job => job.completeKycIntake)
       ? current?.kycIntakeCompletedAt ?? new Date().toISOString() : stored?.kycIntakeCompletedAt ?? null,
   });
@@ -894,6 +968,10 @@ export async function appendMarkdownMemoryFacts(params: {
       kycIntakeCompletedAt = stored?.kycIntakeCompletedAt ?? (params.completeKycIntake ? updatedAt : null);
       writtenFields = await storedDocumentFields(context.currentDomainData, { markdown: appended.markdown, sourceSummaries,
         ...(isMemoryV2Markdown(appended.markdown) ? { checkpoint: stored?.chatMemoryCheckpoint } : {}), updatedAt });
+      const committedMarkdown = isMemoryV2Markdown(appended.markdown) && typeof record(writtenFields[MEMORY_V2_SLOT]).markdown === "string"
+        ? String(record(writtenFields[MEMORY_V2_SLOT]).markdown)
+        : appended.markdown;
+      writtenMarkdown = committedMarkdown;
       return {
         domainData: {
           ...record(context.currentDomainData),
@@ -907,7 +985,7 @@ export async function appendMarkdownMemoryFacts(params: {
         summary: {
           schema_version: MARKDOWN_MEMORY_SCHEMA,
           storage_mode: "encrypted_markdown",
-          character_count: appended.markdown.length,
+          character_count: committedMarkdown.length,
           updated_at: updatedAt,
         },
       };
@@ -916,6 +994,9 @@ export async function appendMarkdownMemoryFacts(params: {
   if (!result.success || !writtenMarkdown) {
     return { success: false, saved: 0, markdown: null, message: result.message };
   }
+  const writtenSensitivity = readMemorySensitivity(record(writtenFields)[MEMORY_SENSITIVITY_SLOT]);
+  const writtenProvenance = memoryProvenance(record(writtenFields)[MEMORY_V3_SLOT]);
+  const boundWrittenSensitivity = writtenSensitivity ? { ...writtenSensitivity.pages } : {};
   if (mayPublish() && !result.idempotentReplay) {
     noteProvenance(params.userId, writtenFields);
     const pending = applyPendingMemory(writtenMarkdown, sourceSummaries,
@@ -931,12 +1012,14 @@ export async function appendMarkdownMemoryFacts(params: {
       dataVersion: result.dataVersion,
       persisted: true,
       syncStatus: syncStatus(params.userId),
+      pageSensitivity: boundWrittenSensitivity,
+      provenance: writtenProvenance,
       kycIntakeCompletedAt: syncQueues.get(params.userId)?.jobs.some(job => job.completeKycIntake)
         ? peekMarkdownMemory(params.userId)?.kycIntakeCompletedAt ?? kycIntakeCompletedAt : kycIntakeCompletedAt,
     });
   }
   if (result.idempotentReplay) requestMemoryReconciliation(params.userId);
-  else if (mayPublish()) copyToSandbox(params.userId, writtenMarkdown, result.updatedAt ?? new Date().toISOString());
+  else if (mayPublish()) copyToSandbox(params.userId, writtenMarkdown, result.updatedAt ?? new Date().toISOString(), boundWrittenSensitivity, writtenProvenance);
   return { success: true, saved, markdown: writtenMarkdown };
 }
 
@@ -1280,6 +1363,8 @@ export async function replaceChatMarkdownMemory(params: {
   confirmation: PkmWriteAuthorization; beforeEffect: () => Promise<void>;
   /** v2 version-history label for the document this write replaces. */
   revisionReason?: string;
+  /** Explicit forget/removal intent (even in a mixed forget + add turn). */
+  forget?: boolean;
   /** The file this write came from. */
   upload?: { name: string; text: string };
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
@@ -1317,11 +1402,15 @@ export async function loadOlderNotesSource(params: { userId: string; vaultKey: s
     vaultOwnerToken: params.vaultOwnerToken, forceRefresh: true, backgroundRefresh: false,
   });
   const root = record(snapshot?.data);
-  const stored = snapshot ? await openStoredDocument(params.userId, root) : null;
+  const stored = snapshot ? await openStoredDocument(params.userId, root, { mutateCache: false }) : null;
   if (!stored || !isMemoryV2Markdown(stored.markdown)) return null;
   const text = (value: unknown) => typeof value === "string" ? value : "";
+  const sensitivity = readMemorySensitivity(root[MEMORY_SENSITIVITY_SLOT]);
+  const provenance = memoryProvenance(root[MEMORY_V3_SLOT]);
   return { current: stored.markdown, checkpoint: stored.chatMemoryCheckpoint, updatedAt: stored.updatedAt, deletedFactLabels: stored.deletedFactLabels, index: root[MEMORY_V3_SLOT],
     revisions: readMemoryV2Revisions(record(root[MEMORY_V2_SLOT])._revisions),
+    pageSensitivity: sensitivity ? { ...sensitivity.pages } : {},
+    ...(provenance ? { provenance } : {}),
     classic: { memory: text(root.markdown), identity: text(root.identity_markdown), soul: text(root.soul_markdown) } };
 }
 
@@ -1358,7 +1447,12 @@ export async function setAskBeforeSavingMemory(params: {
     void import("@/lib/services/pod-memory-document-sync").then(({ syncMemoryDocumentToPod }) => {
       if (!isVaultSessionEpochCurrent(epoch)) return false;
       return syncMemoryDocumentToPod({
-        userId: params.userId, markdown: cached.markdown, updatedAt: cached.updatedAt, exchange: false,
+        userId: params.userId,
+        markdown: cached.markdown,
+        updatedAt: cached.updatedAt,
+        ...(cached.provenance ? { provenance: cached.provenance } : {}),
+        pageSensitivity: cached.pageSensitivity ?? {},
+        exchange: false,
       });
     }).catch(() => undefined);
   }
@@ -1372,16 +1466,26 @@ async function replaceMarkdownMemory(params: {
   confirmation: PkmWriteAuthorization; beforeEffect: () => Promise<void>;
   expectedCheckpoint?: ChatMemoryCheckpoint; checkpoint?: ChatMemoryCheckpoint;
   revisionReason?: string;
+  forget?: boolean;
   upload?: { name: string; text: string };
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
   const local = peekMarkdownMemory(params.userId);
   if (local && local.markdown !== params.expectedMarkdown) return { success: false, conflict: true, message: "memory.md changed while you were editing. Your draft is still here." };
   const previousQueue = syncQueues.get(params.userId);
   if (previousQueue?.running || previousQueue?.jobs.length) return { success: false, message: "Your latest memories haven't finished syncing. Your draft is still here; retry sync before saving changes." };
-  const cleaned = omitCredentialsFromMemory(params.markdown).trimEnd();
-  // A paged document stays paged whatever the writer sent, so a lost marker can never reset it.
-  const markdown = isMemoryV2Markdown(params.expectedMarkdown) ? repairMemoryV2(`${cleaned}\n`)
-    : cleaned.trim() ? `${cleaned}\n` : "";
+  const withoutSecrets = omitCredentialsFromMemory(params.markdown);
+  const isAlreadyValidV2 =
+    isMemoryV2Markdown(params.expectedMarkdown) &&
+    isMemoryV2Markdown(withoutSecrets) &&
+    parseMemoryV2(withoutSecrets).ok;
+  const cleaned = withoutSecrets.trimEnd();
+  // A paged document stays paged whatever the writer sent; preserve exact bytes (CRLF,
+  // trailing whitespace, untouched page formatting) when already valid v2.
+  const markdown = isAlreadyValidV2
+    ? withoutSecrets
+    : isMemoryV2Markdown(params.expectedMarkdown)
+      ? repairMemoryV2(`${cleaned}\n`)
+      : cleaned.trim() ? `${cleaned}\n` : "";
   if (params.revisionReason !== "restore" && params.revisionReason !== "undo" &&
       addsInvalidMemoryDate(params.expectedMarkdown, markdown)) {
     return { success: false, message: INVALID_MEMORY_DATE };
@@ -1403,6 +1507,7 @@ async function replaceMarkdownMemory(params: {
     if (queue.retries <= 3) void flushMarkdownMemory(params.userId, queue);
   };
   let conflict = false;
+  let undoBlockedByFence = false;
   let writtenFields: Record<string, unknown> = {};
   let kycIntakeCompletedAt = local?.kycIntakeCompletedAt ?? null;
   let sourceSummaries = local?.sourceSummaries ?? {};
@@ -1436,44 +1541,92 @@ async function replaceMarkdownMemory(params: {
         conflict = true;
         throw new Error("Markdown memory changed during editing.");
       }
-      deletedFactLabels = deletedLabelsAfter(currentMarkdown, markdown, deletedFactLabels);
+      // Restore and Undo must never resurrect a fact the owner previously forgot.
+      // For Undo, reject BEFORE writing if the deletion fence would strip the intended
+      // restoration so shortened items are never lost and Undo never announces false success.
+      const priorV3 = readMemoryV3(record(context.currentDomainData)[MEMORY_V3_SLOT]);
+      const forgottenFence = priorV3?.forgotten?.length ? priorV3.forgotten : [];
+      const overflowBloom = priorV3?.overflow_bloom;
+      const exemptIds = new Set<string>([
+        ...Object.keys(priorV3?.claims ?? {}),
+        ...(priorV3?.readded_over_bloom ?? []),
+      ]);
+      let nextMarkdown = markdown;
+      if (
+        (params.revisionReason === "restore" || params.revisionReason === "undo") &&
+        isMemoryV2Markdown(markdown) &&
+        (forgottenFence.length || overflowBloom)
+      ) {
+        const filtered = await filterMarkdownAgainstTombstones(markdown, forgottenFence, {
+          overflowBloom,
+          exemptIds,
+        });
+        if (params.revisionReason === "undo" && filtered.removedCount > 0) {
+          undoBlockedByFence = true;
+          throw new Error("MEMORY_REMOVED_FACT");
+        }
+        nextMarkdown = filtered.markdown;
+      }
+      deletedFactLabels = deletedLabelsAfter(currentMarkdown, nextMarkdown, deletedFactLabels);
       // Chat facts still waiting are withdrawn so they cannot bring back what the
       // owner removed. A paged edit that only adds lines removed nothing.
-      const removesNothing = isMemoryV2Markdown(currentMarkdown) && onlyAddsTo(withoutMarkers(currentMarkdown), withoutMarkers(markdown));
+      const removesNothing = isMemoryV2Markdown(currentMarkdown) && onlyAddsTo(withoutMarkers(currentMarkdown), withoutMarkers(nextMarkdown));
+      const onlyDeletes = !removesNothing && isMemoryV2Markdown(currentMarkdown) && onlyAddsTo(withoutMarkers(nextMarkdown), withoutMarkers(currentMarkdown));
+      const isForget = Boolean(params.forget) || Boolean(params.revisionReason?.includes("forget")) || onlyDeletes;
       chatMemoryCheckpoint = params.checkpoint ?? { ...chatMemoryCheckpoint,
         editGeneration: chatMemoryCheckpoint.editGeneration + (removesNothing ? 0 : 1) };
       const updatedAt = new Date().toISOString();
       // v2: keep a bounded version history of the document being replaced.
       const priorRevisions = record(record(context.currentDomainData)[MEMORY_V2_SLOT])._revisions;
-      const revisions = isMemoryV2Markdown(currentMarkdown) && currentMarkdown !== markdown
+      const revisions = isMemoryV2Markdown(currentMarkdown) && currentMarkdown !== nextMarkdown
         ? pushMemoryV2Revision(priorRevisions, currentMarkdown, params.revisionReason ?? "update")
         : readMemoryV2Revisions(priorRevisions);
-      writtenFields = await storedDocumentFields(context.currentDomainData, { markdown, sourceSummaries,
-        checkpoint: chatMemoryCheckpoint, revisions, updatedAt, origin: originOf(params.revisionReason), upload: params.upload });
+      writtenFields = await storedDocumentFields(context.currentDomainData, { markdown: nextMarkdown, sourceSummaries,
+        checkpoint: chatMemoryCheckpoint, revisions, updatedAt, origin: originOf(params.revisionReason), forget: isForget, upload: params.upload });
+      const committedMarkdown = isMemoryV2Markdown(nextMarkdown) && typeof record(writtenFields[MEMORY_V2_SLOT]).markdown === "string"
+        ? String(record(writtenFields[MEMORY_V2_SLOT]).markdown)
+        : nextMarkdown;
       return {
         domainData: { ...context.currentDomainData, schema_version: MARKDOWN_MEMORY_SCHEMA,
           ...writtenFields,
           _deleted_fact_labels: deletedFactLabels, updated_at: updatedAt,
           ...(Object.keys(pwmClaims).length ? { _pwm_claims: pwmClaims } : {}) },
-        summary: { schema_version: MARKDOWN_MEMORY_SCHEMA, storage_mode: "encrypted_markdown", character_count: markdown.length, updated_at: updatedAt },
+        summary: { schema_version: MARKDOWN_MEMORY_SCHEMA, storage_mode: "encrypted_markdown", character_count: committedMarkdown.length, updated_at: updatedAt },
       };
     },
-  }).catch(error => { releaseQueue(); throw error; });
+  }).catch(error => {
+    if (undoBlockedByFence) {
+      return { success: false as const, message: "That item was forgotten and cannot be restored with Undo. Edit memory directly to add it back." };
+    }
+    releaseQueue();
+    throw error;
+  });
   if (conflict) {
     releaseQueue();
     return { success: false, conflict: true, message: "memory.md changed while you were editing. Your draft is still here. Copy your changes, then reload the latest version." };
+  }
+  if (undoBlockedByFence) {
+    releaseQueue();
+    return { success: false, message: "That item was forgotten and cannot be restored with Undo. Edit memory directly to add it back." };
   }
   if (!result.success) { releaseQueue(); return { success: false, message: result.message }; }
   try { await params.beforeEffect(); } catch (error) { releaseQueue(); throw error; }
   if (!isVaultSessionEpochCurrent(epoch)) { releaseQueue(); return { success: false, message: "Unlock your vault to reopen memory.md." }; }
   noteProvenance(params.userId, writtenFields);
-  const pending = applyPendingMemory(markdown, sourceSummaries, queue.jobs);
+  const replacedSensitivity = readMemorySensitivity(record(writtenFields)[MEMORY_SENSITIVITY_SLOT]);
+  const replacedProvenance = memoryProvenance(record(writtenFields)[MEMORY_V3_SLOT]);
+  const boundReplacedSensitivity = replacedSensitivity ? { ...replacedSensitivity.pages } : {};
+  const savedMarkdown = isMemoryV2Markdown(markdown) && typeof record(writtenFields[MEMORY_V2_SLOT]).markdown === "string"
+    ? String(record(writtenFields[MEMORY_V2_SLOT]).markdown)
+    : markdown;
+  const pending = applyPendingMemory(savedMarkdown, sourceSummaries, queue.jobs);
   cacheDocument({ userId: params.userId, markdown: pending.markdown, verbatimMarkdown: true, sourceSummaries: pending.sourceSummaries, deletedFactLabels, pwmClaims, chatMemoryCheckpoint, updatedAt: result.updatedAt ?? new Date().toISOString(), dataVersion: result.dataVersion, persisted: true, syncStatus: syncStatus(params.userId),
+    pageSensitivity: boundReplacedSensitivity, provenance: replacedProvenance,
     kycIntakeCompletedAt: queue.jobs.some(job => job.completeKycIntake)
       ? peekMarkdownMemory(params.userId)?.kycIntakeCompletedAt ?? kycIntakeCompletedAt : kycIntakeCompletedAt });
   releaseQueue();
-  copyToSandbox(params.userId, markdown, result.updatedAt ?? new Date().toISOString());
-  return { success: true, markdown };
+  copyToSandbox(params.userId, savedMarkdown, result.updatedAt ?? new Date().toISOString(), boundReplacedSensitivity, replacedProvenance);
+  return { success: true, markdown: savedMarkdown };
 }
 
 export function markdownMemoryToAgentContext(
@@ -1515,6 +1668,7 @@ export function markdownMemoryToAgentContext(
     detailCount: bulletCount,
     source: "decrypted_session_pkm",
     mode: "full",
+    ...(memory.pageSensitivity ? { pageSensitivity: { ...memory.pageSensitivity } } : {}),
     coverage: {
       totalFactCount: bulletCount,
       matchedFactCount: bulletCount,
@@ -1548,8 +1702,8 @@ export function clearMarkdownMemory(userId?: string): void {
     if (userId && userId !== ownerId) continue;
     observer.unsubscribe(); observers.delete(ownerId);
   }
-  if (userId) { cache.delete(userId); askBeforeSaving.delete(userId); provenanceByOwner.delete(userId); }
-  else { cache.clear(); askBeforeSaving.clear(); provenanceByOwner.clear(); }
+  if (userId) { cache.delete(userId); askBeforeSaving.delete(userId); provenanceByOwner.delete(userId); sensitivityByOwner.delete(userId); }
+  else { cache.clear(); askBeforeSaving.clear(); provenanceByOwner.clear(); sensitivityByOwner.clear(); }
   if (userId) notifyMemory(userId);
   else listeners.forEach((_entries, ownerId) => notifyMemory(ownerId));
 }

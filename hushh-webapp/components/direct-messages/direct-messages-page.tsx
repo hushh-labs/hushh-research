@@ -4626,24 +4626,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       personRef={thread.peerPersonRef} peerName={selectedLabel}
                       canCall={lane === "people" && canCompose && !recordingVoice && !blockingLayer}
                       className={styles.headerAction ?? ""} />
-                    <button
-                      type="button"
-                      className={styles.headerAction}
-                      aria-label="Media, links, and docs"
-                      title="Media, links, and docs"
-                      disabled={pendingSelection}
-                      onClick={() => {
-                        setMediaGalleryDirectItem(null);
-                        setMediaGalleryTab("media");
-                        setMediaGalleryOpen(true);
-                      }}
-                    >
-                      <ImageIcon className="h-5 w-5" aria-hidden="true" />
-                    </button>
                     {!messageSearchOpen ? (
                       <button
                         type="button"
-                        className={styles.headerAction}
+                        className={cn(styles.headerAction, styles.headerActionDesktopOnly)}
                         aria-label="Search messages"
                         title="Search messages"
                         disabled={pendingSelection}
@@ -4654,7 +4640,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     ) : null}
                     <button
                       type="button"
-                      className={cn(styles.headerAction, contactInfoOpen && styles.headerActionActive)}
+                      className={cn(styles.headerAction, styles.headerActionDesktopOnly, contactInfoOpen && styles.headerActionActive)}
                       aria-label="Contact info"
                       aria-pressed={contactInfoOpen}
                       title="Contact info"
@@ -4682,6 +4668,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         data-one-type-scale="16-14-12"
                         data-messages-type-scale
                       >
+                        <DropdownMenuItem onSelect={() => setMessageSearchOpen(true)}>
+                          <Search className="h-4 w-4" aria-hidden="true" />
+                          <span>Search messages</span>
+                        </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => setContactInfoOpen((value) => !value)}>
                           <Info className="h-4 w-4" aria-hidden="true" />
                           <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
@@ -5105,7 +5095,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     key={opening?.sequence ?? 0}
                                     side="top"
                                     align={message.senderIsViewer ? "end" : "start"}
-                                    collisionPadding={{ top: 16, right: 12, bottom: 132, left: 12 }}
+                                    collisionPadding={{ top: 12, right: 12, bottom: 24, left: 12 }}
                                     className={styles.messageMenu}
                                     onCloseAutoFocus={(event) => {
                                       // Settle the menu before handing focus to another surface.
@@ -5157,7 +5147,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           reactionPickerTarget.current = message.id;
                                           setOpenReactionPicker(message.id);
                                         }} />
-                                        <DropdownMenuSeparator />
                                         <DropdownMenuItem disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
                                           <ArrowBendUpLeft className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                           <span>Reply</span>
@@ -5175,7 +5164,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                             <span>Forward</span>
                                           </DropdownMenuItem>
                                         ) : null}
-                                        <DropdownMenuSeparator />
                                         <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
                                           <Star
                                             weight={starredMessageSet.has(message.id) ? "fill" : "regular"}
@@ -5198,7 +5186,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                             <span>Edit</span>
                                           </DropdownMenuItem>
                                         ) : null}
-                                        <DropdownMenuSeparator />
                                         <DropdownMenuItem onSelect={() => openMessageDialog("info")}>
                                           <Info className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                           <span>Message info</span>
@@ -5207,7 +5194,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     ) : null}
                                     {!message.senderIsViewer && !message.deletedForEveryoneAt && user && userId && isCurrentRead && !pendingSelection && !blockingLayer
                                       ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
-                                    {!message.deletedForEveryoneAt ? <DropdownMenuSeparator /> : null}
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {

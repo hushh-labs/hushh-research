@@ -58,6 +58,8 @@ export default [
       ".next-*/**",
       ".next-*/**/*",
       "out/**",
+      "desktop/out/**",
+      "desktop/dist/**",
       "node_modules/**",
       "node_modules*/**",
       "dist/**",
@@ -317,6 +319,14 @@ export default [
       "no-restricted-globals": "off",
       "@next/next/no-img-element": "off",
       "@next/next/no-html-link-for-pages": "off",
+    },
+  },
+  // Override: the desktop app's own process is not a page, so it has no ApiService.
+  {
+    files: ["desktop/**/*"],
+    rules: {
+      "no-restricted-syntax": "off",
+      "react-hooks/rules-of-hooks": "off",
     },
   },
 ];

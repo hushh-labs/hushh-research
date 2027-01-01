@@ -42,6 +42,26 @@ async def _hydrate_memory_deletion_fence(context: Any) -> Any:
     return await current_deletion_fence(**_memory_store(context))
 
 
+async def _hydrate_page_sensitivity(context: Any) -> dict[str, str] | None:
+    """Load the owner's stored page sensitivity map from the pod's sealed copy."""
+    from hushh_mcp.services.pod_memory_document import read_memory_document
+
+    store_args = _memory_store(context)
+    log = store_args.get("log")
+    if log is None or not store_args.get("owner_user_id") or not store_args.get("hushh_id"):
+        return None
+    try:
+        doc = await read_memory_document(
+            log,
+            hushh_id=store_args["hushh_id"],
+            owner_user_id=store_args["owner_user_id"],
+            background=False,
+        )
+        return doc.page_sensitivity if doc is not None else None
+    except Exception:  # noqa: BLE001 - fail closed (empty map hides all non-core pages)
+        return {}
+
+
 def _shared_goals_read(log: Any, *, hushh_id: str, owner: str) -> asyncio.Task[Any]:
     """Join this owner's running goals read, or start one that outlives the turn.
 
@@ -525,7 +545,11 @@ class PodSingleMemoryChat(PodChatMemory):
     async def prepare_turn(self, input) -> None:
         from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
         from hushh_mcp.one_adk.chat_memory import MEMORY_DELETION_EPOCH_KEY, SHARED_CHAT_KEY
-        from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING, STATE_SINGLE_MEMORY
+        from hushh_mcp.one_adk.state_keys import (
+            STATE_GOALS_GROUNDING,
+            STATE_PAGE_SENSITIVITY,
+            STATE_SINGLE_MEMORY,
+        )
         from hushh_mcp.one_adk.wiki_recall_tools import (
             STATE_WIKI_CLIENT_READY,
             STATE_WIKI_HOT_DIGEST,
@@ -533,12 +557,60 @@ class PodSingleMemoryChat(PodChatMemory):
         )
 
         await self.context.require_access()
-        fence, goals_grounding = await asyncio.gather(
+        fence, goals_grounding, pod_sensitivity = await asyncio.gather(
             _hydrate_memory_deletion_fence(self.context),
             _hydrate_pod_goals_grounding(self.context),
+            _hydrate_page_sensitivity(self.context),
         )
+        # Merge turn-snapshot sensitivity with Pod sensitivity fail-closed:
+        # - Only the current turn's captured policy may authorize "standard" pages (a stale Pod
+        #   "standard" label NEVER promotes a page missing/unknown in the current turn to "standard").
+        # - Pod "private" ALWAYS overrides a stale Turn "standard" across both slug and wpg_ aliases.
+        # - If the turn supplies no policy map at all, default fail-closed to {}.
+        from hushh_mcp.one_adk.memory_page_tools import memory_page_id
+
+        raw_turn_sens = input.state.get(STATE_PAGE_SENSITIVITY)
+        turn_sensitivity = raw_turn_sens if isinstance(raw_turn_sens, dict) else None
+        if turn_sensitivity is not None:
+            merged_sensitivity: dict[str, str] = {}
+            for raw_key, raw_label in turn_sensitivity.items():
+                key = str(raw_key or "").strip().lower()
+                if not key:
+                    continue
+                label = (
+                    "standard" if str(raw_label or "").strip().lower() == "standard" else "private"
+                )
+                merged_sensitivity[key] = (
+                    "private"
+                    if merged_sensitivity.get(key) == "private" or label != "standard"
+                    else "standard"
+                )
+            if isinstance(pod_sensitivity, dict):
+                for raw_key, raw_label in pod_sensitivity.items():
+                    key = str(raw_key or "").strip().lower()
+                    if not key:
+                        continue
+                    label = (
+                        "standard"
+                        if str(raw_label or "").strip().lower() == "standard"
+                        else "private"
+                    )
+                    # Overlay ONLY "private" from Pod so stale Pod "standard" never fills current unknowns.
+                    if label != "standard":
+                        merged_sensitivity[key] = "private"
+            # Propagate private across slug <-> wpg_ page_id aliases so a standard alias never overrides private.
+            for key, label in list(merged_sensitivity.items()):
+                if not key.startswith("wpg_"):
+                    alias = memory_page_id(key)
+                    if label == "private" or merged_sensitivity.get(alias) == "private":
+                        merged_sensitivity[key] = "private"
+                        merged_sensitivity[alias] = "private"
+            effective_sensitivity: dict[str, str] = merged_sensitivity
+        else:
+            effective_sensitivity = {}
         updates: dict[str, Any] = {
             STATE_SINGLE_MEMORY: True,
+            STATE_PAGE_SENSITIVITY: effective_sensitivity,
             SHARED_CHAT_KEY: self.summarizes,
             # Saved session state: an earlier turn may have switched these on.
             STATE_MEMORY_AVAILABLE: False,

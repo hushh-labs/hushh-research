@@ -284,4 +284,78 @@ describe("memory edits on the one paged memory.md", () => {
   it("still refuses an empty rewrite when the memory holds facts", async () => {
     await expect(propose("tidy things up", () => "")).rejects.toThrow("so nothing changed");
   });
+
+  it("surfaces Pending conflicts on MemoryEditProposal when an unconfirmed replacement is proposed", async () => {
+    store.markdown = `${emptyMemoryV2()}\n<!-- PAGE: about | folder: notes | updated: 2026-12-31 -->\n# About\n\n- Owns a Honda\n- Speaks Hindi\n`;
+    mocks.rewrite.mockResolvedValueOnce({
+      markdown: store.markdown.replace("Owns a Honda", "Has no car"),
+      ownerRequests: [{ page: "about", action: "correct", quote: "I sold my car", targets: ["Owns a Honda"] }],
+    });
+    const proposal = await proposeMemoryEdit({ session, request: "I sold my car" });
+    expect(proposal.changes).toEqual([]);
+    expect(proposal.pendingConflicts).toHaveLength(1);
+    expect(proposal.pendingConflicts![0]!.ownerUserId).toBe(session.userId);
+    expect(proposal.pendingConflicts![0]!.question).toContain("Owns a Honda");
+  });
+
+  it("binds resolveMemoryEditConflict to exact page slug and s1 statement revision (never mutating sibling pages or succeeding on no-op)", async () => {
+    const { resolveMemoryEditConflict } = await import("../memory-edit");
+    const { statementRevisionHash } = await import("@/lib/pkm/memory-v2");
+    const aboutRev = statementRevisionHash("about", "- Is 30 years old");
+    const conflict = {
+      id: "about:age:1",
+      ownerUserId: session.userId,
+      page: "about",
+      existing: "- Is 30 years old",
+      proposed: "- Is 31 years old",
+      baseRevisionHash: aboutRev,
+      baseUpdated: "2026-12-31",
+      question: 'Replace "Is 30 years old" with "Is 31 years old" on About?',
+    };
+    // Target on `about` changed to 32 while `sibling` still holds 30 -> MUST NOT touch sibling!
+    store.markdown = [
+      emptyMemoryV2(),
+      "<!-- PAGE: about | folder: notes | updated: 2026-12-31 -->\n# About\n\n- Is 32 years old\n",
+      "<!-- PAGE: sibling | folder: notes | updated: 2026-12-31 -->\n# Sibling\n\n- Is 30 years old\n",
+    ].join("\n");
+    const stale = await resolveMemoryEditConflict(session, conflict);
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) {
+      expect(stale.reason).toBe("stale_revision");
+      expect(stale.refreshed?.existing).toBe("- Is 32 years old");
+    }
+    expect(body("sibling")).toContain("Is 30 years old");
+    expect(body("sibling")).not.toContain("Is 31 years old");
+    expect(mocks.ownerReplace).not.toHaveBeenCalled();
+
+    // Target gone completely -> refuses cleanly (never returns false success on no-op).
+    store.markdown = [
+      emptyMemoryV2(),
+      "<!-- PAGE: about | folder: notes | updated: 2026-12-31 -->\n# About\n\n- Speaks Hindi\n",
+    ].join("\n");
+    const missing = await resolveMemoryEditConflict(session, conflict);
+    expect(missing).toEqual({ ok: false, reason: "stale_revision", refreshed: null });
+    expect(mocks.ownerReplace).not.toHaveBeenCalled();
+
+    // Exact statement hash replace on `Uses C` beside `Uses C++` updates ONLY `Uses C` and preserves `Uses C++`.
+    store.markdown = [
+      emptyMemoryV2(),
+      "<!-- PAGE: about | folder: notes | updated: 2026-12-31 -->\n# About\n\n- Uses C\n- Uses C++\n- Speaks Hindi\n",
+    ].join("\n");
+    const cConflict = {
+      id: "about:c:1",
+      ownerUserId: session.userId,
+      page: "about",
+      existing: "- Uses C",
+      proposed: "- Uses Rust",
+      baseRevisionHash: statementRevisionHash("about", "- Uses C"),
+      baseUpdated: "2026-12-31",
+      question: 'Replace "Uses C" with "Uses Rust" on About?',
+    };
+    const exactRes = await resolveMemoryEditConflict(session, cConflict);
+    expect(exactRes).toEqual({ ok: true });
+    expect(body("about").split("\n")).toContain("- Uses Rust");
+    expect(body("about").split("\n")).toContain("- Uses C++");
+    expect(body("about").split("\n")).not.toContain("- Uses C");
+  });
 });

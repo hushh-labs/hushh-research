@@ -2463,7 +2463,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         // Without its reply the line stays where it was said, after the owner's question.
         fireEvent.click(within(bubble as HTMLElement).getAllByRole("button", { name: /delete/i, hidden: true })[0]!);
         const dialog = await screen.findByRole("alertdialog");
-        fireEvent.click(within(dialog).getByRole("button", { name: /^(Delete exchange|Remove from view)$/ }));
+        fireEvent.click(within(dialog).getByRole("button", { name: /^(Delete|Remove)$/ }));
         await waitFor(() => expect(said).not.toBeInTheDocument());
         const kept = screen.getByTestId("memory-removal-line");
         expect(screen.getByText("Drop my address from what you know").compareDocumentPosition(kept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

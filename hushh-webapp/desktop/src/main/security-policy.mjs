@@ -76,7 +76,24 @@ export function validateConnectOrigin(rawOrigin) {
   throw new Error(`Refusing unsafe CSP connect origin protocol/host: ${raw}`);
 }
 
-export function buildDesktopCsp({ connectOrigins = [] } = {}) {
+const SCRIPT_HASH = /^'sha256-[A-Za-z0-9+/]{43}='$/;
+const OPENS_OUTSIDE = new Set(["https:", "http:", "mailto:"]);
+
+/** Whether an address may be handed to the system browser or mail app. */
+export function isSafeToOpenOutside(address) {
+  if (!URL.canParse(address)) return false;
+  const { protocol, username, password } = new URL(address);
+  return OPENS_OUTSIDE.has(protocol) && !username && !password;
+}
+
+/**
+ * `scriptHashes` names the inline scripts Next.js writes into the page being served.
+ * @param {{ connectOrigins?: string[], scriptHashes?: string[] }} [options]
+ */
+export function buildDesktopCsp({ connectOrigins = [], scriptHashes = [] } = {}) {
+  if (!scriptHashes.every((hash) => typeof hash === "string" && SCRIPT_HASH.test(hash))) {
+    throw new Error("Inline scripts are only allowed by their sha256 hash.");
+  }
   const validatedConnect = connectOrigins.map((origin) => validateConnectOrigin(origin));
   const uniqueConnect = [...new Set(["'self'", DEFAULT_LOCAL_APP_ORIGIN, ...validatedConnect])];
   return [
@@ -85,7 +102,7 @@ export function buildDesktopCsp({ connectOrigins = [] } = {}) {
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    "script-src 'self'",
+    ["script-src 'self'", ...new Set(scriptHashes)].join(" "),
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",

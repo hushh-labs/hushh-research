@@ -433,7 +433,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
       )}</div> : null}
       {error && !uncertain && !liveAlternatives.length && !opening.reviewFirst && !change && checkedAlternatives.length ? <div className={styles.alternatives}><p>Other checked openings on {draft.date}</p>{checkedAlternatives.slice(0, 3).map(window => <Button key={`${window.start_at}:${window.end_at}`} variant="outline" onClick={() => chooseAlternative(window)} disabled={busy}>{displayTime(window.start_at)}</Button>)}</div> : null}
       </div>
-      <div className={styles.actions} data-calendar-booking-actions data-personal={opening.personal || undefined} data-schedule-meeting-footer={!change && !opening.personal && !opening.reviewFirst && !review ? "true" : undefined} onPointerDown={pressActions}>
+      <div className={styles.actions} data-calendar-booking-actions data-personal={opening.personal || undefined} data-review-footer={!change && !opening.personal && !uncertain && Boolean(opening.reviewFirst) && !review ? "true" : undefined} data-schedule-meeting-footer={!change && !opening.personal && !uncertain && !opening.reviewFirst && !review ? "true" : undefined} onPointerDown={pressActions}>
         <Button variant="outline" onClick={close} disabled={busy}>{uncertain ? "Close" : "Cancel"}</Button>
         {review && !opening.cancelReason ? <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Edit</Button> : null}
         <Button onClick={() => void schedule()} disabled={busy || uncertain || !draft.accountId || titleMissing}>

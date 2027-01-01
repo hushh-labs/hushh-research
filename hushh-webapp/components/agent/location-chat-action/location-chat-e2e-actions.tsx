@@ -692,6 +692,7 @@ export function LocationChatE2eActions({
         }
         setCheckingStopAll(true);
         let hasActiveShares = true;
+        let statusVerified = false;
         let activeSmsCount = 0;
         let resolvedRecipientNames: string[] = [];
         let resolvedSmsNames: string[] = [];
@@ -718,6 +719,7 @@ export function LocationChatE2eActions({
             setStopAllNearbyPlace(null);
           }
           if (stateSettled.status === "fulfilled" && stateSettled.value && Array.isArray(stateSettled.value.ownerGrants)) {
+            statusVerified = true;
             const state = stateSettled.value;
             const nowMs = Date.now();
             const allLiveGrants = state.ownerGrants.filter(
@@ -767,7 +769,8 @@ export function LocationChatE2eActions({
         }
         if (active && hasActiveShares) {
           // Ending an SMS alert tells people you are safe, so a running one always needs a tap.
-          if (currentProposal.autoExecute === true && activeSmsCount === 0) {
+          // Never auto-execute unless server state explicitly verified zero active SMS alerts.
+          if (currentProposal.autoExecute === true && statusVerified && activeSmsCount === 0) {
             setBusy(true);
             try {
               const result = await OneLocationService.revokeAllOwnerGrants({
@@ -782,7 +785,6 @@ export function LocationChatE2eActions({
                 endedNearbyPlace = resolvedNearbyPlace;
               }
               if (!active) return;
-              clearSosIncident();
               const namedRecipients = Array.from(
                 new Set(
                   [

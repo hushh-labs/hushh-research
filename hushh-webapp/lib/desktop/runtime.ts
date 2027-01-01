@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import type { LocalModelsBridge } from "./models";
+import type { LocalAgentBridge } from "./agent";
+import type { LocalVaultBridge } from "./vault";
+
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
 export type DesktopPlatform = "macos" | "windows" | "linux";
@@ -24,11 +28,17 @@ export interface DesktopBridge {
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
   readonly marketplaceMultiDeviceReady?: boolean;
+  /** Missing when this build has no model engine. */
+  readonly models?: LocalModelsBridge;
   getExecutionTarget(): Promise<DesktopExecutionTarget>;
   setExecutionTarget(target: DesktopExecutionTarget): Promise<DesktopExecutionTarget>;
   getLocalPrincipalState(): Promise<DesktopLocalPrincipalState>;
+  /** Makes the local profile, or returns the one this computer already has. */
+  startLocal(): Promise<DesktopLocalPrincipalState>;
   getKeyringStatus(): Promise<DesktopKeyringStatus>;
   openExternalAuth(authorizeUrl: string): Promise<void>;
+  readonly vault: LocalVaultBridge;
+  readonly agent: LocalAgentBridge;
 }
 
 declare global {

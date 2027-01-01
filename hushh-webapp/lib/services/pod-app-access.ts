@@ -113,6 +113,7 @@ const OWNER_POD_ROUTES = new Set([
   "memory/proposals",
   "memory/rewrite",
   "memory/document",
+  "memory/document/capabilities",
   "answers/compose",
   "information-exchange/prepare",
   "memory/status",
@@ -714,6 +715,13 @@ export async function ownerPodRequest(
     route === "memory/document" &&
     (method !== "PUT" || session.role !== "app" || !session.scopes.includes("pod.config") ||
       (path !== route && (!/^\?pending_facts=[01]$/.test(path.slice(route.length)) || !session.scopes.includes("pkm.read"))))
+  ) {
+    throw new Error("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  }
+  if (
+    route === "memory/document/capabilities" &&
+    (method !== "GET" || path !== route || (body !== undefined && body !== null) ||
+      session.role !== "app" || !session.scopes.includes("pod.config"))
   ) {
     throw new Error("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
   }

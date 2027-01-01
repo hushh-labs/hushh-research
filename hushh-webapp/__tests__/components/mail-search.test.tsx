@@ -28,7 +28,7 @@ const type = (value: string) => fireEvent.change(field(), { target: { value } })
 const pause = () => act(async () => { await vi.advanceTimersByTimeAsync(260); });
 
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.parse("2026-12-25T12:00:00Z") });
   mail.page.mockImplementation(async (_box, { query }: { query?: string }) => answer(query ? [mailRow("found", { has_attachment: true }), mailRow("also")] : inbox));
   mail.act.mockImplementation(async (_box, action, sources) => ({ action, done: sources, failed: [] }));
   mail.conversation.mockResolvedValue({ truncated: false, items: [{ source: "ms1.opened", subject: "Opened", sender: "Maya Rao", body: "Hello.", body_truncated: false, files: [], received_at: null }] });

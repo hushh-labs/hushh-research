@@ -176,6 +176,11 @@ import { HushhContacts, HushhLocation } from "@/lib/capacitor";
 import type { HushhLocationPermissionState } from "@/lib/capacitor";
 import { ContactDiscoverabilityConsentDialog } from "@/components/connections/contact-discoverability-consent-dialog";
 import {
+  formatPhoneLastFourHint,
+  hasHumanPersonName,
+  isContactOnlyPersonName,
+} from "@/lib/connections/person-label";
+import {
   googleContactsAvailability,
 } from "@/lib/contacts/google-people-source";
 import {
@@ -1037,9 +1042,15 @@ function looksLikeInternalIdentifier(value: string): boolean {
   );
 }
 
-function safePersonLabel(value?: string | null, fallback = "One user"): string {
+function safePersonLabel(value?: string | null, fallback = "One member"): string {
   const label = String(value || "").trim();
-  if (!label || looksLikeInternalIdentifier(label)) return fallback;
+  if (
+    !label ||
+    looksLikeInternalIdentifier(label) ||
+    isContactOnlyPersonName(label)
+  ) {
+    return fallback;
+  }
   return label;
 }
 
@@ -1049,7 +1060,7 @@ function recipientLabel(recipient: OneLocationRecipient): string {
 
 /**
  * A single readable line under a recipient's name, for the walkthrough
- * panel's subject row -- a masked phone once contact sync has it, otherwise
+ * panel's subject row -- a human phone hint once contact sync has it, otherwise
  * whatever headline the recipient set. Deliberately not
  * `recommendationSearchText`: that string exists for fuzzy matching and
  * reads as a lowercase keyword blob, not something to show someone.
@@ -1057,7 +1068,12 @@ function recipientLabel(recipient: OneLocationRecipient): string {
 function recipientSubjectDetail(
   recipient: OneLocationRecipient,
 ): string | null {
-  return recipient.maskedPhone || recipient.profileHeadline || null;
+  return (
+    formatPhoneLastFourHint(recipient.maskedPhone) ||
+    recipient.maskedPhone ||
+    recipient.profileHeadline ||
+    null
+  );
 }
 
 function recommendationTierLabel(tier?: string | null): string {
@@ -1126,7 +1142,7 @@ function recipientRecommendationLine(recipient: OneLocationRecipient): string {
     visibleRecommendationReasons(recipient)[0]?.label ||
     (recipient.canReceiveLocation
       ? "Ready for private location sharing"
-      : "Location receiving unavailable")
+      : "Needs to open One")
   );
 }
 
@@ -1156,8 +1172,23 @@ function rankRecipientsForRecommendation(
   recipients: OneLocationRecipient[],
   contactMatchedUserIds: Set<string> = new Set(),
 ): OneLocationRecipient[] {
+  const compareReadinessAndIdentity = (
+    a: OneLocationRecipient,
+    b: OneLocationRecipient,
+  ): number => {
+    const aReady = isShareReadyRecipient(a);
+    const bReady = isShareReadyRecipient(b);
+    if (aReady !== bReady) return aReady ? -1 : 1;
+    const aNamed = hasHumanPersonName(a);
+    const bNamed = hasHumanPersonName(b);
+    if (aNamed !== bNamed) return aNamed ? -1 : 1;
+    return 0;
+  };
+
   if (contactMatchedUserIds.size > 0) {
     return [...recipients].sort((a, b) => {
+      const priority = compareReadinessAndIdentity(a, b);
+      if (priority !== 0) return priority;
       const aScore =
         (a.recommendationScore ?? 0) +
         (contactMatchedUserIds.has(a.userId) ? 8 : 0);
@@ -1168,23 +1199,19 @@ function rankRecipientsForRecommendation(
       const aRank = a.recommendationRank ?? Number.MAX_SAFE_INTEGER;
       const bRank = b.recommendationRank ?? Number.MAX_SAFE_INTEGER;
       if (aRank !== bRank) return aRank - bRank;
-      if (a.canReceiveLocation !== b.canReceiveLocation) {
-        return a.canReceiveLocation ? -1 : 1;
-      }
       return recipientLabel(a).localeCompare(recipientLabel(b));
     });
   }
 
   return [...recipients].sort((a, b) => {
+    const priority = compareReadinessAndIdentity(a, b);
+    if (priority !== 0) return priority;
     const aRank = a.recommendationRank ?? Number.MAX_SAFE_INTEGER;
     const bRank = b.recommendationRank ?? Number.MAX_SAFE_INTEGER;
     if (aRank !== bRank) return aRank - bRank;
     const aScore = a.recommendationScore ?? 0;
     const bScore = b.recommendationScore ?? 0;
     if (aScore !== bScore) return bScore - aScore;
-    if (a.canReceiveLocation !== b.canReceiveLocation) {
-      return a.canReceiveLocation ? -1 : 1;
-    }
     return recipientLabel(a).localeCompare(recipientLabel(b));
   });
 }
@@ -2290,7 +2317,7 @@ export function OneLocationAgentPageContent({
   } = useContactDiscoverabilityConsent({
     userId: contactSyncUserId,
     getIdToken: auth.user ? resolveContactPrivacyIdToken : null,
-    actionLabel: "Find contacts",
+    actionLabel: "Sync contacts",
   });
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
   const vaultUnlockGeneration = useVaultUnlockGeneration();
@@ -7321,8 +7348,18 @@ export function OneLocationAgentPageContent({
       return;
     }
 
+    let cancelled = false;
+    const isGrantActiveNow = (grantId: string) => {
+      if (cancelled || !automaticPrivatePublishingAllowedRef.current) return false;
+      if (hasQueuedLocationStop(auth.userId, grantId)) return false;
+      if (!auth.userId) return true;
+      const snapshot = OneLocationStateResource.readPresentation(auth.userId);
+      const current = snapshot?.ownerGrants?.find((row) => row.id === grantId);
+      return !current || current.status === "active";
+    };
+
     const publishActiveGrants = async () => {
-      if (livePublishInFlightRef.current) return;
+      if (cancelled || livePublishInFlightRef.current) return;
       if (!automaticPrivatePublishingAllowedRef.current) return;
       if (
         typeof document !== "undefined" &&
@@ -7344,7 +7381,7 @@ export function OneLocationAgentPageContent({
         // Nothing measured this session. The watch will deliver; a recipient
         // watching a live dot must never be shown a remembered coordinate,
         // and there is nothing here to tell the owner.
-        if (!point) return;
+        if (cancelled || !point) return;
         if (!automaticPrivatePublishingAllowedRef.current) return;
         // Every grant is published independently. Sharing this loop's failure
         // between recipients is what made "share with several people" look
@@ -7355,7 +7392,7 @@ export function OneLocationAgentPageContent({
         // else ever updated again.
         await Promise.all(
           continuousOwnerGrants.map(async (grant) => {
-            if (!automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) return;
+            if (!isGrantActiveNow(grant.id)) return;
             const recipient = recipientForGrant(grant);
             if (!recipient?.keyId || !recipient.publicKeyJwk) {
               // The grant is frozen against one recipient key and the backend
@@ -7374,8 +7411,11 @@ export function OneLocationAgentPageContent({
                 recipient,
                 "foreground_interval",
                 point,
+                () => !isGrantActiveNow(grant.id),
+                () => isGrantActiveNow(grant.id),
               );
             } catch (error) {
+              if (!isGrantActiveNow(grant.id)) return;
               console.warn(
                 "[OneLocationAgent] Live update failed for one recipient:",
                 error,
@@ -7411,7 +7451,10 @@ export function OneLocationAgentPageContent({
       LIVE_LOCATION_UPDATE_INTERVAL_MS,
     );
     void publishActiveGrants();
-    return () => window.clearInterval(interval);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
   }, [
     continuousOwnerGrants,
     auth.userId,
@@ -7599,19 +7642,32 @@ export function OneLocationAgentPageContent({
         // made the movement gate re-fire the same failing publish forever.
         await Promise.all(
           continuousOwnerGrants.map(async (grant) => {
-            if (!automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) return;
+            const isGrantActiveNow = () => {
+              if (cancelled || !automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) {
+                return false;
+              }
+              if (!auth.userId) return true;
+              const snapshot = OneLocationStateResource.readPresentation(auth.userId);
+              const current = snapshot?.ownerGrants?.find((row) => row.id === grant.id);
+              return !current || current.status === "active";
+            };
+            if (!isGrantActiveNow()) return;
             const recipient = recipientForGrant(grant);
             if (!recipient?.keyId || !recipient.publicKeyJwk) return;
             try {
               const driven = await drivePointForGrant(grant, point);
               const pointForGrant = pickupPointForGrant(grant, driven);
+              if (!isGrantActiveNow()) return;
               await publishEnvelopeWithRetry(
                 grant,
                 recipient,
                 "foreground_interval",
                 pointForGrant,
+                () => !isGrantActiveNow(),
+                isGrantActiveNow,
               );
             } catch (error) {
+              if (!isGrantActiveNow()) return;
               console.warn(
                 "[OneLocationAgent] Live movement update failed for one recipient:",
                 error,

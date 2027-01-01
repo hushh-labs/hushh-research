@@ -249,21 +249,35 @@ def test_cards_are_erased_with_the_pod():
 # --- Without a Feed page -----------------------------------------------------------------
 
 INTEREST_PAGES = (
+    "<!-- PAGE: side-project | folder: projects | updated: 2026-12-20 -->\n"
+    "# Side project\n- Building an AI startup\n\n"
     "<!-- PAGE: career-goals | folder: career | updated: 2026-12-20 -->\n"
-    "# Career goals\n- Building an AI startup\n\n"
+    "# Career goals\n- Offer negotiation 140k\n\n"
+    "<!-- PAGE: misc | folder: notes | updated: 2026-12-20 -->\n"
+    "# Misc notes\n- Private draft note\n\n"
     "<!-- PAGE: money | folder: financial | updated: 2026-12-20 -->\n# Money\n- Salary 90k\n\n"
     "<!-- PAGE: doctor | folder: health | updated: 2026-12-20 -->\n# Health\n- Knee surgery\n\n"
     "<!-- PAGE: family | folder: relationships | updated: 2026-12-20 -->\n# Family\n- Sister Ana\n\n"
     "<!-- PAGE: home | folder: identity | updated: 2026-12-20 -->\n# Home\n- Lives at 4 Elm St\n\n"
     "<!-- PAGE: sports | folder: lifestyle | updated: 2026-12-20 | owner -->\n"
-    "# Sports\n- Watches every Formula 1 race\n"
+    "# Sports\n- Watches every Formula 1 race\n- Apartment Unit 410 lease deposit $4,000\n"
 )
 
 
 def test_interest_pages_stand_in_only_from_interest_folders():
     text = feed.interest_pages_text(CORE + "\n" + INTEREST_PAGES)
     assert "AI startup" in text and "Formula 1" in text
-    for private in ("Salary", "Knee", "Ana", "Elm St", "Likes tea"):
+    for private in (
+        "Offer negotiation",
+        "Private draft note",
+        "Salary",
+        "Knee",
+        "Ana",
+        "Elm St",
+        "Unit 410",
+        "$4,000",
+        "Likes tea",
+    ):
         assert private not in text
     leaked = INTEREST_PAGES.replace(
         "- Building", "- api key sk-ant-api03-" + "a" * 40 + "\n- Building"
@@ -548,3 +562,45 @@ async def test_a_failed_run_is_not_repeated_when_the_app_opens_again(log):
         == "started"
     )
     await feed._running
+
+
+def test_feed_and_interest_pages_withhold_health_folder_and_ambiguous_duplicate_folders():
+    """Strictest privacy wins on Feed and interest fallback even when stale standard labels exist."""
+    doc_feed_health = (
+        CORE + "\n<!-- PAGE: feed | folder: health -->\n# Feed\n\n- FEED_HEALTH_CANARY\n"
+    )
+    assert feed.feed_page_text(doc_feed_health, page_sensitivity={"feed": "standard"}) is None
+
+    doc_dup_folder = (
+        CORE
+        + "\n<!-- PAGE: roadmap | folder: projects | folder: health -->\n# Roadmap\n\n- DUP_HEALTH_CANARY\n"
+    )
+    assert (
+        feed.interest_pages_text(doc_dup_folder, page_sensitivity={"roadmap": "standard"}) is None
+    )
+
+    doc_bad_folder = (
+        CORE
+        + "\n<!-- PAGE: roadmap | folder: Medication CANARY -->\n# Roadmap\n\n- BAD_FOLDER_CANARY\n"
+    )
+    assert (
+        feed.interest_pages_text(doc_bad_folder, page_sensitivity={"roadmap": "standard"}) is None
+    )
+
+    # Indented or lowercase malformed page markers after `feed` never spill hidden private content into Feed.
+    for bad_marker in (
+        "  <!-- PAGE: clinic | folder: health -->",
+        "<!-- page: clinic | folder: health -->",
+    ):
+        doc_spill = (
+            CORE
+            + f"\n<!-- PAGE: feed | folder: preferences -->\n# Feed\n\n- Likes chess\n{bad_marker}\n# Clinic\n- SPILL_CANARY_42\n"
+        )
+        ft = (
+            feed.feed_page_text(
+                doc_spill, page_sensitivity={"feed": "standard", "clinic": "private"}
+            )
+            or ""
+        )
+        assert "SPILL_CANARY_42" not in ft
+        assert "Likes chess" in ft

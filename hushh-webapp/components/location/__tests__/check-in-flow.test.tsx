@@ -195,7 +195,7 @@ describe("CheckInFlow", () => {
     const priya = await screen.findByRole("radio", { name: /Priya Nair/ });
     expect(priya).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: /Sam Lee/ })).toBeDisabled();
-    expect(screen.getByText("Location receiving unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Needs to open One")).toBeInTheDocument();
     expect(screen.queryByText(/verified phone/)).toBeNull();
     expect(document.body.textContent).not.toContain("user-2");
   });

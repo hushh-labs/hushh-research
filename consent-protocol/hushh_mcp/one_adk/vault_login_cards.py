@@ -84,7 +84,9 @@ def show_save_login_card(website: str, tool_context: ToolContext) -> dict[str, A
     """Offer the secure card that saves a website login to the person's Vault in typed Chat.
 
     Use it whenever the person wants to add, save or store a login, username or
-    password. Pass the site they named (e.g. "netflix.com") or "" if none. Never
+    password, every time they ask: a card offered earlier in the chat does not
+    count, so never say "the card below" without calling this. Pass the site they
+    named as a domain (e.g. "netflix.com", "instagram.com") or "" if none. Never
     ask for, repeat or pass a username or password: they type it into the card,
     where it is encrypted on their device and you never see it.
     """
@@ -113,10 +115,11 @@ def show_share_login_card(
     """Offer the secure card that sends one saved Vault login to a Hussh connection for a limited time.
 
     Use it when the person wants to send, share or give a password or login to
-    someone. Pass the person's name as they said it, the site if named (or ""),
-    and how many minutes the other person may open it for (5, 10, 30, 60 or
-    1440; 10 if not said). The card lets them confirm the person, the login and
-    the timer, then encrypts it on their device for that person only. It opens
+    someone, every time they ask, even if a card was offered earlier. Pass the
+    person's name as they said it, the site if named (or ""), and how many
+    minutes the other person may open it for (5, 10, 30, 60 or 1440; 10 if not
+    said). The card lets them confirm the person, the login and the timer, then
+    encrypts it on their device for that person only. It opens
     once and disappears when the time is up. Never ask for or repeat the password.
     """
     if not _available(tool_context):
@@ -143,37 +146,55 @@ def _offer_id(value: Any) -> str | None:
     return None
 
 
-def vault_login_card_history_descriptor(part: Any) -> dict[str, Any] | None:
-    """Restore either card after a reload, re-validated, marked historical."""
-    response_part = getattr(part, "function_response", None)
-    name = getattr(response_part, "name", None)
-    if name not in {"show_save_login_card", "show_share_login_card"}:
+VAULT_LOGIN_CARD_TOOLS = frozenset({"show_save_login_card", "show_share_login_card"})
+
+
+def _card_content(name: Any, raw: Any) -> dict[str, Any] | None:
+    """Either card's content, re-validated: an offer id, a website, a person's name, a timer."""
+    if name not in VAULT_LOGIN_CARD_TOOLS:
         return None
-    response = _record(getattr(response_part, "response", None)) or {}
+    response = _record(raw) or {}
     structured = _record(response.get("structured")) or {}
     offer_id = _offer_id(structured.get("offerId"))
     if response.get("status") != "card_offered" or offer_id is None:
         return None
     if name == "show_save_login_card" and structured.get("type") == SAVE_LOGIN_CARD_TYPE:
         return {
-            "activityType": SAVE_LOGIN_CARD_TYPE,
-            "content": {
-                "type": SAVE_LOGIN_CARD_TYPE,
-                "offerId": offer_id,
-                "website": website_host(structured.get("website")),
-                "historical": True,
-            },
+            "type": SAVE_LOGIN_CARD_TYPE,
+            "offerId": offer_id,
+            "website": website_host(structured.get("website")),
         }
     if name == "show_share_login_card" and structured.get("type") == SHARE_LOGIN_CARD_TYPE:
         return {
-            "activityType": SHARE_LOGIN_CARD_TYPE,
-            "content": {
-                "type": SHARE_LOGIN_CARD_TYPE,
-                "offerId": offer_id,
-                "person": person_hint(structured.get("person")),
-                "website": website_host(structured.get("website")),
-                "minutes": share_minutes(structured.get("minutes")),
-                "historical": True,
-            },
+            "type": SHARE_LOGIN_CARD_TYPE,
+            "offerId": offer_id,
+            "person": person_hint(structured.get("person")),
+            "website": website_host(structured.get("website")),
+            "minutes": share_minutes(structured.get("minutes")),
         }
     return None
+
+
+def vault_login_card_stream_response(response: Any) -> dict[str, Any] | None:
+    """The card as the app sees it while One answers, so it shows under the reply at once."""
+    name = getattr(response, "name", None)
+    content = _card_content(name, getattr(response, "response", None))
+    if content is None:
+        return None
+    call_id = getattr(response, "id", None)
+    return {
+        **({"id": call_id} if isinstance(call_id, str) and 0 < len(call_id) <= 128 else {}),
+        "name": name,
+        "response": {"status": "card_offered", "structured": content},
+    }
+
+
+def vault_login_card_history_descriptor(part: Any) -> dict[str, Any] | None:
+    """Restore either card after a reload, re-validated, marked historical."""
+    response_part = getattr(part, "function_response", None)
+    content = _card_content(
+        getattr(response_part, "name", None), getattr(response_part, "response", None)
+    )
+    if content is None:
+        return None
+    return {"activityType": content["type"], "content": {**content, "historical": True}}

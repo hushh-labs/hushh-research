@@ -168,7 +168,7 @@ No row below implies a server call unless the wire column names one. Opening a d
 | Join input / `Preview circle` | Local trimmed input, aria `Circle code`, placeholder `Enter their code`, upper-case characters, auto-correct off, no spellcheck. Own normalized code is rejected locally; otherwise authenticated code preview POST below → preview `{name, ownerDisplayName, memberCount, alreadyMember}`. | Preview circle disabled for empty trimmed input, joinBusy or leaving. Dynamic safe error alert; no membership mutation from preview. Own-code rejection makes no request. |
 | Preview `Join circle` | If `alreadyMember` false, accept via authenticated vault join POST if token exists, otherwise owner-bound pending code storage. Success shows accepted state. | Disabled joinBusy/leaving, spinner keeps label. Failure preserves flow and shows safe error/fallback. This is Circle membership, not a Location share. |
 | Preview `Use a different code` | Local reset of preview/accepted/error; typed code remains available to edit. | No leave/undo request, no join rollback, no HTTP call. |
-| Ready `Find contacts` | Local mutually exclusive disclosure `onboarding-contacts-panel`, shown only when a usable native contacts or configured Google source is detected. It does not read the address book by opening. | Hidden for no supported source. Closing disclosure does not undo accepted connections. |
+| Ready `Sync contacts` | Local mutually exclusive disclosure `onboarding-contacts-panel`, shown only when a usable native contacts or configured Google source is detected. It does not read the address book by opening. | Hidden for no supported source. Closing disclosure does not undo accepted connections. |
 | Embedded `Check my contacts` / `Sync again` / `Try again` | Calls guarded contact handler after privacy preference gate. Native/device picker and matching or Google account consent/read/matching detailed below. Local `busy` → matched/none/failed outcomes. | Cancelled picker/Google account selection restores prior matched/none result if any, otherwise idle. Unknown/partial outcomes are preserved, not reclassified as no match. Double invocation blocked. |
 | Embedded `Open Settings` | Contacts settings helper only when permission remediation supported. Return can resume the contact check through existing settings-return owner. | Does not change consent preference or guarantee OS permission. Contact failure still permits Finish. |
 | Embedded `Use a different Google account` | Calls sync with `chooseAccount` → Google account picker prompt; old results are retained if the chooser is dismissed. | Only shown for Google empty/recovery case and enabled account-switch flag. No app account signout. |
@@ -207,9 +207,9 @@ Firebase ID token means signed-in identity authorization; vault owner token mean
 | Ready code lookup | Firebase POST `/api/one/location/circle-codes/preview`, `{code:<trimmed input>}`. | `{circle:{name,ownerDisplayName,memberCount,alreadyMember,…}}` → preview. No vault required; no join yet. Own-code compare is local and prevents the call. |
 | Ready code acceptance, vault present | Vault-authorized POST `/api/one/location/circle-codes/join`, `{code}` → `{circle,joined}`. | Schedules circle refresh; accepted UI literal still says `You'll join … after setup.` even though this path has already performed membership. No coordinate share/grant follows from membership in this callback. |
 | Ready code acceptance, pre-vault | `rememberPendingCircleJoin(uid,code)` localStorage key `one_location_pending_circle_join_v1:{uid}`, normalized uppercase alphanumeric code. No immediate API join. | Failure to store rejects with actionable error. Once vault token appears, effect reads and **clears code before** one join POST. Success toast joined; failure asks for fresh code; no automatic replay/persistent retry queue after failure. |
-| Contact-source availability | `HushhContacts.getPermissionState()` read only; configured Google fallback if native/device unavailable. GIS script may preload; this does not read contacts or open account consent. | Find contacts hidden when no available source. Device permission read and address-book picker are separate. |
+| Contact-source availability | `HushhContacts.getPermissionState()` read only; configured Google fallback if native/device unavailable. GIS script may preload; this does not read contacts or open account consent. | Sync contacts hidden when no available source. Device permission read and address-book picker are separate. |
 | Contact privacy read | Firebase GET `/api/iam/contact-discoverability`, no body. | `{user_id,contact_discoverable,stored_contact_discoverable,contact_sync_consent_enabled_at,contact_sync_consent_rule_version,contact_sync_consent_contract_version,contact_sync_preference_state,contact_sync_match_policy_version,directory_visible,iam_schema_ready}`. Hook checks owner + current contract/rule/policy; unknown/loading/error does not silently grant matching. |
-| Privacy `Keep private` / `Allow contact matching` | Firebase POST `/api/iam/contact-discoverability`, `{enabled:false}` or `{enabled:true,consent_version:CONTACT_SYNC_CONSENT_CONTRACT_VERSION}`. | Same preference schema validates decision. Saves discoverability only. Must tap Find contacts again to open local picker; no background address-book read immediately after consent. Private person can still check own contacts. |
+| Privacy `Keep private` / `Allow contact matching` | Firebase POST `/api/iam/contact-discoverability`, `{enabled:false}` or `{enabled:true,consent_version:CONTACT_SYNC_CONSENT_CONTRACT_VERSION}`. | Same preference schema validates decision. Saves discoverability only. Must tap Sync contacts again to open local picker; no background address-book read immediately after consent. Private person can still check own contacts. |
 | Device `Check my contacts` | Gesture invokes local contacts picker/read before awaiting auth. Phone candidates remain local; normalized hashed lookups dispatch Firebase POST `/api/one/connections/contact-sync`, JSON `{lookups:[{lookup_id,hash,last4}],context?}`; this onboarding caller supplies no context. Batches 1000; secure total cap 10000. | Sanitized response matches/items, counts, checkedLookupCount and indeterminateLookupIds → local aliases/match outcomes `auto_connected`, `already_connected`, `request_required`, `suppressed`; unknown and uncovered lookups remain indeterminate. Matching may actually auto-connect eligible people. On auto/already/unknown result refresh accepted connections. Exact account/verified-number identity checked before/after auth; one transient retry per batch uses same opaque lookup IDs. No raw address-book names/numbers sent in contact-sync body. |
 | Google `Check my contacts` | Existing `useGoogleContactSyncSession`: ephemeral Google Contacts consent token and direct People API read, then same hashed contact-sync request; choose-different-account forces account prompt. Google token is not requested from the Hussh backend or persisted by this flow. | Phase authorizing/syncing/cancelled/error/complete drives shared results sheet. ReadContactCount, source and contact-match summary drive empty-copy distinction. Exact provider scopes/read fields remain canonical Google contacts source implementation, not a new Location sync implementation. |
 | Inline Request | Firebase POST `/api/one/connections/requests`, `{addressee_user_id,message:"I would like to add you to my private Location circle.",requested_scope_handles:[],offered_scope_handles:[]}`. | `{request}` body is not needed by this inline local label; success → Requested. No requested/offered information scopes and no location grant. Shared cache mutation `CacheSyncService.onConnectionCapabilityMutated(uid)`. |
@@ -237,7 +237,7 @@ Source: [flow](../../components/one-location/onboarding/one-location-onboarding-
 | Invite preparation fallback / retry | `Couldn't get your code.` / `Try again` |
 | Invite expiry | `Expires in 72 hours` (literal, not a rendered countdown derived from response expiry) |
 | Invite actions | `Copy` / `Copied` / `Share` |
-| Disclosure buttons | `Join with a code` / `Find contacts` |
+| Disclosure buttons | `Join with a code` / `Sync contacts` |
 | Join input placeholder / aria | `Enter their code` / `Circle code` |
 | Lookup | `Preview circle` |
 | Preview subline | `{ownerDisplayName} · {count} person` / `{ownerDisplayName} · {count} people` |
@@ -345,10 +345,10 @@ The shared canonical owner is [Connect](./connect.md); this table repeats the cu
 | Loading | `Checking your current choice...` |
 | Read retry | `Try again` → repeat preference GET; no address-book read. |
 | Negative / affirmative | `Keep private` → POST enabled false; `Allow contact matching` → POST enabled true + current contract version. Neither immediately starts picker. |
-| Footer | `After saving, tap Find contacts again to choose which contacts to check.` |
-| Preference already ready toast | `Privacy preference ready. Tap Find contacts again.` |
-| Enabled saved toast | `Contact matching is on. Tap Find contacts again to check your contacts.` |
-| Disabled saved toast | `You will stay private. Tap Find contacts again to check your contacts.` |
+| Footer | `After saving, tap Sync contacts again to choose which contacts to check.` |
+| Preference already ready toast | `Privacy preference ready. Tap Sync contacts again.` |
+| Enabled saved toast | `Contact matching is on. Tap Sync contacts again to check your contacts.` |
+| Disabled saved toast | `You will stay private. Tap Sync contacts again to check your contacts.` |
 | Auth/read errors | `Sign in to check contact privacy.` / `Contact privacy was returned for another account.` / `Could not check contact privacy.` |
 | Save errors | `Sign in to save contact privacy.` / `Contact privacy choice was not recorded.` / `Could not save contact privacy.` |
 | X / dismiss | Shared Dialog Close label `Close` when shown; cancel/dismiss makes no preference POST and does not check contacts. Save busy hides X, disables choice/retry controls and rejects onOpenChange dismissal. First contact tap when preference is unknown/loading opens this dialog and consumes that tap. |
@@ -926,7 +926,7 @@ People rows show name/photo, RIA verification and optional status: both ways; ou
 
 Dialog answer set: both ways→View their location/Manage my sharing; outgoing→Manage my sharing plus Ask if no pending ask; incoming→View their location plus Share if ready; pending→Cancel request (withdraw) plus Share if ready; neutral-ready→Share/Ask; neutral-unready→Ask/Manage connection. At most three rows render. View/Manage open full respective lists; these do not themselves read/decrypt a chosen person's grant. Manage connection routes Connect. Cancel request mutates immediately; successful refreshed state removes the pending dialog action. Default X (“Close”), Escape/outside and native top-overlay dismissal clear selected person only, with no network call. No extra Yes/No confirmation is authored. [Dialog](../../components/one-location/redesign/location-redesign-hub.tsx#L3966), [callbacks](../../components/one-location/redesign/location-redesign-hub.tsx#L4440).
 
-People local search/clear/sort/row-open are not mutations. Search paginates via current query; near-end IntersectionObserver triggers next page. Empty search/no match have distinct recovery copy. Add/manage menu routes Find contacts (existing contact-sync owner), View contact sync results when present, Invite to One, Manage connections. Named-Circle summary/invitations are parent-owned. [People rendering](../../components/one-location/redesign/location-redesign-hub.tsx#L4240).
+People local search/clear/sort/row-open are not mutations. Search paginates via current query; near-end IntersectionObserver triggers next page. Empty search/no match have distinct recovery copy. People secondary actions route Sync contacts (existing contact-sync owner), View contact sync results when present, and Manage connections, while Invite opens the invite flow. Named-Circle summary/invitations are parent-owned. [People rendering](../../components/one-location/redesign/location-redesign-hub.tsx#L4240).
 
 ### Share: selection, consent review, delivery and cancellation
 
@@ -1178,9 +1178,9 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Find or invite someone | [L4242](../../components/one-location/redesign/location-redesign-hub.tsx#L4242), [L4251](../../components/one-location/redesign/location-redesign-hub.tsx#L4251), [L6415](../../components/one-location/redesign/location-redesign-hub.tsx#L6415) |
 | Add or manage people | [L4256](../../components/one-location/redesign/location-redesign-hub.tsx#L4256) |
 | People | [L4257](../../components/one-location/redesign/location-redesign-hub.tsx#L4257), [L4335](../../components/one-location/redesign/location-redesign-hub.tsx#L4335) |
-| Finding contacts… | [L4270](../../components/one-location/redesign/location-redesign-hub.tsx#L4270) |
+| Syncing contacts | [L4270](../../components/one-location/redesign/location-redesign-hub.tsx#L4270) |
 | Sync contacts again | [L4272](../../components/one-location/redesign/location-redesign-hub.tsx#L4272) |
-| Find contacts | [L4273](../../components/one-location/redesign/location-redesign-hub.tsx#L4273) |
+| Sync contacts | [L4273](../../components/one-location/redesign/location-redesign-hub.tsx#L4273) |
 | View contact sync results | [L4285](../../components/one-location/redesign/location-redesign-hub.tsx#L4285) |
 | Invite to One | [L4292](../../components/one-location/redesign/location-redesign-hub.tsx#L4292) |
 | Manage connections | [L4300](../../components/one-location/redesign/location-redesign-hub.tsx#L4300) |
@@ -1229,7 +1229,8 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Also select {label} as an individual contact; already included through {includedThroughCircle.circle.name} | [L5021](../../components/one-location/redesign/location-redesign-hub.tsx#L5021) |
 | Select {label} for private sharing | [L5022](../../components/one-location/redesign/location-redesign-hub.tsx#L5022) |
 | Included through {includedThroughCircle.circle.name} | [L5052](../../components/one-location/redesign/location-redesign-hub.tsx#L5052), [L5064](../../components/one-location/redesign/location-redesign-hub.tsx#L5064) |
-| Connected · Location receiving unavailable | [L5054](../../components/one-location/redesign/location-redesign-hub.tsx#L5054) |
+| Needs to open One | [location-redesign-hub.tsx](../../components/one-location/redesign/location-redesign-hub.tsx) |
+| Not ready yet | [location-redesign-hub.tsx](../../components/one-location/redesign/location-redesign-hub.tsx) |
 | Circle | [L5068](../../components/one-location/redesign/location-redesign-hub.tsx#L5068) |
 | This person | [L5110](../../components/one-location/redesign/location-redesign-hub.tsx#L5110) |
 | less than a minute more | [L5123](../../components/one-location/redesign/location-redesign-hub.tsx#L5123) |

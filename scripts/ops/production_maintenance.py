@@ -1,5 +1,7 @@
 """One 26.12.19 window. Never restore traffic, jobs or data on failure."""
 
+from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import importlib.util
 import json
@@ -52,9 +54,133 @@ def require(condition, reason):
 
 def cloud(*args):
     output = subprocess.check_output(
-        ["gcloud", *args, f"--project={cfg.current.project}", "--quiet", "--format=json"], timeout=90
+        ["gcloud", *args, f"--project={cfg.current.project}", "--quiet", "--format=json"],
+        stderr=subprocess.DEVNULL if args[0] == "logging" else None,
+        timeout=90,
     )
     return json.loads(output) if output.strip() else None
+
+
+def audit_time(value):
+    # Cloud Logging can distinguish reconnects within the same microsecond.
+    if isinstance(value, str):
+        match = re.fullmatch(
+            r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?(?:Z|\+00:00)",
+            value,
+        )
+        if match:
+            try:
+                second = datetime.fromisoformat(match[1]).replace(tzinfo=timezone.utc)
+                return Decimal(int(second.timestamp())) + Decimal(match[2] or "0")
+            except (ValueError, OverflowError, OSError):
+                pass
+    raise SystemExit("Invalid database client timestamp")
+
+
+def client_email(value):
+    require(
+        isinstance(value, str) and len(value) <= 254
+        and re.fullmatch(
+            r"[a-zA-Z0-9_+%-]+(?:\.[a-zA-Z0-9_+%-]+)*@"
+            r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}",
+            value,
+        ),
+        "invalid database client principal",
+    )
+    return value
+
+
+def client_clearances(entries):
+    target = cfg.current
+    reserved = {target.runtime_account, target.maintenance_account, target.deployer_account}
+    now = Decimal(str(time.time()))
+    cleared = {}
+    require(isinstance(entries, list), "invalid client clearances")
+    for entry in entries:
+        require(
+            isinstance(entry, dict) and set(entry) == {"principal", "cleared_at"},
+            "invalid client clearance",
+        )
+        principal = client_email(entry["principal"])
+        require(
+            principal not in cleared and principal not in reserved,
+            "duplicate or reserved client clearance",
+        )
+        value = entry["cleared_at"]
+        when = Decimal(str(value)) if type(value) in (int, float) else audit_time(value)
+        require(when.is_finite() and now - 5400 <= when <= now, "invalid client clearance time")
+        cleared[principal] = when
+    return cleared
+
+
+def check_clients(plan):
+    import maintenance_revisions as revisions
+
+    target = cfg.current
+    allowed = {target.runtime_account, target.maintenance_account}
+    cleared = client_clearances(plan["cleared_clients"])
+    log = f"projects/{target.project}/logs/cloudaudit.googleapis.com%2Factivity"
+    database = f"{target.project}:{target.instance}"
+    method = "cloudsql.instances.connect"
+    query = (
+        f'logName="{log}" AND resource.type="cloudsql_database" '
+        f'AND resource.labels.database_id="{database}" AND protoPayload.methodName="{method}" '
+        'AND (NOT protoPayload.status.code:* OR protoPayload.status.code=0)'
+    )
+    limit = 1000
+    start = Decimal(str(time.time())) - 5400
+    try:
+        rows = cloud("logging", "read", query, "--freshness=90m", f"--limit={limit}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise SystemExit("Database client audit unavailable") from None
+    require(isinstance(rows, list) and len(rows) < limit, "incomplete database client audit")
+    now = Decimal(str(time.time()))
+    require(all(when >= now - 5400 for when in cleared.values()), "expired client clearance")
+    latest = {}
+    for row in rows:
+        try:
+            resource = row["resource"]
+            payload = row["protoPayload"]
+            require(
+                row["logName"] == log and resource["type"] == "cloudsql_database"
+                and resource["labels"]["database_id"] == database and payload["methodName"] == method,
+                "unexpected database client audit entry",
+            )
+            status = payload.get("status")
+            require(status is None or isinstance(status, dict), "unexpected database client audit status")
+            code = None if status is None else status.get("code")
+            require(code is None or (type(code) is int and code >= 0), "unexpected database client audit status")
+            if code:
+                continue
+            principal = client_email(payload["authenticationInfo"]["principalEmail"])
+            stamp = row["timestamp"]
+        except (KeyError, TypeError):
+            raise SystemExit("Incomplete database client audit entry") from None
+        when = audit_time(stamp)
+        require(start <= when <= now, "database client timestamp outside audit window")
+        if principal not in latest or when > latest[principal][0]:
+            latest[principal] = when, stamp
+
+    require(target.runtime_account in latest, "missing application database connection evidence")
+    if target.deployer_account not in allowed and target.deployer_account in latest:
+        for name, key in revisions.SERVICES.items():
+            current = revisions.service(name)
+            conditions = current["status"].get("conditions", [])
+            require(
+                any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions),
+                "pending deployment",
+            )
+            if "warm" in plan:
+                expected = f"{name}-baseline-{plan['run']}"
+                active, tags = revisions.desired(plan, name, "prepared")
+            else:
+                expected = plan["templates"][name]
+                active, tags = plan[key], plan["tags"][name]
+            revisions.check_deployment(current, expected, active, tags, "pending deployment")
+        allowed.add(target.deployer_account)
+    for principal, (when, stamp) in latest.items():
+        if principal not in allowed and (principal not in cleared or when > cleared[principal]):
+            raise SystemExit(f"Outside database client: {principal} {stamp}")
 
 
 def private_probe(revision, tag, sha):
@@ -188,15 +314,61 @@ def retarget_drive(plan):
 
 
 def valid(plan, phase):
-    require(
-        os.environ["GITHUB_RUN_ATTEMPT"] == "1"
-        and plan["sha"] == os.environ["APPLICATION_SHA"],
-        "source or attempt",
-    )
+    require(os.environ["GITHUB_RUN_ATTEMPT"] == "1", "source or attempt")
+    app_sha = os.environ["APPLICATION_SHA"]
+    if plan["sha"] != app_sha:
+        require(
+            cfg.current is cfg.UAT
+            and phase in ("abort", "refence", "restored", "open", "resume", "continue")
+            and all(
+                isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                for sha in (plan["sha"], app_sha)
+            ),
+            "source or attempt",
+        )
+        try:
+            anc = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", plan["sha"], app_sha], timeout=30
+            )
+            diff = subprocess.run(
+                ["git", "diff", "--no-renames", "--name-only", plan["sha"], app_sha],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SystemExit("Maintenance blocked: cannot verify source ancestry") from exc
+        changed = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+        require(
+            anc.returncode == 0
+            and diff.returncode == 0
+            and bool(changed)
+            and all(
+                path.startswith(("scripts/ops/", "scripts/ci/")) for path in changed
+            ),
+            "source ancestry",
+        )
     source, head = plan["main"], os.environ["GITHUB_SHA"]
     if source != head:
+        is_continue = os.environ.get("MAINTENANCE_CONTINUE") == "true" or phase in (
+            "continue",
+            "continue_plan",
+        )
         require(
-            phase in ("abort", "refence", "restored", "open", "resume")
+            (
+                phase
+                in (
+                    "abort",
+                    "refence",
+                    "restored",
+                    "open",
+                    "resume",
+                    "continue",
+                    "continue_plan",
+                    "reclose",
+                )
+                or is_continue
+            )
             and all(
                 isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
                 for sha in (source, head)
@@ -210,7 +382,41 @@ def valid(plan, phase):
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SystemExit("Maintenance blocked: cannot verify source ancestry") from exc
         require(result.returncode == 0, "source ancestry")
-    if phase in ("close", "replay"):
+        if is_continue:
+            try:
+                diff = subprocess.run(
+                    ["git", "diff", "--no-renames", "--name-only", source, head],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise SystemExit(
+                    "Maintenance blocked: cannot verify source ancestry"
+                ) from exc
+            changed = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+            allowed_prefixes = (
+                "scripts/ops/",
+                "scripts/ci/",
+                "deploy/phone/",
+            )
+            allowed_files = {
+                ".github/workflows/deploy-production.yml",
+                ".github/workflows/rehearse-uat-maintenance.yml",
+                "docs/operations/releases/maintenance-261219.md",
+                "consent-protocol/tests/test_account_deletion_release_workflow.py",
+                "config/runtime-capacity.json",
+            }
+            require(
+                diff.returncode == 0
+                and bool(changed)
+                and all(
+                    path.startswith(allowed_prefixes) or path in allowed_files
+                    for path in changed
+                ),
+                "source ancestry",
+            )
+    if phase in ("close", "replay", "preflight"):
         require(time.time() < plan["expires"], "expired window")
 
 
@@ -382,10 +588,13 @@ def main(phase):
     bucket = env["MAINTENANCE_BUCKET"]
     watch = Path(env["RUNNER_TEMP"]) / "maintenance-vault"
     run = env["GITHUB_RUN_ID"]
-    if phase in ("abort", "resume", "restored", "open", "refence"):
+    if (
+        phase in ("abort", "resume", "restored", "open", "refence", "continue", "continue_plan")
+        or env.get("MAINTENANCE_CONTINUE") == "true"
+    ):
         run = env["MAINTENANCE_RUN"]
     require(re.fullmatch("[0-9]+", run), "source run")
-    if phase == "close":
+    if phase in ("close", "preflight"):
         unlocked(bucket)
         window = json.loads(env["WINDOW"])
         plan = {
@@ -409,9 +618,36 @@ def main(phase):
             bucket=bucket,
             project=cfg.current.project,
             stage=window.get("stage"),
+            cleared_clients=window.get("cleared_clients", []),
             previous_drive_active=env["PREVIOUS_ACTIVE"],
             fence=env["FENCE"],
         )
+        if env.get("CONTINUE_SPEC_JSON"):
+            raw_spec = json.loads(env["CONTINUE_SPEC_JSON"])
+            required_spec_keys = {"api_image", "web_image"}
+            allowed_spec_keys = {"api_image", "web_image", "phone_rollback"}
+            rb = raw_spec.get("phone_rollback")
+            rb_valid = rb is None or (
+                isinstance(rb, dict)
+                and set(rb) == {"sha", "image"}
+                and isinstance(rb["sha"], str)
+                and bool(re.fullmatch(r"[0-9a-f]{40}", rb["sha"]))
+                and isinstance(rb["image"], str)
+                and cfg.current.image(rb["image"])
+                and rb["image"] != plan["image"]
+            )
+            require(
+                isinstance(raw_spec, dict)
+                and required_spec_keys <= set(raw_spec) <= allowed_spec_keys
+                and cfg.current.image(raw_spec.get("api_image", ""))
+                and cfg.current.image(raw_spec.get("web_image", ""))
+                and raw_spec["api_image"] != plan["image"]
+                and raw_spec["web_image"] != plan["image"]
+                and rb_valid,
+                "invalid continue spec",
+            )
+            plan["continue_spec"] = raw_spec
+        client_clearances(plan["cleared_clients"])
         valid(plan, phase)
         require(
             json.loads(Path("config/release-version.json").read_text())["version"]
@@ -453,7 +689,7 @@ def main(phase):
             and plan["web"] == env["PRIOR_WEB"],
             "baseline",
         )
-        if cfg.current is cfg.UAT and env.get("STOP_AFTER") == "opened":
+        if cfg.current is cfg.UAT and env.get("STOP_AFTER") in ("locked", "staged", "opened"):
             images = window["candidate_images"]
             for name in revisions.SERVICES:
                 require(
@@ -470,6 +706,10 @@ def main(phase):
         preflight_monitoring()
         preflight_tasks(plan)
         restore_audit()
+        check_clients(plan)
+        if phase == "preflight":
+            print("Maintenance preflight verified before any pause, backup, or notice change.")
+            return
         review(plan, "prepare", plan["api"], plan["web"])
         plan["warm"] = backup(plan, "warm")
         record(plan, "prepared")
@@ -477,8 +717,9 @@ def main(phase):
         inventory(plan, "pause")
         review(plan, "drained", plan["api"], plan["web"])
         inventory(plan, "states")
-        revisions.abortable(plan)
+        revisions.verify_prepared(plan)
         unlocked(bucket)
+        check_clients(plan)
         start_watch(watch)
         snapshot_instances(plan)
         valid(plan, "close")
@@ -516,10 +757,90 @@ def main(phase):
         inventory(plan, "refence_pause")
         inventory(plan, "states")
         record(plan, "refenced-" + env["GITHUB_RUN_ID"])
+    elif phase == "continue_plan":
+        verify_unrestored(plan)
+        receipts = subprocess.check_output(
+            ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+            text=True,
+            timeout=30,
+        ).splitlines()
+        require(
+            prefix(bucket) + run + "/candidate" not in receipts,
+            "candidate already exists; use maintenance_open",
+        )
+        spec = plan.get("continue_spec") or {}
+        require(
+            {"api_image", "web_image"} <= set(spec) <= {"api_image", "web_image", "phone_rollback"}
+            and cfg.current.image(spec["api_image"])
+            and cfg.current.image(spec["web_image"]),
+            "missing pinned images in continue spec",
+        )
+        Path(env["CONTINUE_SPEC_OUT"]).write_text(
+            json.dumps(
+                {
+                    "run": plan["run"],
+                    "sha": plan["sha"],
+                    "api": plan["api"],
+                    "web": plan["web"],
+                    "fence": plan["fence"],
+                    "notice_api": plan["notices"][API],
+                    "notice_image": plan["image"],
+                    "api_image": spec["api_image"],
+                    "web_image": spec["web_image"],
+                    "phone_rollback": spec.get("phone_rollback"),
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+    elif phase == "continue":
+        verify_unrestored(plan)
+        receipts = subprocess.check_output(
+            ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+            text=True,
+            timeout=30,
+        ).splitlines()
+        require(
+            prefix(bucket) + run + "/candidate" not in receipts,
+            "candidate already exists; use maintenance_open",
+        )
+        pause_mode = (
+            "states"
+            if any(item.startswith(prefix(bucket) + run + "/refenced-") for item in receipts)
+            else "paused"
+        )
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
+        inventory(plan, pause_mode)
+        leftovers = revisions.find_leftovers(plan)
+        retire_names = [rev for _, rev in leftovers]
+        review(
+            plan,
+            "continue",
+            plan["notices"][API],
+            plan["notices"][WEB_SERVICE],
+            *retire_names,
+        )
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
+        inventory(plan, pause_mode)
+        verify_unrestored(plan)
+        if leftovers:
+            revisions.retire_leftovers(plan, leftovers)
+        poll_closed(plan)
+        with maintenance_database() as pg:
+            old_env = dict(os.environ)
+            try:
+                os.environ.update(pg)
+                idle_database(plan["drain_seconds"])
+            finally:
+                os.environ.clear()
+                os.environ.update(old_env)
+        start_watch(watch)
+        (watch / "closed").touch()
+        check_watch(watch)
     elif phase == "restored":
         operation = env["RESTORE_OPERATION"]
         verify_restore(plan, operation)
-        revisions.verify(plan, "closed", probe=False)
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         start_watch(watch)
         (watch / "closed").touch()
         inventory(plan, "paused")
@@ -537,7 +858,7 @@ def main(phase):
             plan["web"],
         )
         verify_restore(plan, operation)
-        revisions.verify(plan, "closed", probe=False)
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         inventory(plan, "paused")
         idle_database(plan["drain_seconds"])
         require(count_tables() == plan["table_counts"], "restored database changed")
@@ -596,7 +917,19 @@ def main(phase):
         )
         revisions.verify({**plan, "candidate_api": candidate}, "closed")
     elif phase in ("promote", "open"):
-        open_inventory = "paused"
+        receipts = subprocess.check_output(
+            ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+            text=True,
+            timeout=30,
+        ).splitlines()
+        open_inventory = (
+            "states"
+            if any(
+                item.startswith(prefix(bucket) + run + "/refenced-")
+                for item in receipts
+            )
+            else "paused"
+        )
         if phase == "promote":
             plan.update(
                 candidate_api=env["CANDIDATE_API"], candidate_web=env["CANDIDATE_WEB"]
@@ -611,16 +944,6 @@ def main(phase):
         else:
             plan = candidate_receipt(plan)
             verify_unrestored(plan)
-            receipts = subprocess.check_output(
-                ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
-                text=True,
-                timeout=30,
-            ).splitlines()
-            if any(
-                item.startswith(prefix(bucket) + run + "/refenced-")
-                for item in receipts
-            ):
-                open_inventory = "states"
             start_watch(watch)
             (watch / "closed").touch()
             inventory(plan, open_inventory)

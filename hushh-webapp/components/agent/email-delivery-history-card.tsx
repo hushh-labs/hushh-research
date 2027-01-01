@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronDown, CircleAlert, Loader2, MailCheck } from "@/components/icons";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -82,7 +83,7 @@ export function EmailDeliveryHistoryCard({
 
   return (
     <details
-      className="group mb-4 overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))]"
+      className={`group mb-4 ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
       data-testid={`one-email-history-${item.status}`}
     >
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden [&::-webkit-details-marker]:hidden">
