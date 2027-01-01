@@ -11,6 +11,7 @@
     "engine": "node scripts/get-engine.mjs",
     "check": "tsc && npm test",
     "test": "node --test \"tests/*.test.mjs\"",
+    "e2e": "node e2e/run.mjs",
     "test:window": "npm run build && node --test \"tests/*.e2e.mjs\"",
     "dist": "npm run engine && npm run build && electron-builder --config electron-builder.mjs"
   },

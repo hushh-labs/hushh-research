@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LocalFile } from "../../../../lib/desktop/agent";
-import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inference-engine";
+import type { LocalFile, LocalReplyTiming } from "../../../../lib/desktop/agent";
+import type {
+  LocalEngineTiming,
+  LocalInferenceEngine,
+} from "../../../../lib/desktop/local-inference-engine";
 import type { Change, OpenVault } from "../vault/store";
 import { filesFirst, INSTRUCTIONS, turnContext } from "./instructions";
 import { readFiles } from "./records";
@@ -46,6 +49,8 @@ interface Turn {
 
 /** Answers one message. Fills `reply` as it goes, so whatever exists survives a stop or a crash. */
 export async function runTurn({ engine, vault, question, reply, signal, alive, show, save, history }: Turn) {
+  const started = performance.now();
+  let firstTokenMs = 0;
   const files = await readFiles(vault);
   const context = turnContext(files, question.text, new Date());
   const start = opening(files);
@@ -68,6 +73,8 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
     for await (const chunk of engine.streamChat(request)) {
       signal.throwIfAborted();
       alive();
+      firstTokenMs ||= performance.now() - started;
+      if (chunk.timing) reply.timing = addTiming(reply.timing, chunk.timing, firstTokenMs);
       if (chunk.finishReason === "length") throw new TurnError("too_long");
       if (chunk.reportedModel) reply.model = chunk.reportedModel;
       if (chunk.toolCalls) toolCalls.push(...chunk.toolCalls);
@@ -119,6 +126,23 @@ const opening = (files: LocalFile[]): ModelMessage[] => [
   { role: "system", content: INSTRUCTIONS },
   ...filesFirst(files),
 ];
+
+function addTiming(
+  before: LocalReplyTiming | undefined,
+  step: LocalEngineTiming,
+  firstTokenMs: number,
+): LocalReplyTiming {
+  const sum = (name: keyof LocalEngineTiming) => (before?.[name] ?? 0) + step[name];
+  return {
+    firstTokenMs,
+    steps: (before?.steps ?? 0) + 1,
+    readTokens: sum("readTokens"),
+    readMs: sum("readMs"),
+    cachedTokens: sum("cachedTokens"),
+    writtenTokens: sum("writtenTokens"),
+    writeMs: sum("writeMs"),
+  };
+}
 
 /** A model on the processor needs many seconds for this part, and keeps it afterwards. */
 export async function warmUp(engine: LocalInferenceEngine, files: LocalFile[], signal: AbortSignal) {

@@ -14,5 +14,5 @@
     "resolveJsonModule": true,
     "paths": { "@/*": ["../*"] }
   },
-  "include": ["src"]
+  "include": ["src", "e2e"]
 }
