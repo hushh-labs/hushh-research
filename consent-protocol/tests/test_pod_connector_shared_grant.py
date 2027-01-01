@@ -109,9 +109,9 @@ def google(pod, monkeypatch):  # noqa: F811 - the imported fixture
     google_token_source()._cache.clear()
 
 
-def _sealed(connector: str, scopes: Optional[list[str]] = None) -> dict:
+def _sealed(connector: str, scopes: Optional[list[str]] = None, **options: Any) -> dict:
     sealed = seal_connector_credential(
-        {**VECTOR["plaintext"], "scopes": scopes or SCOPES[connector]},
+        {**VECTOR["plaintext"], "scopes": scopes or SCOPES[connector], **options},
         pod_public_key_raw=b64url_decode(VECTOR["podPublicKey"]),
         aad={
             **VECTOR["aad"],
@@ -193,23 +193,111 @@ async def test_a_lost_record_race_never_revokes_a_shared_grant(google, monkeypat
     await _still_works("gmail")
 
 
-async def test_a_failed_connect_with_no_other_login_still_revokes(google):
+async def test_a_failed_first_connect_cannot_revoke_a_grant_used_outside_this_pod(google):
     google.answer = {"scope": "openid email"}
     assert _connect("calendar").json() == {"code": "SCOPE_NOT_GRANTED"}
-    assert len(google.revoked) == 1, "nothing else uses the grant, so nothing is left live"
+    assert not google.revoked and not store.active_connector_credential("calendar")
 
 
-async def test_replacing_a_login_retires_the_old_grant_only_when_nothing_uses_it(google):
+async def test_reconnect_renews_the_same_account_without_replacing_it_with_another(google):
     _connected(google, "gmail")
+    prior = store.active_connector_credential("gmail")
     _connected(google, "gmail")
-    assert google.revoked == [], "same account: the new token lives on the same grant"
-    replaced = store.active_connector_credential("gmail").refresh_token
-
+    current = store.active_connector_credential("gmail")
+    assert current.generation == prior.generation + 1
+    assert current.gmail_mailbox_id == prior.gmail_mailbox_id
     google.account = OTHER_ACCOUNT
-    _connected(google, "gmail")
-    assert google.revoked == [replaced], "the replaced account's grant is not left live"
-    assert google.dead == {(CLIENT.split("-", 1)[0], ACCOUNT)}
+    assert _connect("gmail").json() == {"code": "MAIL_ACCOUNT_MISMATCH"}
+    assert not google.revoked and store.active_connector_credential("gmail") == current
     await _still_works("gmail")
+
+
+@pytest.mark.parametrize(
+    ("service", "base", "extra"),
+    [
+        ("gmail", ["gmail.readonly"], "gmail.modify"),
+        ("calendar", ["calendar.events.readonly", "calendar.freebusy"], "calendar.events"),
+        ("calendar", ["calendar.events", "calendar.freebusy"], "calendar.calendarlist.readonly"),
+        ("contacts", ["contacts.readonly"], "contacts.other.readonly"),
+        ("drive", ["drive.readonly"], "drive"),
+    ],
+)
+async def test_partial_consent_cannot_downgrade_a_saved_login(google, service, base, extra):
+    """Refuse a missing request or saved capability before changing durable authority."""
+    path = f"/api/one/pod/connectors/{service}"
+    initial = ["openid", "email", *(G + item for item in base)]
+    expanded = [*initial, G + extra]
+
+    def attempt(requested, returned):
+        google.answer = {"scope": " ".join(returned)}
+        return _client().put(path, json=_sealed(service, requested), headers=OWNER_SESSION)
+
+    assert attempt(expanded, initial).json() == {"code": "SCOPE_NOT_GRANTED"}
+    assert store.active_connector_credential(service) is None
+    assert attempt(expanded, expanded).status_code == 200
+    prior = store.active_connector_credential(service)
+    assert attempt(initial, initial).json() == {"code": "SCOPE_NOT_GRANTED"}
+    assert store.active_connector_credential(service) == prior and not google.revoked
+    # Returning a combined grant preserves the old capability on the same account.
+    assert attempt(initial, expanded).status_code == 200
+    assert store.active_connector_credential(service).granted_scopes == tuple(expanded)
+    await _still_works(service)
+
+
+@pytest.mark.parametrize("web", [False, True])
+async def test_combined_google_grant_cannot_add_unrequested_authority(google, monkeypatch, web):
+    """One service's new sign-in cannot enable other tools or a higher access level."""
+    options = {}
+    if web:
+        monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_ID", CLIENT)
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+        monkeypatch.setattr(pod_google_oauth, "hosted_web_oauth_exchange", google)
+        options = {
+            "clientProfile": "hussh_web",
+            "redirectUri": "https://dev.one.hussh.si",
+            "codeVerifier": None,
+        }
+    combined = [*SCOPES["gmail"], G + "drive", G + "gmail.modify"]
+    if not web:
+        combined.append(G + "contacts.readonly")
+    google.answer = {"scope": " ".join(combined)}
+    response = _client().put(
+        "/api/one/pod/connectors/gmail", json=_sealed("gmail", **options), headers=OWNER_SESSION
+    )
+    assert response.status_code == 200, response.text
+    saved = store.active_connector_credential("gmail")
+    assert saved.granted_scopes == tuple(SCOPES["gmail"])
+    assert not store.connector_permissions(saved)["capabilities"]["manage"]
+    assert not google.revoked
+
+
+@pytest.mark.parametrize("when", ["admission", "exchange"])
+async def test_disconnect_during_exchange_cannot_resurrect_the_saved_login(
+    google, monkeypatch, when
+):
+    """A later owner disconnect wins over a pending approval, even on a valid Google response."""
+    _connected(google, "gmail")
+    log = pod_memory_service._resolve_log()
+
+    async def disconnect_first(url, form):
+        await store.clear_connector_credential(log, hushh_id=OWNER, connector_id="gmail")
+        return await google(url, form)
+
+    if when == "admission":
+        from hushh_mcp.services import google_connector_transition as transition
+
+        async def clear_during_admission(operation, *_args, **_kwargs):
+            if operation == "admit":
+                await store.clear_connector_credential(log, hushh_id=OWNER, connector_id="gmail")
+            return {"preparedAtMs": 1}
+
+        monkeypatch.setattr(transition, "pod_transition", clear_during_admission)
+    else:
+        monkeypatch.setattr(pod_google_oauth, "http_post", disconnect_first)
+    response = _connect("gmail")
+    assert response.status_code == 422 and not google.revoked
+    saved, _ = await store.read_connector_credentials(log, hushh_id=OWNER)
+    assert not saved
 
 
 async def test_a_login_recorded_while_its_grant_was_revoked_is_marked_needs_reauth(google):
@@ -228,6 +316,7 @@ async def test_a_login_recorded_while_its_grant_was_revoked_is_marked_needs_reau
                 credential_id=str(uuid.uuid4()),
                 issued_at_ms=int(time.time() * 1000),
                 client_profile="hussh_ios",
+                scopes=tuple(SCOPES["calendar"]),
                 client_id=CLIENT,
             ),
             account_subject=ACCOUNT,
@@ -262,6 +351,7 @@ async def test_a_fresh_grant_after_revocation_survives_sibling_validation(google
                 credential_id=fresh_id,
                 issued_at_ms=int(time.time() * 1000),
                 client_profile="hussh_ios",
+                scopes=tuple(SCOPES["calendar"]),
                 client_id=CLIENT,
             ),
             account_subject=ACCOUNT,
@@ -344,6 +434,7 @@ async def test_disconnect_does_not_delete_a_login_that_arrives_during_provider_r
                 credential_id=newer_id,
                 issued_at_ms=int(time.time() * 1000) + 1,
                 client_profile="hussh_ios",
+                scopes=tuple(SCOPES["gmail"]),
                 client_id=CLIENT,
             ),
             account_subject=OTHER_ACCOUNT,

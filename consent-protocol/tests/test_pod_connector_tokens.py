@@ -11,13 +11,11 @@ code ever reaches a log line.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 from typing import Any
 
 import pytest
 
-from hushh_mcp.services import google_connector_transition as transition
 from hushh_mcp.services import pod_connector_credentials as store
 from hushh_mcp.services import pod_google_oauth as google
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
@@ -144,9 +142,7 @@ async def test_account_scoped_refresh_cache_and_late_refresh_cannot_cross_mailbo
 
 
 @pytest.mark.parametrize("outcome", ["revoked", "fresh", "unavailable"])
-async def test_transition_validates_provider_grants_without_cached_or_time_authority(
-    log, monkeypatch, outcome
-):
+async def test_explicit_revocation_rechecks_a_sibling_without_cached_authority(log, outcome):
     held = await _connect(log)
     answer = {
         "revoked": (400, {"error": "invalid_grant"}),
@@ -161,25 +157,21 @@ async def test_transition_validates_provider_grants_without_cached_or_time_autho
         "cached-old-bearer",
         10_000,
     )
-    monkeypatch.setattr(
-        "hushh_mcp.services.pod_connector_tokens.google_token_source", lambda: source
-    )
-    admission = {
-        "reauthAccounts": [hashlib.sha256(held.account_subject.encode()).hexdigest()],
-        "revokedAtMs": 999_999_999_999,
-    }
-    if outcome == "unavailable":
-        with pytest.raises(transition.TransitionRefused):
-            await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission=admission)
+    if outcome == "fresh":
+        await source.validate_current(held)
     else:
-        await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission=admission)
+        with pytest.raises(ConnectorTokenError) as refused:
+            await source.validate_current(held)
+        assert refused.value.code == (
+            NEEDS_REAUTH if outcome == "revoked" else "PROVIDER_UNREACHABLE"
+        )
     assert len(fake.forms) == 1, "even a cached bearer must be checked at Google"
     current = store.active_connector_credential("gmail")
     assert current.status == (
         store.STATUS_NEEDS_REAUTH if outcome == "revoked" else store.STATUS_CONNECTED
     )
     if outcome == "fresh":
-        await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission=admission)
+        await source.validate_current(held)
         assert store.active_connector_credential("gmail") == held, (
             "a fresh sibling survives every retry"
         )

@@ -2,10 +2,9 @@
 
 ``connect`` takes an opened envelope (``pod_connector_credential_seal``) and, for a
 Google sign-in, redeems the code with Google itself, checks who signed in and what
-they granted, and records the login (``pod_connector_credentials``). A redemption the
-agent cannot keep (no refresh token, an unverified account, a missing scope, or a
-record that lost a race) triggers revocation only when no live sibling shares its
-grant. An unconfirmed cleanup is reported separately. ``disconnect`` clears local
+they granted, and records the login (``pod_connector_credentials``). Sign-in never
+revokes a grant. A failed or partial authorization leaves other credentials intact.
+``disconnect`` clears local
 custody before awaiting revocation. ``revoke_fenced`` inventories the verified fenced
 log for erasure, without appending or relying on the process's active copy.
 
@@ -27,6 +26,7 @@ import asyncio
 import hashlib
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any, Iterable, Mapping, Optional
 
@@ -36,37 +36,31 @@ from hushh_mcp.services.pod_connector_credential_seal import (
     GOOGLE_OWNER_CLIENT,
     KIND_AUTHORIZATION_CODE,
     KIND_MCP_OAUTH,
-    OTHER_CONTACTS_SCOPE,
-    POD_CALENDAR_LIST_SCOPE,
     PROVIDER_GOOGLE,
     REFRESH_TOKEN_MISSING,
     OpenedConnectorCredential,
-    allowed_scopes,
 )
 from hushh_mcp.services.pod_connector_tokens import (
     NEEDS_REAUTH,
+    SCOPE_NOT_GRANTED,
     ConnectorTokenError,
     google_token_source,
-    required_scopes,
 )
-from hushh_mcp.services.pod_google_grant_cleanup import retire_replaced as _retire_replaced
 
 logger = logging.getLogger(__name__)
 
 CODE_REFUSED = "CODE_REFUSED"
 PROVIDER_UNREACHABLE = "PROVIDER_UNREACHABLE"
 ACCOUNT_UNVERIFIED = "ACCOUNT_UNVERIFIED"
-SCOPE_NOT_GRANTED = "SCOPE_NOT_GRANTED"
 OWNER_CLIENT_MISSING = "OWNER_CLIENT_MISSING"
 
 
 class ConnectRefused(ValueError):
     """The login was not kept. ``code`` is the whole explanation."""
 
-    def __init__(self, code: str, *, provider_revoked: Optional[bool] = None) -> None:
+    def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
-        self.provider_revoked = provider_revoked
 
 
 def _owner_client_secret(opened: OpenedConnectorCredential, held: dict) -> Optional[str]:
@@ -173,14 +167,12 @@ async def _revoke_unless_shared(
 
 
 async def _redeem(
-    log: Any,
     *,
-    hushh_id: str,
     opened: OpenedConnectorCredential,
     client_secret: Optional[str],
     post: Any,
 ) -> tuple[str, tuple[str, ...], str, str]:
-    """(account subject, granted scopes kept, refresh token) or a refusal, cleaned up."""
+    """Redeem a code without changing any existing Google grant."""
     client_id = str(opened.client_id)
     try:
         grant = await google.redeem_code(
@@ -198,46 +190,26 @@ async def _redeem(
     except google.GoogleOAuthError as exc:
         unreachable = exc.code == google.PROVIDER_UNREACHABLE
         raise ConnectRefused(PROVIDER_UNREACHABLE if unreachable else CODE_REFUSED) from None
-    keep = grant.refresh_token or grant.access_token
-    subject: Optional[str] = None
     try:
         subject = google.id_token_subject(grant.id_token, client_id=client_id)
-        if not grant.refresh_token:
-            raise ConnectRefused(REFRESH_TOKEN_MISSING)
-        granted = tuple(
-            s
-            for s in grant.scopes
-            if s in allowed_scopes(opened.connector_id)
-            and (s not in {OTHER_CONTACTS_SCOPE, POD_CALENDAR_LIST_SCOPE} or s in opened.scopes)
-        )
-        required_scopes(opened.connector_id, "read", granted)
-    except (google.GoogleOAuthError, ConnectorTokenError, ConnectRefused) as exc:
-        # An unverified account (subject None) may be any account on this client.
-        revoked = await _revoke_unless_shared(
-            log, hushh_id=hushh_id, token=keep, client_id=client_id, subject=subject, post=post
-        )
-        if isinstance(exc, google.GoogleOAuthError):
-            raise ConnectRefused(ACCOUNT_UNVERIFIED, provider_revoked=revoked) from None
-        if isinstance(exc, ConnectorTokenError):
-            raise ConnectRefused(SCOPE_NOT_GRANTED, provider_revoked=revoked) from None
-        raise ConnectRefused(exc.code, provider_revoked=revoked) from None
-    return (
-        subject,
-        granted,
-        grant.refresh_token,
-        google.id_token_email(grant.id_token, client_id=client_id),
-    )
+        email = google.id_token_email(grant.id_token, client_id=client_id)
+    except google.GoogleOAuthError:
+        raise ConnectRefused(ACCOUNT_UNVERIFIED) from None
+    if not grant.refresh_token:
+        raise ConnectRefused(REFRESH_TOKEN_MISSING)
+    return subject, grant.scopes, grant.refresh_token, email
 
 
 async def _connect_google_code(
-    log: Any, *, hushh_id: str, opened: OpenedConnectorCredential, post: Any
+    log: Any,
+    *,
+    hushh_id: str,
+    opened: OpenedConnectorCredential,
+    post: Any,
+    before_save: Callable[[], Awaitable[None]] | None,
+    held: dict[str, store.ConnectorCredential],
+    prepared_at_ms: int | None = None,
 ) -> store.ConnectorCredential:
-    held, _floors = await store.read_connector_credentials(log, hushh_id=hushh_id)
-    previous = held.get(opened.connector_id)
-    if opened.mail_account is not None:
-        from hushh_mcp.services.pod_mail_accounts import find_account
-
-        previous = find_account(held, opened.mail_account.get("accountId", ""), opened.connector_id)
     secret = _owner_client_secret(opened, held)
     if opened.client_profile != "owner_client":
         try:
@@ -247,43 +219,48 @@ async def _connect_google_code(
         except google.GoogleOAuthError:
             raise ConnectRefused(google.CLIENT_PROFILE_UNSUPPORTED) from None
     subject, granted, refresh_token, email = await _redeem(
-        log, hushh_id=hushh_id, opened=opened, client_secret=secret, post=post
+        opened=opened, client_secret=secret, post=post
     )
-    client_id = str(opened.client_id)
-    try:
-        recorded = await store.record_connector_credential(
-            log,
-            hushh_id=hushh_id,
-            opened=opened,
-            account_subject=subject,
-            granted_scopes=granted,
-            refresh_token=refresh_token,
-            account_email=email,
-        )
-    except BaseException as exc:
-        revoked = await _revoke_unless_shared(
-            log,
-            hushh_id=hushh_id,
-            token=refresh_token,
-            client_id=client_id,
-            subject=subject,
-            post=post,
-        )
-        # Preserve the store exception's type/status while exposing only the
-        # bounded provider outcome to the route's cleanup receipt.
-        exc.__dict__["provider_revoked"] = revoked
-        raise
+    if before_save is not None:
+        await before_save()
+    recorded = await store.record_connector_credential(
+        log,
+        hushh_id=hushh_id,
+        opened=opened,
+        account_subject=subject,
+        granted_scopes=granted,
+        refresh_token=refresh_token,
+        account_email=email,
+        expected_credentials=held,
+        prepared_at_ms=prepared_at_ms,
+    )
     google_token_source().forget(opened.connector_id, account_id=recorded.account_id)
-    await _retire_replaced(log, hushh_id=hushh_id, previous=previous, kept=refresh_token, post=post)
     return recorded
 
 
 async def connect(
-    log: Any, *, hushh_id: str, opened: OpenedConnectorCredential, post: Any = None
+    log: Any,
+    *,
+    hushh_id: str,
+    opened: OpenedConnectorCredential,
+    post: Any = None,
+    before_save: Callable[[], Awaitable[None]] | None = None,
+    held: dict[str, store.ConnectorCredential] | None = None,
+    prepared_at_ms: int | None = None,
 ) -> store.ConnectorCredential:
-    """Redeem (when it is a code), check, and record. Raises ``ConnectRefused``."""
+    """Redeem a code, recheck authority and record the verified login."""
     if opened.kind == KIND_AUTHORIZATION_CODE:
-        return await _connect_google_code(log, hushh_id=hushh_id, opened=opened, post=post)
+        if held is None:
+            held, _ = await store.read_connector_credentials(log, hushh_id=hushh_id)
+        return await _connect_google_code(
+            log,
+            hushh_id=hushh_id,
+            opened=opened,
+            post=post,
+            before_save=before_save,
+            held=held,
+            prepared_at_ms=prepared_at_ms,
+        )
     if opened.kind == KIND_MCP_OAUTH:
         mcp = dict(opened.mcp or {})
         refresh_token = str(mcp.pop("refreshToken", "") or "")

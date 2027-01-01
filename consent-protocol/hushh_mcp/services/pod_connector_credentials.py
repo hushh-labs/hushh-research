@@ -27,10 +27,16 @@ from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 from hushh_mcp.services.pod_connector_credential_seal import (
+    CONNECTOR_SCOPES,
     GOOGLE_CONNECTORS,
+    GOOGLE_OWNER_CLIENT,
+    IDENTITY_SCOPES,
+    KIND_AUTHORIZATION_CODE,
+    REFRESH_TOKEN_MISSING,
     STALE_CREDENTIAL,
     ConnectorCredentialRefused,
     OpenedConnectorCredential,
+    allowed_scopes,
 )
 from hushh_mcp.services.pod_mail_accounts import (
     connection_slot,
@@ -147,18 +153,19 @@ def credentials_from_records(
     """(newest credential per connector, newest ``issuedAtMs`` per connector)."""
     current: dict[str, ConnectorCredential] = {}
     floors: dict[str, int] = {}
-    _apply_credential_records(current, floors, records, hushh_id=hushh_id)
+    _apply_credential_records(current, floors, {}, records, hushh_id=hushh_id)
     return current, floors
 
 
 def _apply_credential_records(
     current: dict[str, ConnectorCredential],
     floors: dict[str, int],
+    disconnected: dict[str, int],
     records: Any,
     *,
     hushh_id: str,
 ) -> None:
-    """Advance ``current`` and ``floors`` in place over ``records``, oldest first."""
+    """Fold login, envelope replay floor and last Google disconnect independently."""
     for record in records or []:
         kind = str((record or {}).get("kind") or "")
         if kind not in CREDENTIAL_RECORD_KINDS | CREDENTIAL_CLEARED_KINDS:
@@ -176,6 +183,13 @@ def _apply_credential_records(
             floors[connector] = max(floors.get(connector, 0), issued)
         if bool(payload.get("accountId")) != (kind in {ACCOUNT_RECORD_KIND, ACCOUNT_CLEARED_KIND}):
             raise ConnectorCredentialsUnavailable("invalid mailbox record version")
+        if kind in CREDENTIAL_CLEARED_KINDS and connector in GOOGLE_CONNECTORS:
+            cleared = payload.get("clearedAtMs")
+            if type(cleared) is int:
+                # Keep at most two times per Google service. A secondary clear
+                # must not suppress an unrelated default in the Hub inventory.
+                slot = connector if kind == CLEARED_KIND else f"{connector}:additional"
+                disconnected[slot] = max(disconnected.get(slot, 0), cleared)
         credential = _from_payload(payload) if kind in CREDENTIAL_RECORD_KINDS else None
         if credential is None:
             current.pop(key, None)
@@ -183,30 +197,30 @@ def _apply_credential_records(
             current[key] = credential
 
 
-_CredentialState = tuple[dict[str, ConnectorCredential], dict[str, int]]
+_CredentialState = tuple[dict[str, ConnectorCredential], dict[str, int], dict[str, int]]
 
 
-async def _folded_credentials(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
+async def _folded_credentials(log: Any, *, hushh_id: str) -> tuple[dict, dict, dict, int]:
     """Credentials folded incrementally from the log; same result as a full replay."""
     from hushh_mcp.services.pod_log_fold import fold_kinds
 
     def _reduce(state: _CredentialState, batch: Any) -> _CredentialState:
-        current, floors = dict(state[0]), dict(state[1])
-        _apply_credential_records(current, floors, batch, hushh_id=hushh_id)
-        return current, floors
+        current, floors, disconnected = dict(state[0]), dict(state[1]), dict(state[2])
+        _apply_credential_records(current, floors, disconnected, batch, hushh_id=hushh_id)
+        return current, floors, disconnected
 
-    (current, floors), last_seq = await fold_kinds(
+    (current, floors, disconnected), last_seq = await fold_kinds(
         log,
         kinds=CREDENTIAL_RECORD_KINDS | CREDENTIAL_CLEARED_KINDS,
         key=("connector_credentials", hushh_id),
-        initial=({}, {}),
+        initial=({}, {}, {}),
         reducer=_reduce,
     )
     # Callers may edit what they receive; the cached state stays untouched.
-    return dict(current), dict(floors), last_seq
+    return dict(current), dict(floors), dict(disconnected), last_seq
 
 
-async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
+async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, dict, int]:
     from hushh_mcp.services.pod_ai_selection import _same_owner_journal
     from hushh_mcp.services.pod_recovery_projection import replay_owner_records_with_cursor
     from hushh_mcp.services.pod_session_authority import active_session_authority
@@ -226,8 +240,9 @@ async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
     records, cursor = recovered
     # Unrelated commits advance the CAS head even when no records were retained.
     last_seq = cursor.seq if cursor else 0
-    current, floors = credentials_from_records(records, hushh_id=hushh_id)
-    return current, floors, last_seq
+    current, floors, disconnected = {}, {}, {}
+    _apply_credential_records(current, floors, disconnected, records, hushh_id=hushh_id)
+    return current, floors, disconnected, last_seq
 
 
 async def read_connector_credentials(
@@ -235,24 +250,39 @@ async def read_connector_credentials(
 ) -> tuple[dict[str, ConnectorCredential], dict[str, int]]:
     if log is None:
         return {}, {}
-    current, floors, _ = await _snapshot(log, hushh_id=hushh_id)
+    current, floors, _, _ = await _snapshot(log, hushh_id=hushh_id)
     return current, floors
 
 
-Build = Callable[[dict, dict], tuple[Optional[str], Optional[dict], Any]]
+def _last_disconnect(disconnected: dict[str, int], connector_id: str) -> int:
+    # Before Google answers there is no verified subject for an Add request.
+    return max(disconnected.get(connector_id, 0), disconnected.get(f"{connector_id}:additional", 0))
+
+
+async def read_sign_in_snapshot(
+    log: Any, *, hushh_id: str, connector_id: str
+) -> tuple[dict[str, ConnectorCredential], dict[str, int], int]:
+    """Recover a failed startup projection before exchanging any authorization code."""
+    if connector_id in GOOGLE_CONNECTORS and not await ensure_loaded(log):
+        raise ConnectorCredentialsUnavailable("connector logins unavailable")
+    current, floors, disconnected, _ = await _snapshot(log, hushh_id=hushh_id)
+    return current, floors, _last_disconnect(disconnected, connector_id)
+
+
+Build = Callable[[dict, dict, dict], tuple[Optional[str], Optional[dict], Any]]
 
 
 async def _append_against_snapshot(log: Any, *, hushh_id: str, build: Build) -> Any:
-    """Append ``build(current, floors)`` only onto the head it was computed from."""
+    """Append only onto the head the login and disconnect checks were computed from."""
     from hushh_mcp.services.pod_commit_log import PodLogConflict  # noqa: PLC0415
 
     if log is None:
         raise ConnectorStoreMissing("this pod has no durable store for connector logins")
     for _ in range(_APPEND_ATTEMPTS):
         projection_version = _ACTIVE_VERSION
-        current, floors, last_seq = await _snapshot(log, hushh_id=hushh_id)
+        current, floors, disconnected, last_seq = await _snapshot(log, hushh_id=hushh_id)
         try:
-            kind, payload, result = build(current, floors)
+            kind, payload, result = build(current, floors, disconnected)
         except MailAccountAlreadyConnected as exc:
             if projection_version != _ACTIVE_VERSION:
                 continue
@@ -314,6 +344,60 @@ class MailAccountAlreadyConnected(ConnectorCredentialRefused):
         self.connector_id = connector_id
 
 
+def verified_google_scopes(
+    opened: OpenedConnectorCredential,
+    granted: tuple[str, ...],
+    previous: Optional[ConnectorCredential],
+) -> tuple[str, ...]:
+    """Keep proven permissions for this service and preserve every existing capability."""
+    prior = previous.granted_scopes if previous is not None else ()
+    levels = CONNECTOR_SCOPES[opened.connector_id]
+    if not any(set(group).issubset(opened.scopes) for group in levels["read"]):
+        raise ConnectorCredentialRefused("SCOPE_NOT_GRANTED")
+    selected = (set(opened.scopes) | set(prior) | IDENTITY_SCOPES) & allowed_scopes(
+        opened.connector_id
+    )
+    # Incremental consent can return scopes for other tools or a higher access level.
+    kept = tuple(dict.fromkeys(scope for scope in granted if scope in selected))
+    for level, alternatives in levels.items():
+        # A management grant can satisfy a previous read permission, never the reverse.
+        wanted = level == "read" or any(
+            set(group).issubset(source)
+            for group in alternatives
+            for source in (opened.scopes, prior)
+        )
+        if wanted and not any(set(group).issubset(kept) for group in alternatives):
+            raise ConnectorCredentialRefused("SCOPE_NOT_GRANTED")
+    return kept
+
+
+async def google_login_is_current(
+    log: Any, *, hushh_id: str, recorded: ConnectorCredential
+) -> bool:
+    """Verify durable custody without substituting a sibling, cached or bridged grant."""
+    key = credential_key(recorded.connector_id, recorded.account_id)
+    version = _ACTIVE_VERSION
+    held, _ = await read_connector_credentials(log, hushh_id=hushh_id)
+    current = held.get(key)
+    if _ACTIVE_VERSION == version and current != _ACTIVE.get(key):
+        _refresh_active(connector=key, credential=current)
+    if _LOAD_FAILED:
+        raise ConnectorCredentialsUnavailable("connector logins unavailable")
+    if (
+        current is None
+        or current != _ACTIVE.get(key)
+        or effective_credential_status(current) != STATUS_CONNECTED
+    ):
+        return False
+    if current == recorded:
+        return True
+    # An immediate watch renewal can rotate the same refresh token. No other field
+    # (including the owner-selected account, login ID or permissions) may change.
+    return current.generation > recorded.generation and current == replace(
+        recorded, generation=current.generation, refresh_token=current.refresh_token
+    )
+
+
 async def record_connector_credential(
     log: Any,
     *,
@@ -324,11 +408,20 @@ async def record_connector_credential(
     refresh_token: str,
     now_ms: Optional[int] = None,
     account_email: str = "",
+    expected_credentials: Optional[Mapping[str, ConnectorCredential]] = None,
+    prepared_at_ms: int | None = None,
 ) -> ConnectorCredential:
     """Make ``opened`` this connector's login. Refuses one that is not strictly newer."""
 
-    def build(current: dict, floors: dict) -> tuple[str, dict, ConnectorCredential]:
+    def build(
+        current: dict, floors: dict, disconnected: dict
+    ) -> tuple[str, dict, ConnectorCredential]:
         if opened.issued_at_ms <= floors.get(opened.connector_id, 0):
+            raise ConnectorCredentialRefused(STALE_CREDENTIAL)
+        # A callback can be sealed after a disconnect that cancelled the original sign-in.
+        if prepared_at_ms is not None and prepared_at_ms <= _last_disconnect(
+            disconnected, opened.connector_id
+        ):
             raise ConnectorCredentialRefused(STALE_CREDENTIAL)
         try:
             account_id, previous = connection_slot(current, opened, account_subject)
@@ -352,6 +445,24 @@ async def record_connector_credential(
                     public_account_id(existing), opened.connector_id
                 ) from None
             raise ConnectorCredentialRefused(str(exc)) from None
+        scopes = granted_scopes
+        if opened.kind == KIND_AUTHORIZATION_CODE:
+            if not account_subject or (previous and previous.account_subject != account_subject):
+                raise ConnectorCredentialRefused("MAIL_ACCOUNT_MISMATCH")
+            if not refresh_token:
+                raise ConnectorCredentialRefused(REFRESH_TOKEN_MISSING)
+            key = credential_key(opened.connector_id, account_id)
+            if expected_credentials is not None and (
+                expected_credentials.get(key) != previous
+                or (
+                    opened.client_profile == "owner_client"
+                    and expected_credentials.get(GOOGLE_OWNER_CLIENT)
+                    != current.get(GOOGLE_OWNER_CLIENT)
+                )
+            ):
+                # A disconnect or rotation during admission or exchange supersedes this attempt.
+                raise ConnectorCredentialRefused(STALE_CREDENTIAL)
+            scopes = verified_google_scopes(opened, granted_scopes, previous)
         gmail_mailbox_lineage = ""
         if opened.connector_id == "gmail":
             # Only the verified same-subject credential in this slot can carry the lineage.
@@ -365,7 +476,7 @@ async def record_connector_credential(
             connector_id=opened.connector_id,
             provider=opened.provider,
             account_subject=account_subject,
-            granted_scopes=tuple(granted_scopes),
+            granted_scopes=tuple(scopes),
             client_profile=opened.client_profile or "",
             client_id=opened.client_id or "",
             generation=(previous.generation + 1) if previous else 1,
@@ -408,7 +519,9 @@ async def advance_credential(
     credential on, nothing is written and the newer credential is returned.
     """
 
-    def build(current: dict, _floors: dict) -> tuple[Optional[str], Optional[dict], Any]:
+    def build(
+        current: dict, _floors: dict, _disconnected: dict
+    ) -> tuple[Optional[str], Optional[dict], Any]:
         held: Optional[ConnectorCredential] = current.get(credential_key(connector_id, account_id))
         if (
             held is None
@@ -443,14 +556,21 @@ async def clear_connector_credential(
 
     removed: list[ConnectorCredential] = []
 
-    def build(current: dict, floors: dict) -> tuple[Optional[str], Optional[dict], Any]:
+    def build(
+        current: dict, floors: dict, _disconnected: dict
+    ) -> tuple[Optional[str], Optional[dict], Any]:
         removed.clear()
         held = current.get(credential_key(connector_id, account_id))
-        if held is None or (
-            expected_credential_id is not None and held.credential_id != expected_credential_id
+        if expected_credential_id is not None and (
+            held is None or held.credential_id != expected_credential_id
         ):
             return None, None, None
-        removed.append(held)
+        if held is not None:
+            removed.append(held)
+        elif connector_id not in GOOGLE_CONNECTORS or account_id:
+            return None, None, None
+        # The first sign-in may be waiting at Google while the local slot is empty.
+        # Record that cancellation without inventing a credential to erase or revoke.
         return (
             ACCOUNT_CLEARED_KIND if account_id else CLEARED_KIND,
             {
@@ -458,9 +578,9 @@ async def clear_connector_credential(
                 "version": RECORD_VERSION,
                 "connectorId": connector_id,
                 "accountId": account_id,
-                "credentialId": held.credential_id,
-                "generation": held.generation + 1,
-                "issuedAtMs": floors.get(connector_id, held.issued_at_ms),
+                "credentialId": held.credential_id if held else "",
+                "generation": held.generation + 1 if held else 0,
+                "issuedAtMs": floors.get(connector_id, 0),
                 "clearedAtMs": _now_ms(),
                 "reason": reason,
             },
@@ -570,6 +690,10 @@ def _hub_bridged_credential(
     )
 
     slot = _hub_grant_slot(connector_id, account_id)
+    # A default login or its durable disconnect owns that slot. Never revive
+    # an older Hub login through a lookup, cached grant or late broker reply.
+    if slot == connector_id and connector_id in _KNOWN_CONNECTORS:
+        return None
     now = time.monotonic()
     ttl_s = _effective_hub_grant_ttl_s()
     if ttl_s > 0.0:
@@ -584,6 +708,8 @@ def _hub_bridged_credential(
         )
     except PodHubUnavailable:
         raise ConnectorCredentialsUnavailable("Google connection lookup unavailable") from None
+    if slot == connector_id and connector_id in _KNOWN_CONNECTORS:
+        return None
     status = str(body.get("status") or STATUS_ABSENT)
     if status not in {STATUS_CONNECTED, STATUS_NEEDS_REAUTH}:
         if ttl_s > 0.0:
@@ -821,6 +947,7 @@ async def load_connector_credentials(log: Any = None, *, records: Any = None) ->
     """Startup (and self-heal): load this owner's logins from the pod's own log. Never raises."""
     global _LOAD_FAILED
     hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
+    version = _ACTIVE_VERSION
     try:
         if log is None:
             from hushh_mcp.services.pod_memory_service import _resolve_log  # noqa: PLC0415
@@ -828,16 +955,20 @@ async def load_connector_credentials(log: Any = None, *, records: Any = None) ->
             log = _resolve_log()
         if log is None or not hushh_id:
             raise ConnectorStoreMissing("connector custody is not initialized")
-        current, floors = (
-            credentials_from_records(records, hushh_id=hushh_id)
-            if records is not None
-            else await read_connector_credentials(log, hushh_id=hushh_id)
-        )
+        if records is None:
+            current, floors, disconnected, _ = await _snapshot(log, hushh_id=hushh_id)
+        else:
+            current, floors, disconnected = {}, {}, {}
+            _apply_credential_records(current, floors, disconnected, records, hushh_id=hushh_id)
     except Exception as exc:  # noqa: BLE001 - startup must never fail on this read
         logger.warning("pod_connector_credentials.load_failed reason=%s", type(exc).__name__)
-        _LOAD_FAILED = True
+        if version == _ACTIVE_VERSION:
+            _LOAD_FAILED = True
         return
-    set_active_connector_credentials(current, known_connector_ids=floors)
+    if version != _ACTIVE_VERSION:
+        return  # A newer login or disconnect was published during the read.
+    known = {name for name in floors if name not in GOOGLE_CONNECTORS or name in disconnected}
+    set_active_connector_credentials(current, known_connector_ids=known)
     logger.info("pod_connector_credentials.loaded count=%d", len(current))
 
 
@@ -880,12 +1011,15 @@ __all__ = [
     "connector_permissions",
     "credentials_from_records",
     "ensure_loaded",
+    "google_login_is_current",
     "held_connector_ids",
     "invalidate_hub_grant_cache",
     "known_connector_ids",
     "load_connector_credentials",
     "read_connector_credentials",
+    "read_sign_in_snapshot",
     "record_connector_credential",
     "register_provider_client_validator",
     "set_active_connector_credentials",
+    "verified_google_scopes",
 ]
