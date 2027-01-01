@@ -41,6 +41,7 @@ from api.routes.one.pod_turn_memory_authority import (
     memory_commit_allowed as _memory_commit_allowed,  # noqa: F401 - compatibility export
 )
 from api.routes.one.pod_turn_stream import (
+    TooManyReaders,
     TurnKey,
     cancel_stream_turn,
     rejoin_stream_turn,
@@ -1159,9 +1160,13 @@ async def pod_turn_rejoin_route(
         owner = puppy_conversations.PodChatContext(authorization)
         await owner.require_access()
         binding = _vault_binding(owner.owner, request_id)
-    stream = rejoin_stream_turn(
-        _turn_key(authority, claims, puppy_device_id, request_id), after, binding
-    )
+    try:
+        stream = rejoin_stream_turn(
+            _turn_key(authority, claims, puppy_device_id, request_id), after, binding
+        )
+    except TooManyReaders:
+        # A dropped connection stops counting within seconds, so the app tries again.
+        raise HTTPException(503, detail={"code": "PUPPY_BUSY"}) from None
     if stream is None:
         raise HTTPException(404, detail={"code": "PUPPY_TURN_UNAVAILABLE"})
     return StreamingResponse(
@@ -1211,7 +1216,7 @@ async def pod_turn_stream_route(
         stream_turn_events(
             turn,
             public_error=_stream_error,
-            vault_binding=_vault_binding(saved.owner.owner, x_request_id) if saved else None,
+            vault_binding=_vault_binding(saved.owner.owner, str(x_request_id)) if saved else None,
             cancellation_key=_turn_key(authority, claims, payload.puppy_device_id, x_request_id)
             if isinstance(x_request_id, str)
             else None,

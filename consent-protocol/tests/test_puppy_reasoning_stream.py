@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from api.routes.one import pod_turn_stream
 from hushh_mcp.runtime_providers import puppy_local_transport as local
 from hushh_mcp.runtime_providers.puppy_reasoning import bind_reasoning_sink
@@ -292,3 +294,34 @@ async def test_rejoin_replays_only_missing_frames_for_the_same_owner_and_key():
     finished = pod_turn_stream.rejoin_stream_turn(key, 13, b"key")
     assert len([frame async for frame in finished]) == 1
     assert calls == 1
+
+
+async def test_eight_readers_share_a_reply_and_a_slow_one_holds_up_nobody(monkeypatch):
+    monkeypatch.setattr(pod_turn_stream, "_REPLAYS", {})
+    key = ("owner", "pod", "epoch", "phone", "computer", "shared")
+    resume = asyncio.Event()
+
+    async def turn(on_token):
+        await on_token("first")
+        await resume.wait()
+        await on_token("second")
+        return {"model": "local", "modelReported": True}
+
+    slow = pod_turn_stream.stream_turn_events(turn, public_error=lambda _: {}, cancellation_key=key)
+    assert "first" in await anext(slow)
+    others = [
+        pod_turn_stream.rejoin_stream_turn(key, 0, None)
+        for _ in range(pod_turn_stream.MAX_READERS - 1)
+    ]
+    late = pod_turn_stream.rejoin_stream_turn(key, 0, None)
+    for reader in others:
+        assert "first" in await anext(reader)
+    with pytest.raises(pod_turn_stream.TooManyReaders):
+        pod_turn_stream.rejoin_stream_turn(key, 0, None)
+    assert [frame async for frame in late] == []  # Admitted in the same moment, still one too many.
+    resume.set()
+    for reader in others:
+        assert [kind for kind, _ in _events([f async for f in reader])] == ["token", "done"]
+    assert [kind for kind, _ in _events([f async for f in slow])] == ["token", "done"]
+    again = pod_turn_stream.rejoin_stream_turn(key, 2, None)
+    assert len([frame async for frame in again]) == 1
