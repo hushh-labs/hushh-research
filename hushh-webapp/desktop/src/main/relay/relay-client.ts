@@ -431,6 +431,11 @@ export class RelayClient {
       return;
     }
     const { pairing } = this;
+    // Sealed for another key or an older session, nothing could be read.
+    if (frame.epoch < pairing.epoch || (frame.podKeyId ?? pairing.podKeyId) !== pairing.podKeyId) {
+      ws.close(1008, "pairing out of date");
+      return;
+    }
     try {
       const key = deriveFrameKeyDeviceSide(this.ephemeral!.privateKey, pairing.podPublicKey);
       this.envelope = new PuppyEnvelope(key, {

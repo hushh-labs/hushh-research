@@ -102,7 +102,7 @@ export function addRelay(options: AddRelayOptions): RelayController {
       for (;;) {
         answer.signal.throwIfAborted();
         try {
-          const input = await enrollAndPairDevice(deps, { ...grant, platform, existingKeyPair: keys });
+          const input = await enrollAndPairDevice(deps, { ...grant, platform, keyPair: keys });
           answer.signal.throwIfAborted();
           settings.update({ enabled: true });
           return await controller.pair({ ...input, signIn: grant.signIn });

@@ -763,7 +763,7 @@ test("enrollment signs P-256 challenge, exchanges binding for device session, an
       vaultOwnerToken: "vault-owner-token",
       deviceId: "tdv_mac_1",
       platform: "macos",
-      existingKeyPair: deviceKeys,
+      keyPair: deviceKeys,
     },
   );
   assert.equal(paired.podUrl, "wss://pod.example.hussh.ai");
@@ -785,7 +785,7 @@ test("enrollment signs P-256 challenge, exchanges binding for device session, an
   await assert.rejects(
     enrollAndPairDevice(
       { hubOrigin: "https://one.example", fetchFn: fakeFetch },
-      { idToken: "id", deviceId: "tdv_lin_1", platform: "linux" },
+      { idToken: "id", deviceId: "tdv_lin_1", platform: "linux", keyPair: deviceKeys },
     ),
     (err) => err instanceof RelayEnrollmentError && err.code === "POD_BINDING_MISMATCH",
   );
@@ -793,7 +793,7 @@ test("enrollment signs P-256 challenge, exchanges binding for device session, an
     binding.platform = platform;
     const result = await enrollAndPairDevice(
       { hubOrigin: "https://one.example", fetchFn: fakeFetch },
-      { idToken: "id", deviceId: binding.subject_id, existingKeyPair: deviceKeys, platform },
+      { idToken: "id", deviceId: binding.subject_id, keyPair: deviceKeys, platform },
     );
     assert.equal(result.devicePublicKeySpkiB64, deviceKeys.publicKeySpkiB64);
   }
@@ -1033,6 +1033,33 @@ test("relay enters proactive renewal before sessionExpiresAt", async () => {
   assert.equal(renewed, 1);
   assert.equal(s2.authorization, "Bearer pst1.proactive");
   client.stop();
+});
+
+test("a ready frame for another key or an older session is refused before anything is sealed", async () => {
+  const { RelayClient } = await load("relay/relay-client.ts");
+  const pairing = {
+    podUrl: "wss://pod.example.hussh.ai", podPublicKey: makeX25519Pair().publicKeyB64, podKeyId: "pk_1",
+    hushhId: "hushh_owner", deviceId: "tdv_1", sessionId: "sid_1", sessionToken: "pst1.initial", epoch: 4,
+  };
+  for (const [change, accepted] of [[{}, true], [{ epoch: 3 }, false], [{ podKeyId: "pk_2" }, false]]) {
+    const pod = createInMemoryPod();
+    const connected = pod.nextClient();
+    const states = [];
+    const client = new RelayClient({
+      pairing, engine: { kind: "llama_server", async *streamChat() {} }, getModelId: () => "model-a",
+      onState: (state) => states.push(state), onRevoked: () => {}, createSocket: pod.createSocket,
+    });
+    client.start();
+    const socket = await connected;
+    await socket.nextJson();
+    socket.sendJson({
+      type: "relay.ready", role: "device", epoch: 4, podKeyId: "pk_1", sealed: true,
+      sessionExpiresAt: Date.now() + 3600_000, idleGraceSeconds: null, ...change,
+    });
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(states.includes("connected"), accepted, JSON.stringify(change));
+    client.stop();
+  }
 });
 
 test("renewal retries with backoff when pod refuses but hub says active", async () => {

@@ -104,7 +104,7 @@ export class WsClient {
     this.closeReason = reason;
     const socket = this.socket;
     if (socket && !socket.destroyed) {
-      const reasonBytes = Buffer.from(reason.slice(0, 120), "utf8");
+      const reasonBytes = Buffer.from(reason, "utf8").subarray(0, 123);
       const payload = Buffer.alloc(2 + reasonBytes.length);
       payload.writeUInt16BE(code, 0);
       reasonBytes.copy(payload, 2);
@@ -160,6 +160,7 @@ export class WsClient {
         socket.destroy();
         return;
       }
+      req.setTimeout(0); // It was for connecting. A quiet connection is fine.
       this.socket = socket;
       this.opened = true;
       socket.on("data", (chunk: Buffer) => this.onData(chunk));

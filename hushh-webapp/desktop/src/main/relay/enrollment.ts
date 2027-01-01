@@ -570,11 +570,12 @@ export async function enrollAndPairDevice(
     deviceId: string;
     vaultOwnerToken?: string;
     platform?: "macos" | "windows" | "linux";
-    existingKeyPair?: DeviceP256KeyPair;
+    /** Its public half was registered when the person approved this computer. */
+    keyPair: DeviceP256KeyPair;
   },
 ): Promise<RelayPairInput> {
   const platform = input.platform ?? "macos";
-  const keyPair = input.existingKeyPair ?? generateDeviceP256KeyPair();
+  const { keyPair } = input;
   if (input.vaultOwnerToken) {
     await enablePuppyAccess(deps, {
       deviceId: input.deviceId,
