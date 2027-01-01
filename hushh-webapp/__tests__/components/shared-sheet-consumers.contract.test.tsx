@@ -63,7 +63,6 @@ const SHEET_CONSUMERS = [
   "components/finance/onboarding/FinancePreferencesSheet.tsx",
   "components/finance/share/portfolio-share-sheet.tsx",
   "components/goals/goal-form-sheet.tsx",
-  "components/local-one/local-files-sheet.tsx",
   "components/local-one/local-plans-sheet.tsx",
   "components/local-one/local-shell.tsx",
   "components/one-location/contact-sync-results-sheet.tsx",

@@ -1811,7 +1811,7 @@ describe("Request scope during profile authority refresh", () => {
     await openQuestion();
     fireEvent.click(screen.getByRole("button", { name: "Send request", exact: true }));
     await waitFor(() => expect(mocks.answerCreate).toHaveBeenCalledWith("viewer-token", "actual-public-ref", { question: "What are your food preferences?" }, expect.objectContaining({ clientRequestId: expect.any(String), isEffectCurrent: expect.any(Function) })));
-    expect(mocks.receivingSetup).toHaveBeenCalledWith({ userId: "viewer", vaultOwnerToken: "test-owner-token", isCurrent: expect.any(Function) });
+    expect(mocks.receivingSetup).toHaveBeenCalledWith({ userId: "viewer", vaultOwnerToken: "test-owner-token", vaultKey: "test-vault-key", isCurrent: expect.any(Function) });
     expect(mocks.receivingSetup.mock.invocationCallOrder[0]).toBeLessThan(mocks.answerCreate.mock.invocationCallOrder[0]!);
     mocks.getViewer.mockReturnValueOnce(new Promise((resolve, reject) => { refresh = resolve; rejectRefresh = reject; }));
     act(answerDoorbell);

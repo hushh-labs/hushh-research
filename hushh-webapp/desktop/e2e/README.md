@@ -25,7 +25,7 @@ It needs `npm ci` in `hushh-webapp` and in `desktop`, and One's pages from `npm 
 | The vault, or locking | `vault restart` |
 | The chat, or how an answer is made | `chat`, then `speed answers` with a model |
 | The chat list or search | `history` |
-| Files, tasks, or their sheets | `files` or `tasks` |
+| Files, folders or tasks | `files` or `tasks` |
 | The sidebar or another page | `pages` |
 | The model list or the engine | `models`, then `speed` with a model |
 | Requests, or a new part of Electron | `offline` |

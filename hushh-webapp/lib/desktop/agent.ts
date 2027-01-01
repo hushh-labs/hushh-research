@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import type { NextAction } from "../agent/follow-up-suggestions";
 import type { LocalEngineTiming } from "./local-inference-engine";
 
 /** One Morphy-One A2UI v1.0 message, for applyA2uiMessage in lib/a2ui/surface-store.ts. */
@@ -14,13 +15,21 @@ export interface LocalChatSummary {
   updatedAt: string;
 }
 
-/** A file added to a question, as text. The page reads it, so the file itself is never kept. */
+/** A file added to a question, as text, or a picture. The page reads it, so the file itself is never kept. */
 export interface LocalAttachment {
   name: string;
   text: string;
   /** Only the first part fit. */
   cut?: boolean;
+  /** A picture as a data address, on its way into the vault. */
+  picture?: string;
+  /** A picture in the vault, for readPicture. */
+  pictureId?: string;
 }
+
+export const LOCAL_PICTURES_MAX = 4;
+/** One picture as a data address. The page makes larger ones smaller. */
+export const LOCAL_PICTURE_CHARS = 3_000_000;
 
 /** Everything attached to one question, in characters. Leaves the model room for the chat. */
 export const LOCAL_ATTACHMENTS_MAX = 40_000;
@@ -44,6 +53,12 @@ export interface LocalChatMessage {
   timing?: LocalReplyTiming;
   cards: LocalCard[];
   attachments?: LocalAttachment[];
+  /** What the model thought before it answered, as it wrote it. */
+  thinking?: string;
+  /** How long it thought. Null while it still does. */
+  thinkingMs?: number | null;
+  /** Next steps to tap. Each one sends its own words. */
+  followUps?: NextAction[];
   /** The person's like or dislike. It stays on this computer. */
   rating?: LocalRating;
 }
@@ -114,8 +129,30 @@ export interface LocalPlans {
   schedules: LocalSchedule[];
 }
 
+/** An idea for the Feed, made on this computer. It fits PodForYouCard in lib/services/pod-feed-for-you.ts. */
+export interface LocalFeedCard {
+  id: string;
+  kind: "idea";
+  title: string;
+  summary: string;
+  why: string;
+  topic: string;
+  url: null;
+  source: null;
+  image: null;
+}
+
+export interface LocalFeed {
+  /** "none": never made yet. */
+  status: "ready" | "failed" | "no_memory" | "none";
+  generatedAt: string | null;
+  /** Today's ideas come as soon as One has a quiet moment. */
+  preparing: boolean;
+  cards: LocalFeedCard[];
+}
+
 /** Something happened that the person didn't just ask for. */
-export type LocalNotice = "task_due" | "schedule_done" | "schedule_failed";
+export type LocalNotice = "task_due" | "feed_ready" | "schedule_done" | "schedule_failed";
 
 export interface LocalAgentBridge {
   listChats(): Promise<LocalChatSummary[]>;
@@ -126,6 +163,8 @@ export interface LocalAgentBridge {
   searchChats(query: string): Promise<LocalSearchResult[]>;
   /** Without a chat id, starts a new chat. The reply arrives through onMessage. */
   send(text: string, chatId?: string, attachments?: LocalAttachment[]): Promise<LocalChatMessage[]>;
+  /** The picture as a data address, or null when it is gone. */
+  readPicture(pictureId: string): Promise<string | null>;
   /** Answers the last question of a chat again. The new exchange takes the place of the old one. */
   regenerate(replyId: string): Promise<LocalChatMessage[]>;
   /** Removes a question with its reply. A chat goes with its last exchange. */
@@ -144,7 +183,9 @@ export interface LocalAgentBridge {
   setTaskCompleted(id: string, completed: boolean): Promise<void>;
   /** Removes a task or a scheduled prompt. */
   removePlan(id: string): Promise<void>;
-  /** A scheduled prompt ran or a task is due, so the lists may be different. */
+  getFeed(): Promise<LocalFeed>;
+  hideFeedCard(id: string): Promise<void>;
+  /** A scheduled prompt ran, a task is due or the Feed is new, so the lists may be different. */
   onNotice(listener: (notice: LocalNotice) => void): () => void;
   /** Always the whole message, so a missed one does no harm. */
   onMessage(listener: (message: LocalChatMessage) => void): () => void;

@@ -5,9 +5,10 @@
 
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
@@ -23,6 +24,7 @@ before(async () => {
       contents: `
         export { LocalVault } from "./src/main/vault/vault";
         export { LocalAgent } from "./src/main/agent/agent";
+        export { LocalLibrary } from "./src/main/agent/library";
         export { nextRun, Planner } from "./src/main/agent/planner";
         export { applyA2uiMessage } from "../lib/a2ui/surface-store";`,
       resolveDir: path.resolve(import.meta.dirname, ".."),
@@ -230,6 +232,25 @@ test("Stop keeps what was written, and the next question works", async () => {
   assert.deepEqual(roles, ["system", "user", "assistant", "user", "assistant", "user"]);
 });
 
+test("a chat opened just as its answer ends keeps the answer", async () => {
+  const { agent, vault } = await start(scripted([say("All of it.")]));
+  const [, { chatId }] = await agent.send("Hi");
+  const { list } = vault.opened;
+  let early = true;
+  vault.opened.list = async (...asked) => {
+    const found = await list.call(vault.opened, ...asked);
+    if (early && asked[0] === "message") {
+      early = false;
+      await agent.active?.finished;
+    }
+    return found;
+  };
+  for (const time of ["first", "second"]) {
+    const reply = (await agent.openChat(chatId)).at(-1);
+    assert.deepEqual([reply.status, reply.text], ["done", "All of it."], time);
+  }
+});
+
 test("a reply cut off by a crash is marked, and its tools don't run again", async () => {
   const engine = scripted([call("create_task", { title: "Once" })], () => {
     throw new Error("still thinking");
@@ -415,6 +436,231 @@ test("a day left in a task's title is asked for as the due date", async () => {
     (await agent.listPlans()).tasks.map(({ title, dueAt }) => [title, dueAt]),
     [["Book flight", "2090-01-06"], ["Watch Friday Night Lights", ""]],
   );
+});
+
+test("the thought is kept for the person, and the last line becomes buttons", async () => {
+  const engine = scripted(
+    [{ reasoning: "Short is " }, { reasoning: "best." }, say("Here is a draft. "), say("[[ne"), say("xt: Make it shorter | Add a joke]]")],
+    [say("Shorter.")],
+  );
+  const { agent } = await start(engine);
+  const shown = [];
+  agent.tell = (message) => shown.push(message.text);
+  const reply = await ask(agent, "Write a draft");
+  assert.equal(reply.text, "Here is a draft.");
+  assert.equal(reply.thinking, "Short is best.");
+  assert.ok(reply.thinkingMs >= 0);
+  assert.deepEqual(reply.followUps.map(({ label, prompt }) => [label, prompt]), [
+    ["Make it shorter", "Make it shorter"],
+    ["Add a joke", "Add a joke"],
+  ]);
+  assert.ok(shown.every((text) => !text.includes("[[")));
+  await ask(agent, "Make it shorter", reply.chatId);
+  assert.doesNotMatch(JSON.stringify(engine.requests[1]), /Short is best|\[\[next: Make it shorter \| Add a joke/);
+});
+
+test("one button, or an unfinished line, shows nothing", async () => {
+  const { agent } = await start(scripted([say("Fine. [[next: Only one]]")], [say("Fine. [[next: A | ")]));
+  for (const question of ["One", "Two"]) {
+    const reply = await ask(agent, question);
+    assert.equal(reply.text, "Fine.");
+    assert.equal(reply.followUps, undefined);
+  }
+});
+
+const PIXEL = "data:image/png;base64,iVBORw0KGgo=";
+
+test("a picture stays in the vault, reaches a model that can see, and goes with its question", async () => {
+  const engine = { ...scripted([say("A cat.")], [say("Black.")], [say("Still a cat.")]) };
+  engine.listModels = async () => [{ state: "loaded", contextTokens: 32_768, vision: true }];
+  const { agent, vault, file } = await start(engine);
+  const [{ chatId, attachments }] = await agent.send("What is this?", undefined, [
+    { name: "cat.png", text: "", picture: PIXEL },
+  ]);
+  await agent.active?.finished;
+  const [{ pictureId, picture }] = attachments;
+  assert.equal(picture, undefined);
+  assert.equal(await agent.readPicture(pictureId), PIXEL);
+  assert.equal(await agent.readPicture("file:memory.md"), null);
+  await ask(agent, "What colour?", chatId);
+  for (const messages of engine.requests)
+    assert.equal(JSON.stringify(messages).split(PIXEL).length, 2);
+  assert.ok(!(await readFile(file)).includes("iVBORw0KGgo"));
+
+  const [first] = await agent.openChat(chatId);
+  await agent.deleteExchange(first.id);
+  assert.equal(await agent.readPicture(pictureId), null);
+  assert.deepEqual(await vault.opened.list("picture"), []);
+});
+
+test("asking again keeps the picture, and a model without vision says so", async () => {
+  const engine = { ...scripted([say("A cat.")]) };
+  engine.listModels = async () => [{ state: "loaded", vision: true }];
+  const { agent, vault } = await start(engine);
+  const [, reply] = await agent.send("", undefined, [{ name: "cat.png", text: "", picture: PIXEL }]);
+  await agent.active?.finished;
+  engine.listModels = async () => [];
+  const [question] = await agent.regenerate(reply.id);
+  await agent.active?.finished;
+  assert.equal(await agent.readPicture(question.attachments[0].pictureId), PIXEL);
+  assert.equal((await vault.opened.list("picture")).length, 1);
+  assert.equal((await agent.openChat(question.chatId))[1].errorCode, "no_vision");
+  await assert.rejects(
+    agent.send("Hi", undefined, [{ name: "x", text: "", picture: "https://example.com/a.png" }]),
+    /PICTURE_INVALID/,
+  );
+});
+
+async function startLibrary(engine = scripted()) {
+  const { agent, vault, file } = await start(engine);
+  const library = new parts.LocalLibrary(vault, (work) => agent.inOrder(work));
+  const add = (name, words = "", folderId = null, bytes = Buffer.from(words)) =>
+    library.add({ name, mimeType: "text/plain", bytes: new Uint8Array(bytes), words, folderId });
+  const names = async () => (await library.list()).map(({ name }) => name);
+  return { agent, vault, file, library, add, names };
+}
+
+test("a file comes back byte for byte, sealed on disk, and a taken name gets a number", async () => {
+  const { library, add, file } = await startLibrary();
+  const bytes = Buffer.alloc(7_000_001, "heliotrope!");
+  const first = await add("notes.txt", "The heliotrope blooms.", null, bytes);
+  assert.ok(bytes.equals(Buffer.from(await library.read(first.id))));
+  assert.equal((await add("Notes.txt")).name, "Notes (2).txt");
+  assert.ok(!(await readFile(file)).includes(Buffer.from("heliotrope!heliotrope!").toString("base64").slice(0, 20)));
+  assert.ok(!(await readFile(file)).includes("notes.txt"));
+});
+
+test("folders hold files, can't hold themselves, and take their files along", async () => {
+  const { library, add, names, vault } = await startLibrary();
+  const outer = await library.createFolder("Home", null);
+  const inner = await library.createFolder("Lease", outer.id);
+  const lease = await add("lease.txt", "Deposit is due March 3.", inner.id);
+  const old = await add("old.txt", "Old lease", inner.id);
+  await assert.rejects(library.move(outer.id, inner.id), /FOLDER_INVALID/);
+  await assert.rejects(library.move(lease.id, old.id), /FOLDER_INVALID/);
+
+  await library.trash(old.id);
+  await library.trash(outer.id);
+  assert.deepEqual(await library.search("deposit"), []);
+  await library.restore(outer.id);
+  const [hit] = await library.search("deposit");
+  assert.equal(hit.item.id, lease.id);
+  assert.match(hit.excerpt, /March 3/);
+
+  await library.remove(outer.id);
+  assert.deepEqual(await names(), ["old.txt"]);
+  await library.restore(old.id);
+  assert.equal((await library.list())[0].folderId, null);
+  assert.equal((await vault.opened.list("content")).length, 1);
+});
+
+test("One finds a file and reads it", async () => {
+  const engine = scripted(
+    [call("search_files", { query: "deposit" })],
+    [call("read_file", { name: "Home/lease.txt" })],
+    [say("March 3.")],
+  );
+  const { agent, library, add } = await startLibrary(engine);
+  const home = await library.createFolder("Home", null);
+  await add("lease.txt", "The deposit is due March 3.", home.id);
+  await add("photo.jpg");
+  assert.equal((await ask(agent, "When is the deposit due?")).text, "March 3.");
+  const [, found, read] = engine.requests.map((messages) => JSON.parse(messages.at(-1).content.replace(/^<context>[^]*$/, "null")));
+  assert.deepEqual([found.files_in_total, found.results[0].name, found.results[0].folder], [2, "lease.txt", "Home"]);
+  assert.equal(read.content, "The deposit is due March 3.");
+});
+
+test("a backup restores everything, and the vault that was there is kept", async () => {
+  const { agent, vault, add } = await startLibrary(scripted([say("Hello.")]));
+  await ask(agent, "Hi");
+  await add("lease.txt", "Deposit");
+  const backup = path.join(folder, "My 'own' backup.onebackup");
+  await writeFile(backup, "an older backup");
+  assert.equal(await vault.lastBackup(), null);
+  assert.equal(await vault.backUp(backup), await vault.lastBackup());
+  await add("later.txt");
+  vault.close();
+  assert.ok(!(await readFile(backup)).includes("lease.txt"));
+
+  const other = path.join(folder, "other", "one.db");
+  await mkdir(path.dirname(other));
+  const there = new parts.LocalVault(other);
+  await there.create("another password");
+  await assert.rejects(there.restore(backup, { password: PASSWORD }), /VAULT_UNLOCKED/);
+  there.close();
+
+  const again = new parts.LocalVault(other);
+  assert.equal(await again.restore(backup, { password: "wrong password" }), false);
+  assert.equal(again.state, "locked");
+  assert.equal(await again.restore(backup, { password: PASSWORD }), true);
+  const restored = new parts.LocalLibrary(again, (work) => work());
+  const [lease, ...more] = await restored.list();
+  assert.deepEqual([lease.name, more.length], ["lease.txt", 0]);
+  assert.equal(Buffer.from(await restored.read(lease.id)).toString(), "Deposit");
+  assert.equal((await again.opened.list("message")).length, 2);
+  again.close();
+  const [aside, ...rest] = (await readdir(path.dirname(other))).filter((name) => name !== "one.db");
+  assert.match(aside, /^one-before-\d+\.db$/);
+  assert.deepEqual(rest, []);
+  const kept = new parts.LocalVault(path.join(folder, "other", aside));
+  assert.equal(await kept.unlock("another password"), true);
+  kept.close();
+});
+
+test("a recovery key opens a backup, and other files are refused", async () => {
+  const from = new parts.LocalVault(path.join(folder, "from.db"));
+  const { recoveryKey } = await from.create(PASSWORD);
+  const backup = path.join(folder, "key.onebackup");
+  await from.backUp(backup);
+  from.close();
+  const to = new parts.LocalVault(path.join(folder, "to.db"));
+  const junk = path.join(folder, "junk.onebackup");
+  await writeFile(junk, "not a database, only words ".repeat(200));
+  await assert.rejects(to.restore(junk, { password: PASSWORD }), /BACKUP_INVALID/);
+  await assert.rejects(to.restore(path.join(folder, "gone"), { password: PASSWORD }), /BACKUP_INVALID/);
+  const stamp = (format) => {
+    const db = new DatabaseSync(backup);
+    db.exec(`PRAGMA user_version = ${format}`);
+    db.close();
+  };
+  stamp(2);
+  await assert.rejects(to.restore(backup, { password: PASSWORD }), /BACKUP_NEWER/);
+  stamp(1);
+  assert.equal(to.state, "none");
+  assert.equal(await to.restore(backup, { recoveryKey, newPassword: "a new password" }), true);
+  to.close();
+  const opened = new parts.LocalVault(path.join(folder, "to.db"));
+  assert.equal(await opened.unlock("a new password"), true);
+  opened.close();
+});
+
+test("the Feed gets ideas once a day, from memory without private lines", async () => {
+  const idea = (title) => ({ title, summary: "Do it.", why: "Because you like tea", topic: "Tea" });
+  const answer = (...titles) => [say(JSON.stringify({ ideas: titles.map(idea) }))];
+  const engine = scripted(answer("Try oolong", "Visit a tea garden"), [say("broken")], answer("Try oolong", "Brew cold tea"));
+  const { agent, vault } = await start(engine);
+  const told = [];
+  const planner = new parts.Planner(vault, agent, (notice) => told.push(notice));
+  assert.equal((await agent.getFeed()).status, "no_memory");
+  await planner.look();
+  assert.equal(engine.requests.length, 0);
+
+  await agent.saveFile("memory.md", "# Memory\n\n- Likes tea\n- Takes medication for diabetes\n", 0);
+  assert.equal((await agent.getFeed()).preparing, true);
+  await planner.look();
+  await planner.look();
+  assert.deepEqual([engine.requests.length, told], [1, ["feed_ready"]]);
+  assert.match(engine.requests[0][1].content, /Likes tea/);
+  assert.doesNotMatch(engine.requests[0][1].content, /diabetes/);
+  const feed = await agent.getFeed();
+  assert.deepEqual([feed.status, feed.preparing, feed.cards.length], ["ready", false, 2]);
+  await agent.hideFeedCard(feed.cards[1].id);
+
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  await planner.look(tomorrow);
+  assert.deepEqual((await agent.getFeed()).cards.map(({ title }) => title), ["Try oolong"]);
+  await planner.look(new Date(tomorrow.getTime() + 2 * 60 * 60 * 1000));
+  assert.deepEqual((await agent.getFeed()).cards.map(({ title }) => title), ["Brew cold tea"]);
 });
 
 const facts = (count) =>

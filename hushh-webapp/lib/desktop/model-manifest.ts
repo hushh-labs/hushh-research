@@ -36,6 +36,8 @@ export interface ModelManifestEntryV1 {
   mirrorUrls: string[];
   /** The other parts of a model that comes in several files. */
   extraFiles?: ModelFileV1[];
+  /** Lets the model see pictures. Downloaded only when someone wants that. */
+  visionFile?: ModelFileV1;
   /** What is read for every token, for models that use only a part of themselves at a time. */
   activeBytes?: number;
   /** How hard the model thinks, if its own default doesn't suit a chat. */
@@ -156,7 +158,7 @@ function validateModelEntry(entry: ModelManifestEntryV1, allowedHosts: Set<strin
   if (!Number.isSafeInteger(entry.minRamBytes) || entry.minRamBytes <= 0) {
     throw new ModelManifestError("INVALID_HARDWARE_FLOOR", `Invalid minRamBytes for ${entry.id}.`);
   }
-  for (const file of [entry, ...(entry.extraFiles ?? [])]) {
+  for (const file of [entry, ...(entry.extraFiles ?? []), ...(entry.visionFile ? [entry.visionFile] : [])]) {
     validateModelFile(entry.id, file, allowedHosts);
   }
 }

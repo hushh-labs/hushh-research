@@ -10,7 +10,7 @@ import { CalendarClock, Check } from "@/components/icons";
 import { LocalPageHeader, type LocalPageProps } from "@/components/local-one/local-page";
 import { planTime } from "@/components/local-one/plan-time";
 import { Checkbox } from "@/components/ui/checkbox";
-import type { LocalAgentBridge, LocalPlans } from "@/lib/desktop/agent";
+import type { LocalAgentBridge, LocalFeed as Feed, LocalPlans } from "@/lib/desktop/agent";
 import { countSaved } from "@/lib/desktop/local-memory";
 import { notificationsTabLabel, type ForYouMemory } from "@/lib/feed/for-you";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -22,6 +22,7 @@ export function LocalFeed({ agent, onAsk }: LocalPageProps) {
   const [tab, setTab] = useState("for-you");
   const [memory, setMemory] = useState<ForYouMemory>();
   const [plans, setPlans] = useState<LocalPlans | "failed">();
+  const [feed, setFeed] = useState<Feed>();
 
   const read = useCallback(() => {
     void agent.listFiles().then(
@@ -34,6 +35,7 @@ export function LocalFeed({ agent, onAsk }: LocalPageProps) {
       () => setMemory("unknown"),
     );
     void agent.listPlans().then(setPlans, () => setPlans("failed"));
+    void agent.getFeed().then(setFeed, () => setFeed(undefined));
   }, [agent]);
   useEffect(() => {
     read();
@@ -66,10 +68,12 @@ export function LocalFeed({ agent, onAsk }: LocalPageProps) {
           memory={memory ?? "unknown"}
           loading={!memory}
           cards={[]}
+          suggestions={feed?.cards}
+          picks={feed ?? null}
           calendar="unknown"
           now={now}
           onAsk={onAsk}
-          onHide={nothing}
+          onHide={(id) => void agent.hideFeedCard(id.replace(/^pick:/, "")).then(read, read)}
           onOpenCalendar={nothing}
           onConnectCalendar={nothing}
         />

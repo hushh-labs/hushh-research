@@ -23,6 +23,7 @@ export interface LlamaServerOptions {
   engineDir: string;
   modelPath: string;
   extraPaths: string[];
+  visionPath?: string;
   modelId: string;
   contextTokens: number;
   processorOnly: boolean;
