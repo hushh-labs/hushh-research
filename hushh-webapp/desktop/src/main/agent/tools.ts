@@ -61,6 +61,10 @@ const SECRET = refuse(
 );
 
 const DUE_INVALID = refuse("TASK_DUE_AT_INVALID", "Write the date as 2027-01-31 or 2027-01-31T09:00.");
+const DUE_PAST = refuse(
+  "TASK_DUE_AT_PAST",
+  "That time has already passed. Nothing was changed. Ask for a later time.",
+);
 const NO_SEARCH: Record<WebSearchErrorCode, string> = {
   off: "Nothing was searched. Web search is off. Tell the person they can turn it on under Search and voice in the menu.",
   key_refused: "The search service refused the person's key. They can change it under Search and voice in the menu.",
@@ -329,9 +333,7 @@ export const TOOLS: Record<string, Tool> = {
         .filter(({ completed }) => status === "all" || completed === (status === "completed"))
         .sort((a, b) => (a.dueAt || "9999").localeCompare(b.dueAt || "9999"));
       const shown = tasks.slice(0, SHOWN_TASKS);
-      const now = localTime(new Date());
-      const late = ({ dueAt, completed }: Task) =>
-        dueAt !== "" && !completed && dueAt < now.slice(0, dueAt.length);
+      const late = ({ dueAt, completed }: Task) => !completed && isPast(dueAt);
       return {
         result: {
           status: "ok",
@@ -433,6 +435,7 @@ export const TOOLS: Record<string, Tool> = {
       const clean = oneLine(new_title, 200) || before.title;
       if (containsSecretSpan(clean)) return SECRET;
       const dueAt = given === "none" ? "" : given || before.dueAt;
+      if (dueAt !== before.dueAt && isPast(dueAt)) return DUE_PAST;
       if (dueAt === before.dueAt && clean === before.title)
         return refuse("TASK_UNCHANGED", "Nothing was changed. Give a new due_at or new_title.");
       const task: Task = { ...before, title: clean, dueAt, reminded: false, version: before.version + 1 };
@@ -632,6 +635,9 @@ function isDue(due: string) {
     !Number.isNaN(new Date(due).getTime())
   );
 }
+
+/** A day without a time lasts until it ends. */
+const isPast = (due: string) => due !== "" && due < localTime(new Date()).slice(0, due.length);
 
 function dueLabel(due: string) {
   if (!due) return "";

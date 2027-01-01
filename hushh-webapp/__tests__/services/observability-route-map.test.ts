@@ -62,6 +62,7 @@ describe("observability route map", () => {
     expect(resolveRouteId("/manishhussh")).toBe("founder_profile");
     expect(resolveRouteId("/products/hushh-tech/launch")).toBe("hushh_tech_launch");
     expect(resolveRouteId("/desktop/sign-in")).toBe("desktop_sign_in");
+    expect(resolveRouteId("/desktop/continue")).toBe("desktop_continue");
     expect(resolveRouteId("/blog")).toBe("blog");
     expect(resolveRouteId("/blog/sample")).toBe("blog_post");
     expect(resolveRouteId("/gmail")).toBe("gmail");

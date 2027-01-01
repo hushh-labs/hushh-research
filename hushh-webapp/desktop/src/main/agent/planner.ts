@@ -63,23 +63,32 @@ export class Planner {
     if (reminding) this.tell("task_due");
 
     if (this.agent.busy) return;
-    const schedules = await opened.list<Schedule>("schedule");
-    const schedule = schedules.find((entry) => entry.nextAt <= time);
+    // Claim the run on the same queue as migration, removal and edits.
+    const schedule = await this.agent.inOrder(async () => {
+      const schedules = await opened.list<Schedule>("schedule");
+      const due = schedules.find((entry) => !entry.paused && entry.nextAt <= time);
+      if (!due || this.agent.busy || this.vault.opened !== opened) return;
+      const nextAt = nextRun(due.nextAt, due.repeat, now);
+      await opened.write([
+        nextAt
+          ? scheduleChange({ ...due, nextAt, version: due.version + 1 })
+          : { id: due.id, remove: true },
+      ]);
+      return due;
+    });
+    if (this.vault.opened !== opened) return;
     if (!schedule) {
       if (!(await this.agent.reviewOne(now)) && (await this.agent.makeFeed(now))) this.tell("feed_ready");
       return;
     }
-    const nextAt = nextRun(schedule.nextAt, schedule.repeat, now);
-    // Moved on first, so a prompt that crashes One doesn't run again at every start.
-    await opened.write([
-      nextAt
-        ? scheduleChange({ ...schedule, nextAt, version: schedule.version + 1 })
-        : { id: schedule.id, remove: true },
-    ]);
     const done = await this.agent.runScheduled(schedule).catch(async (error: Error) => {
       if (error.message !== "AGENT_BUSY") throw error;
       // A question came first. The next look tries again.
-      await opened.write([scheduleChange(schedule)]);
+      await this.agent.inOrder(async () => {
+        const current = await opened.get<Schedule>(schedule.id);
+        if (schedule.repeat === "once" ? !current : current?.version === schedule.version + 1 && !current.paused)
+          await opened.write([scheduleChange(schedule)]);
+      });
       return null;
     });
     if (done === null) return;

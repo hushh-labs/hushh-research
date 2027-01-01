@@ -85,7 +85,7 @@ export function LocalPlansSheet({
               <Row
                 key={schedule.id}
                 title={schedule.title}
-                detail={`${REPEATS[schedule.repeat]}, next ${planTime(schedule.nextAt)}`}
+                detail={schedule.paused ? "Paused on this computer" : `${REPEATS[schedule.repeat]}, next ${planTime(schedule.nextAt)}`}
                 onRemove={() => setRemoving(schedule)}
               />
             ))}

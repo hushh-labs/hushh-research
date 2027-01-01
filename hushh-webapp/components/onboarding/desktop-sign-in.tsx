@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "@hushh/morphy/ui/button";
-import type { DesktopAccountBridge } from "@/lib/desktop/account";
+import { desktopErrorText, type DesktopAccountBridge } from "@/lib/desktop/account";
 
 /** Sign-in for the desktop app: the browser authorizes this computer, and the app takes over. */
 export function DesktopSignIn({ account, onAuthenticated }: {
@@ -24,9 +24,7 @@ export function DesktopSignIn({ account, onAuthenticated }: {
         await onAuthenticated(result.customToken);
       }
     } catch (cause) {
-      // Electron puts its own words in front of the app's message.
-      const text = cause instanceof Error ? cause.message.replace(/^.*Error: /, "") : "";
-      setError(text || "Sign-in did not finish. Try again.");
+      setError(desktopErrorText(cause) || "Sign-in did not finish. Try again.");
     }
     setState("ready");
   }

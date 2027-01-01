@@ -1,5 +1,7 @@
 "use client";
 
+import { DesktopBrowserStep } from "@/components/desktop/desktop-browser-step";
+import { desktopAccount } from "@/lib/desktop/account";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION } from "@/components/account/marketing-preference-panel";
@@ -3822,6 +3824,13 @@ const ProfilePageContent = memo(function ProfilePageContent({
     updateProfileView({ panel: "account", detail: null }, "replace");
   };
 
+  const refreshPhoneFromBrowser = async (cameBack: boolean) => {
+    const verifiedUser = await refreshProviderPhone();
+    await AccountIdentityService.syncCurrentUser(verifiedUser ?? user);
+    if (cameBack && verifiedUser?.phoneNumber && phoneVisitIsCurrent())
+      updateProfileView({ panel: "account", detail: null }, "replace");
+  };
+
   const accountPhoneProps = {
     ownerKey: phoneVisit.id, isCurrent: phoneVisitIsCurrent,
     mode: accountProviderPhone ? "replace" as const : "link" as const,
@@ -4616,7 +4625,10 @@ const ProfilePageContent = memo(function ProfilePageContent({
           </div>
         ) : (
           <>
-            {presentation === "native-page" ? <div ref={setNativePhoneHost} /> : <PhoneVerificationFlow
+            {desktopAccount() ? (
+              <DesktopBrowserStep task={{ kind: "phone" }} label="Verify phone number in browser"
+                onFinished={refreshPhoneFromBrowser} />
+            ) : presentation === "native-page" ? <div ref={setNativePhoneHost} /> : <PhoneVerificationFlow
               {...accountPhoneProps}
               confirmLabel="Save phone number"
               className={cn(

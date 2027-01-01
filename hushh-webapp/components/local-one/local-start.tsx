@@ -7,6 +7,7 @@ import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { AgentOneOnboardingFlow } from "@/components/onboarding/agent-one-intro";
 import { ModelScreen, StartScreen } from "@/components/one-ui/screens/desktop/LocalStart";
 import { startLocal } from "@/lib/desktop/local-principal";
+import { modelsUnavailable } from "@/lib/desktop/models";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 
@@ -45,6 +46,7 @@ export function LocalStart() {
       ) : (
         <div className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]">
           <StartScreen
+            unavailable={modelsUnavailable()}
             busy={state === "starting"}
             failed={state === "failed"}
             termsHref={ROUTES.TERMS}

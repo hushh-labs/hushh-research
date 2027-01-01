@@ -1284,6 +1284,7 @@ tests/test_product_agent_registry_v2.py
 tests/test_provision_uses_the_persons_own_cloud.py
 tests/test_puppy_relay.py
 tests/test_puppy_reasoning_stream.py
+tests/test_puppy_reply_usage.py
 tests/test_rca_runner_can_say_it_did_not_look.py
 tests/test_relay_ticket_nonces.py
 tests/test_scheduler_identity.py
@@ -1526,6 +1527,7 @@ tests/test_pod_calendar_invitations_account.py
 tests/test_pod_calendar_invitation_offers.py
 tests/test_calendar_series_replies_and_whole_days.py
 tests/test_reschedule_task_tool.py
+tests/test_one_agent_parity.py
 tests/test_calendar_cancel_live_event.py
 tests/test_calendar_schedule_table_once.py
 tests/test_plain_mail_results.py

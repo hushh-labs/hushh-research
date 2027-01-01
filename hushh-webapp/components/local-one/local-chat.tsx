@@ -46,13 +46,12 @@ export function LocalChat({
   const refresh = useCallback(async () => void (await readChats()), [readChats]);
 
   useEffect(() => {
+    let active = true;
     void readChats().then((found) => {
-      const requested = takePendingLocalChatId();
-      const target = requested ? found.find((chat) => chat.id === requested) : undefined;
-      if (target) void conversation.current?.openChat(target.id);
-      else void conversation.current?.openLast(found);
+      if (active) void conversation.current?.openLast(found, takePendingLocalChatId());
     });
-    return agent.onNotice(() => void readChats());
+    const unsubscribe = agent.onNotice(() => void readChats());
+    return () => { active = false; unsubscribe(); };
   }, [agent, readChats]);
 
   async function change(work: Promise<void>) {

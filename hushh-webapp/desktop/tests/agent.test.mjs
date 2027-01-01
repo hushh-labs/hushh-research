@@ -441,9 +441,11 @@ test("a reply whose tools changed something isn't made again", async () => {
   await assert.rejects(agent.regenerate((await ask(agent, "Add a task")).id), /REPLY_KEPT/);
 });
 
-test("chats are renamed, and found by their words or their title", async () => {
+test("chats are renamed, and found by their words or their title", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 0, 1) });
   const { agent } = await start(scripted([say("Bergen has\nmany stairs.")], [say("Fine.")]));
   const bergen = await ask(agent, "Where to go?");
+  t.mock.timers.tick(1000);
   const other = await ask(agent, "Hello");
   await agent.renameChat(other.chatId, "  My   stairs plan ");
   const found = await agent.searchChats("Stairs");
@@ -921,4 +923,27 @@ test("a recovery key that was never confirmed is replaced, and drafts outlive a 
   await again.deleteChat(chatId);
   assert.deepEqual(await again.listDrafts(), []);
   vault.close();
+});
+
+test("a migrated schedule stays paused after unlock and cannot pause other records", async () => {
+  const engine = scripted(
+    [call("schedule_prompt", { title: "Brief", prompt: "List my tasks", first_run_at: "2090-01-06T08:00", repeat: "daily" })],
+    [say("Done.")],
+  );
+  const { agent, vault, file } = await start(engine);
+  await ask(agent, "Brief me");
+  const [plan] = (await agent.listPlans()).schedules;
+  await assert.rejects(agent.setSchedulePaused("task:other", true), /ARGUMENT_INVALID/);
+  await agent.setSchedulePaused(plan.id, true);
+  await agent.setSchedulePaused(plan.id, true);
+  vault.close();
+  const reopened = await start(engine, file);
+  const planner = new parts.Planner(reopened.vault, reopened.agent, () => {});
+  await planner.look(new Date("2090-01-06T10:00"));
+  const [paused] = (await reopened.agent.listPlans()).schedules;
+  assert.equal(paused.paused, true);
+  assert.equal(paused.nextAt, plan.nextAt);
+  assert.equal((await reopened.agent.listChats()).length, 1);
+  await reopened.agent.setSchedulePaused(plan.id, false);
+  assert.equal((await reopened.agent.listPlans()).schedules[0].paused, false);
 });

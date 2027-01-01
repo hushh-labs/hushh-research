@@ -39,6 +39,21 @@ const mount = (userId: string) => render(<HostedDocumentPanelBody session={{ use
 beforeEach(() => { vi.clearAllMocks(); reported.capture.mockImplementation(() => ({ started: vi.fn(), settled: vi.fn() })); state.sourceSelection.mockReset().mockResolvedValue({ requestId, revision: 1, files: [] }); state.timeline.mockResolvedValue({ items: [], nextCursor: null }); state.payment.mockResolvedValue({ status: "awaiting_payment", paymentsReady: false, ownerPayoutAccountReady: false }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 describe("hosted document payout and link boundaries", () => {
+  it("prepares in the browser from the desktop app, then reads the status again", async () => {
+    const finishInBrowser = vi.fn().mockResolvedValue(true);
+    window.__HUSHH_DESKTOP__ = { account: { finishInBrowser } as never };
+    try {
+      const requested = terms({ status: "requested", terms: null, termsDigest: null, packageDigest: null, hostedUrl: null });
+      state.terms.mockResolvedValue(requested);
+      mount("a");
+      const open = await screen.findByRole("button", { name: "Prepare in browser" });
+      expect(screen.queryByRole("button", { name: "Choose files" })).not.toBeInTheDocument();
+      state.terms.mockResolvedValue({ ...requested, status: "staged", revision: 2 });
+      fireEvent.click(open);
+      expect(await screen.findByText("Prepared — review final terms")).toBeInTheDocument();
+      expect(finishInBrowser).toHaveBeenCalledExactlyOnceWith({ kind: "documents", requestId });
+    } finally { delete window.__HUSHH_DESKTOP__; }
+  });
   it.each(["TimeoutError", "AbortError", "Error"])("keeps a document mutation %s distinct from a confirmed failure", async name => {
     state.terms.mockResolvedValue(terms({ status: "requested", terms: null, termsDigest: null, packageDigest: null, hostedUrl: null }));
     state.revoke.mockRejectedValueOnce(Object.assign(new Error("controlled mutation result"), { name }));

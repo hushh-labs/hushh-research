@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
@@ -12,6 +13,7 @@ import { readLocalPrincipal } from "@/lib/desktop/local-principal";
 import type { AccountPlacementState } from "@/lib/desktop/use-account-placement";
 import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
 import { useLocalModels } from "@/lib/desktop/use-local-models";
+import { ROUTES } from "@/lib/navigation/routes";
 
 type LocalEntryProps = {
   signedIn?: boolean;
@@ -77,7 +79,7 @@ export function LocalEntry({
     <div className="flex h-dvh min-h-0 flex-col">
       {banner}
       <div className="min-h-0 flex-1">
-        <LocalOne />
+        <LocalOne signedIn />
       </div>
     </div>
   ) : (
@@ -87,7 +89,8 @@ export function LocalEntry({
   );
 }
 
-function LocalOne() {
+function LocalOne({ signedIn = false }: { signedIn?: boolean }) {
+  const router = useRouter();
   const status = useLocalModels();
   const [changingModel, setChangingModel] = useState(false);
   if (status === "loading") return <HushhLoader stage="workspace" label="Opening your chat" />;
@@ -98,6 +101,7 @@ function LocalOne() {
     <LocalModelSetup
       status={status}
       onDone={ready ? () => setChangingModel(false) : undefined}
+      onSignIn={signedIn ? undefined : () => router.push(ROUTES.LOGIN)}
     />
   );
 }

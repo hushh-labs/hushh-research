@@ -1,14 +1,17 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ models: "missing" as unknown }));
+const mocks = vi.hoisted(() => ({ models: "missing" as unknown, push: vi.fn() }));
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock("@/lib/desktop/use-local-models", () => ({ useLocalModels: () => mocks.models }));
 vi.mock("@/components/local-one/local-start", () => ({
   LocalStart: () => <p>Start</p>,
   LocalStartProblem: ({ onRetry }: { onRetry: () => void }) => <button onClick={onRetry}>Retry</button>,
 }));
-vi.mock("@/components/local-one/local-model-setup", () => ({ LocalModelSetup: () => <p>Models</p> }));
+vi.mock("@/components/local-one/local-model-setup", () => ({
+  LocalModelSetup: ({ onSignIn }: { onSignIn?: () => void }) => <p onClick={onSignIn}>Models</p>,
+}));
 vi.mock("@/components/local-one/local-one-chat", () => ({
   LocalOneChat: ({ onChangeModel }: { onChangeModel: () => void }) => (
     <button onClick={onChangeModel}>Chat</button>
@@ -37,7 +40,8 @@ describe("the desktop app without an account", () => {
 
   it("asks for a model before the chat", async () => {
     await open(async () => local);
-    expect(await screen.findByText("Models")).toBeTruthy();
+    fireEvent.click(await screen.findByText("Models"));
+    expect(mocks.push).toHaveBeenCalledWith("/login");
   });
 
   it("opens the chat straight away once a model is ready, and can change it", async () => {

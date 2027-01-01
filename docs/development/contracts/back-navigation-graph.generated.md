@@ -10,7 +10,7 @@ after any route's authored Back case changes; do not hand-edit this file.
 
 ## Visual Map
 
-184 authored routes, 11 of them section/app
+185 authored routes, 11 of them section/app
 roots. 19 routes additionally branch on query (an action sheet,
 a tab, a detail view) -- those sub-flows are counted on their edge label, not
 drawn individually, so the diagram reads as the hierarchy rather than every
@@ -206,6 +206,7 @@ flowchart TD
   r_manishhussh(["/manishhussh"])
   r_ria_profile["/ria/profile"]
   r_people_personRef(["/people/[personRef]"])
+  r_desktop_continue["/desktop/continue"]
   r_desktop_sign_in["/desktop/sign-in"]
   r_products_hushh_tech_launch["/products/hushh-tech/launch"]
   r_one_profile_hosting["/one/profile/hosting"]

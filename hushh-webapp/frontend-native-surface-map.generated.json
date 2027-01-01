@@ -1342,6 +1342,59 @@
       "thread_and_consent_contract": null
     },
     {
+      "route": "/desktop/continue",
+      "page_file": "app/desktop/continue/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "hidden",
+        "exemption_reason": "A step for the desktop app in the person's browser intentionally suppresses the app shell until it returns them to the app.",
+        "shell_verification_file": null,
+        "shell_verification_includes": [],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.desktop.continue",
+          "purpose": "Let the person finish a phone check or prepare documents for the desktop app themselves.",
+          "screen": "app",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain that this step cannot continue and return to the One desktop app.",
+            "cancelled": "Respect the cancellation and return to the One desktop app.",
+            "failed": "Stay on this page and offer one safe retry.",
+            "timeout": "Return to the One desktop app and start the step again.",
+            "callback_error": "Return to the One desktop app, which reads the result from the server.",
+            "route_mismatch": "Use only the desktop continue route."
+          },
+          "completion_boundary": "The step completes only when the server has the result. Returning to the desktop app proves nothing by itself.",
+          "next_route": null,
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/desktop/continue",
+        "classification": "excluded-web-only",
+        "reason": "The desktop app opens this page in the person's browser for a phone check or Google Drive's file picker, which don't run inside an app window."
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "route-local-check-required"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
       "route": "/desktop/sign-in",
       "page_file": "app/desktop/sign-in/page.tsx",
       "physical_page_exists": true,
@@ -12778,5 +12831,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "16f15ac80e21249b83a50c3b86f2a61f34ad566f16cbe901d46749ebc93e595c"
+  "content_sha256": "5cc0f6d85e398309c6aaf147236cbbbe884cfee0f57df9511ae5b3b7f2dd5a79"
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/vault/session-epoch", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/vault/session-epoch")>();
@@ -170,6 +170,7 @@ function makeDeps() {
 }
 
 describe("LocalCloudMigrationDialog", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -271,6 +272,8 @@ describe("LocalCloudMigrationDialog", () => {
         rating: "up" as const,
       },
     ]);
+    const setSchedulePaused = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("__HUSHH_DESKTOP__", { agent: { setSchedulePaused } });
     deps.localReader.listPlans = vi.fn(async () => ({
       tasks: [{ id: "t-1", title: "Book dentist", dueAt: "", completed: true }],
       schedules: [
@@ -336,6 +339,7 @@ describe("LocalCloudMigrationDialog", () => {
           verifiedAt: "2026-12-20T10:05:00.000Z",
         }
       : null;
+    expect(setSchedulePaused).toHaveBeenCalledWith("s-1", true);
     fireEvent.click(screen.getByRole("button", { name: "Check verification" }));
 
     await waitFor(() => {

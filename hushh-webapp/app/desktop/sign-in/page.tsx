@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
+import { DesktopPageFrame } from "@/components/desktop/desktop-page-frame";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -18,15 +19,6 @@ import { requestHostedBrowserGoogleCode } from "@/lib/one/google-mail-browser-co
 import { DESKTOP_SIGN_IN_PATH, ROUTES } from "@/lib/navigation/routes";
 import { ApiService } from "@/lib/services/api-service";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
-
-function Frame({ title, children }: { title: string; children?: React.ReactNode }) {
-  return (
-    <main className="mx-auto w-full max-w-sm px-6 pb-12 pt-[18vh] text-center">
-      <h1 className="text-2xl font-semibold">{title}</h1>
-      {children}
-    </main>
-  );
-}
 
 /** Google answers only One's website, so the app's request for Mail, Calendar or Drive runs here. */
 function GoogleAccess({ request, google }: {
@@ -47,7 +39,7 @@ function GoogleAccess({ request, google }: {
     }
   };
   return (
-    <Frame title="Connect Google to the One desktop app?">
+    <DesktopPageFrame title="Connect Google to the One desktop app?">
       <p className="mt-4 text-sm text-muted-foreground">
         Continue only if you just started this from the app on this computer.
       </p>
@@ -55,7 +47,7 @@ function GoogleAccess({ request, google }: {
       <Button className="mt-6 min-h-11 w-full" disabled={asking} onClick={() => void ask()}>
         Continue with Google
       </Button>
-    </Frame>
+    </DesktopPageFrame>
   );
 }
 
@@ -74,25 +66,25 @@ function DesktopSignInContent() {
 
   if (!request) {
     return (
-      <Frame title="Link not valid">
+      <DesktopPageFrame title="Link not valid">
         <p className="mt-2 text-sm text-muted-foreground">
           Start sign-in again from the One desktop app.
         </p>
-      </Frame>
+      </DesktopPageFrame>
     );
   }
   if (googleRequest) return <GoogleAccess request={request} google={googleRequest} />;
-  if (loading || hydrating) return <Frame title="Checking sign-in" />;
+  if (loading || hydrating) return <DesktopPageFrame title="Checking sign-in" />;
   if (!user) {
     return (
-      <Frame title="Sign in to continue">
+      <DesktopPageFrame title="Sign in to continue">
         <p className="mt-2 text-sm text-muted-foreground">
           Then come back here to open the One desktop app.
         </p>
         <Button asChild className="mt-6 min-h-11 w-full">
           <Link href={signInHref}>Sign in to One</Link>
         </Button>
-      </Frame>
+      </DesktopPageFrame>
     );
   }
 
@@ -109,7 +101,7 @@ function DesktopSignInContent() {
   };
 
   return (
-    <Frame title="Authorize the One desktop app?">
+    <DesktopPageFrame title="Authorize the One desktop app?">
       <p className="mt-4 text-sm text-muted-foreground">One on this computer will be signed in as</p>
       <p className="mt-1 font-medium break-words">{user.email || user.displayName || "Your One account"}</p>
       <p className="mt-4 text-sm text-muted-foreground">
@@ -131,13 +123,13 @@ function DesktopSignInContent() {
       >
         Use another account
       </Button>
-    </Frame>
+    </DesktopPageFrame>
   );
 }
 
 export default function DesktopSignInPage() {
   return (
-    <Suspense fallback={<Frame title="Checking sign-in" />}>
+    <Suspense fallback={<DesktopPageFrame title="Checking sign-in" />}>
       <DesktopSignInContent />
     </Suspense>
   );

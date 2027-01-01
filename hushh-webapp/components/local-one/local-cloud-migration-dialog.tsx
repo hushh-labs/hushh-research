@@ -250,7 +250,7 @@ function MigrationDialogBody({
                   ) : null}
                   {preview.counts.schedules > 0 ? (
                     <p data-testid="migration-paused-schedules-notice">
-                      Migrated schedules are paused on this computer so they run only in the cloud.
+                      Schedules are paused on this computer before copying. If copying stops, retry to finish moving them.
                     </p>
                   ) : null}
                 </div>

@@ -41,7 +41,6 @@ import {
   confirmSecondDeviceVerification,
   createDefaultCloudMigrationAdapter,
   createReadOnlyLocalMigrationReader,
-  isSchedulePausedLocally,
   loadMigrationCheckpoint,
   mergeCoreFileMarkdown,
   openSealedAdkSessionPayload,
@@ -578,6 +577,7 @@ describe("local-to-cloud migration", () => {
     const controller = new AbortController();
 
     const firstRun = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -604,6 +604,7 @@ describe("local-to-cloud migration", () => {
     expect(rawCheckpoint).not.toContain(VAULT_OWNER_TOKEN);
 
     const resumed = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -647,6 +648,7 @@ describe("local-to-cloud migration", () => {
     const storage = createMemoryStorage();
 
     const epochAbort = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -669,6 +671,7 @@ describe("local-to-cloud migration", () => {
       return statusChecks <= 3 ? "unlocked" : "locked";
     });
     const localAbort = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -754,6 +757,7 @@ describe("local-to-cloud migration", () => {
       const reader = createReadOnlyLocalMigrationReader();
       const cloud = makeCloudAdapter();
       const result = await runLocalToCloudMigration({
+        setSchedulePaused: async () => {},
         ownerId: OWNER_ID,
         cloudVaultKey: CLOUD_VAULT_KEY,
         vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -832,6 +836,7 @@ describe("local-to-cloud migration", () => {
     const secondDeviceStorage = createMemoryStorage();
 
     const migrated = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -972,6 +977,7 @@ describe("local-to-cloud migration", () => {
 
     // keep_cloud counts strictly as skipped, NOT imported.
     const skippedRun = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -985,6 +991,7 @@ describe("local-to-cloud migration", () => {
 
     // keep_local_rename uploads under a non-colliding sibling name and counts as imported.
     const renameRun = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -1070,6 +1077,7 @@ describe("local-to-cloud migration", () => {
 
     const storage = createMemoryStorage();
     const first = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -1083,6 +1091,7 @@ describe("local-to-cloud migration", () => {
     expect(first.checkpoint?.items["files:file-child"]?.reason).toBe("parent_folder_failed");
 
     const resumed = await runLocalToCloudMigration({
+      setSchedulePaused: async () => {},
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
@@ -1190,7 +1199,7 @@ describe("local-to-cloud migration", () => {
     ).rejects.toThrow("MIGRATION_SINGLE_MESSAGE_TOO_LARGE:chat-huge:only-msg");
   });
 
-  it("migrates same-title distinct schedules without collision and records local pause list", async () => {
+  it("migrates same-title distinct schedules without collision and pauses them here", async () => {
     const schedules = [
       {
         id: "sched-a",
@@ -1220,19 +1229,51 @@ describe("local-to-cloud migration", () => {
       readLibraryFile: vi.fn(async () => new Uint8Array()),
     };
     const cloud = makeCloudAdapter();
-    const storage = createMemoryStorage();
+    const paused = vi.fn(async () => {});
     const result = await runLocalToCloudMigration({
+      setSchedulePaused: paused,
       ownerId: OWNER_ID,
       cloudVaultKey: CLOUD_VAULT_KEY,
       vaultOwnerToken: VAULT_OWNER_TOKEN,
       localReader,
       cloudAdapter: cloud.adapter,
-      checkpointStorage: storage,
+      checkpointStorage: createMemoryStorage(),
     });
     expect(result.imported.schedules).toBe(2);
     expect(cloud.createdSchedules.size).toBe(2);
-    expect(isSchedulePausedLocally(OWNER_ID, "sched-a", storage)).toBe(true);
-    expect(isSchedulePausedLocally(OWNER_ID, "sched-b", storage)).toBe(true);
+    expect(paused.mock.calls).toEqual([["sched-a", true], ["sched-b", true]]);
+  });
+
+  // Guards a person's own schedule: it stops here only when the cloud has, or may have, a copy.
+  it.each([
+    ["the agent can't schedule", async () => ({ saved: false, skippedReason: "schedule_unavailable" }), false],
+    ["the agent refuses it", async () => { throw new Error("POD_SCHEDULE_CREATE_FAILED:422"); }, false],
+    ["the answer is lost", async () => { throw new TypeError("network"); }, true],
+    ["the agent fails midway", async () => { throw new Error("POD_SCHEDULE_CREATE_FAILED:502"); }, true],
+  ])("when %s, the schedule here ends up paused or not", async (_, createSchedule, expected) => {
+    const schedule = { id: "sched-a", title: "Brief", prompt: "News", repeat: "daily" as const, nextAt: "2027-01-10T08:00" };
+    let paused = false;
+    const options = {
+      setSchedulePaused: async (_id: string, value: boolean) => { paused = value; },
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader: {
+        vaultStatus: async () => "unlocked" as const,
+        listChats: async () => [],
+        openChat: async () => [],
+        listFiles: async () => [],
+        listPlans: async () => ({ tasks: [], schedules: [schedule] }),
+        listLibrary: async () => [],
+        readLibraryFile: async () => new Uint8Array(),
+      },
+      cloudAdapter: { ...makeCloudAdapter().adapter, createSchedule },
+      checkpointStorage: createMemoryStorage(),
+    };
+    await runLocalToCloudMigration(options);
+    expect(paused).toBe(expected);
+    await runLocalToCloudMigration({ ...options, resume: true });
+    expect(paused).toBe(expected);
   });
 
   it("exposes createDefaultCloudMigrationAdapter with receipt and task hooks", () => {

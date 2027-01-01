@@ -75,7 +75,7 @@ Without an account, nothing leaves this computer: `/api` answers 404 and other s
 - **Signing in** (`account.ts`, `ask-browser.ts`): the system browser opens `/desktop/sign-in` on One's website. A person who is already signed in there only authorizes the computer. The browser gives a one-time code to a port on this computer, and the app trades it for a session. The server needs `DESKTOP_SIGN_IN_ENABLED=true`.
 - **One's servers** (`cloud.ts`): `/api` goes to One's website as it streams, without cookies. The person's private agent is reached directly.
 - **Google and other providers** (`returns.ts`, `waiting-popup.ts`): their page opens in the system browser. It returns to One's website as on the web, and `proxy.ts` hands the answer back to the popup that waits in the app. A provider whose address doesn't carry its own return calls `expectPopupReturn` or `leaveForProvider` first. Use `oneWebOrigin()` instead of `window.location.origin` for an address that a server or a provider sees.
-- **Not there yet:** a new account's phone check and Google Drive's file picker need the browser.
+- **The phone check and Drive's files** (`account.finishInBrowser`): `/desktop/continue` opens in the browser and does the step with the browser's own sign-in and vault. Its address carries a salted hash of the account, so the page can refuse a different one. Only "done" comes back, and the app then reads the result from the server.
 
 ## The vault's entries
 
@@ -92,7 +92,7 @@ Everything is one sealed entry in `one.db`, with a kind and a parent. Removing a
 - **Which models:** `models/list.json`, best first. To add one, add an entry, nothing else. `minVramBytes` and `minRamBytes` say what it needs on the graphics card or without one, `activeBytes` what it reads for each token if that isn't all of it, `extraFiles` its other files.
 - **Tested or not:** `node scripts/test-model.mjs model.gguf` runs a model through One's real tools, and its result goes in `harness`. It needs 90 of 100. An entry with `suiteVersion` "none" is untested. People can choose it, but it is never recommended. One that failed is left out. `choose.ts` picks the recommendation from memory, disk and expected speed, and `tests/models.test.mjs` holds it against typical computers.
 - **Signing:** after a change, run `node scripts/sign-test-list.mjs`. That list is for test builds: a release needs one signed with Hussh's own key.
-- **Which engine:** the llama.cpp build and its checksums in `scripts/get-engine.mjs`. To update it, change both and run `npm run check` and a real chat. There is none for Macs with an Intel chip. On Linux it needs `libgomp1`, and `libvulkan1` for the graphics card: the .deb asks for both, the AppImage expects them on the computer.
+- **Which engine:** the llama.cpp build and its checksums in `scripts/get-engine.mjs`. To update it, change both and run `npm run check` and a real chat. There is none for Macs with an Intel chip, so the preload leaves out `models` there and the pages say why. On Linux it needs `libgomp1`, and `libvulkan1` for the graphics card: the .deb asks for both, the AppImage expects them on the computer.
 
 ## Web search
 

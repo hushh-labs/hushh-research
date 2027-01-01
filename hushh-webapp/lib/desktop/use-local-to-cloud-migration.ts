@@ -225,6 +225,11 @@ export function useLocalToCloudMigration({
           checkpointStorage,
           conflictChoices,
           fileConflictChoices,
+          setSchedulePaused: async (id, paused) => {
+            const agent = window.__HUSHH_DESKTOP__?.agent;
+            if (!agent?.setSchedulePaused) throw new Error("SCHEDULE_PAUSE_UNAVAILABLE");
+            await agent.setSchedulePaused(id, paused);
+          },
           resume,
           signal: controller.signal,
           onProgress: (next) => {

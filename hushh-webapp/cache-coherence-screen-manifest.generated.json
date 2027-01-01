@@ -10,15 +10,15 @@
     "cache_reference": "../docs/development/contracts/cache-coherence.md"
   },
   "summary": {
-    "total_screens": 184,
-    "physical_page_count": 183,
-    "route_contract_count": 184,
-    "surface_map_count": 184,
+    "total_screens": 185,
+    "physical_page_count": 184,
+    "route_contract_count": 185,
+    "surface_map_count": 185,
     "class_counts": {
       "public/auth-split": 1,
       "redirect/alias": 61,
       "vault-backed": 68,
-      "hidden flow": 26,
+      "hidden flow": 27,
       "auth/pre-vault": 7,
       "RIA/provider": 8,
       "realtime/SSE": 3,
@@ -584,6 +584,51 @@
       ],
       "realtime_policy": "not realtime",
       "reviewer_fixture": "/design-system",
+      "surface_map_present": true,
+      "route_contract_present": true,
+      "evidence": {
+        "cache_service": false,
+        "use_stale_resource": false,
+        "device_cache": false,
+        "secure_cache": false,
+        "cache_sync": false,
+        "resource_wrapper": false,
+        "direct_fetch": false,
+        "api_service": false,
+        "hushh_loader": false,
+        "sse_or_streaming": false,
+        "native_beacon": false
+      },
+      "findings": [
+        "no local cache primitive detected in page/contract source"
+      ]
+    },
+    {
+      "route": "/desktop/continue",
+      "page_file": "app/desktop/continue/page.tsx",
+      "route_contract_mode": "hidden",
+      "screen_class": "hidden flow",
+      "cache_policy": "memory-only",
+      "cache_keys": [],
+      "resource_classes": [
+        "unknown"
+      ],
+      "sensitivity_class": "app-metadata",
+      "ttl_class": "CACHE_TTL.MEDIUM",
+      "warm_source": "Route-local resource loader",
+      "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+      "mutation_invalidator": "CacheSyncService user/session invalidation",
+      "best_available_ux_path": [
+        "fresh memory",
+        "cold loader"
+      ],
+      "readiness_kpis": [
+        "route_readiness_completed",
+        "cache_resource_resolved",
+        "route_refresh_completed"
+      ],
+      "realtime_policy": "not realtime",
+      "reviewer_fixture": "/desktop/continue",
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
@@ -8276,5 +8321,5 @@
       ]
     }
   ],
-  "content_sha256": "7e95e4eac76a8acbd47316dcff067cf65ff532db6e2a85ca91488624a3e1c05c"
+  "content_sha256": "b4f9c1eb17a4e201b9cb760ffa5badedc9ed3583b313eb81d85abc5750cf8e2f"
 }

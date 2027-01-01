@@ -334,3 +334,18 @@ it("waits for the current Mac's list after switching devices", async () => {
   }));
   expect(menu.getByRole("option", { name: /fresh/ })).toBeVisible();
 });
+
+it("opens the computer without changing the cloud model or sending a Puppy request", async () => {
+  const onOpenComputer = vi.fn();
+  const { menu, onModelChange, onSurfaceChange } = await openPicker({ onOpenComputer });
+  fireEvent.click(menu.getByRole("option", { name: "This computer" }));
+  expect(onOpenComputer).toHaveBeenCalledOnce();
+  expect(onModelChange).not.toHaveBeenCalled();
+  expect(onSurfaceChange).not.toHaveBeenCalled();
+});
+
+it("says why this computer can't run models instead of offering it", async () => {
+  const { menu } = await openPicker({ onOpenComputer: vi.fn(), computerUnavailable: "No local models here." });
+  expect(menu.queryByRole("option", { name: "This computer" })).toBeNull();
+  expect(screen.getByText("No local models here.")).toBeVisible();
+});

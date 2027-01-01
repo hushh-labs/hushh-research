@@ -67,7 +67,7 @@ export interface LocalConversationHandle {
   openChat(id: string, messageId?: string | null): Promise<void>;
   newChat(): void;
   /** Opens the chat with the newest unsent message, or else the newest chat. */
-  openLast(chats: LocalChatSummary[]): Promise<void>;
+  openLast(chats: LocalChatSummary[], requested?: string | null): Promise<void>;
   /** Keeps what was typed a moment ago. Call it before a lock. */
   keepDraft(): Promise<void>;
   /** Sends a message in a new chat. */
@@ -364,10 +364,10 @@ export function LocalConversation({
   useImperativeHandle(ref, () => ({
     openChat: open,
     newChat: () => show(undefined, []),
-    openLast: async (chats) => {
+    openLast: async (chats, requested) => {
       const unsent = await loadDrafts();
       if (!isNew(shown.current) || unsent === null) return;
-      const last = chats.find(({ id }) => id === unsent) ?? chats[0];
+      const last = requested ? chats.find(({ id }) => id === requested) : chats.find(({ id }) => id === unsent) ?? chats[0];
       if (last) await open(last.id);
     },
     keepDraft: keepDrafts,

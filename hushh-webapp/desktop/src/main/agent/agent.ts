@@ -32,6 +32,7 @@ import {
   picturesOf,
   readFile,
   readFiles,
+  scheduleChange,
   taskChange,
 } from "./records";
 import type { Draft, Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
@@ -305,6 +306,17 @@ export class LocalAgent {
       const task = await this.opened.get<Task>(id);
       if (!task || !id.startsWith("task:")) return;
       await this.opened.write([taskChange({ ...task, completed, version: task.version + 1 })]);
+    });
+  }
+
+  async setSchedulePaused(id: string, paused: boolean) {
+    if (!/^schedule:[a-f0-9-]{36}$/.test(id)) throw new Error("ARGUMENT_INVALID");
+    const opened = this.opened;
+    await this.inOrder(async () => {
+      const schedule = await opened.get<Schedule>(id);
+      if (!schedule || schedule.id !== id) throw new Error("SCHEDULE_MISSING");
+      if ((schedule.paused ?? false) === paused) return;
+      await opened.write([scheduleChange({ ...schedule, paused, version: schedule.version + 1 })]);
     });
   }
 

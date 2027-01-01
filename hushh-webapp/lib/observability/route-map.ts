@@ -1,4 +1,5 @@
 import {
+  DESKTOP_CONTINUE_PATH,
   DESKTOP_SIGN_IN_PATH,
   HUSHH_TECH_LAUNCH_PATH,
   KAI_MARKET_PATH,
@@ -25,6 +26,7 @@ export const ROUTE_ID_VALUES = [
   "research_protocol",
   "hushh_tech_launch",
   "desktop_sign_in",
+  "desktop_continue",
   "blog",
   "blog_post",
   "login",
@@ -195,6 +197,7 @@ export function resolveRouteId(rawPathname: string): RouteId {
   if (pathname === ROUTES.RESEARCH_PROTOCOL) return "research_protocol";
   if (pathname === HUSHH_TECH_LAUNCH_PATH) return "hushh_tech_launch";
   if (pathname === DESKTOP_SIGN_IN_PATH) return "desktop_sign_in";
+  if (pathname === DESKTOP_CONTINUE_PATH) return "desktop_continue";
   if (pathname === ROUTES.BLOG) return "blog";
   if (pathname.startsWith(`${ROUTES.BLOG}/`)) return "blog_post";
   if (pathname === ROUTES.LOGIN) return "login";

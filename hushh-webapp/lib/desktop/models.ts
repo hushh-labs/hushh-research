@@ -74,3 +74,11 @@ export interface LocalModelsBridge {
   remove(id: string): Promise<void>;
   select(id: string): Promise<void>;
 }
+
+/** Why this computer can't run models, or null when it can. Only the app for Intel Macs has no engine. */
+export function modelsUnavailable(): string | null {
+  const bridge = typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__;
+  return bridge?.platform === "macos" && !bridge.models
+    ? "Local models aren’t available on Macs with an Intel chip."
+    : null;
+}

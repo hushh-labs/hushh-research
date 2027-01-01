@@ -3,6 +3,7 @@
 
 import { resolveAppEnvironment } from "@/lib/app-env";
 import {
+  DESKTOP_CONTINUE_PATH,
   DESKTOP_SIGN_IN_PATH,
   HUSHH_TECH_LAUNCH_PATH,
   ROUTES,
@@ -150,6 +151,7 @@ export function isProductionVoiceBarSuppressedRoute(input: {
     path === ROUTES.ONE_WELCOME ||
     path === HUSHH_TECH_LAUNCH_PATH ||
     path === DESKTOP_SIGN_IN_PATH ||
+    path === DESKTOP_CONTINUE_PATH ||
     path === ROUTES.ONE_SETUP ||
     path.startsWith(`${ROUTES.ONE_SETUP}/`) ||
     shellPath === ROUTES.ONE_SETUP ||

@@ -457,6 +457,7 @@ import {
 } from "@/lib/agent/chat-origin-labels";
 import type { LocalChatSummary } from "@/lib/desktop/agent";
 import { openLocalWorkspace } from "@/lib/desktop/local-principal";
+import { modelsUnavailable } from "@/lib/desktop/models";
 import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
 import type { LocalVaultState } from "@/lib/desktop/vault";
@@ -20221,6 +20222,11 @@ export function AgentChatWorkspace({
                 disabled={!runtimeEnabled}
                 onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
                 onPuppyHost={setPuppyPickerHost}
+                computerUnavailable={modelsUnavailable()}
+                onOpenComputer={isDesktopRuntime() && localPrincipal.status === "local" ? () => {
+                  changeOneProfileOpen(false);
+                  openLocalWorkspace();
+                } : undefined}
                 puppyModels={puppyModelMenu}
                 onSurfaceChange={(surface) => {
                   // The other chat is behind this sheet, so show it.

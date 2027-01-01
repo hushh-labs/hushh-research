@@ -30,6 +30,9 @@ type Props = {
   onPuppyHost?: (host: HTMLDivElement | null) => void;
   /** The linked computer's models, listed beside the cloud ones. */
   puppyModels?: PuppyModelMenu;
+  onOpenComputer?: () => void;
+  /** Why this computer can't run models. Shown instead of offering it. */
+  computerUnavailable?: string | null;
   onOpenChange?: (open: boolean) => void;
 };
 
@@ -39,7 +42,7 @@ const pill = "shrink-0 rounded-full bg-foreground/[0.06] px-2 py-1 text-xs font-
 
 export function ModelRuntimeCombobox({
   surface, preference, saving, disabled, puppyLive, puppyState, puppyDeviceId,
-  onSurfaceChange, onModelChange, onPuppyHost, puppyModels, onOpenChange,
+  onSurfaceChange, onModelChange, onPuppyHost, puppyModels, onOpenComputer, computerUnavailable, onOpenChange,
 }: Props) {
   const popupId = useId();
   const [open, setOpen] = useState(false);
@@ -68,7 +71,8 @@ export function ModelRuntimeCombobox({
     ? "Open Puppy on your computer to reconnect."
     : live ? offer?.selected : null;
   const puppyName = unpaired ? "Connect your Puppy" : "Puppy One";
-  const searchable = choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
+  const computerShown = onOpenComputer && !computerUnavailable && matchesModel(query, "This computer", "Local One");
+  const searchable = Number(Boolean(onOpenComputer && !computerUnavailable)) + choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
   const shown = choices.filter(choice => matchesModel(query, choice.label, choice.model_id));
   const cloudShown = !current && matchesModel(query, cloudLabel);
   const localShown = local.filter(id => matchesModel(query, id));
@@ -204,6 +208,13 @@ export function ModelRuntimeCombobox({
             );
           })}
         </div>}
+        {computerShown && (
+          <Button variant="bare" size={null} role="option" aria-selected={false} tabIndex={-1}
+            className={row} onClick={() => { changeOpen(false); onOpenComputer?.(); }}>
+            <Laptop aria-hidden className="size-4" />
+            This computer
+          </Button>
+        )}
         {puppyShown && <div role="group" aria-label="On-device" className="mt-1.5 border-t border-border/60 pt-1.5 first:mt-0 first:border-t-0 first:pt-0">
           <div className={cn(heading, "flex items-center justify-between gap-2", local.length > 0 && "py-1")}>
             On-device{local.length > 0 && statusPill}
@@ -231,7 +242,8 @@ export function ModelRuntimeCombobox({
           )}
         </div>}
       </div>
-      {!cloudShown && !puppyShown && shown.length === 0 && noModelMatch}
+      {!computerShown && !cloudShown && !puppyShown && shown.length === 0 && noModelMatch}
+      {computerUnavailable && <p className="px-3 py-2 text-xs leading-5 text-muted-foreground">{computerUnavailable}</p>}
       {offer && (offer.note || offer.loading) && (
         <div className="px-3 py-2 text-xs leading-5 text-muted-foreground">
           <p role="status">{offer.note || "Checking your computer for models."}</p>

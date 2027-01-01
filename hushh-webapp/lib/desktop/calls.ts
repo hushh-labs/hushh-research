@@ -21,6 +21,7 @@ export interface DesktopCalls {
   "account:sign-in": DesktopAccountBridge["signIn"];
   "account:cancel": DesktopAccountBridge["cancel"];
   "account:google-code": DesktopAccountBridge["googleCode"];
+  "account:finish-in-browser": DesktopAccountBridge["finishInBrowser"];
   "account:expect-return": DesktopAccountBridge["expectReturn"];
   "keyring:status"(): DesktopKeyringStatus;
   "models:status": LocalModelsBridge["getStatus"];
@@ -59,6 +60,7 @@ export interface DesktopCalls {
   "agent:save-file": LocalAgentBridge["saveFile"];
   "agent:list-plans": LocalAgentBridge["listPlans"];
   "agent:set-task-completed": LocalAgentBridge["setTaskCompleted"];
+  "agent:set-schedule-paused": LocalAgentBridge["setSchedulePaused"];
   "agent:remove-plan": LocalAgentBridge["removePlan"];
   "agent:get-feed": LocalAgentBridge["getFeed"];
   "agent:hide-feed-card": LocalAgentBridge["hideFeedCard"];
