@@ -93,6 +93,7 @@ from hushh_mcp.one_adk.person_history import (
     without_raw_addresses,
 )
 from hushh_mcp.one_adk.person_lookup import (
+    CONNECTIONS,
     THIS_CHAT,
     PersonLookup,
     active_connections,
@@ -254,7 +255,16 @@ def _entries(get: Any, name: str) -> dict[str, Any]:
     held = read_private(get, name)
     if isinstance(held, dict):  # Saved before entries were kept as a list.
         return held
-    return dict(held) if isinstance(held, list) else {}
+    if not isinstance(held, list):
+        return {}
+    return {
+        pair[0]: pair[1]
+        for pair in held[-_MAX_ROSTERS:]
+        if isinstance(pair, (tuple, list))
+        and len(pair) == 2
+        and isinstance(pair[0], str)
+        and isinstance(pair[1], dict)
+    }
 
 
 def _save_entries(context: Any, name: str, entries: dict[str, Any]) -> None:
@@ -309,7 +319,7 @@ def _read(get: Any, key: str) -> GuestRoster | None:
         return None
     try:
         roster = GuestRoster.model_validate(_each_guest(raw, lambda rows: opened_rows(rows, *chat)))
-    except ValidationError:
+    except (ValidationError, TypeError, ValueError, KeyError, AttributeError):
         return None
     current = roster.expires_at > time.time() and _key(roster.action, roster.target) == key
     return roster if current and (roster.owner_id, roster.conversation_id) == chat else None
@@ -400,7 +410,14 @@ def drop_unfinished(context: Any, roster: GuestRoster) -> None:
 
 
 def note_review(
-    context: Any, action: str, proposal_id: str, target: str = "", *, account_id: str = "default"
+    context: Any,
+    action: str,
+    proposal_id: str,
+    target: str = "",
+    *,
+    account_id: str = "default",
+    expires_at: str | None = None,
+    display_zone: str = "",
 ) -> None:
     """Record the review that covers this exact roster, and which event it changes."""
     turn = str(getattr(context, "invocation_id", "") or "")
@@ -413,6 +430,7 @@ def note_review(
         "account_id": account_id,
         "turn": turn,
         "prepared_at": time.time(),
+        **({"expires_at": expires_at, "display_zone": display_zone} if expires_at else {}),
     }
     _save_entries(context, _OPEN_REVIEWS, kept)
     roster = load_roster(context, action, target)
@@ -1217,6 +1235,44 @@ def _contact_settled(
     )
 
 
+def _taken_suggestions(roster: GuestRoster | None, reading: Reading, turn: str) -> dict[str, str]:
+    """An earlier suggestion selected by the owner, never a new tool argument."""
+    if not roster or not reading.taken or reading.separate:
+        return {}
+    key = _key(roster.action, roster.target)
+    corrections: dict[str, str] = {}
+    for guest in roster.guests:
+        if not guest.open or not any(t != turn for t in guest.offered):
+            continue
+        taken = [
+            row["name"]
+            for row in guest.lookup.get("suggestions") or ()
+            if isinstance(row, dict)
+            and row.get("source") == CONNECTIONS
+            and isinstance(row.get("name"), str)
+            and row["name"]
+            and reading.took(_offer_key((key, guest.name), row))
+        ]
+        if len(taken) == 1:
+            corrections[normalize_spoken_name(guest.name)] = taken[0]
+    return corrections
+
+
+async def guest_correction_window(context: Any) -> dict[str, str]:
+    """Retain the complete prior window on a guest-only answer."""
+    if not enforced(context):
+        return {}
+    roster = load_roster(context, "create")
+    if not roster or not roster.draft.get("start_at") or not roster.draft.get("end_at"):
+        return {}
+    reading = await owner_answer(context)
+    if reading.changes_time or reading.only_time:
+        return {}
+    if _taken_suggestions(roster, reading, _Words(context).turn):
+        return roster.draft
+    return {}
+
+
 class Review(NamedTuple):
     """The mailboxes to invite, or the one thing still to settle before a review."""
 
@@ -1228,6 +1284,7 @@ class Review(NamedTuple):
     replaces: bool = False
     # People the owner asked for in another, separate event of the same request.
     separate: tuple[str, ...] = ()
+    labels: dict[str, str] | None = None
 
 
 async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision, kept together
@@ -1285,6 +1342,11 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             bare.append(item)
         elif item:
             names.extend(split_spoken_names(item))
+    # Resolve a taken spelling through the same fresh lookup and owner-evidence
+    # checks as a supplied name, even if the model repeats the old alias.
+    if accepted := _taken_suggestions(waiting_on, reading, _Words(context).turn):
+        names = [name for name in names if normalize_spoken_name(name) not in accepted]
+        names.extend(accepted.values())
     elsewhere = [*(name for name, _ in named), *(name for name, _ in contact_picks)]
     names = [name for name in names if not any(_same(name, other) for other in elsewhere)]
     given = names or named or bare or contact_picks or selected or removed_guests
@@ -1997,6 +2059,9 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
                 guest.email,
                 guest.matched_name,
                 connection=guest.source == "connection",
+                person_ref=str(
+                    (by_address.get(guest.email.casefold()) or {}).get("publicPersonRef") or ""
+                ),
             )
     for guest in guests:
         if guest.open and _offers(guest.lookup) and words.turn not in guest.offered:
@@ -2024,13 +2089,29 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         return Review([], await offer_cards(context, user_id, question, resume=True))
     mailboxes = [email for g in guests if (email := opened.get(g.contact_ref))]
     emails = [g.email for g in guests if g.email and g.email.casefold() not in picked_from_session]
+    labels = connection_labels(guests, by_address)
     return Review(
         list(dict.fromkeys(emails)),
         None,
         (list(dict.fromkeys(mailboxes)), binding) if mailboxes else None,
         replaces_list,
         separate,
+        labels or None,
     )
+
+
+def connection_labels(guests: list[Guest], by_address: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Only labels a fresh, approved connection row agrees with."""
+    from hushh_mcp.agents.calendar.open_times import plain_name
+
+    return {
+        guest.email.casefold(): label
+        for guest in guests
+        if guest.source == "connection"
+        and (row := by_address.get(guest.email.casefold()))
+        and (label := plain_name(str(row.get("displayName") or "")))
+        and _same(label, guest.matched_name)
+    }
 
 
 def _open_person(guest: Guest) -> PersonLookup:

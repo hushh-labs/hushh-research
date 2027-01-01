@@ -2794,6 +2794,7 @@ class _GuestCheck(NamedTuple):
     contacts: tuple[list[str], tuple[str, ...]] | None = None
     replaces: bool = False
     separate: tuple[str, ...] = ()
+    labels: dict[str, str] | None = None
 
 
 async def _open_change(
@@ -3075,6 +3076,16 @@ async def propose_calendar_event(
             }
         selected_guests, expected_binding = event_selection
         calendar_guests.extend(selected_guests)
+    from hushh_mcp.agents.calendar.guest_review import guest_correction_window
+
+    if not new_meeting and (window := await guest_correction_window(tool_context)):
+        slot_ordinal = None
+        start_at, end_at = window["start_at"], window["end_at"]
+        time_zone = window.get("time_zone")
+        start_date = end_date = None
+        if len(start_at) == len(end_at) == 10:
+            start_date, end_date = start_at, end_at
+            start_at = end_at = ""
     # Asking "who should join?" still records anyone the owner already named.
     check = await _checked_guests(
         tool_context,
@@ -3146,6 +3157,7 @@ async def propose_calendar_event(
         clarification_time_zone=time_zone,
         expected_binding=expected_binding,
         contact_selection=check.contacts,
+        guest_labels=check.labels,
         mail_grant=mail_grant,
         linked_reply=linked_reply,
     )
@@ -3299,6 +3311,7 @@ async def propose_calendar_reschedule(
         payload=payload,
         tool_context=tool_context,
         contact_selection=check.contacts,
+        guest_labels=check.labels,
         event_target=target,
     )
 
@@ -3492,6 +3505,152 @@ async def _resolve_event(
     return service, binding
 
 
+def proposal_card(
+    *,
+    action: str,
+    plan: dict[str, Any],
+    proposal_id: str,
+    expires_at: str,
+    display_zone: str,
+    confirm_label: str,
+    summary: str,
+    guest_labels: dict[str, str] | None,
+    move_note: str | None,
+    runs_now: bool,
+    event_fields: dict[str, Any],
+    local_display: dict[str, Any],
+) -> dict[str, Any]:
+    """The same reviewed fields on first display and after a verified reopen."""
+    reply_preview = (plan.get("linked_gmail_reply") or {}).get("draft")
+    personal = _only_the_owner(action, plan, event_fields) and not isinstance(reply_preview, dict)
+    google_meet = action == "create" or bool(plan.get("add_meet_link"))
+    conflicts = plan.get("conflicts") or []
+    attendee_names = {
+        address: label
+        for address in event_fields["attendees"]
+        if not personal and guest_labels and (label := guest_labels.get(address.casefold()))
+    }
+    directive = {
+        "kind": "action",
+        "delegateAgentId": "agent_calendar",
+        "payload": {
+            "type": "calendar.execute_proposal",
+            "proposalId": proposal_id,
+            "action": action,
+            "summary": summary,
+            "confirmLabel": confirm_label,
+            "expiresAt": expires_at,
+            # Structured fields alongside `summary` so the client can render a
+            # real card (title/time/attendees) instead of a flattened
+            # sentence. `summary` stays authoritative for voice/non-card
+            # surfaces -- these are additive, not a replacement.
+            "accountId": plan.get("account_id"),
+            "calendarId": plan.get("calendar_id"),
+            **({"calendarLabel": plan["calendar_label"]} if plan.get("calendar_label") else {}),
+            "eventId": plan.get("event_id"),
+            "recurringEventId": plan.get("recurring_event_id"),
+            "originalStartTime": plan.get("original_start_time"),
+            "title": event_fields["title"],
+            "startAt": event_fields["startAt"],
+            "endAt": event_fields["endAt"],
+            "timeZone": display_zone,
+            **({"dateLabel": local_display["date"]} if local_display.get("date") else {}),
+            **(
+                {"timeWindow": local_display["time_window"]}
+                if local_display.get("time_window")
+                else {}
+            ),
+            **(
+                {"durationLabel": local_display["duration"]}
+                if local_display.get("duration")
+                else {}
+            ),
+            **(
+                {"durationMinutes": local_display["duration_minutes"]}
+                if isinstance(local_display.get("duration_minutes"), int)
+                else {}
+            ),
+            **(
+                {"timeZoneLabel": local_display["time_zone_label"]}
+                if local_display.get("time_zone_label")
+                else {}
+            ),
+            **(
+                {"localStartAt": local_display["local_start_at"]}
+                if local_display.get("local_start_at")
+                else {}
+            ),
+            **(
+                {"localEndAt": local_display["local_end_at"]}
+                if local_display.get("local_end_at")
+                else {}
+            ),
+            # Google may list the owner on their own event. The app counts anyone listed as a guest.
+            "attendees": [] if personal else event_fields["attendees"],
+            **({"attendeeNames": attendee_names} if attendee_names else {}),
+            "location": event_fields["location"],
+            "description": event_fields["description"],
+            "locationCleared": action == "reschedule" and plan.get("location") == "",
+            "descriptionCleared": action == "reschedule" and plan.get("description") == "",
+            "googleMeet": google_meet,
+            **(
+                {"reviewContract": 1, "metadataOnly": bool(plan.get("preserve_time"))}
+                if plan.get("review_contract") in {1, 2}
+                else {}
+            ),
+            **({"allDay": True} if plan.get("all_day") else {}),
+            **(
+                {
+                    "weeklyRecurrence": {
+                        "count": plan["weekly_recurrence"]["count"],
+                        "lastDate": plan["recurrence_last_date"],
+                        "conflictCoverage": "all_occurrences",
+                    }
+                }
+                if plan.get("weekly_recurrence")
+                else {}
+            ),
+            **(
+                {
+                    "reminders": plan["reminders"],
+                    "remindersReplacesDefaults": bool(plan.get("reminders_replaces_defaults")),
+                }
+                if "reminders" in plan
+                else {}
+            ),
+            **(
+                {
+                    "attendeesAdded": event_fields["attendeesAdded"],
+                    "attendeesRemoved": event_fields["attendeesRemoved"],
+                }
+                if action == "reschedule"
+                else {}
+            ),
+            "sendUpdates": bool(plan.get("send_updates")) and not personal,
+            **({"autoExecute": True} if runs_now else {}),
+            **(
+                {
+                    "gmailReply": {
+                        "to": reply_preview["to"],
+                        "subject": reply_preview["subject"],
+                        "body": reply_preview["body"],
+                    }
+                }
+                if isinstance(reply_preview, dict)
+                else {}
+            ),
+            "conflicts": [
+                {"title": item.get("title"), "startAt": _flat_iso(item.get("start"))}
+                for item in conflicts
+                if isinstance(item, dict)
+            ],
+        },
+    }
+    if move_note:
+        directive["payload"]["moveNote"] = move_note
+    return directive
+
+
 async def _propose(
     *,
     action: Literal["create", "reschedule", "cancel"],
@@ -3506,6 +3665,7 @@ async def _propose(
     mail_grant: tuple[str, str] | None = None,
     linked_reply: dict[str, Any] | None = None,
     event_target: str | None = None,
+    guest_labels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     from hushh_mcp.one_adk.pod_connector_tools import (
         calendar_reads_via_door,
@@ -3869,123 +4029,20 @@ async def _propose(
     )
     if scope_receipt(tool_context) != proof:
         return scope_refusal(action, tool_context)
-    directive = {
-        "kind": "action",
-        "delegateAgentId": "agent_calendar",
-        "payload": {
-            "type": "calendar.execute_proposal",
-            "proposalId": proposal_id,
-            "action": action,
-            "summary": summary,
-            "confirmLabel": confirm_label,
-            "expiresAt": expires_at,
-            # Structured fields alongside `summary` so the client can render a
-            # real card (title/time/attendees) instead of a flattened
-            # sentence. `summary` stays authoritative for voice/non-card
-            # surfaces -- these are additive, not a replacement.
-            "accountId": plan.get("account_id"),
-            "calendarId": plan.get("calendar_id"),
-            **({"calendarLabel": plan["calendar_label"]} if plan.get("calendar_label") else {}),
-            "eventId": plan.get("event_id"),
-            "recurringEventId": plan.get("recurring_event_id"),
-            "originalStartTime": plan.get("original_start_time"),
-            "title": event_fields["title"],
-            "startAt": event_fields["startAt"],
-            "endAt": event_fields["endAt"],
-            "timeZone": display_zone,
-            **({"dateLabel": local_display["date"]} if local_display.get("date") else {}),
-            **(
-                {"timeWindow": local_display["time_window"]}
-                if local_display.get("time_window")
-                else {}
-            ),
-            **(
-                {"durationLabel": local_display["duration"]}
-                if local_display.get("duration")
-                else {}
-            ),
-            **(
-                {"durationMinutes": local_display["duration_minutes"]}
-                if isinstance(local_display.get("duration_minutes"), int)
-                else {}
-            ),
-            **(
-                {"timeZoneLabel": local_display["time_zone_label"]}
-                if local_display.get("time_zone_label")
-                else {}
-            ),
-            **(
-                {"localStartAt": local_display["local_start_at"]}
-                if local_display.get("local_start_at")
-                else {}
-            ),
-            **(
-                {"localEndAt": local_display["local_end_at"]}
-                if local_display.get("local_end_at")
-                else {}
-            ),
-            # Google may list the owner on their own event. The app counts anyone listed as a guest.
-            "attendees": [] if personal else event_fields["attendees"],
-            "location": event_fields["location"],
-            "description": event_fields["description"],
-            "locationCleared": action == "reschedule" and plan.get("location") == "",
-            "descriptionCleared": action == "reschedule" and plan.get("description") == "",
-            "googleMeet": google_meet,
-            **(
-                {"reviewContract": 1, "metadataOnly": bool(plan.get("preserve_time"))}
-                if plan.get("review_contract") in {1, 2}
-                else {}
-            ),
-            **({"allDay": True} if plan.get("all_day") else {}),
-            **(
-                {
-                    "weeklyRecurrence": {
-                        "count": plan["weekly_recurrence"]["count"],
-                        "lastDate": plan["recurrence_last_date"],
-                        "conflictCoverage": "all_occurrences",
-                    }
-                }
-                if plan.get("weekly_recurrence")
-                else {}
-            ),
-            **(
-                {
-                    "reminders": plan["reminders"],
-                    "remindersReplacesDefaults": bool(plan.get("reminders_replaces_defaults")),
-                }
-                if "reminders" in plan
-                else {}
-            ),
-            **(
-                {
-                    "attendeesAdded": event_fields["attendeesAdded"],
-                    "attendeesRemoved": event_fields["attendeesRemoved"],
-                }
-                if action == "reschedule"
-                else {}
-            ),
-            "sendUpdates": bool(plan.get("send_updates")) and not personal,
-            **({"autoExecute": True} if runs_now else {}),
-            **(
-                {
-                    "gmailReply": {
-                        "to": reply_preview["to"],
-                        "subject": reply_preview["subject"],
-                        "body": reply_preview["body"],
-                    }
-                }
-                if isinstance(reply_preview, dict)
-                else {}
-            ),
-            "conflicts": [
-                {"title": item.get("title"), "startAt": _flat_iso(item.get("start"))}
-                for item in conflicts
-                if isinstance(item, dict)
-            ],
-        },
-    }
-    if move_note:
-        directive["payload"]["moveNote"] = move_note
+    directive = proposal_card(
+        action=action,
+        plan=plan,
+        proposal_id=proposal_id,
+        expires_at=expires_at,
+        display_zone=display_zone,
+        confirm_label=confirm_label,
+        summary=summary,
+        guest_labels=guest_labels,
+        move_note=move_note,
+        runs_now=runs_now,
+        event_fields=event_fields,
+        local_display=local_display,
+    )
     waiting = {
         "proposal_id": str(proposal_id),
         "account_id": str(plan.get("account_id") or "default"),
@@ -4039,6 +4096,10 @@ async def _propose(
         str(proposal_id),
         changed_event,
         account_id=str(plan.get("account_id") or "default"),
+        expires_at=expires_at
+        if action == "create" and not runs_now and not reply_preview
+        else None,
+        display_zone=display_zone,
     )
     if isinstance(reply_preview, dict):
         return {
