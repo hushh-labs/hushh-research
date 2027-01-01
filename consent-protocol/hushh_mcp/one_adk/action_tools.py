@@ -3168,6 +3168,10 @@ async def list_my_connections(
             )
             if any(person.get("status") != "matched_unique" for person in result["people"]):
                 result["next_step"] = PLAIN_REPLY
+            elif result["people"] and not result.get("next_step"):
+                result["next_step"] = (
+                    "Answer in one short line. Give names only unless asked for details."
+                )
             from hushh_mcp.one_adk.address_review import DIRECTIVE
 
             if tool_context.state.get(DIRECTIVE) and any(
