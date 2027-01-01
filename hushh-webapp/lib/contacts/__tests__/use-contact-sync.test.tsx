@@ -324,6 +324,48 @@ describe("useContactSync — which source it reads", () => {
     expect(mocks.syncSignals.mock.calls[0][0].source).toBe("google-source");
   });
 
+  it("routes a desktop web tap to Google even before the async permission probe resolves", async () => {
+    let resolveProbe!: (value: { state: "unavailable" }) => void;
+    mocks.getPermissionState.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveProbe = resolve;
+        }),
+    );
+    mocks.googleAvailability = "connectable";
+    mocks.requestGoogleToken.mockResolvedValue("google-token");
+    mocks.googleSource.mockReturnValue("google-source");
+
+    const { result } = setup();
+    await act(async () => {
+      await result.current.sync();
+    });
+
+    expect(mocks.requestGoogleToken).toHaveBeenCalledTimes(1);
+    expect(mocks.syncSignals.mock.calls[0][0].source).toBe("google-source");
+    await act(async () => {
+      resolveProbe({ state: "unavailable" });
+    });
+  });
+
+  it("forces the Google account chooser when Choose Google account retries sync", async () => {
+    mocks.permissionState = "unavailable";
+    mocks.googleAvailability = "connectable";
+    mocks.requestGoogleToken.mockResolvedValue("google-token");
+    mocks.googleSource.mockReturnValue("google-source");
+
+    const { result } = setup();
+    await waitFor(() => expect(result.current.googleFallback).toBe(true));
+
+    await act(async () => {
+      await result.current.sync({ chooseGoogleAccount: true });
+    });
+
+    expect(mocks.requestGoogleToken).toHaveBeenCalledWith(expect.anything(), {
+      forceAccountPicker: true,
+    });
+  });
+
   it("waits for verified phone hydration after Google consent settles", async () => {
     mocks.permissionState = "unavailable";
     mocks.googleAvailability = "connectable";
