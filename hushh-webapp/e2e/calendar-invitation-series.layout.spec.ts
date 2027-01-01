@@ -22,6 +22,7 @@ function invitations(page: Page, answers: Record<string, unknown>[]) {
       people: {}, pending_count: 2, unreadable_calendars: [], time_zone: "Asia/Kolkata", complete: true, account_email: "qa-owner@example.com",
       start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
     } }));
+    await page.route("**/api/kai/gmail/status/*", route => route.fulfill({ json: { connected: true, google_email: "qa-owner@example.com", send_permission_granted: true } }));
     await page.route("**/api/one/calendar/attendance/rsvp/batch", route => {
       const body = route.request().postDataJSON() as { items: Record<string, unknown>[] };
       answers.push(...body.items);
@@ -91,9 +92,10 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const accept = page.getByRole("dialog");
     await expect(accept.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await expect(accept.getByLabel("Message", { exact: true })).toHaveValue(/Yes, I’ll be there for all the “QA Standup” meetings\./);
     await shot("series-accept");
     await measured(accept, width);
-    await accept.getByRole("button", { name: "Cancel", exact: true }).click();
+    await accept.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Offer another day", exact: true }).click();
@@ -115,11 +117,11 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     expect(Math.abs(single!.left - series!.right)).toBeLessThanOrEqual(1);
     expect(following!.name).toBe("This and following");
     await decline.getByRole("radio", { name: "This event", exact: true }).click();
-    await expect(decline.getByRole("button", { name: "Draft email", exact: true })).toBeVisible();
+    await expect(decline.getByLabel("Message", { exact: true })).toHaveValue(/Sorry, I can’t make “QA Standup” on Wed 14 Oct/);
     await shot("single-decline");
     expect((await decline.boundingBox())!.width).toBe(before.width);
     await decline.getByRole("radio", { name: "All events", exact: true }).click();
-    await decline.getByRole("button", { name: "Decline", exact: true }).click();
+    await decline.getByRole("button", { name: "Reply without email", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(answers).toHaveLength(1);
     expect(answers[0]).toMatchObject({ response: "declined", scope: "series", note: "", ref: ref("a"), proof: ref("d") });

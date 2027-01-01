@@ -9,17 +9,13 @@ import {
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
-import { compactRange, dayLabel, intervalOf, splitClashes, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
+import { compactRange, dayLabel, intervalOf, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
 import type { MailProblem } from "@/lib/calendar/calendar-proposal-mail";
 import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 
-import type { Scope } from "@/lib/calendar/invitation-review";
-import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
-import { nextDate } from "@/lib/calendar/invitation-series";
-import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
 
@@ -41,7 +37,7 @@ function Stamp({ text }: { text: string }) {
   return <div className={styles.stamp}><InvitationGlyph name="invite" size={17} /><span>{text}</span></div>;
 }
 
-function ClashList({ clashes, zone }: { clashes: InvitationClash[]; zone: string }) {
+export function ClashList({ clashes, zone }: { clashes: InvitationClash[]; zone: string }) {
   return <ul className={styles.evidence}>{clashes.map((clash, index) => {
     const span = intervalOf(clash.start, clash.end);
     return <li key={`${clash.title}:${index}`}><strong>{clash.title}</strong>{span ? <span>{dayLabel(span.start, zone)} · {compactRange(span, zone)}</span> : clash.start?.date ? <span>All day</span> : null}</li>;
@@ -55,72 +51,28 @@ export function OverlapSheet({ title, when, clashes, zone, onClose }: { title: s
   </Sheet>;
 }
 
-/** Unknown availability always requires an explicit decision. */
-export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose }: {
-  clashes: InvitationClash[]; unchecked: boolean; zone: string; busy: boolean;
-  onConfirm: () => void; onClose: () => void;
-}) {
-  const { timed, allDay } = splitClashes(clashes);
-  const clear = !clashes.length && !unchecked;
-  return <Sheet title="Accept this invitation?" onClose={onClose} busy={busy}
-    footer={<div className={styles.replyFooter}>
-      <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button>
-      <button type="button" className={styles.primary} disabled={busy} onClick={onConfirm}>{busy ? "Accepting" : clear ? "Accept" : "Accept anyway"}</button>
-    </div>}>
-    {timed.length
-      ? <><p className={styles.sheetCopy}>{`You already have ${timed.length === 1 ? "this meeting" : "these meetings"} at that time.`}</p><ClashList clashes={timed} zone={zone} /></>
-      : null}
-    {allDay.length
-      ? <><p className={styles.sheetCopy}>{`${allDay.length === 1 ? "This lasts" : "These last"} all day.`}</p><ClashList clashes={allDay} zone={zone} /></>
-      : null}
-    {unchecked ? <p className={styles.sheetCopy} role="status">I couldn’t confirm you’re free.</p> : null}
-    {clear ? <p className={styles.sheetCopy} role="status">All your calendars were checked. This time is free.</p> : null}
-  </Sheet>;
-}
-
-/** The owner's answer to a repeating invitation, and which dates it is for. Only Send sends it. */
-export function SeriesReplySheet({ event, response, incomplete, started, busy, onConfirm, onClose }: {
-  event: CalendarInvitation; response: "accepted" | "tentative";
-  /** Some calendars could not be read, so accepting every date at once would be a guess. */
-  incomplete: boolean; started: boolean; busy: boolean; onConfirm: (scope: Scope) => void; onClose: () => void;
-}) {
-  const accepting = response === "accepted", blocked = accepting && incomplete;
-  const [scope, setScope] = useState<Scope>(blocked && !started ? "instance" : "series");
-  return <Sheet title={accepting ? "Accept invitation" : "Reply Maybe"} onClose={onClose} busy={busy}
-    footer={<div className={styles.replyFooter}>
-      <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button>
-      <button type="button" className={styles.primary} disabled={busy || (scope !== "instance" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending" : "Send"}</button>
-    </div>}>
-    <p className={styles.sheetCopy}><strong>{event.title}</strong></p>
-    <SeriesScope scope={scope} date={nextDate(event)} busy={busy} onScope={setScope}
-      off={[...(started ? ["instance", "following"] as const : []), ...(blocked ? ["series", "following"] as const : [])]} following={event.following_available === true} />
-    {accepting && event.conflicts?.length ? <p className={styles.sheetCopy}>{event.conflict_summary}</p> : null}
-    {blocked ? <p className={styles.sheetCopy}>I couldn’t confirm every date in this series.</p> : null}
-  </Sheet>;
-}
-
 function Notice({ text }: { text: string | null }) {
   return text ? <p role="alert" className={styles.notice}>{text}</p> : null;
 }
 
-/** The email One wrote, for the owner to read and edit before anything is sent. A decline or an offered time. */
-export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, problem, onRetry, onSend, onBack, onClose }: {
-  draft: MailDraft; offer: boolean; organizerFirst: string; busy: boolean; notice: string | null;
+/** The email that offers another time, for the owner to read and edit before anything is sent. */
+export function DraftReplySheet({ draft, busy, notice, problem, onRetry, onSend, onBack, onClose }: {
+  draft: MailDraft; busy: boolean; notice: string | null;
   problem?: MailProblem; onRetry?: () => void;
   onSend: (body: string) => void; onBack: () => void; onClose: () => void;
 }) {
   const field = useId();
   const [body, setBody] = useState(draft.body);
   return <Sheet title="Mail draft" onClose={onClose} busy={busy}
-    footer={<div className={offer ? styles.replyFooter : styles.approveFooter}>
-      <button type="button" className={styles.link} disabled={busy} onClick={onBack}>{offer ? "Change time" : "Edit reason"}</button>
+    footer={<div className={styles.replyFooter}>
+      <button type="button" className={styles.link} disabled={busy} onClick={onBack}>Change time</button>
       {problem?.action === "connect" || problem?.action === "reconnect"
         ? <ProfileConnectorsLink connectorId="gmail" onClick={onClose} className={`${styles.primary} inline-flex items-center justify-center`}>
           {problem.action === "connect" ? "Connect Mail" : "Reconnect Mail"}
         </ProfileConnectorsLink>
         : problem?.action === "retry" ? <button type="button" className={styles.primary} disabled={busy} onClick={onRetry}>Try again</button>
         : problem ? <button type="button" className={styles.primary} onClick={onClose}>Done</button>
-        : <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending" : offer ? "Send proposal" : "Approve and send"}</button>}
+        : <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending" : "Send proposal"}</button>}
     </div>}>
     <dl className={styles.envelope}>
       {draft.senderLabel ? <div><dt>From</dt><dd>{draft.senderLabel}</dd></div> : null}
@@ -129,8 +81,8 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, pr
     </dl>
     <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (!busy && !problem && body.trim()) onSend(body); }}>
       <label htmlFor={field}>Message</label>
-      <textarea id={field} name="message" readOnly={busy} rows={offer ? 6 : 8} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
-      {!problem && <p className={styles.hint}>{offer ? "This only sends an email. Your invitation stays the same." : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>}
+      <textarea id={field} name="message" readOnly={busy} rows={6} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
+      {!problem && <p className={styles.hint}>This only sends an email. Your invitation stays the same.</p>}
     </form>
     {problem && problem.action !== "stop" ? <CopyMessage text={body} /> : null}
     <Notice text={notice} />

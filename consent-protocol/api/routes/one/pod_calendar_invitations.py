@@ -289,6 +289,24 @@ async def _snapshot(schedule: Any, owner: str, window: InvitationWindow) -> dict
     )
 
 
+async def _every_date(schedule: Any, owner: str, window: InvitationWindow) -> dict[str, Any]:
+    """The same window with each date of a repeating invitation on its own.
+
+    The list folds a repeating invitation into its first open date. A named invitation can be any
+    of its dates, so it is found here and never in the folded list.
+    """
+    start, end = _bounds(window)
+    return dict(
+        await schedule.invitations(
+            user_id=owner,
+            start_at=start,
+            end_at=end,
+            time_zone=window.time_zone,
+            include_window_events=True,
+        )
+    )
+
+
 def _find(snapshot: dict[str, Any], owner: str, account: str, digest: str) -> dict[str, Any]:
     """The invitation a list read named by this digest, or 404: nothing else can be acted on."""
     for item in snapshot.get("events") or []:
@@ -343,7 +361,7 @@ async def _resolve_provider_ids(
     )
     if cached is not None:
         return (str(cached[0]), str(cached[1]))
-    snapshot = await _snapshot(schedule, owner, window)
+    snapshot = await _every_date(schedule, owner, window)
     _remember_snapshot_digests(snapshot, owner=owner, account_id=account_id, subject=subject)
     return _provider_ids(snapshot, owner, subject, digest)
 
@@ -798,7 +816,7 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
     calendar, schedule = _schedule(draft.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, draft)
+        snapshot = await _every_date(schedule, owner, draft)
         item = _find(snapshot, owner, held.account_subject, draft.id)
         email, name = _organizer(item)
         offered = None
@@ -850,7 +868,7 @@ async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str,
     calendar, schedule = _schedule(offer.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, offer)
+        snapshot = await _every_date(schedule, owner, offer)
         item = _find(snapshot, owner, held.account_subject, offer.id)
         if item.get("response_status") != "needsAction" or item.get("can_respond") is not True:
             raise _refuse(409, "CALENDAR_INVITATION_NOT_OPEN")

@@ -759,7 +759,6 @@ import { FCM_MESSAGE_EVENT } from "@/lib/notifications";
 import {
   ConsentCenterService,
 } from "@/lib/services/consent-center-service";
-import { ConnectionsService } from "@/lib/services/connections-service";
 import { FeedService } from "@/lib/services/feed-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { ApiService } from "@/lib/services/api-service";
@@ -6948,46 +6947,6 @@ export function AgentChatWorkspace({
           });
         };
 
-        const incoming = await ConnectionsService.listRequests({
-          idToken,
-          direction: "incoming",
-        }).catch(() => []);
-        if (cancelled) return;
-        for (const req of Array.isArray(incoming) ? incoming : []) {
-          if (!req?.id || req.status !== "pending") continue;
-          const actor = req.counterpartDisplayName?.trim() || "Someone";
-          const hasScopes = Array.isArray(req.scopes) && req.scopes.length > 0;
-          const reqRecord = req as {
-            createdAt?: string | number | null;
-            requestedAt?: string | number | null;
-            created_at?: string | null;
-          };
-          const reqTs =
-            reqRecord.createdAt ??
-            reqRecord.requestedAt ??
-            reqRecord.created_at ??
-            null;
-          appendStreamItem(
-            {
-              id: `conn:${req.id}`,
-              eventKind: "incoming_connection",
-              actorLabel: actor,
-              actorPhotoUrl: req.counterpartPhotoUrl ?? null,
-              headline: `${actor} wants to connect`,
-              detail:
-                req.message?.trim() ||
-                (hasScopes
-                  ? "Includes an information request to review."
-                  : null),
-              href: `${ROUTES.ONE_FEED}`,
-              requiresScopeReview: hasScopes,
-              status: "pending",
-            },
-            "",
-            reqTs,
-          );
-        }
-
         // The first chat is onboarding. Feed cards wait until it is finished.
         if (chatOnboardingPending) return;
         const feed = await FeedService.list({
@@ -8325,15 +8284,6 @@ export function AgentChatWorkspace({
       );
       if (consent && (!consent.item.status || consent.item.status === "pending")) {
         count += 1;
-        continue;
-      }
-      const stream = getOneStreamEventPayload(msg.specialistDirective ?? null);
-      if (
-        stream &&
-        stream.item.eventKind === "incoming_connection" &&
-        stream.item.status === "pending"
-      ) {
-        count += 1;
       }
     }
     return count;
@@ -8967,7 +8917,7 @@ export function AgentChatWorkspace({
   const hasStartedConversation = messages.some(
     (message) => message.id !== "agent-greeting",
   );
-  // An invite or request arrives by itself, also while history is missing, so it is no sign the chat loaded.
+  // A feed card or request arrives by itself, also while history is missing, so it is no sign the chat loaded.
   const conversationOnScreen = messages.some((message) => message.id !== "agent-greeting" &&
     !getOneStreamEventPayload(message.specialistDirective ?? null) &&
     !getPendingConsentRequestPayload(message.specialistDirective ?? null));
@@ -20983,50 +20933,6 @@ export function AgentChatWorkspace({
                         router.push(
                           `${ROUTES.CONSENTS}?tab=pending&requestId=${encodeURIComponent(item.id)}&from=${pathname || ROUTES.ONE_HOME}`,
                         );
-                      }}
-                      onOneStreamAccept={async (item) => {
-                        if (!user || !applicationOwnerId || !item.id.startsWith("conn:")) return;
-                        const requestId = item.id.slice("conn:".length);
-                        setSpecialistBusyItemId(item.id);
-                        try {
-                          const idToken = await user.getIdToken();
-                          await ConnectionsService.accept({ idToken, requestId });
-                          CacheSyncService.onConnectionGraphMutated(applicationOwnerId);
-                          updateMessage(message.id, (current) => ({
-                            ...current,
-                            specialistDirective: markOneStreamEventDirectiveStatus(
-                              current.specialistDirective,
-                              item.id,
-                              "accepted",
-                            ),
-                          }));
-                        } catch {
-                          if (item.href) router.push(item.href);
-                        } finally {
-                          setSpecialistBusyItemId(null);
-                        }
-                      }}
-                      onOneStreamDecline={async (item) => {
-                        if (!user || !applicationOwnerId || !item.id.startsWith("conn:")) return;
-                        const requestId = item.id.slice("conn:".length);
-                        setSpecialistBusyItemId(item.id);
-                        try {
-                          const idToken = await user.getIdToken();
-                          await ConnectionsService.reject({ idToken, requestId });
-                          CacheSyncService.onConnectionCapabilityMutated(applicationOwnerId);
-                          updateMessage(message.id, (current) => ({
-                            ...current,
-                            specialistDirective: markOneStreamEventDirectiveStatus(
-                              current.specialistDirective,
-                              item.id,
-                              "declined",
-                            ),
-                          }));
-                        } catch {
-                          if (item.href) router.push(item.href);
-                        } finally {
-                          setSpecialistBusyItemId(null);
-                        }
                       }}
                       onOneStreamOpen={(item) => {
                         updateMessage(message.id, (current) => ({
