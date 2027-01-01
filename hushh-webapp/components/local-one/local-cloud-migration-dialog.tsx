@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import type { LocalFileName } from "@/lib/desktop/agent";
 import type {
   CoreFileConflictChoice,
+  FileConflictChoice,
   MigrationCategory,
 } from "@/lib/desktop/local-to-cloud-migration";
 import {
@@ -38,6 +39,12 @@ const CONFLICT_OPTIONS: Array<{ value: CoreFileConflictChoice; label: string }> 
   { value: "merge_both", label: "Merge both" },
   { value: "keep_cloud", label: "Keep cloud" },
   { value: "keep_local", label: "Keep local" },
+];
+
+const FILE_CONFLICT_OPTIONS: Array<{ value: FileConflictChoice; label: string }> = [
+  { value: "keep_cloud", label: "Keep cloud" },
+  { value: "keep_local_rename", label: "Rename local copy" },
+  { value: "skip", label: "Skip" },
 ];
 
 export interface LocalCloudMigrationDialogProps {
@@ -127,6 +134,20 @@ function MigrationDialogBody({
     progress && progress.total > 0
       ? Math.min(100, Math.round((doneCount / progress.total) * 100))
       : 0;
+  const nonTransferable = preview?.nonTransferableMetadata;
+  const nonTransferableParts = nonTransferable
+    ? [
+        nonTransferable.pictures > 0
+          ? `${nonTransferable.pictures} ${nonTransferable.pictures === 1 ? "picture" : "pictures"}`
+          : null,
+        nonTransferable.cards > 0
+          ? `${nonTransferable.cards} ${nonTransferable.cards === 1 ? "card" : "cards"}`
+          : null,
+        nonTransferable.ratings > 0
+          ? `${nonTransferable.ratings} ${nonTransferable.ratings === 1 ? "rating" : "ratings"}`
+          : null,
+      ].filter((part): part is string => part !== null)
+    : [];
   const awaitingVerification =
     migration.verificationStatus === "awaiting_second_device_verification";
   const verifiedOnSecondDevice =
@@ -198,7 +219,9 @@ function MigrationDialogBody({
               </div>
               {preview.excludedTrashedCount > 0 ||
               preview.excludedForgottenLinesCount > 0 ||
-              preview.stricterPrivacyCount > 0 ? (
+              preview.stricterPrivacyCount > 0 ||
+              nonTransferableParts.length > 0 ||
+              preview.counts.schedules > 0 ? (
                 <div className="space-y-1 text-xs leading-4 text-muted-foreground">
                   {preview.excludedTrashedCount > 0 ? (
                     <p>
@@ -219,17 +242,61 @@ function MigrationDialogBody({
                       {preview.stricterPrivacyCount === 1 ? "file" : "files"}.
                     </p>
                   ) : null}
+                  {nonTransferableParts.length > 0 ? (
+                    <p data-testid="migration-non-transferable">
+                      Not copied to cloud chat history: {nonTransferableParts.join(", ")}. They stay
+                      on this computer.
+                    </p>
+                  ) : null}
+                  {preview.counts.schedules > 0 ? (
+                    <p data-testid="migration-paused-schedules-notice">
+                      Migrated schedules are paused on this computer so they run only in the cloud.
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
             </section>
 
             {choiceConflicts.length > 0 ? (
-              <section aria-label="Memory conflicts" className="space-y-2">
+              <section aria-label="Conflicts to choose" className="space-y-2">
                 <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Conflicts to choose
                 </h3>
                 <div className="divide-y divide-border/70 rounded-lg border border-border/70">
                   {choiceConflicts.map((conflict) => {
+                    if (conflict.category === "files") {
+                      const selected =
+                        migration.fileConflictChoices[conflict.localId] ?? "keep_cloud";
+                      return (
+                        <div key={conflict.id} className="space-y-2 px-3 py-2.5">
+                          <div className="space-y-0.5">
+                            <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+                              {conflict.label}
+                            </p>
+                            <p className="text-xs leading-4 text-muted-foreground">
+                              {conflict.detail}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {FILE_CONFLICT_OPTIONS.map((option) => (
+                              <Button
+                                key={option.value}
+                                type="button"
+                                size="sm"
+                                aria-pressed={selected === option.value}
+                                variant={selected === option.value ? "morphy" : "muted"}
+                                disabled={migration.running}
+                                onClick={() =>
+                                  migration.setFileConflictChoice(conflict.localId, option.value)
+                                }
+                              >
+                                {option.label}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
                     const fileName = conflict.localId as LocalFileName;
                     const selected = migration.conflictChoices[fileName] ?? "merge_both";
                     return (
@@ -301,7 +368,9 @@ function MigrationDialogBody({
                       : "Complete"}
               </span>
               <span>
-                {doneCount} of {progress.total}
+                {progress.completed} moved
+                {progress.skipped > 0 ? `, ${progress.skipped} skipped` : ""}
+                {progress.failed > 0 ? `, ${progress.failed} failed` : ""} of {progress.total}
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -316,7 +385,8 @@ function MigrationDialogBody({
                 if (entry.total === 0) return null;
                 return (
                   <p key={category}>
-                    {CATEGORY_LABELS[category]}: {entry.done + entry.skipped}/{entry.total}
+                    {CATEGORY_LABELS[category]}: {entry.done}/{entry.total}
+                    {entry.skipped > 0 ? ` (${entry.skipped} skipped)` : ""}
                     {entry.failed > 0 ? ` (${entry.failed} failed)` : ""}
                   </p>
                 );
@@ -334,10 +404,21 @@ function MigrationDialogBody({
           <div
             role="status"
             data-testid="migration-verification-status"
-            className="rounded-lg border border-border/70 bg-muted/40 px-3 py-2.5 text-sm leading-5 text-foreground"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2.5 text-sm leading-5 text-foreground"
           >
-            Waiting for confirmation on a second device. Open your cloud account on another device
-            to verify these items. Your local vault was not changed.
+            <p className="min-w-0 flex-1">
+              Waiting for confirmation on a second device. Open your cloud account on another device
+              to verify these items. Your local vault was not changed.
+            </p>
+            <Button
+              type="button"
+              variant="muted"
+              size="sm"
+              disabled={!vaultsReady || migration.checkingVerification}
+              onClick={() => void migration.checkVerification()}
+            >
+              Check verification
+            </Button>
           </div>
         ) : null}
 

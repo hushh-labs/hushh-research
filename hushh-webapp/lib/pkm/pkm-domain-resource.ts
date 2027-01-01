@@ -72,6 +72,7 @@ interface PkmDomainResourceParams {
   vaultKey?: string | null;
   vaultOwnerToken?: string | null;
   segmentIds?: string[];
+  allowCloudDuringLocalWorkspace?: boolean;
 }
 
 interface PreparedDomainWriteContext {
@@ -412,6 +413,7 @@ export class PkmDomainResourceService {
       vaultOwnerToken: params.vaultOwnerToken,
       segmentIds: params.segmentIds,
       force: true,
+      allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     });
     const domainData = toRecord(loaded.data);
     const expectedDataVersion = loaded.snapshot?.contentRevision;
@@ -479,6 +481,7 @@ export class PkmDomainResourceService {
       // A refresh must reach the server, not relabel a cached ciphertext as
       // current network evidence. Shared refreshes still single-flight here.
       forceRefresh: true,
+      allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     })
       .then(async ({ data, blob }) => {
         if (!isVaultSessionEpochCurrent(vaultEpoch)) return null;

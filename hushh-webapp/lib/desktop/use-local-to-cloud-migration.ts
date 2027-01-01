@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { LocalFileName } from "@/lib/desktop/agent";
 import {
+  checkMigrationVerificationReceipt,
   clearMigrationCheckpoint,
   loadMigrationCheckpoint,
   previewLocalToCloudMigration,
@@ -13,6 +14,7 @@ import {
   type CheckpointStorageLike,
   type CloudMigrationAdapter,
   type CoreFileConflictChoice,
+  type FileConflictChoice,
   type LocalToCloudMigrationResult,
   type LocalToCloudPreview,
   type LocalToCloudProgress,
@@ -38,8 +40,12 @@ export interface UseLocalToCloudMigrationState {
   result: LocalToCloudMigrationResult | null;
   running: boolean;
   conflictChoices: Partial<Record<LocalFileName, CoreFileConflictChoice>>;
+  fileConflictChoices: Record<string, FileConflictChoice>;
   verificationStatus: MigrationVerificationStatus;
+  checkingVerification: boolean;
   setConflictChoice: (name: LocalFileName, choice: CoreFileConflictChoice) => void;
+  setFileConflictChoice: (fileId: string, choice: FileConflictChoice) => void;
+  checkVerification: () => Promise<void>;
   refreshPreview: () => Promise<void>;
   startMigration: () => Promise<void>;
   resumeMigration: () => Promise<void>;
@@ -65,11 +71,15 @@ export function useLocalToCloudMigration({
   const [conflictChoices, setConflictChoices] = useState<
     Partial<Record<LocalFileName, CoreFileConflictChoice>>
   >({});
+  const [fileConflictChoices, setFileConflictChoices] = useState<Record<string, FileConflictChoice>>({});
   const [verificationStatus, setVerificationStatus] =
     useState<MigrationVerificationStatus>("not_started");
+  const [checkingVerification, setCheckingVerification] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
+  const checkingVerificationRef = useRef(false);
+  const autoCheckedVerificationRef = useRef<string | null>(null);
 
   const canRun = Boolean(enabled && ownerId && cloudVaultKey && vaultOwnerToken);
 
@@ -104,6 +114,12 @@ export function useLocalToCloudMigration({
             ...prev,
           }));
         }
+        if (next.checkpoint.fileConflictChoices && Object.keys(next.checkpoint.fileConflictChoices).length > 0) {
+          setFileConflictChoices((prev) => ({
+            ...next.checkpoint!.fileConflictChoices,
+            ...prev,
+          }));
+        }
       } else {
         setVerificationStatus("not_started");
       }
@@ -114,8 +130,12 @@ export function useLocalToCloudMigration({
         setPreviewError("Unlock your local vault first to preview what will move.");
       } else if (message.includes("MIGRATION_CLOUD_VAULT_REQUIRED")) {
         setPreviewError("Unlock your cloud vault first to preview what will move.");
+      } else if (message.includes(":501") || message.includes("not_available_locally")) {
+        setPreviewError("Cloud access is blocked while using the local workspace. Sign in and retry.");
+      } else if (message.includes("CLOUD_PREVIEW_READ_FAILED") || message.includes("Failed to get")) {
+        setPreviewError("Could not read your cloud account to check existing items. Try again shortly.");
       } else {
-        setPreviewError("Could not load the migration preview. Check both vaults and try again.");
+        setPreviewError("Could not load the migration preview. Check your connection and try again.");
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -133,8 +153,45 @@ export function useLocalToCloudMigration({
     if (existing) {
       setVerificationStatus(existing.verificationStatus);
       setConflictChoices((prev) => ({ ...existing.conflictChoices, ...prev }));
+      if (existing.fileConflictChoices) {
+        setFileConflictChoices((prev) => ({ ...existing.fileConflictChoices, ...prev }));
+      }
     }
   }, [ownerId, checkpointStorage]);
+
+  const checkVerification = useCallback(async () => {
+    if (!ownerId || !cloudVaultKey || !vaultOwnerToken || checkingVerificationRef.current) return;
+    checkingVerificationRef.current = true;
+    setCheckingVerification(true);
+    try {
+      const outcome = await checkMigrationVerificationReceipt({
+        ownerId,
+        cloudVaultKey,
+        vaultOwnerToken,
+        cloudAdapter,
+        checkpointStorage,
+      });
+      if (outcome.checkpoint) {
+        setVerificationStatus(outcome.checkpoint.verificationStatus);
+        setPreview((prev) =>
+          prev ? { ...prev, checkpoint: outcome.checkpoint } : prev,
+        );
+      }
+    } catch {
+      // Keep waiting state if cloud check fails temporarily.
+    } finally {
+      checkingVerificationRef.current = false;
+      setCheckingVerification(false);
+    }
+  }, [ownerId, cloudVaultKey, vaultOwnerToken, cloudAdapter, checkpointStorage]);
+
+  useEffect(() => {
+    if (!canRun || !ownerId || verificationStatus !== "awaiting_second_device_verification") return;
+    const key = `${ownerId}:${preview?.checkpoint?.migrationId ?? "pending"}`;
+    if (autoCheckedVerificationRef.current === key) return;
+    autoCheckedVerificationRef.current = key;
+    void checkVerification();
+  }, [canRun, ownerId, verificationStatus, preview?.checkpoint?.migrationId, checkVerification]);
 
   useEffect(() => {
     if (!canRun) return;
@@ -167,6 +224,7 @@ export function useLocalToCloudMigration({
           cloudAdapter,
           checkpointStorage,
           conflictChoices,
+          fileConflictChoices,
           resume,
           signal: controller.signal,
           onProgress: (next) => {
@@ -208,6 +266,7 @@ export function useLocalToCloudMigration({
       cloudAdapter,
       checkpointStorage,
       conflictChoices,
+      fileConflictChoices,
     ],
   );
 
@@ -222,6 +281,10 @@ export function useLocalToCloudMigration({
     setConflictChoices((prev) => ({ ...prev, [name]: choice }));
   }, []);
 
+  const setFileConflictChoice = useCallback((fileId: string, choice: FileConflictChoice) => {
+    setFileConflictChoices((prev) => ({ ...prev, [fileId]: choice }));
+  }, []);
+
   const resetMigration = useCallback(() => {
     abortRef.current?.abort();
     if (ownerId) {
@@ -231,6 +294,7 @@ export function useLocalToCloudMigration({
     setResult(null);
     setVerificationStatus("not_started");
     setConflictChoices({});
+    setFileConflictChoices({});
     void refreshPreview();
   }, [ownerId, checkpointStorage, refreshPreview]);
 
@@ -242,8 +306,12 @@ export function useLocalToCloudMigration({
     result,
     running,
     conflictChoices,
+    fileConflictChoices,
     verificationStatus,
+    checkingVerification,
     setConflictChoice,
+    setFileConflictChoice,
+    checkVerification,
     refreshPreview,
     startMigration,
     resumeMigration,

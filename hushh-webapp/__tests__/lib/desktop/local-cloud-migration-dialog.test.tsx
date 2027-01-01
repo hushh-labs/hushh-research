@@ -255,4 +255,93 @@ describe("LocalCloudMigrationDialog", () => {
       expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
     });
   });
+
+  it("shows non-transferable metadata, paused schedule notice, separate counts, and Check verification", async () => {
+    const deps = makeDeps();
+    deps.localReader.openChat = vi.fn(async () => [
+      {
+        id: "msg-1",
+        chatId: "chat-a",
+        role: "user" as const,
+        text: "Hello cloud",
+        createdAt: "2026-12-20T10:00:00.000Z",
+        status: "done" as const,
+        cards: [{ id: "c-1", surface: { kind: "info" } }],
+        attachments: [{ name: "shot.png", text: "", pictureId: "p-1" }],
+        rating: "up" as const,
+      },
+    ]);
+    deps.localReader.listPlans = vi.fn(async () => ({
+      tasks: [{ id: "t-1", title: "Book dentist", dueAt: "", completed: true }],
+      schedules: [
+        {
+          id: "s-1",
+          title: "Morning brief",
+          prompt: "Summarize news",
+          repeat: "daily" as const,
+          nextAt: "2027-01-10T08:00",
+        },
+      ],
+    }));
+
+    let savedReceipt: {
+      migrationId: string;
+      sourceDeviceId: string;
+      completedAt: string;
+      verifiedByDeviceId?: string;
+      verifiedAt?: string;
+    } | null = null;
+    deps.cloudAdapter.readVerificationReceipt = vi.fn(async () => savedReceipt);
+    deps.cloudAdapter.saveVerificationReceipt = vi.fn(async ({ receipt }) => {
+      savedReceipt = receipt;
+      return { saved: true };
+    });
+
+    const storage = createMemoryStorage();
+
+    render(
+      <LocalCloudMigrationDialog
+        open
+        onOpenChange={vi.fn()}
+        migrationOverrides={{
+          ownerId: OWNER_ID,
+          cloudVaultKey: VAULT_KEY,
+          vaultOwnerToken: "tok_test",
+          localReader: deps.localReader,
+          cloudAdapter: deps.cloudAdapter,
+          checkpointStorage: storage,
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("migration-non-transferable")).toHaveTextContent(
+        "1 picture, 1 card, 1 rating",
+      );
+    });
+    expect(screen.getByTestId("migration-paused-schedules-notice")).toHaveTextContent(
+      "paused on this computer",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Start migration" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Check verification" })).toBeInTheDocument();
+    });
+
+    savedReceipt = savedReceipt
+      ? {
+          ...savedReceipt,
+          verifiedByDeviceId: "dev_second",
+          verifiedAt: "2026-12-20T10:05:00.000Z",
+        }
+      : null;
+    fireEvent.click(screen.getByRole("button", { name: "Check verification" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("migration-verification-status")).toHaveTextContent(
+        "Verified on a second device.",
+      );
+    });
+  });
 });

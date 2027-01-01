@@ -33,10 +33,15 @@ import type { LocalItem } from "@/lib/desktop/library";
 import {
   CHAT_CIPHERTEXT_PREFIX,
   ONE_APP_NAME,
+  checkMigrationVerificationReceipt,
   checkpointKeyForOwner,
   computeLocalTrashClosure,
+  computePodFileChainHash,
+  computeScheduleDedupHash,
   confirmSecondDeviceVerification,
+  createDefaultCloudMigrationAdapter,
   createReadOnlyLocalMigrationReader,
+  isSchedulePausedLocally,
   loadMigrationCheckpoint,
   mergeCoreFileMarkdown,
   openSealedAdkSessionPayload,
@@ -44,7 +49,9 @@ import {
   reconcilePrivacyLevel,
   runLocalToCloudMigration,
   sealLocalChatSessionForCloud,
+  sealLocalChatSessionsForCloud,
   toCloudSessionId,
+  verifyCloudMigrationOnSecondDevice,
   type CheckpointStorageLike,
   type CloudMigrationAdapter,
   type CloudMigrationState,
@@ -52,7 +59,8 @@ import {
   type SealedMigrationChatSession,
 } from "@/lib/desktop/local-to-cloud-migration";
 import type { FileEntry } from "@/lib/files/service";
-import { memoryClaimId } from "@/lib/pkm/memory-v3";
+import { memoryClaimId, reconcileMemorySensitivity } from "@/lib/pkm/memory-v3";
+import type { LocalMigrationVerificationReceipt } from "@/lib/services/todo-list-pkm-service";
 
 const CLOUD_VAULT_KEY = "a".repeat(64);
 const WRONG_VAULT_KEY = "b".repeat(64);
@@ -771,5 +779,466 @@ describe("local-to-cloud migration", () => {
     expect(merged).toContain("- Prefers tea");
     expect(merged).toContain("- Lives in Austin");
     expect(merged.match(/Prefers coffee/gi)).toHaveLength(1);
+  });
+
+  it("fails preview honestly when cloud read fails with 501/5xx/network error", async () => {
+    const fixtures = makeFixtures();
+    const localReader: ReadOnlyLocalMigrationReader = {
+      vaultStatus: vi.fn(async () => "unlocked" as const),
+      listChats: vi.fn(async () => fixtures.chats),
+      openChat: vi.fn(async (id) => fixtures.messagesByChat[id] ?? []),
+      listFiles: vi.fn(async () => fixtures.coreFiles),
+      listPlans: vi.fn(async () => fixtures.plans),
+      listLibrary: vi.fn(async () => fixtures.libraryItems),
+      readLibraryFile: vi.fn(async () => new Uint8Array([1, 2, 3])),
+    };
+    const cloud = makeCloudAdapter();
+    cloud.adapter.readState = vi.fn(async () => {
+      throw new Error("CLOUD_PREVIEW_READ_FAILED:chats:501");
+    });
+
+    await expect(
+      previewLocalToCloudMigration({
+        ownerId: OWNER_ID,
+        cloudVaultKey: CLOUD_VAULT_KEY,
+        vaultOwnerToken: VAULT_OWNER_TOKEN,
+        localReader,
+        cloudAdapter: cloud.adapter,
+        checkpointStorage: createMemoryStorage(),
+      }),
+    ).rejects.toThrow("CLOUD_PREVIEW_READ_FAILED:chats:501");
+  });
+
+  it("verifies migration receipt on a second device and promotes awaiting state", async () => {
+    const fixtures = makeFixtures();
+    const localReader: ReadOnlyLocalMigrationReader = {
+      vaultStatus: vi.fn(async () => "unlocked" as const),
+      listChats: vi.fn(async () => [fixtures.chats[0]!]),
+      openChat: vi.fn(async () => fixtures.messagesByChat["chat-1"]!),
+      listFiles: vi.fn(async () => []),
+      listPlans: vi.fn(async () => ({ tasks: [], schedules: [] })),
+      listLibrary: vi.fn(async () => []),
+      readLibraryFile: vi.fn(async () => new Uint8Array()),
+    };
+    let storedReceipt: LocalMigrationVerificationReceipt | null = null;
+    const cloud = makeCloudAdapter();
+    cloud.adapter.readVerificationReceipt = vi.fn(async () => storedReceipt);
+    cloud.adapter.saveVerificationReceipt = vi.fn(async ({ receipt }) => {
+      storedReceipt = receipt;
+      return { saved: true };
+    });
+
+    const firstDeviceStorage = createMemoryStorage();
+    const secondDeviceStorage = createMemoryStorage();
+
+    const migrated = await runLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: firstDeviceStorage,
+    });
+    expect(migrated.status).toBe("awaiting_second_device_verification");
+    expect(storedReceipt).not.toBeNull();
+    expect(storedReceipt?.verifiedAt).toBeUndefined();
+
+    // Same device MUST NOT self-verify.
+    const sameDevice = await verifyCloudMigrationOnSecondDevice({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: firstDeviceStorage,
+    });
+    expect(sameDevice.verified).toBe(false);
+
+    // Different device automatically verifies the receipt.
+    const secondDevice = await verifyCloudMigrationOnSecondDevice({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: secondDeviceStorage,
+    });
+    expect(secondDevice.verified).toBe(true);
+    expect(storedReceipt?.verifiedAt).toBeTruthy();
+
+    // First computer checks receipt and completes verification.
+    const checked = await checkMigrationVerificationReceipt({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: firstDeviceStorage,
+    });
+    expect(checked.verified).toBe(true);
+    expect(checked.checkpoint?.verificationStatus).toBe("verified_on_second_device");
+  });
+
+  it("persists stricter private label on core pages without downgrading", () => {
+    const baseMarkdown = "<!-- PAGE: memory -->\n# Memory\n- Likes coffee\n";
+    const upgraded = reconcileMemorySensitivity({
+      previous: {
+        schema_version: "one.memory.sensitivity.v1",
+        pages: { memory: "standard" },
+      },
+      markdown: baseMarkdown,
+      corePagePrivacy: { memory: "private" },
+    });
+    expect(upgraded.pages.memory).toBe("private");
+
+    const cannotDowngrade = reconcileMemorySensitivity({
+      previous: upgraded,
+      markdown: baseMarkdown,
+      corePagePrivacy: { memory: "standard" },
+    });
+    expect(cannotDowngrade.pages.memory).toBe("private");
+  });
+
+  it("surfaces duplicate_file conflict when content differs and tracks skipped separately from completed", async () => {
+    const localBytes = new Uint8Array([1, 2, 3, 4, 5]);
+    const differentCloudBytes = new Uint8Array([9, 8, 7, 6, 5]);
+    const differentCloudHash = await computePodFileChainHash(differentCloudBytes);
+    const localReader: ReadOnlyLocalMigrationReader = {
+      vaultStatus: vi.fn(async () => "unlocked" as const),
+      listChats: vi.fn(async () => []),
+      openChat: vi.fn(async () => []),
+      listFiles: vi.fn(async () => []),
+      listPlans: vi.fn(async () => ({ tasks: [], schedules: [] })),
+      listLibrary: vi.fn(async () => [
+        {
+          id: "file-diff",
+          kind: "file" as const,
+          name: "report.txt",
+          folderId: null,
+          updatedAt: 100,
+          size: localBytes.byteLength,
+          mimeType: "text/plain",
+          readable: true,
+        },
+      ]),
+      readLibraryFile: vi.fn(async () => localBytes),
+    };
+    const cloud = makeCloudAdapter();
+    cloud.adapter.readState = vi.fn(async () => ({
+      existingSessionIds: new Set<string>(),
+      library: {
+        entriesByPath: new Map([
+          [
+            "report.txt",
+            {
+              id: "cloud-report",
+              name: "report.txt",
+              originalName: "report.txt",
+              parent: "root",
+              kind: "file" as const,
+              size: differentCloudBytes.byteLength,
+              received: differentCloudBytes.byteLength,
+              receivedHash: differentCloudHash,
+              state: "ready" as const,
+              revision: 1,
+            },
+          ],
+        ]),
+      },
+      memory: {
+        coreFiles: {
+          "memory.md": { markdown: "", storedMarkdown: "", persisted: false, isDefaultTemplate: true, updatedAt: null, privacyLevel: "private" as const },
+          "identity.md": { markdown: "", storedMarkdown: "", persisted: false, isDefaultTemplate: true, updatedAt: null, privacyLevel: "private" as const },
+          "soul.md": { markdown: "", storedMarkdown: "", persisted: false, isDefaultTemplate: true, updatedAt: null, privacyLevel: "private" as const },
+          "style.md": { markdown: "", storedMarkdown: "", persisted: false, isDefaultTemplate: true, updatedAt: null, privacyLevel: "private" as const },
+        },
+        forgottenTombstones: [],
+        exemptIds: new Set<string>(),
+        pageSensitivity: {},
+      },
+      existingTaskIds: new Set<string>(),
+      existingScheduleRequestIds: new Set<string>(),
+      existingScheduleTitles: new Set<string>(),
+    }));
+
+    const preview = await previewLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: createMemoryStorage(),
+    });
+    const dup = preview.conflicts.find((c) => c.localId === "file-diff");
+    expect(dup?.kind).toBe("duplicate_file");
+    expect(dup?.requiresChoice).toBe(true);
+
+    // keep_cloud counts strictly as skipped, NOT imported.
+    const skippedRun = await runLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: createMemoryStorage(),
+      fileConflictChoices: { "file-diff": "keep_cloud" },
+    });
+    expect(skippedRun.imported.files).toBe(0);
+    expect(skippedRun.skipped).toBe(1);
+
+    // keep_local_rename uploads under a non-colliding sibling name and counts as imported.
+    const renameRun = await runLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: createMemoryStorage(),
+      fileConflictChoices: { "file-diff": "keep_local_rename" },
+    });
+    expect(renameRun.imported.files).toBe(1);
+    expect(renameRun.skipped).toBe(0);
+    expect(Array.from(cloud.uploadedFiles.values())[0]?.entry.name).toBe(
+      "report (from this computer).txt",
+    );
+  });
+
+  it("fails child files when parent folder creation fails and retries cleanly on resume", async () => {
+    let failFolderOnce = true;
+    const localReader: ReadOnlyLocalMigrationReader = {
+      vaultStatus: vi.fn(async () => "unlocked" as const),
+      listChats: vi.fn(async () => []),
+      openChat: vi.fn(async () => []),
+      listFiles: vi.fn(async () => []),
+      listPlans: vi.fn(async () => ({ tasks: [], schedules: [] })),
+      listLibrary: vi.fn(async () => [
+        {
+          id: "fld-parent",
+          kind: "folder" as const,
+          name: "Projects",
+          folderId: null,
+          updatedAt: 1,
+          size: 0,
+          mimeType: "",
+          readable: false,
+        },
+        {
+          id: "file-child",
+          kind: "file" as const,
+          name: "plan.txt",
+          folderId: "fld-parent",
+          updatedAt: 2,
+          size: 3,
+          mimeType: "text/plain",
+          readable: true,
+        },
+      ]),
+      readLibraryFile: vi.fn(async () => new Uint8Array([1, 2, 3])),
+    };
+    const uploadedParents: string[] = [];
+    const cloud = makeCloudAdapter();
+    cloud.adapter.createFolder = vi.fn(async ({ name, parent }) => {
+      if (failFolderOnce) {
+        failFolderOnce = false;
+        throw new Error("POD_FILES_CREATE_FOLDER_FAILED:503");
+      }
+      return {
+        id: "cloud-fld-parent",
+        name,
+        originalName: name,
+        parent,
+        kind: "folder" as const,
+        size: 0,
+        received: 0,
+        receivedHash: "",
+        state: "ready" as const,
+        revision: 1,
+      };
+    });
+    cloud.adapter.uploadFile = vi.fn(async ({ name, parent }) => {
+      uploadedParents.push(parent);
+      return {
+        id: "cloud-file-child",
+        name,
+        originalName: name,
+        parent,
+        kind: "file" as const,
+        size: 3,
+        received: 3,
+        receivedHash: "",
+        state: "ready" as const,
+        revision: 1,
+      };
+    });
+
+    const storage = createMemoryStorage();
+    const first = await runLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: storage,
+    });
+    expect(first.status).toBe("failed");
+    expect(first.failed).toBe(2);
+    expect(uploadedParents).toHaveLength(0);
+    expect(first.checkpoint?.items["files:file-child"]?.reason).toBe("parent_folder_failed");
+
+    const resumed = await runLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: storage,
+      resume: true,
+    });
+    expect(resumed.status).toBe("awaiting_second_device_verification");
+    expect(uploadedParents).toEqual(["cloud-fld-parent"]);
+  });
+
+  it("counts non-transferable chat metadata and splits large chats into ordered chunks", async () => {
+    const messages: LocalChatMessage[] = [
+      {
+        id: "m-pic",
+        chatId: "chat-meta",
+        role: "user",
+        text: "Look at this photo",
+        createdAt: "2026-12-20T10:00:00.000Z",
+        status: "done",
+        cards: [{ id: "card-1", surface: { kind: "summary" } }],
+        attachments: [{ name: "a.png", text: "", pictureId: "pic-1" }],
+        rating: "up",
+      },
+      {
+        id: "m-rat",
+        chatId: "chat-meta",
+        role: "assistant",
+        text: "Nice photo",
+        createdAt: "2026-12-20T10:01:00.000Z",
+        status: "done",
+        cards: [],
+        rating: "down",
+      },
+    ];
+    const localReader: ReadOnlyLocalMigrationReader = {
+      vaultStatus: vi.fn(async () => "unlocked" as const),
+      listChats: vi.fn(async () => [
+        { id: "chat-meta", title: "Photos", updatedAt: "2026-12-20T10:01:00.000Z" },
+      ]),
+      openChat: vi.fn(async () => messages),
+      listFiles: vi.fn(async () => []),
+      listPlans: vi.fn(async () => ({ tasks: [], schedules: [] })),
+      listLibrary: vi.fn(async () => []),
+      readLibraryFile: vi.fn(async () => new Uint8Array()),
+    };
+    const preview = await previewLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: makeCloudAdapter().adapter,
+      checkpointStorage: createMemoryStorage(),
+    });
+    expect(preview.nonTransferableMetadata).toEqual({
+      pictures: 1,
+      cards: 1,
+      ratings: 2,
+    });
+
+    // Split a chat across ordered chunks using a small test byte cap.
+    const bigMessages: LocalChatMessage[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `bm-${idx}`,
+      chatId: "chat-big",
+      role: idx % 2 === 0 ? "user" : "assistant",
+      text: `Message ${idx}: ` + "x".repeat(700),
+      createdAt: `2026-12-20T10:0${idx}:00.000Z`,
+      status: "done",
+      cards: [],
+    }));
+    const parts = await sealLocalChatSessionsForCloud({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      chat: { id: "chat-big", title: "Long talk", updatedAt: "2026-12-20T10:10:00.000Z" },
+      messages: bigMessages,
+      maxPayloadBytes: 3500,
+    });
+    expect(parts.length).toBeGreaterThan(1);
+    const openedFirst = await openSealedAdkSessionPayload({
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      session: parts[0]!,
+    });
+    expect(openedFirst.state["hussh:thread_title"]).toBe(`Long talk (Part 1 of ${parts.length})`);
+
+    // Single message over cap fails cleanly with explicit error instead of looping.
+    await expect(
+      sealLocalChatSessionsForCloud({
+        ownerId: OWNER_ID,
+        cloudVaultKey: CLOUD_VAULT_KEY,
+        chat: { id: "chat-huge", title: "Huge", updatedAt: "2026-12-20T10:10:00.000Z" },
+        messages: [
+          {
+            id: "only-msg",
+            chatId: "chat-huge",
+            role: "user",
+            text: "z".repeat(4000),
+            createdAt: "2026-12-20T10:10:00.000Z",
+            status: "done",
+            cards: [],
+          },
+        ],
+        maxPayloadBytes: 2048,
+      }),
+    ).rejects.toThrow("MIGRATION_SINGLE_MESSAGE_TOO_LARGE:chat-huge:only-msg");
+  });
+
+  it("migrates same-title distinct schedules without collision and records local pause list", async () => {
+    const schedules = [
+      {
+        id: "sched-a",
+        title: "Daily summary",
+        prompt: "Summarize work emails",
+        repeat: "daily" as const,
+        nextAt: "2027-01-10T08:00",
+      },
+      {
+        id: "sched-b",
+        title: "Daily summary",
+        prompt: "Summarize family calendar",
+        repeat: "daily" as const,
+        nextAt: "2027-01-10T18:00",
+      },
+    ];
+    expect(await computeScheduleDedupHash(schedules[0]!)).not.toBe(
+      await computeScheduleDedupHash(schedules[1]!),
+    );
+    const localReader: ReadOnlyLocalMigrationReader = {
+      vaultStatus: vi.fn(async () => "unlocked" as const),
+      listChats: vi.fn(async () => []),
+      openChat: vi.fn(async () => []),
+      listFiles: vi.fn(async () => []),
+      listPlans: vi.fn(async () => ({ tasks: [], schedules })),
+      listLibrary: vi.fn(async () => []),
+      readLibraryFile: vi.fn(async () => new Uint8Array()),
+    };
+    const cloud = makeCloudAdapter();
+    const storage = createMemoryStorage();
+    const result = await runLocalToCloudMigration({
+      ownerId: OWNER_ID,
+      cloudVaultKey: CLOUD_VAULT_KEY,
+      vaultOwnerToken: VAULT_OWNER_TOKEN,
+      localReader,
+      cloudAdapter: cloud.adapter,
+      checkpointStorage: storage,
+    });
+    expect(result.imported.schedules).toBe(2);
+    expect(cloud.createdSchedules.size).toBe(2);
+    expect(isSchedulePausedLocally(OWNER_ID, "sched-a", storage)).toBe(true);
+    expect(isSchedulePausedLocally(OWNER_ID, "sched-b", storage)).toBe(true);
+  });
+
+  it("exposes createDefaultCloudMigrationAdapter with receipt and task hooks", () => {
+    const adapter = createDefaultCloudMigrationAdapter();
+    expect(typeof adapter.readVerificationReceipt).toBe("function");
+    expect(typeof adapter.saveVerificationReceipt).toBe("function");
+    expect(typeof adapter.createTask).toBe("function");
   });
 });

@@ -42,8 +42,11 @@ import { ApiService } from "@/lib/services/api-service";
 import { ONE_TASK_TEMPLATE } from "@/lib/services/pod-scheduled-tasks";
 import {
   TODO_LIST_PKM_DOMAIN,
+  TodoListPkmService,
   createTodo,
+  readLocalMigrationReceipt,
   readTodoListState,
+  type LocalMigrationVerificationReceipt,
 } from "@/lib/services/todo-list-pkm-service";
 import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
@@ -59,6 +62,9 @@ export const CHAT_CIPHERTEXT_PREFIX = "hussh-chat-v1:";
 export const MAX_SEALED_SESSION_BYTES = 1024 * 1024;
 export const MIGRATION_FILE_CHUNK_BYTES = 4 * 1024 * 1024;
 export const MIGRATION_CHECKPOINT_PREFIX = "hushh.local_to_cloud_migration.v1.";
+export const MIGRATION_PAUSED_SCHEDULES_PREFIX = "hushh.local_paused_schedules.v1.";
+export const MIGRATION_DEVICE_ID_KEY = "hushh.desktop_device_id.v1";
+const SESSION_CHUNK_TITLE_MARGIN_BYTES = 1024;
 
 const VAULT_KEY_HEX_RE = /^[0-9a-f]{64}$/i;
 const SESSION_ID_SAFE_RE = /^[A-Za-z0-9_.:-]{1,256}$/;
@@ -76,6 +82,8 @@ export type MigrationCategory =
   | "schedules";
 
 export type CoreFileConflictChoice = "keep_cloud" | "keep_local" | "merge_both";
+
+export type FileConflictChoice = "keep_cloud" | "keep_local_rename" | "skip";
 
 export type MigrationItemStatus = "done" | "skipped" | "failed";
 
@@ -155,6 +163,8 @@ export interface LocalToCloudCheckpointItem {
 export interface LocalToCloudCheckpoint {
   schemaVersion: 1;
   ownerId: string;
+  migrationId?: string;
+  sourceDeviceId?: string;
   verificationStatus: MigrationVerificationStatus;
   startedAt: string;
   updatedAt: string;
@@ -164,6 +174,13 @@ export interface LocalToCloudCheckpoint {
   items: Record<string, LocalToCloudCheckpointItem>;
   folderIdMap: Record<string, string>;
   conflictChoices: Record<string, CoreFileConflictChoice>;
+  fileConflictChoices?: Record<string, FileConflictChoice>;
+}
+
+export interface NonTransferableChatMetadata {
+  pictures: number;
+  cards: number;
+  ratings: number;
 }
 
 export interface LocalToCloudPreview {
@@ -171,6 +188,7 @@ export interface LocalToCloudPreview {
   totalItems: number;
   excludedTrashedCount: number;
   excludedForgottenLinesCount: number;
+  nonTransferableMetadata: NonTransferableChatMetadata;
   conflicts: LocalToCloudConflict[];
   stricterPrivacyCount: number;
   canResume: boolean;
@@ -312,6 +330,20 @@ export interface CloudMigrationAdapter {
     signal?: AbortSignal;
     assertCurrent: () => void;
   }): Promise<{ saved: boolean; skippedReason?: string }>;
+  readVerificationReceipt?(params: {
+    ownerId: string;
+    cloudVaultKey: string;
+    vaultOwnerToken: string;
+    signal?: AbortSignal;
+    assertCurrent: () => void;
+  }): Promise<LocalMigrationVerificationReceipt | null>;
+  saveVerificationReceipt?(params: {
+    ownerId: string;
+    cloudVaultKey: string;
+    vaultOwnerToken: string;
+    receipt: LocalMigrationVerificationReceipt;
+    assertCurrent: () => void;
+  }): Promise<{ saved: boolean }>;
   invalidateCaches?(ownerId: string): void;
 }
 
@@ -327,6 +359,7 @@ export interface LocalToCloudMigrationInput {
 
 export interface LocalToCloudMigrationOptions extends LocalToCloudMigrationInput {
   conflictChoices?: Partial<Record<LocalFileName, CoreFileConflictChoice>>;
+  fileConflictChoices?: Record<string, FileConflictChoice>;
   onProgress?: (progress: LocalToCloudProgress) => void;
   resume?: boolean;
 }
@@ -342,6 +375,83 @@ function defaultCheckpointStorage(): CheckpointStorageLike | null {
 
 export function checkpointKeyForOwner(ownerId: string): string {
   return `${MIGRATION_CHECKPOINT_PREFIX}${ownerId}`;
+}
+
+export function pausedSchedulesKeyForOwner(ownerId: string): string {
+  return `${MIGRATION_PAUSED_SCHEDULES_PREFIX}${ownerId}`;
+}
+
+/** Return a stable non-sensitive device identifier stored outside the local vault DB. */
+export function getOrCreateMigrationDeviceId(
+  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
+): string {
+  if (!storage) return "desktop-ephemeral";
+  try {
+    const existing = storage.getItem(MIGRATION_DEVICE_ID_KEY)?.trim();
+    if (existing) return existing;
+    const next =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `dev_${crypto.randomUUID()}`
+        : `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    storage.setItem(MIGRATION_DEVICE_ID_KEY, next);
+    return next;
+  } catch {
+    return "desktop-ephemeral";
+  }
+}
+
+export function loadMigratedPausedScheduleIds(
+  ownerId: string,
+  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
+): string[] {
+  if (!ownerId || !storage) return [];
+  try {
+    const raw = storage.getItem(pausedSchedulesKeyForOwner(ownerId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? [...new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0))]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addMigratedPausedScheduleId(
+  ownerId: string,
+  scheduleId: string,
+  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
+): string[] {
+  if (!ownerId || !scheduleId || !storage) return [];
+  const current = loadMigratedPausedScheduleIds(ownerId, storage);
+  if (current.includes(scheduleId)) return current;
+  const next = [...current, scheduleId];
+  try {
+    storage.setItem(pausedSchedulesKeyForOwner(ownerId), JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors.
+  }
+  return next;
+}
+
+export function isSchedulePausedLocally(
+  ownerId: string,
+  scheduleId: string,
+  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
+): boolean {
+  return loadMigratedPausedScheduleIds(ownerId, storage).includes(scheduleId);
+}
+
+export function clearMigratedPausedScheduleIds(
+  ownerId: string,
+  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
+): void {
+  if (!ownerId || !storage) return;
+  try {
+    storage.removeItem(pausedSchedulesKeyForOwner(ownerId));
+  } catch {
+    // Ignore storage errors.
+  }
 }
 
 function itemKey(category: MigrationCategory, itemId: string): string {
@@ -392,6 +502,102 @@ export async function toCloudSessionId(localChatId: string): Promise<string> {
   const digest = (await sha256Hex(clean)).slice(0, 16);
   const prefix = candidate.slice(0, 230).replace(/_+$/, "") || "local";
   return `${prefix}_${digest}`;
+}
+
+/** Deterministic session ID for one ordered part of a split chat session. */
+export function toCloudSessionPartId(baseSessionId: string, part: number, total: number): string {
+  const suffix = `_p${part}_of_${total}`;
+  const maxPrefix = 256 - suffix.length;
+  const prefix = baseSessionId.slice(0, maxPrefix);
+  return `${prefix}${suffix}`;
+}
+
+/** Deterministic hash distinguishing schedules that share the same title. */
+export async function computeScheduleDedupHash(schedule: LocalSchedule): Promise<string> {
+  const canonical = JSON.stringify([
+    schedule.id,
+    schedule.title.trim(),
+    schedule.prompt.trim(),
+    schedule.repeat,
+    schedule.nextAt.trim(),
+  ]);
+  return (await sha256Hex(`schedule:${canonical}`)).slice(0, 16);
+}
+
+/** Compute the chained SHA-256 chunk hash used by pod_files `receivedHash`. */
+export async function computePodFileChainHash(bytes: Uint8Array): Promise<string> {
+  let chain = new Uint8Array(32);
+  for (let offset = 0; offset < bytes.byteLength; offset += MIGRATION_FILE_CHUNK_BYTES) {
+    const slice = bytes.subarray(offset, Math.min(bytes.byteLength, offset + MIGRATION_FILE_CHUNK_BYTES));
+    const sliceCopy = new Uint8Array(slice.byteLength);
+    sliceCopy.set(slice);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", sliceCopy));
+    const input = new Uint8Array(64);
+    input.set(chain);
+    input.set(digest, 32);
+    chain = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+  }
+  return toHex(chain);
+}
+
+function splitFileNameAndExt(name: string): { stem: string; ext: string } {
+  const lastDot = name.lastIndexOf(".");
+  if (lastDot <= 0) return { stem: name, ext: "" };
+  return { stem: name.slice(0, lastDot), ext: name.slice(lastDot) };
+}
+
+function resolveNonCollidingRename(
+  originalPath: string,
+  entriesByPath: ReadonlyMap<string, FileEntry>,
+): { name: string; path: string } {
+  const lastSlash = originalPath.lastIndexOf("/");
+  const prefix = lastSlash >= 0 ? originalPath.slice(0, lastSlash + 1) : "";
+  const fileName = lastSlash >= 0 ? originalPath.slice(lastSlash + 1) : originalPath;
+  const { stem, ext } = splitFileNameAndExt(fileName);
+  for (let index = 1; index < 1000; index += 1) {
+    const label = index === 1 ? "(from this computer)" : `(from this computer ${index})`;
+    const candidateName = `${stem} ${label}${ext}`;
+    const candidatePath = `${prefix}${candidateName}`;
+    if (!entriesByPath.has(candidatePath)) {
+      return { name: candidateName, path: candidatePath };
+    }
+  }
+  const fallbackName = `${stem} (${Date.now().toString(36)})${ext}`;
+  return { name: fallbackName, path: `${prefix}${fallbackName}` };
+}
+
+async function detectCloudFileDiff(
+  item: LocalItem,
+  existing: FileEntry,
+  reader: ReadOnlyLocalMigrationReader,
+): Promise<boolean> {
+  if (item.size !== existing.size) return true;
+  const expectedHash = (existing.receivedHash || "").trim().toLowerCase();
+  if (!expectedHash) return false;
+  const bytes = await reader.readLibraryFile(item.id);
+  if (bytes.byteLength !== existing.size) return true;
+  const actualHash = await computePodFileChainHash(bytes);
+  return actualHash.toLowerCase() !== expectedHash;
+}
+
+function countChatNonTransferableMetadata(messages: readonly LocalChatMessage[]): NonTransferableChatMetadata {
+  let pictures = 0;
+  let cards = 0;
+  let ratings = 0;
+  for (const message of messages) {
+    if (Array.isArray(message.attachments)) {
+      for (const attachment of message.attachments) {
+        if (attachment.pictureId || attachment.picture) pictures += 1;
+      }
+    }
+    if (Array.isArray(message.cards) && message.cards.length > 0) {
+      cards += message.cards.length;
+    }
+    if (message.rating === "up" || message.rating === "down") {
+      ratings += 1;
+    }
+  }
+  return { pictures, cards, ratings };
 }
 
 /** Match `chat_aad("one_adk_sessions", "payload", f"{app_name}/{session_id}")`. */
@@ -508,6 +714,7 @@ export async function sealLocalChatSessionForCloud(params: {
   chat: LocalChatSummary;
   messages: LocalChatMessage[];
   sessionId?: string;
+  maxPayloadBytes?: number;
 }): Promise<SealedMigrationChatSession> {
   const sessionId = params.sessionId ?? (await toCloudSessionId(params.chat.id));
   const document = buildAdkSessionDocument({
@@ -548,7 +755,8 @@ export async function sealLocalChatSessionForCloud(params: {
         algorithm: "aes-256-gcm",
       }),
     ).byteLength;
-    if (payloadJsonBytes > MAX_SEALED_SESSION_BYTES) {
+    const limit = params.maxPayloadBytes ?? MAX_SEALED_SESSION_BYTES;
+    if (payloadJsonBytes > limit) {
       throw new Error("MIGRATION_SESSION_TOO_LARGE");
     }
     return {
@@ -565,6 +773,108 @@ export async function sealLocalChatSessionForCloud(params: {
   } finally {
     chatKeyBytes.fill(0);
   }
+}
+
+/**
+ * Seal a local chat into one session when it fits under 1 MB, or split it
+ * deterministically into ordered `<title> (Part i of N)` chunks when larger.
+ */
+export async function sealLocalChatSessionsForCloud(params: {
+  ownerId: string;
+  cloudVaultKey: string;
+  chat: LocalChatSummary;
+  messages: LocalChatMessage[];
+  baseSessionId?: string;
+  maxPayloadBytes?: number;
+}): Promise<SealedMigrationChatSession[]> {
+  const baseSessionId = params.baseSessionId ?? (await toCloudSessionId(params.chat.id));
+  const limit = params.maxPayloadBytes ?? MAX_SEALED_SESSION_BYTES;
+  try {
+    const single = await sealLocalChatSessionForCloud({
+      ownerId: params.ownerId,
+      cloudVaultKey: params.cloudVaultKey,
+      chat: params.chat,
+      messages: params.messages,
+      sessionId: baseSessionId,
+      maxPayloadBytes: limit,
+    });
+    return [single];
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "MIGRATION_SESSION_TOO_LARGE") {
+      throw error;
+    }
+  }
+
+  const packLimit = Math.max(2048, limit - SESSION_CHUNK_TITLE_MARGIN_BYTES);
+  const messageSlices: LocalChatMessage[][] = [];
+  let start = 0;
+
+  while (start < params.messages.length) {
+    const singleMsg = params.messages[start]!;
+    const probeSessionId = toCloudSessionPartId(baseSessionId, messageSlices.length + 1, 999);
+    try {
+      await sealLocalChatSessionForCloud({
+        ownerId: params.ownerId,
+        cloudVaultKey: params.cloudVaultKey,
+        chat: { ...params.chat, title: `${params.chat.title || "Local chat"} (Part 999 of 999)` },
+        messages: [singleMsg],
+        sessionId: probeSessionId,
+        maxPayloadBytes: limit,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === "MIGRATION_SESSION_TOO_LARGE") {
+        throw new Error(`MIGRATION_SINGLE_MESSAGE_TOO_LARGE:${params.chat.id}:${singleMsg.id}`);
+      }
+      throw error;
+    }
+
+    let low = start + 1;
+    let high = params.messages.length;
+    let bestEnd = start + 1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      try {
+        await sealLocalChatSessionForCloud({
+          ownerId: params.ownerId,
+          cloudVaultKey: params.cloudVaultKey,
+          chat: { ...params.chat, title: `${params.chat.title || "Local chat"} (Part 999 of 999)` },
+          messages: params.messages.slice(start, mid),
+          sessionId: probeSessionId,
+          maxPayloadBytes: packLimit,
+        });
+        bestEnd = mid;
+        low = mid + 1;
+      } catch (error) {
+        if (error instanceof Error && error.message === "MIGRATION_SESSION_TOO_LARGE") {
+          high = mid - 1;
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    messageSlices.push(params.messages.slice(start, bestEnd));
+    start = bestEnd;
+  }
+
+  const totalParts = messageSlices.length;
+  const baseTitle = (params.chat.title || "Local chat").trim().slice(0, 140);
+  const sealedParts: SealedMigrationChatSession[] = [];
+  for (let i = 0; i < totalParts; i += 1) {
+    const partNumber = i + 1;
+    const partSessionId = toCloudSessionPartId(baseSessionId, partNumber, totalParts);
+    const partTitle = `${baseTitle} (Part ${partNumber} of ${totalParts})`;
+    const sealed = await sealLocalChatSessionForCloud({
+      ownerId: params.ownerId,
+      cloudVaultKey: params.cloudVaultKey,
+      chat: { ...params.chat, title: partTitle },
+      messages: messageSlices[i]!,
+      sessionId: partSessionId,
+      maxPayloadBytes: limit,
+    });
+    sealedParts.push(sealed);
+  }
+  return sealedParts;
 }
 
 /** Open a sealed migration session tuple with the cloud vault key (used for verification tests). */
@@ -792,6 +1102,8 @@ export function loadMigrationCheckpoint(
     return {
       schemaVersion: 1,
       ownerId,
+      ...(typeof parsed.migrationId === "string" ? { migrationId: parsed.migrationId } : {}),
+      ...(typeof parsed.sourceDeviceId === "string" ? { sourceDeviceId: parsed.sourceDeviceId } : {}),
       verificationStatus: parsed.verificationStatus ?? "not_started",
       startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : new Date().toISOString(),
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
@@ -808,6 +1120,10 @@ export function loadMigrationCheckpoint(
       conflictChoices:
         parsed.conflictChoices && typeof parsed.conflictChoices === "object"
           ? { ...parsed.conflictChoices }
+          : {},
+      fileConflictChoices:
+        parsed.fileConflictChoices && typeof parsed.fileConflictChoices === "object"
+          ? { ...parsed.fileConflictChoices }
           : {},
     };
   } catch {
@@ -826,6 +1142,8 @@ export function saveMigrationCheckpoint(
       JSON.stringify({
         schemaVersion: 1,
         ownerId: checkpoint.ownerId,
+        ...(checkpoint.migrationId ? { migrationId: checkpoint.migrationId } : {}),
+        ...(checkpoint.sourceDeviceId ? { sourceDeviceId: checkpoint.sourceDeviceId } : {}),
         verificationStatus: checkpoint.verificationStatus,
         startedAt: checkpoint.startedAt,
         updatedAt: checkpoint.updatedAt,
@@ -837,6 +1155,9 @@ export function saveMigrationCheckpoint(
         items: checkpoint.items,
         folderIdMap: checkpoint.folderIdMap,
         conflictChoices: checkpoint.conflictChoices,
+        ...(checkpoint.fileConflictChoices && Object.keys(checkpoint.fileConflictChoices).length > 0
+          ? { fileConflictChoices: checkpoint.fileConflictChoices }
+          : {}),
       }),
     );
   } catch {
@@ -944,8 +1265,11 @@ async function listCloudLibraryByPath(
         method: "GET",
         cache: "no-store",
         signal,
+        allowCloudDuringLocalWorkspace: true,
       });
-      if (!response.ok) break;
+      if (!response.ok) {
+        throw new Error(`CLOUD_PREVIEW_READ_FAILED:files:${response.status}`);
+      }
       const body = (await response.json()) as { entries?: FileEntry[]; cursor?: string };
       for (const entry of body.entries ?? []) {
         if (entry.state !== "ready") continue;
@@ -969,22 +1293,27 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
     async readState({ ownerId, cloudVaultKey, vaultOwnerToken, signal, assertCurrent }) {
       assertCurrent();
       const existingSessionIds = new Set<string>();
-      const chatHeaders = await oneChatKeyHeaders(cloudVaultKey).catch(() => ({}));
+      const chatHeaders = await oneChatKeyHeaders(cloudVaultKey);
       const convResp = await ApiService.ownerPodRequest(
         `agent-chat/conversations/${encodeURIComponent(ownerId)}?limit=20`,
-        { method: "GET", cache: "no-store", headers: chatHeaders, signal },
-      ).catch(() => null);
-      if (convResp?.ok) {
-        const body = (await convResp.json()) as { conversations?: Array<{ id?: string }> };
-        for (const row of body.conversations ?? []) {
-          if (typeof row.id === "string" && row.id) existingSessionIds.add(row.id);
-        }
+        {
+          method: "GET",
+          cache: "no-store",
+          headers: chatHeaders,
+          signal,
+          allowCloudDuringLocalWorkspace: true,
+        },
+      );
+      if (!convResp.ok) {
+        throw new Error(`CLOUD_PREVIEW_READ_FAILED:chats:${convResp.status}`);
+      }
+      const convBody = (await convResp.json()) as { conversations?: Array<{ id?: string }> };
+      for (const row of convBody.conversations ?? []) {
+        if (typeof row.id === "string" && row.id) existingSessionIds.add(row.id);
       }
 
       assertCurrent();
-      const library = await listCloudLibraryByPath(assertCurrent, signal).catch(() => ({
-        entriesByPath: new Map<string, FileEntry>(),
-      }));
+      const library = await listCloudLibraryByPath(assertCurrent, signal);
 
       assertCurrent();
       const rawMemoryDomain = await PkmDomainResourceService.getStaleFirst({
@@ -994,7 +1323,8 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         vaultOwnerToken,
         forceRefresh: true,
         backgroundRefresh: false,
-      }).catch(() => null);
+        allowCloudDuringLocalWorkspace: true,
+      });
       const v3 = readMemoryV3(rawMemoryDomain?.data?.[MEMORY_V3_SLOT]);
       const sensitivitySlot = readMemorySensitivity(rawMemoryDomain?.data?.[MEMORY_SENSITIVITY_SLOT]);
       const forgottenTombstones = Array.from(
@@ -1012,16 +1342,17 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
           vaultOwnerToken,
           docId,
           forceRefresh: true,
-        }).catch(() => null);
+          allowCloudDuringLocalWorkspace: true,
+        });
         const slug = docId.replace(/\.md$/, "");
         const privacyLevel: MigrationPrivacyLevel =
           pageSensitivity[slug] === "standard" ? "standard" : "private";
         coreFiles[docId] = {
-          markdown: doc?.isDefaultTemplate ? "" : (doc?.storedMarkdown ?? ""),
-          storedMarkdown: doc?.storedMarkdown ?? "",
-          persisted: Boolean(doc?.persisted),
-          isDefaultTemplate: Boolean(doc?.isDefaultTemplate),
-          updatedAt: doc?.updatedAt ?? null,
+          markdown: doc.isDefaultTemplate ? "" : doc.storedMarkdown,
+          storedMarkdown: doc.storedMarkdown,
+          persisted: Boolean(doc.persisted),
+          isDefaultTemplate: Boolean(doc.isDefaultTemplate),
+          updatedAt: doc.updatedAt ?? null,
           privacyLevel,
         };
       }
@@ -1034,7 +1365,8 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         vaultOwnerToken,
         forceRefresh: true,
         backgroundRefresh: false,
-      }).catch(() => null);
+        allowCloudDuringLocalWorkspace: true,
+      });
       const existingTaskIds = new Set(
         readTodoListState(todosSnapshot?.data ?? null).tasks.map((task) => task.id),
       );
@@ -1046,18 +1378,20 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         method: "GET",
         cache: "no-store",
         signal,
-      }).catch(() => null);
-      if (tasksResp?.ok) {
-        const body = (await tasksResp.json()) as {
-          tasks?: Array<{ title?: string; request_id?: string }>;
-        };
-        for (const row of body.tasks ?? []) {
-          if (typeof row.request_id === "string" && row.request_id) {
-            existingScheduleRequestIds.add(row.request_id);
-          }
-          if (typeof row.title === "string" && row.title.trim()) {
-            existingScheduleTitles.add(row.title.trim().toLowerCase());
-          }
+        allowCloudDuringLocalWorkspace: true,
+      });
+      if (!tasksResp.ok) {
+        throw new Error(`CLOUD_PREVIEW_READ_FAILED:schedules:${tasksResp.status}`);
+      }
+      const tasksBody = (await tasksResp.json()) as {
+        tasks?: Array<{ title?: string; request_id?: string }>;
+      };
+      for (const row of tasksBody.tasks ?? []) {
+        if (typeof row.request_id === "string" && row.request_id) {
+          existingScheduleRequestIds.add(row.request_id);
+        }
+        if (typeof row.title === "string" && row.title.trim()) {
+          existingScheduleTitles.add(row.title.trim().toLowerCase());
         }
       }
 
@@ -1084,6 +1418,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessions: [session] }),
+        allowCloudDuringLocalWorkspace: true,
       });
       assertCurrent();
       if (!response.ok) {
@@ -1109,6 +1444,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
           folder: true,
           request_id: requestId,
         }),
+        allowCloudDuringLocalWorkspace: true,
       });
       assertCurrent();
       if (!response.ok) {
@@ -1129,6 +1465,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
           size: bytes.byteLength,
           request_id: requestId,
         }),
+        allowCloudDuringLocalWorkspace: true,
       });
       assertCurrent();
       if (!createResponse.ok) {
@@ -1161,6 +1498,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
             signal,
             headers: { "Content-Type": "application/octet-stream" },
             body: chunkBody.buffer,
+            allowCloudDuringLocalWorkspace: true,
           },
         );
         assertCurrent();
@@ -1174,6 +1512,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ file_id: entry.id }),
+        allowCloudDuringLocalWorkspace: true,
       });
       assertCurrent();
       if (!completeResponse.ok) {
@@ -1190,6 +1529,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
       markdown,
       expectedStoredMarkdown,
       expectedPersisted,
+      privacyLevel,
       assertCurrent,
     }) {
       assertCurrent();
@@ -1201,6 +1541,8 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         markdown,
         expectedStoredMarkdown,
         expectedPersisted,
+        privacyLevel,
+        allowCloudDuringLocalWorkspace: true,
         beforeEffect: async () => {
           assertCurrent();
         },
@@ -1215,7 +1557,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
     async createTask({ ownerId, cloudVaultKey, vaultOwnerToken, taskId, sourceId, task, assertCurrent }) {
       assertCurrent();
       const [datePart, timePart] = (task.dueAt || "").split("T");
-      const { result } = await createTodo(
+      const { task: createdTask, result } = await createTodo(
         {
           id: taskId,
           title: task.title,
@@ -1230,9 +1572,25 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
           userId: ownerId,
           vaultKey: cloudVaultKey,
           vaultOwnerToken,
+          allowCloudDuringLocalWorkspace: true,
         },
       );
-      return { saved: result.success };
+      if (!result.success) {
+        return { saved: false };
+      }
+      if (task.completed) {
+        assertCurrent();
+        const statusResult = await TodoListPkmService.setStatus({
+          userId: ownerId,
+          vaultKey: cloudVaultKey,
+          vaultOwnerToken,
+          allowCloudDuringLocalWorkspace: true,
+          task: createdTask,
+          status: "done",
+        });
+        return { saved: statusResult.success };
+      }
+      return { saved: true };
     },
 
     async createSchedule({ requestId, schedule, signal, assertCurrent }) {
@@ -1247,6 +1605,7 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         method: "POST",
         signal,
         headers: { "Content-Type": "application/json" },
+        allowCloudDuringLocalWorkspace: true,
         body: JSON.stringify({
           request_id: requestId,
           title: schedule.title.trim().slice(0, 80) || "Scheduled prompt",
@@ -1272,6 +1631,34 @@ export function createDefaultCloudMigrationAdapter(): CloudMigrationAdapter {
         throw new Error(`POD_SCHEDULE_CREATE_FAILED:${response.status}`);
       }
       return { saved: true };
+    },
+
+    async readVerificationReceipt({ ownerId, cloudVaultKey, vaultOwnerToken, assertCurrent }) {
+      assertCurrent();
+      const snapshot = await PkmDomainResourceService.getStaleFirst({
+        userId: ownerId,
+        domain: TODO_LIST_PKM_DOMAIN,
+        vaultKey: cloudVaultKey,
+        vaultOwnerToken,
+        forceRefresh: true,
+        backgroundRefresh: false,
+        allowCloudDuringLocalWorkspace: true,
+      });
+      return readLocalMigrationReceipt(snapshot?.data ?? null);
+    },
+
+    async saveVerificationReceipt({ ownerId, cloudVaultKey, vaultOwnerToken, receipt, assertCurrent }) {
+      assertCurrent();
+      const result = await TodoListPkmService.saveLocalMigrationReceipt(
+        {
+          userId: ownerId,
+          vaultKey: cloudVaultKey,
+          vaultOwnerToken,
+          allowCloudDuringLocalWorkspace: true,
+        },
+        receipt,
+      );
+      return { saved: result.success };
     },
 
     invalidateCaches(ownerId) {
@@ -1376,6 +1763,116 @@ function hasMemoryV2Differences(localText: string, cloudText: string): boolean {
 }
 
 /**
+ * Run on any signed-in device with an unlocked cloud vault. If a pending
+ * migration receipt originated from a different device ID, mark it verified.
+ */
+export async function verifyCloudMigrationOnSecondDevice(params: {
+  ownerId: string;
+  cloudVaultKey: string;
+  vaultOwnerToken: string;
+  cloudAdapter?: CloudMigrationAdapter;
+  checkpointStorage?: CheckpointStorageLike;
+  signal?: AbortSignal;
+}): Promise<{ verified: boolean; receipt: LocalMigrationVerificationReceipt | null }> {
+  const cloud = params.cloudAdapter ?? createDefaultCloudMigrationAdapter();
+  const storage = params.checkpointStorage ?? defaultCheckpointStorage();
+  if (!cloud.readVerificationReceipt || !cloud.saveVerificationReceipt) {
+    return { verified: false, receipt: null };
+  }
+  const vaultEpoch = snapshotVaultSessionEpoch();
+  const assertCurrent = makeSessionGuard({
+    ownerId: params.ownerId,
+    cloudVaultKey: params.cloudVaultKey,
+    vaultEpoch,
+    signal: params.signal,
+  });
+  assertCurrent();
+  const receipt = await cloud.readVerificationReceipt({
+    ownerId: params.ownerId,
+    cloudVaultKey: params.cloudVaultKey,
+    vaultOwnerToken: params.vaultOwnerToken,
+    signal: params.signal,
+    assertCurrent,
+  });
+  if (!receipt) return { verified: false, receipt: null };
+  const thisDeviceId = getOrCreateMigrationDeviceId(storage);
+  if (receipt.verifiedAt && receipt.verifiedByDeviceId) {
+    return { verified: true, receipt };
+  }
+  if (receipt.sourceDeviceId === thisDeviceId) {
+    return { verified: false, receipt };
+  }
+  const updatedReceipt: LocalMigrationVerificationReceipt = {
+    ...receipt,
+    verifiedByDeviceId: thisDeviceId,
+    verifiedAt: new Date().toISOString(),
+  };
+  assertCurrent();
+  const saved = await cloud.saveVerificationReceipt({
+    ownerId: params.ownerId,
+    cloudVaultKey: params.cloudVaultKey,
+    vaultOwnerToken: params.vaultOwnerToken,
+    receipt: updatedReceipt,
+    assertCurrent,
+  });
+  return { verified: saved.saved, receipt: saved.saved ? updatedReceipt : receipt };
+}
+
+/**
+ * Poll the cloud verification receipt from the first computer and promote
+ * `awaiting_second_device_verification` to `verified_on_second_device` once confirmed.
+ */
+export async function checkMigrationVerificationReceipt(params: {
+  ownerId: string;
+  cloudVaultKey: string;
+  vaultOwnerToken: string;
+  cloudAdapter?: CloudMigrationAdapter;
+  checkpointStorage?: CheckpointStorageLike;
+  signal?: AbortSignal;
+}): Promise<{ verified: boolean; checkpoint: LocalToCloudCheckpoint | null }> {
+  const cloud = params.cloudAdapter ?? createDefaultCloudMigrationAdapter();
+  const storage = params.checkpointStorage ?? defaultCheckpointStorage();
+  const checkpoint = loadMigrationCheckpoint(params.ownerId, storage);
+  if (!checkpoint) return { verified: false, checkpoint: null };
+  if (checkpoint.verificationStatus === "verified_on_second_device") {
+    return { verified: true, checkpoint };
+  }
+  if (!cloud.readVerificationReceipt) {
+    return { verified: false, checkpoint };
+  }
+  const vaultEpoch = snapshotVaultSessionEpoch();
+  const assertCurrent = makeSessionGuard({
+    ownerId: params.ownerId,
+    cloudVaultKey: params.cloudVaultKey,
+    vaultEpoch,
+    signal: params.signal,
+  });
+  assertCurrent();
+  const receipt = await cloud.readVerificationReceipt({
+    ownerId: params.ownerId,
+    cloudVaultKey: params.cloudVaultKey,
+    vaultOwnerToken: params.vaultOwnerToken,
+    signal: params.signal,
+    assertCurrent,
+  });
+  if (!receipt || !receipt.verifiedAt || !receipt.verifiedByDeviceId) {
+    return { verified: false, checkpoint };
+  }
+  if (checkpoint.migrationId && receipt.migrationId !== checkpoint.migrationId) {
+    return { verified: false, checkpoint };
+  }
+  if (receipt.verifiedByDeviceId === (checkpoint.sourceDeviceId ?? getOrCreateMigrationDeviceId(storage))) {
+    return { verified: false, checkpoint };
+  }
+  const updated = confirmSecondDeviceVerification(
+    params.ownerId,
+    "Second device",
+    storage,
+  );
+  return { verified: Boolean(updated), checkpoint: updated };
+}
+
+/**
  * Read-only preview of all eligible local items, exclusions (trashed/forgotten),
  * privacy preservation notes, and conflicts against current cloud state.
  */
@@ -1420,8 +1917,20 @@ export async function previewLocalToCloudMigration(
   const conflicts: LocalToCloudConflict[] = [];
   let excludedForgottenLinesCount = 0;
   let stricterPrivacyCount = 0;
+  const nonTransferableMetadata: NonTransferableChatMetadata = {
+    pictures: 0,
+    cards: 0,
+    ratings: 0,
+  };
 
   for (const chat of chats) {
+    assertCurrent();
+    const messages = await reader.openChat(chat.id);
+    const meta = countChatNonTransferableMetadata(messages);
+    nonTransferableMetadata.pictures += meta.pictures;
+    nonTransferableMetadata.cards += meta.cards;
+    nonTransferableMetadata.ratings += meta.ratings;
+
     const cloudSessionId = await toCloudSessionId(chat.id);
     if (cloudState.existingSessionIds.has(cloudSessionId)) {
       conflicts.push({
@@ -1438,17 +1947,32 @@ export async function previewLocalToCloudMigration(
 
   for (const item of [...folders, ...files]) {
     const itemPath = pathMap.get(item.id) ?? item.name;
-    if (cloudState.library.entriesByPath.has(itemPath)) {
+    const existing = cloudState.library.entriesByPath.get(itemPath);
+    if (!existing) continue;
+    if (item.kind === "folder") {
       conflicts.push({
         id: `conflict-lib-${item.id}`,
-        category: item.kind === "folder" ? "folders" : "files",
+        category: "folders",
         localId: item.id,
         label: itemPath,
         kind: "duplicate_file",
-        detail: "A matching path already exists in cloud Files.",
+        detail: "A matching folder already exists in cloud Files and will be reused.",
         requiresChoice: false,
       });
+      continue;
     }
+    const differs = await detectCloudFileDiff(item, existing, reader);
+    conflicts.push({
+      id: `conflict-lib-${item.id}`,
+      category: "files",
+      localId: item.id,
+      label: itemPath,
+      kind: "duplicate_file",
+      detail: differs
+        ? "A file at this path has different content. Choose what to keep."
+        : "An identical file already exists in cloud Files and will be skipped.",
+      requiresChoice: differs,
+    });
   }
 
   const eligibleCoreFiles: LocalFile[] = [];
@@ -1502,13 +2026,9 @@ export async function previewLocalToCloudMigration(
   for (const schedule of plans.schedules) {
     const requestId = deterministicRequestId(
       "local-mig-sched",
-      await sha256Hex(`schedule:${schedule.id}`),
+      await computeScheduleDedupHash(schedule),
     );
-    const titleLower = schedule.title.trim().toLowerCase();
-    if (
-      cloudState.existingScheduleRequestIds.has(requestId) ||
-      (titleLower && cloudState.existingScheduleTitles.has(titleLower))
-    ) {
+    if (cloudState.existingScheduleRequestIds.has(requestId)) {
       conflicts.push({
         id: `conflict-sched-${schedule.id}`,
         category: "schedules",
@@ -1549,6 +2069,7 @@ export async function previewLocalToCloudMigration(
     totalItems,
     excludedTrashedCount: trashedIds.size,
     excludedForgottenLinesCount,
+    nonTransferableMetadata,
     conflicts,
     stricterPrivacyCount,
     canResume,
@@ -1593,22 +2114,38 @@ export async function runLocalToCloudMigration(
 
     const existing = options.resume ? loadMigrationCheckpoint(options.ownerId, storage) : null;
     const nowIso = new Date().toISOString();
+    const deviceId = getOrCreateMigrationDeviceId(storage);
+    const generatedMigrationId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `mig_${crypto.randomUUID()}`
+        : `mig_${Date.now().toString(36)}`;
     checkpoint = existing ?? {
       schemaVersion: 1,
       ownerId: options.ownerId,
+      migrationId: generatedMigrationId,
+      sourceDeviceId: deviceId,
       verificationStatus: "in_progress",
       startedAt: nowIso,
       updatedAt: nowIso,
       items: {},
       folderIdMap: { root: "root" },
       conflictChoices: {},
+      fileConflictChoices: {},
     };
+    if (!checkpoint.migrationId) checkpoint.migrationId = generatedMigrationId;
+    if (!checkpoint.sourceDeviceId) checkpoint.sourceDeviceId = deviceId;
     checkpoint.verificationStatus = "in_progress";
     checkpoint.updatedAt = nowIso;
     if (options.conflictChoices) {
       checkpoint.conflictChoices = {
         ...checkpoint.conflictChoices,
         ...options.conflictChoices,
+      };
+    }
+    if (options.fileConflictChoices) {
+      checkpoint.fileConflictChoices = {
+        ...(checkpoint.fileConflictChoices ?? {}),
+        ...options.fileConflictChoices,
       };
     }
     if (!checkpoint.folderIdMap.root) {
@@ -1715,24 +2252,38 @@ export async function runLocalToCloudMigration(
         continue;
       }
       try {
-        const sealed = await sealLocalChatSessionForCloud({
+        const sealedSessions = await sealLocalChatSessionsForCloud({
           ownerId: options.ownerId,
           cloudVaultKey: options.cloudVaultKey,
           chat,
           messages,
-          sessionId: cloudSessionId,
+          baseSessionId: cloudSessionId,
         });
-        assertCurrent();
-        const result = await cloud.importChatSession({
-          ownerId: options.ownerId,
-          cloudVaultKey: options.cloudVaultKey,
-          session: sealed,
-          signal: options.signal,
-          assertCurrent,
-        });
-        if (result.imported > 0) {
+        let importedAny = false;
+        let skippedAll = true;
+        for (const sealed of sealedSessions) {
+          if (cloudState.existingSessionIds.has(sealed.session_id)) {
+            continue;
+          }
+          assertCurrent();
+          const result = await cloud.importChatSession({
+            ownerId: options.ownerId,
+            cloudVaultKey: options.cloudVaultKey,
+            session: sealed,
+            signal: options.signal,
+            assertCurrent,
+          });
+          if (result.imported > 0) {
+            importedAny = true;
+            skippedAll = false;
+            cloudState.existingSessionIds.add(sealed.session_id);
+          } else {
+            cloudState.existingSessionIds.add(sealed.session_id);
+          }
+        }
+        if (importedAny) {
           recordItem("chats", chat.id, hash, "done", cloudSessionId);
-        } else {
+        } else if (skippedAll) {
           recordItem("chats", chat.id, hash, "skipped", cloudSessionId, "already_imported");
         }
       } catch (error) {
@@ -1763,8 +2314,12 @@ export async function runLocalToCloudMigration(
         emitProgress("running", "folders");
         continue;
       }
-      const parentCloudId =
-        (folder.folderId && checkpoint.folderIdMap[folder.folderId]) || "root";
+      if (folder.folderId && !checkpoint.folderIdMap[folder.folderId]) {
+        recordItem("folders", folder.id, hash, "failed", undefined, "parent_folder_failed");
+        emitProgress("running", "folders");
+        continue;
+      }
+      const parentCloudId = folder.folderId ? checkpoint.folderIdMap[folder.folderId]! : "root";
       try {
         const created = await cloud.createFolder({
           name: folder.name,
@@ -1796,25 +2351,62 @@ export async function runLocalToCloudMigration(
       }
       const filePath = pathMap.get(file.id) ?? file.name;
       const hash = (await sha256Hex(`file:${filePath}:${file.size}:${file.updatedAt}`)).slice(0, 16);
-      const existingCloudFile = cloudState.library.entriesByPath.get(filePath);
-      if (existingCloudFile && existingCloudFile.kind === "file") {
-        recordItem("files", file.id, hash, "skipped", existingCloudFile.id, "duplicate_file");
+      if (file.folderId && !checkpoint.folderIdMap[file.folderId]) {
+        recordItem("files", file.id, hash, "failed", undefined, "parent_folder_failed");
         emitProgress("running", "files");
         continue;
       }
-      const parentCloudId =
-        (file.folderId && checkpoint.folderIdMap[file.folderId]) || "root";
+      const parentCloudId = file.folderId ? checkpoint.folderIdMap[file.folderId]! : "root";
+      let uploadName = file.name;
+      let uploadPath = filePath;
+      const existingCloudFile = cloudState.library.entriesByPath.get(filePath);
+      if (existingCloudFile && existingCloudFile.kind === "file") {
+        let differs = false;
+        try {
+          differs = await detectCloudFileDiff(file, existingCloudFile, reader);
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          const reason = error instanceof Error ? error.message : "file_diff_check_failed";
+          recordItem("files", file.id, hash, "failed", undefined, reason);
+          emitProgress("running", "files");
+          continue;
+        }
+        if (!differs) {
+          recordItem("files", file.id, hash, "skipped", existingCloudFile.id, "duplicate_file");
+          emitProgress("running", "files");
+          continue;
+        }
+        const fileChoice = checkpoint.fileConflictChoices?.[file.id];
+        if (fileChoice === "keep_local_rename") {
+          const renamed = resolveNonCollidingRename(filePath, cloudState.library.entriesByPath);
+          uploadName = renamed.name;
+          uploadPath = renamed.path;
+        } else if (fileChoice === "keep_cloud") {
+          recordItem("files", file.id, hash, "skipped", existingCloudFile.id, "kept_cloud");
+          emitProgress("running", "files");
+          continue;
+        } else if (fileChoice === "skip") {
+          recordItem("files", file.id, hash, "skipped", existingCloudFile.id, "skipped_conflict");
+          emitProgress("running", "files");
+          continue;
+        } else {
+          recordItem("files", file.id, hash, "skipped", existingCloudFile.id, "conflict_choice_required");
+          emitProgress("running", "files");
+          continue;
+        }
+      }
       try {
         const bytes = await reader.readLibraryFile(file.id);
         assertCurrent();
         const uploaded = await cloud.uploadFile({
-          name: file.name,
+          name: uploadName,
           parent: parentCloudId,
           requestId: deterministicRequestId("local-mig-file", hash),
           bytes,
           signal: options.signal,
           assertCurrent,
         });
+        cloudState.library.entriesByPath.set(uploadPath, uploaded);
         recordItem("files", file.id, hash, "done", uploaded.id);
       } catch (error) {
         if (isAbortError(error)) throw error;
@@ -1928,23 +2520,23 @@ export async function runLocalToCloudMigration(
       emitProgress("running", "tasks");
     }
 
-    // 6. Schedules: deterministic request_id and title check prevent duplicates.
+    // 6. Schedules: deduplicate by canonical schedule hash (never title alone) and pause locally without mutating vault DB.
     for (const schedule of plans.schedules) {
       assertCurrent();
       await assertLocalUnlocked(reader);
       const settled = alreadySettled("schedules", schedule.id);
       if (settled) {
+        if (settled.status === "done" || settled.reason === "already_imported") {
+          addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
+        }
         byCategory.schedules.skipped += 1;
         emitProgress("running", "schedules");
         continue;
       }
-      const hash = (await sha256Hex(`schedule:${schedule.id}`)).slice(0, 16);
+      const hash = await computeScheduleDedupHash(schedule);
       const requestId = deterministicRequestId("local-mig-sched", hash);
-      const titleLower = schedule.title.trim().toLowerCase();
-      if (
-        cloudState.existingScheduleRequestIds.has(requestId) ||
-        (titleLower && cloudState.existingScheduleTitles.has(titleLower))
-      ) {
+      if (cloudState.existingScheduleRequestIds.has(requestId)) {
+        addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
         recordItem("schedules", schedule.id, hash, "skipped", requestId, "already_imported");
         emitProgress("running", "schedules");
         continue;
@@ -1958,9 +2550,12 @@ export async function runLocalToCloudMigration(
         });
         if (result.saved) {
           cloudState.existingScheduleRequestIds.add(requestId);
-          if (titleLower) cloudState.existingScheduleTitles.add(titleLower);
+          addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
           recordItem("schedules", schedule.id, hash, "done", requestId);
         } else {
+          if (result.skippedReason === "already_exists") {
+            addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
+          }
           recordItem(
             "schedules",
             schedule.id,
@@ -2007,6 +2602,21 @@ export async function runLocalToCloudMigration(
     checkpoint.completedAt = doneIso;
     checkpoint.updatedAt = doneIso;
     saveMigrationCheckpoint(checkpoint, storage);
+    if (cloud.saveVerificationReceipt && checkpoint.migrationId && checkpoint.sourceDeviceId) {
+      await cloud
+        .saveVerificationReceipt({
+          ownerId: options.ownerId,
+          cloudVaultKey: options.cloudVaultKey,
+          vaultOwnerToken: options.vaultOwnerToken,
+          receipt: {
+            migrationId: checkpoint.migrationId,
+            sourceDeviceId: checkpoint.sourceDeviceId,
+            completedAt: doneIso,
+          },
+          assertCurrent,
+        })
+        .catch(() => undefined);
+    }
     emitProgress("awaiting_second_device_verification", null);
 
     return {

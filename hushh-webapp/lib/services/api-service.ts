@@ -609,6 +609,12 @@ export type ApiFetchOptions = RequestInit & {
   beforeDispatch?: () => Promise<void>;
   /** Synchronous final check: no await may separate authority from dispatch. */
   isEffectCurrent?: () => boolean;
+  /**
+   * Explicit opt-in for signed-in cloud migration and placement checks that
+   * must reach the cloud while the local workspace is active. Ignored when
+   * signed out; normal local-workspace calls continue failing closed with 501.
+   */
+  allowCloudDuringLocalWorkspace?: boolean;
 };
 
 function withCurrentOwnerEffect(options: ApiFetchOptions, isCurrent?: () => boolean): ApiFetchOptions {
@@ -636,7 +642,9 @@ function apiFetch(
   options: ApiFetchOptions = {},
   streaming = false,
 ): Promise<Response> {
-  if (isLocalSession(AuthService.getCurrentUser() !== null)) return answerLocally(path, options);
+  const signedIn = AuthService.getCurrentUser() !== null;
+  const allowCloud = options.allowCloudDuringLocalWorkspace === true && signedIn;
+  if (!allowCloud && isLocalSession(signedIn)) return answerLocally(path, options);
   const response = performApiFetch(path, options, streaming);
   const isRead = !streaming && (options.method || "GET").toUpperCase() === "GET";
   return isRead ? trackRead(response) : response;
@@ -647,7 +655,7 @@ async function performApiFetch(
   options: ApiFetchOptions,
   streaming: boolean,
 ): Promise<Response> {
-  const { beforeDispatch, isEffectCurrent, timeoutMs: requestTimeoutMs, responseType, accountLifecycleOwnsAuthOutcome, authRefreshRetry, ...fetchOptions } = options;
+  const { beforeDispatch, isEffectCurrent, allowCloudDuringLocalWorkspace: _allowCloud, timeoutMs: requestTimeoutMs, responseType, accountLifecycleOwnsAuthOutcome, authRefreshRetry, ...fetchOptions } = options;
   const lifecyclePath = /^\/api\/account\/deletion-cleanup\?operation_id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path)
     ? "/api/account/deletion-cleanup" : path;
   if (accountLifecycleOwnsAuthOutcome && ![
@@ -4404,8 +4412,16 @@ export class ApiService {
     return response.json();
   }
 
-  static async getPersonalAgentStatus(options?: { signal?: AbortSignal }): Promise<PersonalAgentStatus> {
-    return readPersonalAgentStatus(await ApiService.getFirebaseToken(), ApiService.apiFetch, options);
+  static async getPersonalAgentStatus(options?: {
+    signal?: AbortSignal;
+    allowCloudDuringLocalWorkspace?: boolean;
+  }): Promise<PersonalAgentStatus> {
+    const allowCloud = options?.allowCloudDuringLocalWorkspace === true;
+    const fetchStatus = allowCloud
+      ? (path: string, init?: ApiFetchOptions) =>
+          ApiService.apiFetch(path, { ...init, allowCloudDuringLocalWorkspace: true })
+      : ApiService.apiFetch;
+    return readPersonalAgentStatus(await ApiService.getFirebaseToken(), fetchStatus, options);
   }
 
   private static routingHostingKey(
@@ -4437,6 +4453,7 @@ export class ApiService {
   static async getPersonalAgentStatusForRouting(options?: {
     fresh?: boolean;
     signal?: AbortSignal;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<PersonalAgentStatus> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     if (!principal || !isFirebaseSessionOwnerCurrent(principal)) throw new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED");
@@ -4456,11 +4473,22 @@ export class ApiService {
       // A scoped fetch cannot join a status request from an earlier auth episode.
       status = await readPersonalAgentStatus(token, (path, init) => {
         if (!current()) throw new Error("POD_OWNER_CHANGED");
-        return this.apiFetch(path, withCurrentOwnerEffect(init, current));
+        return this.apiFetch(
+          path,
+          withCurrentOwnerEffect(
+            options?.allowCloudDuringLocalWorkspace
+              ? { ...init, allowCloudDuringLocalWorkspace: true }
+              : init,
+            current,
+          ),
+        );
       }, options);
     } else {
       // An explicit signal avoids joining a status read from a retired episode.
-      status = await this.getPersonalAgentStatus({ signal: options?.signal ?? new AbortController().signal });
+      status = await this.getPersonalAgentStatus({
+        signal: options?.signal ?? new AbortController().signal,
+        allowCloudDuringLocalWorkspace: options?.allowCloudDuringLocalWorkspace,
+      });
     }
     if (!current()) throw new Error("POD_OWNER_CHANGED");
     const settled =
@@ -4911,7 +4939,7 @@ export class ApiService {
     }
   }
 
-  private static async ownerPodTransport(): Promise<
+  private static async ownerPodTransport(allowCloudDuringLocalWorkspace = false): Promise<
     import("./owner-pod-endpoint").OwnerPodTransport
   > {
     const principal = snapshotValidatedAuthSessionPrincipal();
@@ -4919,19 +4947,20 @@ export class ApiService {
     const current = () => isFirebaseSessionOwnerCurrent(principal);
     const firebaseIdToken = await ApiService.getFirebaseIdTokenForOwner(principal.ownerId);
     if (!current()) throw new Error("POD_OWNER_CHANGED");
+    const cloudFlag = allowCloudDuringLocalWorkspace ? { allowCloudDuringLocalWorkspace: true } : undefined;
     return {
       hub: (path, init) => {
         if (!current()) throw new Error("POD_OWNER_CHANGED");
         if (!firebaseIdToken) throw new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED");
         const headers = new Headers(init.headers);
         headers.set("Authorization", `Bearer ${firebaseIdToken}`);
-        return apiFetch(path, withCurrentOwnerEffect({ ...init, headers }, current));
+        return apiFetch(path, withCurrentOwnerEffect({ ...init, headers, ...cloudFlag }, current));
       },
       // Pods authenticate signed sessions, never hub/browser cookies.
       direct: (url, init) =>
         apiFetch(
           ApiService.rewriteLocalDevSandboxUrl(url),
-          withCurrentOwnerEffect({ ...init, credentials: "omit" }, current),
+          withCurrentOwnerEffect({ ...init, credentials: "omit", ...cloudFlag }, current),
         ),
     };
   }
@@ -4956,7 +4985,7 @@ export class ApiService {
   }
 
   /** Exact app routes only; content never falls back to the shared hub. */
-  static async ownerPodRequest(path: string, init: RequestInit = {}, streaming = false,
+  static async ownerPodRequest(path: string, init: ApiFetchOptions = {}, streaming = false,
     onChatAdmission?: (hushhId: string) => void, expectedHushhId?: string, isCurrent?: () => boolean): Promise<Response> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     if (!principal || !isFirebaseSessionOwnerCurrent(principal)) throw new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED");
@@ -4964,12 +4993,20 @@ export class ApiService {
     const current = () => isFirebaseSessionOwnerCurrent(principal)
       && isVaultSessionEpochCurrent(vaultEpoch) && (isCurrent?.() ?? true);
     if (!current()) throw new Error("POD_OWNER_CHANGED");
+    const allowCloud = init.allowCloudDuringLocalWorkspace === true;
     const access = await import("./pod-app-access");
     const fetchRequest = streaming ? (await import("./native-sse-fetch")).nativeStreamFetch : apiFetch;
     if (!current()) throw new Error("POD_OWNER_CHANGED");
     return access.ownerPodRequest(path, init, {
-      transport: () => this.ownerPodTransport(),
-      fetch: (url, options) => fetchRequest(ApiService.rewriteLocalDevSandboxUrl(url), withCurrentOwnerEffect(options, current)),
+      transport: () => this.ownerPodTransport(allowCloud),
+      fetch: (url, options) =>
+        fetchRequest(
+          ApiService.rewriteLocalDevSandboxUrl(url),
+          withCurrentOwnerEffect(
+            allowCloud ? { ...options, allowCloudDuringLocalWorkspace: true } : options,
+            current,
+          ),
+        ),
       onChatAdmission,
       isCurrent: current,
     }, expectedHushhId, principal.ownerId, vaultEpoch);
