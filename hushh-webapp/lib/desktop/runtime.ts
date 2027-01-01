@@ -4,10 +4,13 @@
 import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge } from "./models";
 import type { LocalAgentBridge } from "./agent";
+import type { LocalLibraryBridge } from "./library";
 import type { DesktopRelayBridge } from "./relay";
 import type { LocalVaultBridge } from "./vault";
 import type { DesktopBankBridge } from "./bank";
 import type { DesktopLocationBridge } from "./location";
+import type { DesktopNotifications } from "./notifications";
+import type { LocalVoiceBridge } from "./voice";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
@@ -31,7 +34,6 @@ export interface DesktopBridge {
   readonly bridgeVersion: typeof DESKTOP_BRIDGE_VERSION;
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
-  readonly marketplaceMultiDeviceReady?: boolean;
   readonly account: DesktopAccountBridge;
   /** Missing when this build has no model engine. */
   readonly models?: LocalModelsBridge;
@@ -45,8 +47,11 @@ export interface DesktopBridge {
   openExternalAuth(authorizeUrl: string): Promise<void>;
   readonly vault: LocalVaultBridge;
   readonly agent: LocalAgentBridge;
+  readonly library: LocalLibraryBridge;
   readonly bank: DesktopBankBridge;
   readonly location: DesktopLocationBridge;
+  readonly voice: LocalVoiceBridge;
+  readonly notifications: DesktopNotifications;
 }
 
 declare global {
@@ -97,14 +102,4 @@ export function isDesktopRuntime(): boolean {
 export function canSignIn(): boolean {
   const bridge = typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__;
   return Boolean(bridge && "account" in bridge);
-}
-
-/**
- * Desktop blocks automatic Information Marketplace recipient-key registration
- * until multi-device recipient-key sync and rewrap lands in Phase 2.
- * Without this guard, unlocking on a new computer rotates the active P-256
- * recipient key and breaks decryption on existing phones and browsers.
- */
-export function isDesktopMarketplaceMultiDeviceEnabled(): boolean {
-  return getDesktopBridge()?.marketplaceMultiDeviceReady === true;
 }

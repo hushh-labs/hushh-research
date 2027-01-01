@@ -4,6 +4,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 import type { DesktopCalls, DesktopEvents } from "../../../lib/desktop/calls";
+import type { DesktopPageQuestions } from "../../../lib/desktop/notifications";
 import type { DesktopBridge, DesktopPlatform } from "../../../lib/desktop/runtime";
 
 const PLATFORMS: Partial<Record<NodeJS.Platform, DesktopPlatform>> = {
@@ -25,6 +26,25 @@ const on =
     return () => void ipcRenderer.off(name, hear);
   };
 
+/** The app waits for the listener's answer, true once the page has shown the message. */
+const answers =
+  <Channel extends keyof DesktopPageQuestions>(channel: Channel) =>
+  (listener: (message: DesktopPageQuestions[Channel]["message"]) => boolean) => {
+    const stop = on(`notifications:${channel}`)(({ id, message }) => {
+      let shown = false;
+      try {
+        shown = listener(message) === true;
+      } finally {
+        void call("notifications:shown")(id, shown);
+      }
+    });
+    void call("notifications:listen")(channel, true);
+    return () => {
+      stop();
+      void call("notifications:listen")(channel, false);
+    };
+  };
+
 const bridge: Partial<DesktopBridge> = {
   bridgeVersion: 1,
   platform: PLATFORMS[process.platform],
@@ -43,6 +63,7 @@ const bridge: Partial<DesktopBridge> = {
     getStatus: call("models:status"),
     onStatus: on("models:status"),
     download: call("models:download"),
+    downloadVision: call("models:download-vision"),
     cancelDownload: call("models:cancel-download"),
     remove: call("models:remove"),
     select: call("models:select"),
@@ -56,6 +77,10 @@ const bridge: Partial<DesktopBridge> = {
     renewRecoveryKey: call("vault:renew-recovery-key"),
     confirmRecoveryKey: call("vault:confirm-recovery-key"),
     lock: call("vault:lock"),
+    backUp: call("vault:back-up"),
+    lastBackup: call("vault:last-backup"),
+    chooseBackup: call("vault:choose-backup"),
+    restore: call("vault:restore"),
     onState: on("vault:state"),
   },
   agent: {
@@ -65,6 +90,7 @@ const bridge: Partial<DesktopBridge> = {
     deleteChat: call("agent:delete-chat"),
     searchChats: call("agent:search-chats"),
     send: call("agent:send"),
+    readPicture: call("agent:read-picture"),
     regenerate: call("agent:regenerate"),
     deleteExchange: call("agent:delete-exchange"),
     rateReply: call("agent:rate-reply"),
@@ -77,8 +103,34 @@ const bridge: Partial<DesktopBridge> = {
     listPlans: call("agent:list-plans"),
     setTaskCompleted: call("agent:set-task-completed"),
     removePlan: call("agent:remove-plan"),
+    getFeed: call("agent:get-feed"),
+    hideFeedCard: call("agent:hide-feed-card"),
+    getWebSearch: call("agent:get-web-search"),
+    setWebSearch: call("agent:set-web-search"),
     onNotice: on("agent:notice"),
     onMessage: on("agent:message"),
+  },
+  library: {
+    list: call("library:list"),
+    add: call("library:add"),
+    createFolder: call("library:create-folder"),
+    read: call("library:read"),
+    readWords: call("library:read-words"),
+    rename: call("library:rename"),
+    move: call("library:move"),
+    trash: call("library:trash"),
+    restore: call("library:restore"),
+    remove: call("library:remove"),
+    search: call("library:search"),
+  },
+  voice: {
+    getStatus: call("voice:status"),
+    onStatus: on("voice:status"),
+    download: call("voice:download"),
+    cancelDownload: call("voice:cancel-download"),
+    remove: call("voice:remove"),
+    prepare: call("agent:prepare-listening"),
+    transcribe: call("agent:transcribe"),
   },
   getLocalPrincipalState: call("profile:state"),
   startLocal: call("profile:start"),
@@ -86,6 +138,14 @@ const bridge: Partial<DesktopBridge> = {
   location: {
     access: call("location:access"),
     change: call("location:change"),
+  },
+  notifications: {
+    prepare: call("notifications:prepare"),
+    start: call("notifications:start"),
+    clear: call("notifications:clear"),
+    clearRead: call("notifications:read"),
+    onPush: answers("push"),
+    onCall: answers("call"),
   },
   relay: {
     getStatus: call("relay:status"),

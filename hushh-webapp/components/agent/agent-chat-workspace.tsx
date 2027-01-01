@@ -450,6 +450,16 @@ import { SelectionChip } from "@/components/agent/selection-chip";
 import { AgentFollowUpSuggestions, visibleFollowUps } from "@/components/agent/agent-follow-up-suggestions";
 import { chatStructuredExperienceItems, latestConnectorActionId, latestMailQuickActionId } from "@/lib/agent/structured-experience-order";
 import { PuppyOneSurface } from "@/components/agent/puppy-one-surface";
+import {
+  resolveChatOrigin,
+  tagConversationsWithOrigin,
+  type ChatOrigin,
+} from "@/lib/agent/chat-origin-labels";
+import type { LocalChatSummary } from "@/lib/desktop/agent";
+import { openLocalWorkspace } from "@/lib/desktop/local-principal";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
+import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
+import type { LocalVaultState } from "@/lib/desktop/vault";
 import { isPuppyLiveOnBuild } from "@/lib/one/owner-cloud";
 import {
   PRIVATE_MEMORY_PREPARATION_EVENT_ID,
@@ -667,9 +677,13 @@ import {
 import { buildPendingEmailDraftContext, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
 import {
   attachPodChatLiveStream,
+  busyRetryDelayMs,
+  findRemoteQuestion,
+  holdMirrorUpdates,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
+  type PodChatTransportKind,
 } from "@/lib/services/pod-chat-live-mirror";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { createMailReplyBindings, isMailSourceId } from "@/lib/mail/mail-reply-binding";
@@ -2018,6 +2032,12 @@ function isMissingChat(error: unknown): boolean {
   return error instanceof Error && "status" in error && error.status === 404;
 }
 
+const REMOTE_QUESTION_WAIT_MS = [0, 500, 500, 1_000, 2_000, 4_000, 8_000] as const;
+const ANSWERED_QUESTION_WAIT_MS = [0, 250, 500, 1_000, 2_000, 4_000, 8_000] as const;
+/** How long an answer from another device waits for its question, for example while the agent is busy. */
+const REMOTE_QUESTION_HOLD_MS = 5_000;
+const CHAT_RELOAD_ATTEMPTS = 20;
+
 export function AgentChatWorkspace({
   className,
   retainedCanonicalRoot = false,
@@ -2572,11 +2592,14 @@ export function AgentChatWorkspace({
   const [puppyModelMenu] = useState(createPuppyModelMenu);
   const puppyHistory = usePuppyConversations(
     isVaultUnlocked ? applicationOwnerId ?? null : null,
-    isPuppySurface && puppyLiveOnBuild && isVaultUnlocked,
+    puppyLiveOnBuild && isVaultUnlocked && (isPuppySurface || puppyEverOpened),
     isVaultUnlocked && puppyLiveOnBuild ? vaultKey : null,
     vaultSessionEpoch,
   );
   const { conversations: puppyConversations, activeId: puppyConversationId } = puppyHistory;
+  const localPrincipal = useLocalPrincipal();
+  const [desktopLocalChats, setDesktopLocalChats] = useState<LocalChatSummary[]>([]);
+  const [desktopLocalVaultState, setDesktopLocalVaultState] = useState<LocalVaultState | null>(null);
   const puppyLayerRef = useRef<HTMLDivElement>(null);
   const assignedDraftIdRef = useRef<string | null>(null);
   const lastHeaderConversation = useRef<string | null>(null);
@@ -7595,7 +7618,7 @@ export function AgentChatWorkspace({
       token: string,
       isCurrent: () => boolean = () => true,
       preservePresentations = false,
-      source: "restore" | "switch" | "pinned-main" = "restore",
+      source: "restore" | "reload" | "switch" | "pinned-main" = "restore",
     ) => {
       if (!applicationOwnerId) return;
       const switching = source === "switch";
@@ -7615,10 +7638,10 @@ export function AgentChatWorkspace({
           conversationId: nextConversationId,
           vaultOwnerToken: token,
           vaultKey: vaultKeyRef.current ?? "",
-          force: switching,
+          force: switching || source === "reload",
         });
       } catch (error) {
-        if (source !== "restore") throw error;
+        if (source !== "restore" && source !== "reload") throw error;
         if (!isMissingChat(error)) throw error;
         if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
         if (selectedInAppChat(applicationOwnerId) === nextConversationId) {
@@ -17810,11 +17833,39 @@ export function AgentChatWorkspace({
   const isLocalTurnBusyRef = useRef(false);
   isLocalTurnBusyRef.current = isStreaming || isChatLoading;
   const localTurnFinishedAtRef = useRef<Map<string, number>>(new Map());
-  const activeRemoteRunsRef = useRef<Set<string>>(new Set());
+  const activeRemoteRunsRef = useRef<Map<string, PodChatTransportKind>>(new Map());
+  const runsDuringLocalTurnRef = useRef(0);
   const activeMirrorRef = useRef<{ conversationId: string; controller: AbortController } | null>(null);
 
+  const reloadOpenChat = useCallback(async (openId: string, ownerId: string) => {
+    const chatEpoch = chatSessionRef.current.value;
+    const isOpen = () =>
+      isWorkspaceMountedRef.current &&
+      workspaceOwnerIdRef.current === ownerId &&
+      chatSessionRef.current.isCurrent(chatEpoch) &&
+      conversationIdRef.current === openId;
+    dispatchAgentChatHistoryInvalidated(ownerId);
+    for (let attempt = 0; attempt < CHAT_RELOAD_ATTEMPTS; attempt += 1) {
+      const token = getVaultOwnerToken();
+      if (!token) return;
+      try {
+        await restoreConversationMessages(
+          openId, token, () => isOpen() && !isLocalTurnBusyRef.current, true, "reload",
+        );
+        return;
+      } catch {
+        await new Promise((resolve) => window.setTimeout(resolve, busyRetryDelayMs(attempt)));
+      }
+      if (!isOpen()) return;
+      if (isLocalTurnBusyRef.current) {
+        runsDuringLocalTurnRef.current += 1;
+        return;
+      }
+    }
+  }, [getVaultOwnerToken, restoreConversationMessages]);
+
   const attachRemoteLiveTurn = useCallback(
-    (targetConversationId: string) => {
+    (targetConversationId: string, questionIsNew = false) => {
       if (
         !hasChatAccess ||
         isPuppySurface ||
@@ -17843,6 +17894,42 @@ export function AgentChatWorkspace({
         activeMirrorRef.current?.controller === controller;
 
       let bubbleMounted = false;
+      let answerStarted = false;
+      let questionFound = false;
+      let releaseAnswer = () => {};
+      // A turn sent from here in the meantime wins, and this one is loaded after it.
+      const answerReleased = new Promise<void>((resolve) => { releaseAnswer = resolve; })
+        .then(() => !isLocalTurnBusyRef.current);
+      if (!questionIsNew) releaseAnswer();
+      // Looks from the start of the run, and sooner once the answer starts, because the agent
+      // saves the question while it answers.
+      const showRemoteQuestion = async (waits: readonly number[], whileAnswering: boolean) => {
+        for (const waitMs of waits) {
+          await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+          if (!isStillMirroring() || questionFound || answerStarted !== whileAnswering) return;
+          const history = await loadAgentChatConversationHistory({
+            userId: ownerId,
+            conversationId: targetConversationId,
+            vaultOwnerToken: token,
+            vaultKey: vaultKeyRef.current ?? "",
+            force: true,
+          }).catch(() => []);
+          if (!isStillMirroring()) return;
+          const saved = storedMessagesToAgentMessages(history);
+          if (findRemoteQuestion(saved, messagesRef.current)) {
+            setMessages((current) => {
+              // The chat may have reloaded since, and then it already has the question.
+              const question = findRemoteQuestion(saved, current);
+              if (!question) return current;
+              const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
+              return current.toSpliced(answerAt < 0 ? current.length : answerAt, 0, question);
+            });
+            questionFound = true;
+            releaseAnswer();
+            return;
+          }
+        }
+      };
       const ensureBubble = () => {
         if (bubbleMounted || !isStillMirroring()) return;
         resetResponseOutput();
@@ -17869,13 +17956,15 @@ export function AgentChatWorkspace({
         const stopMirror = async () => {
           if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;
           const latestToken = getVaultOwnerToken();
-          if (latestToken) {
-            await stopMirroredPodTurn({
-              conversationId: targetConversationId,
-              vaultOwnerToken: latestToken,
-            }).catch(() => false);
-          }
+          const stopped = latestToken !== null && await stopMirroredPodTurn({
+            conversationId: targetConversationId,
+            vaultOwnerToken: latestToken,
+          }).catch(() => false);
           if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;
+          if (!stopped) {
+            toast.error("One is still writing. Try Stop again.");
+            return;
+          }
           resetResponseOutput();
           setActiveToolCalls([]);
           setIsChatLoading(false);
@@ -17887,6 +17976,7 @@ export function AgentChatWorkspace({
         stopActiveTurnRef.current = stopMirror;
       };
 
+      void showRemoteQuestion(REMOTE_QUESTION_WAIT_MS, false);
       void (async () => {
         let mirrorHasRenderedAnswer = false;
         const mirrorFinalizationWatchdog = createChatFinalizationWatchdog({
@@ -17916,11 +18006,12 @@ export function AgentChatWorkspace({
         try {
           const outcome = await attachPodChatLiveStream({
             conversationId: targetConversationId,
+            transport: activeRemoteRunsRef.current.get(targetConversationId) ?? "ag-ui",
             vaultOwnerToken: token,
-            isCurrent: isStillMirroring,
+            isCurrent: () => isStillMirroring() && (bubbleMounted || !isLocalTurnBusyRef.current),
             signal: controller.signal,
             locationChatReview: locationChatReviewEnabled,
-            handlers: {
+            handlers: holdMirrorUpdates({
               onStart: () => {
                 ensureBubble();
               },
@@ -18076,8 +18167,14 @@ export function AgentChatWorkspace({
                   streamEvents: settleVisibleStreamEvents(message.streamEvents, "error"),
                 }));
               },
-            },
+            }, answerReleased, () => {
+              answerStarted = true;
+              void showRemoteQuestion(ANSWERED_QUESTION_WAIT_MS, true);
+              window.setTimeout(releaseAnswer, REMOTE_QUESTION_HOLD_MS);
+            }),
           });
+          if (!answerStarted) releaseAnswer();
+          await answerReleased;
           if (!isStillMirroring()) return;
           if (bubbleMounted) {
             if (!outcome.completed && !mirrorHasRenderedAnswer) resetResponseOutput();
@@ -18097,22 +18194,12 @@ export function AgentChatWorkspace({
             setStoppableTurn(false);
             stopActiveTurnRef.current = null;
           }
-          if (outcome.attached || bubbleMounted) {
-            const latestToken = getVaultOwnerToken();
-            if (latestToken) {
-              dispatchAgentChatHistoryInvalidated(ownerId);
-              await restoreConversationMessages(
-                targetConversationId,
-                latestToken,
-                () =>
-                  isWorkspaceMountedRef.current &&
-                  chatSessionRef.current.isCurrent(chatEpoch) &&
-                  conversationIdRef.current === targetConversationId,
-                true,
-              ).catch(() => undefined);
-              void loadConversationList(true).catch(() => undefined);
-            }
+          if (!bubbleMounted && isLocalTurnBusyRef.current) {
+            runsDuringLocalTurnRef.current += 1;
+            return;
           }
+          await reloadOpenChat(targetConversationId, ownerId);
+          void loadConversationList(true).catch(() => undefined);
         } finally {
           mirrorFinalizationWatchdog.dispose();
           controller.signal.removeEventListener("abort", disposeMirrorWatchdog);
@@ -18129,8 +18216,8 @@ export function AgentChatWorkspace({
       isPuppySurface,
       loadConversationList,
       locationChatReviewEnabled,
+      reloadOpenChat,
       resetResponseOutput,
-      restoreConversationMessages,
       updateMessage,
     ],
   );
@@ -18142,9 +18229,12 @@ export function AgentChatWorkspace({
   ) => {
     if (!stillCurrent()) return;
     if (event.type === "snapshot") {
-      activeRemoteRunsRef.current = new Set(event.active.map((item) => item.conversationId));
+      activeRemoteRunsRef.current = new Map(event.active.map((item) => [item.conversationId, item.transport]));
       const currentConv = conversationIdRef.current;
       if (currentConv && activeRemoteRunsRef.current.has(currentConv)) attachRemoteLiveTurn(currentConv);
+      else if (currentConv && event.resumed && !isLocalTurnBusyRef.current) {
+        void reloadOpenChat(currentConv, ownerId);
+      }
       // A title change may have committed before this subscription or while it reconnected.
       dispatchAgentChatTitlesChanged(ownerId);
       void loadConversationList(true).catch(() => undefined);
@@ -18156,11 +18246,16 @@ export function AgentChatWorkspace({
       return;
     }
     if (event.type === "run_started") {
-      activeRemoteRunsRef.current.add(event.conversationId);
+      activeRemoteRunsRef.current.set(event.conversationId, event.transport);
       if (event.conversationId === conversationIdRef.current) {
-        attachRemoteLiveTurn(event.conversationId);
+        if (isLocalTurnBusyRef.current) runsDuringLocalTurnRef.current += 1;
+        attachRemoteLiveTurn(event.conversationId, true);
       } else {
         void loadConversationList(true).catch(() => undefined);
+        // A new chat is saved a moment after its first run starts.
+        window.setTimeout(() => {
+          if (stillCurrent()) void loadConversationList(true).catch(() => undefined);
+        }, 3_000);
       }
       return;
     }
@@ -18174,18 +18269,7 @@ export function AgentChatWorkspace({
       wasRemoteRun &&
       !isRecentLocalTurn
     ) {
-      const latestToken = getVaultOwnerToken();
-      if (latestToken) {
-        const chatEpoch = chatSessionRef.current.value;
-        dispatchAgentChatHistoryInvalidated(ownerId);
-        void restoreConversationMessages(
-          event.conversationId,
-          latestToken,
-          () => stillCurrent() && chatSessionRef.current.isCurrent(chatEpoch) &&
-            conversationIdRef.current === event.conversationId && !isLocalTurnBusyRef.current,
-          true,
-        ).catch(() => undefined);
-      }
+      void reloadOpenChat(event.conversationId, ownerId);
     }
     void loadConversationList(true).catch(() => undefined);
   });
@@ -18221,6 +18305,19 @@ export function AgentChatWorkspace({
       activeRemoteRunsRef.current.clear();
     };
   }, [applicationOwnerId, authSessionGeneration, hasChatAccess, isPuppySurface, slotHistoryEnrollmentMessage, vaultOwnerToken, vaultSessionEpoch]);
+
+  // One of the runs is this device's own; another came from a second device.
+  const settleOverlappingRun = useEffectEvent(() => {
+    const overlapped = runsDuringLocalTurnRef.current > 1;
+    runsDuringLocalTurnRef.current = 0;
+    const openId = conversationIdRef.current;
+    if (!overlapped || !openId || !applicationOwnerId) return;
+    if (activeRemoteRunsRef.current.has(openId)) attachRemoteLiveTurn(openId);
+    else void reloadOpenChat(openId, applicationOwnerId);
+  });
+  useEffect(() => {
+    if (!isStreaming && !isChatLoading) settleOverlappingRun();
+  }, [isChatLoading, isStreaming]);
 
   useEffect(() => {
     if (
@@ -18653,7 +18750,128 @@ export function AgentChatWorkspace({
   const historyOwner = historyListOwner.current;
   const hasCurrentHistory = historyOwner !== null &&
     isValidatedAuthSessionOwnerCurrent(historyOwner.auth) && isVaultSessionEpochCurrent(historyOwner.epoch);
-  const displayHistory = isPuppySurface ? puppyConversations : hasCurrentHistory ? conversations : [];
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    const bridge = window.__HUSHH_DESKTOP__;
+    let cancelled = false;
+    let sawVaultEvent = false;
+    const knownChatIds = new Set<string>();
+    const refreshLocalChats = () => {
+      if (cancelled || !bridge?.agent?.listChats) return;
+      void Promise.resolve()
+        .then(() => bridge.agent?.listChats())
+        .then((rows) => {
+          if (cancelled || !Array.isArray(rows)) return;
+          knownChatIds.clear();
+          for (const row of rows) knownChatIds.add(row.id);
+          setDesktopLocalChats(rows);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          knownChatIds.clear();
+          setDesktopLocalChats([]);
+        });
+    };
+    const applyVaultState = (nextState: LocalVaultState) => {
+      if (cancelled) return;
+      setDesktopLocalVaultState(nextState);
+      if (nextState === "unlocked") {
+        refreshLocalChats();
+      } else {
+        knownChatIds.clear();
+        setDesktopLocalChats([]);
+      }
+    };
+    const offVaultState = bridge?.vault?.onState?.((nextState) => {
+      sawVaultEvent = true;
+      applyVaultState(nextState);
+    });
+    if (bridge?.vault?.status) {
+      void Promise.resolve()
+        .then(() => bridge.vault?.status())
+        .then((nextState) => {
+          if (!sawVaultEvent && nextState) applyVaultState(nextState);
+        })
+        .catch(() => {
+          if (!cancelled && !sawVaultEvent) setDesktopLocalVaultState(null);
+        });
+    } else {
+      refreshLocalChats();
+    }
+    const offMessage = bridge?.agent?.onMessage?.((message) => {
+      if (message?.status !== "running" || !knownChatIds.has(message.chatId)) {
+        refreshLocalChats();
+      }
+    });
+    const offNotice = bridge?.agent?.onNotice?.(() => {
+      refreshLocalChats();
+    });
+    return () => {
+      cancelled = true;
+      offVaultState?.();
+      offMessage?.();
+      offNotice?.();
+    };
+  }, [applicationOwnerId, isHistoryDrawerOpen]);
+  const localChatsLocked = Boolean(
+    isDesktopRuntime() &&
+      localPrincipal.status === "local" &&
+      desktopLocalVaultState === "locked",
+  );
+  const handleUnlockLocalChats = useCallback(() => {
+    if (!isDesktopRuntime()) return;
+    handleHistoryDrawerOpenChange(false);
+    openLocalWorkspace();
+  }, [handleHistoryDrawerOpenChange]);
+  const unifiedDisplayHistory = useMemo(() => {
+    const cloudRows = hasCurrentHistory
+      ? tagConversationsWithOrigin(conversations, "cloud")
+      : [];
+    const puppyRows = tagConversationsWithOrigin(
+      puppyConversations.filter((row) => isPuppySurface || Boolean(row.revision)),
+      "puppy",
+    );
+    const localRows = isDesktopRuntime()
+      ? tagConversationsWithOrigin(
+          desktopLocalChats.map(({ id, title, updatedAt }) => ({
+            id,
+            title,
+            updated_at: updatedAt,
+            status: "active",
+            message_count: 0,
+            is_main_chat: false,
+          })),
+          "local",
+        )
+      : [];
+    return [...cloudRows, ...puppyRows, ...localRows];
+  }, [conversations, desktopLocalChats, hasCurrentHistory, isPuppySurface, puppyConversations]);
+  const handleSelectConversationOrigin = useCallback(
+    (nextConversationId: string, origin: ChatOrigin) => {
+      if (origin === "local") {
+        if (!isDesktopRuntime()) return;
+        handleHistoryDrawerOpenChange(false);
+        openLocalWorkspace(nextConversationId);
+        return;
+      }
+      handleHistoryDrawerOpenChange(false);
+      if (origin === "puppy") {
+        enterPuppySurface();
+        handleSelectPuppyConversation(nextConversationId);
+        return;
+      }
+      setAgentSurface("one");
+      setIsOneStreamDraft(nextConversationId === pinnedOneConversationId);
+      void handleSelectConversation(nextConversationId);
+    },
+    [
+      enterPuppySurface,
+      handleHistoryDrawerOpenChange,
+      handleSelectConversation,
+      handleSelectPuppyConversation,
+      pinnedOneConversationId,
+    ],
+  );
   const closedPaneScope = `${renderedWorkspaceOwnerId}:${vaultSessionEpoch}:${agentSurface}`;
   const closedProfileScope = `${closedPaneScope}:${isVaultUnlocked}:${hasChatAccess}`;
   const renderHistorySidebar = (
@@ -18665,10 +18883,14 @@ export function AgentChatWorkspace({
   ) => (
     <ChatAuxiliarySectionErrorBoundary
       section="history-sidebar"
-      resetKey={`${agentSurface}:${displayHistory.length}:${conversationId ?? "draft"}`}
+      resetKey={`${agentSurface}:${unifiedDisplayHistory.length}:${conversationId ?? "draft"}`}
     >
     <AgentHistorySidebar
-      conversations={displayHistory}
+      conversations={unifiedDisplayHistory}
+      showOriginLabels
+      localChatsLocked={localChatsLocked}
+      onUnlockLocalChats={localChatsLocked ? handleUnlockLocalChats : undefined}
+      onSelectConversationOrigin={handleSelectConversationOrigin}
       totalFocusedCount={!isPuppySurface && hasCurrentHistory ? totalFocusedConversationsCount : null}
       search={isPuppySurface ? undefined : historySearch}
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
@@ -18719,7 +18941,9 @@ export function AgentChatWorkspace({
     createDisabled: isPuppySurface ? puppyReadOnly : createNewChatDisabled,
     readOnly: isPuppySurface && puppyReadOnly,
     open: isHistoryDrawerOpen, surface: agentSurface,
-    conversations: displayHistory,
+    conversations: unifiedDisplayHistory,
+    showOriginLabels: true,
+    selectOrigin: handleSelectConversationOrigin,
     selected: isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId,
     selectSearchResult: (result) => { void selectHistorySearchResult(result); },
     pending: historyActionPendingId,
@@ -18736,7 +18960,12 @@ export function AgentChatWorkspace({
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   };
   const headerChat = nativeHistoryPort.ready
-    ? nativeHistoryPort.conversations.find((chat) => chat.id === conversationId && chat.is_main_chat === false)
+    ? nativeHistoryPort.conversations.find(
+        (chat) =>
+          chat.id === conversationId &&
+          chat.is_main_chat === false &&
+          resolveChatOrigin(chat, "one") === "cloud",
+      )
     : undefined;
   const getEmailDeliveryAuth = async (scope = emailScopeRef.current) => {
     const isCurrent = () => emailScopeRef.current === scope &&

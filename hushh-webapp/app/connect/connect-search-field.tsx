@@ -3,9 +3,13 @@ import { Search, X } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
+  CONNECT_SEARCH_CLEAR_BUTTON_CLASSNAME,
+  CONNECT_SEARCH_ICON_CLASSNAME,
   CONNECT_SEARCH_INPUT_CLASSNAME,
-  CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
-  CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
+  CONNECT_SEARCH_SHELL_CLASSNAME,
+  CONNECT_SEARCH_SHELL_CLEARABLE_CLASSNAME,
+  CONNECT_SEARCH_SHELL_PLAIN_CLASSNAME,
+  CONNECT_SEARCH_VIEWPORT_CLASSNAME,
 } from "./connect-search-layout";
 
 export const CONNECT_SEARCH_MAX_LENGTH = 160;
@@ -27,48 +31,64 @@ export function ConnectSearchField({
   const atLimit = value.length >= CONNECT_SEARCH_MAX_LENGTH;
   return (
     <div className="min-w-0">
-      <div className="relative">
-        <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]" />
-        <Input
-          ref={ref}
-          type={onSubmit ? "text" : "search"}
-          enterKeyHint="search"
-          aria-label={label}
-          aria-describedby={atLimit ? hintId : undefined}
-          data-voice-control-id={voiceControlId}
-          placeholder={placeholder}
-          value={value}
-          maxLength={CONNECT_SEARCH_MAX_LENGTH}
-          className={cn(
-            CONNECT_SEARCH_INPUT_CLASSNAME,
-            value ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
-            "[&::-webkit-search-cancel-button]:hidden",
-          )}
-          onChange={event => onChange(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
-          onKeyDown={event => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            onSubmit?.(event.currentTarget.value.trim());
-            event.currentTarget.blur();
-          }}
-          onFocus={event => {
-            const field = event.currentTarget;
-            const dismiss = () => field.blur();
-            window.addEventListener("touchmove", dismiss, { passive: true, once: true });
-            field.addEventListener("blur", () => window.removeEventListener("touchmove", dismiss), { once: true });
-          }}
-        />
+      <div
+        data-connect-search-shell=""
+        className={cn(
+          CONNECT_SEARCH_SHELL_CLASSNAME,
+          value
+            ? CONNECT_SEARCH_SHELL_CLEARABLE_CLASSNAME
+            : CONNECT_SEARCH_SHELL_PLAIN_CLASSNAME,
+        )}
+        onMouseDown={event => {
+          if (event.target === ref.current) return;
+          if (event.target instanceof Element && event.target.closest("button")) return;
+          event.preventDefault();
+          ref.current?.focus();
+        }}
+      >
+        <Search aria-hidden="true" className={CONNECT_SEARCH_ICON_CLASSNAME} />
+        <div className={CONNECT_SEARCH_VIEWPORT_CLASSNAME}>
+          <Input
+            ref={ref}
+            data-connect-search-input=""
+            type={onSubmit ? "text" : "search"}
+            enterKeyHint="search"
+            aria-label={label}
+            aria-describedby={atLimit ? hintId : undefined}
+            data-voice-control-id={voiceControlId}
+            placeholder={placeholder}
+            value={value}
+            maxLength={CONNECT_SEARCH_MAX_LENGTH}
+            className={cn(
+              CONNECT_SEARCH_INPUT_CLASSNAME,
+              "[&::-webkit-search-cancel-button]:hidden",
+            )}
+            onChange={event => onChange(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              onSubmit?.(event.currentTarget.value.trim());
+              event.currentTarget.blur();
+            }}
+            onFocus={event => {
+              const field = event.currentTarget;
+              const dismiss = () => field.blur();
+              window.addEventListener("touchmove", dismiss, { passive: true, once: true });
+              field.addEventListener("blur", () => window.removeEventListener("touchmove", dismiss), { once: true });
+            }}
+          />
+        </div>
         {value ? (
           <button
             type="button"
             aria-label="Clear search"
-            className="absolute inset-y-0 right-0 z-10 flex size-11 min-h-11 items-center justify-center text-muted-foreground hover:text-foreground"
+            className={CONNECT_SEARCH_CLEAR_BUTTON_CLASSNAME}
             onClick={() => {
               onChange("");
               ref.current?.focus();
             }}
           >
-            <X aria-hidden="true" className="size-4" />
+            <X aria-hidden="true" className="size-3.5" />
           </button>
         ) : null}
       </div>

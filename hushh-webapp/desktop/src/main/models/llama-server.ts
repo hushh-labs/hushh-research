@@ -22,10 +22,14 @@ const NO_MEMORY = /out of ?(device)? ?memory|(failed|unable) to allocate/i;
 export interface LlamaServerOptions {
   engineDir: string;
   modelPath: string;
-  extraPaths: string[];
+  extraPaths?: string[];
+  visionPath?: string;
+  projectorPath?: string;
   modelId: string;
   contextTokens: number;
   processorOnly: boolean;
+  cacheMib?: number;
+  sleepIdleSeconds?: number;
 }
 
 export function llamaServerFile(engineDir: string) {
@@ -88,8 +92,11 @@ export class LlamaServer {
     await Promise.race([this.closed, setTimeout(500)]);
   }
 
-  /** Plain HTTP, because the server refuses the headers that fetch adds. */
+  /** Sends JSON, or a form with a file. Plain HTTP, because the server refuses the headers that fetch adds. */
   async post(address: string, body: unknown, signal?: AbortSignal) {
+    const form = body instanceof FormData ? new Response(body) : null;
+    const type = form?.headers.get("content-type") ?? "application/json";
+    const bytes = form ? Buffer.from(await form.arrayBuffer()) : JSON.stringify(body);
     const port = await this.untilClosed(this.port);
     const call = request({
       host: "127.0.0.1",
@@ -97,9 +104,9 @@ export class LlamaServer {
       path: address,
       method: "POST",
       signal,
-      headers: { authorization: `Bearer ${this.key}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${this.key}`, "content-type": type },
     });
-    call.end(JSON.stringify(body));
+    call.end(bytes);
     const [response] = (await once(call, "response")) as [IncomingMessage];
     return response;
   }

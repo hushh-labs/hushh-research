@@ -16,6 +16,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from hushh_mcp.branding import connection_request_body
+from hushh_mcp.services.desktop_push import DesktopPush, send_push
 from hushh_mcp.services.push_tokens_service import (
     PUSH_NOTIFICATION_DEVICES_FOR_USER_SQL as PUSH_TOKENS_FOR_USER_SQL,
 )
@@ -185,7 +186,10 @@ def _send_user_data_push_with_status(
             and getattr(send_fn, "__module__", "") != "firebase_admin.messaging"
         )
         use_per_device_send = not (
-            len(batch_entries) > 1 and callable(send_each_fn) and not send_mocked_without_send_each
+            len(batch_entries) > 1
+            and callable(send_each_fn)
+            and not send_mocked_without_send_each
+            and not any(isinstance(entry[2], DesktopPush) for entry in batch_entries)
         )
         if not use_per_device_send:
             try:
@@ -221,7 +225,7 @@ def _send_user_data_push_with_status(
         if use_per_device_send:
             for token, _platform, message in batch_entries:
                 try:
-                    messaging.send(message)
+                    send_push(messaging, message)
                     sent += 1
                 except Exception as send_exc:  # noqa: BLE001
                     if unregistered_types and isinstance(send_exc, unregistered_types):

@@ -275,7 +275,7 @@ export function QuickPersonaForm({
             <legend className="!min-h-0 !pb-2">
               Optional · Primary investing goal
             </legend>
-            <div className="flex flex-wrap gap-2">
+            <div className="clear-both flex flex-wrap gap-2 pt-0.5">
               {GOAL_OPTIONS.map(({ value, label }) => {
                 const pressed = primaryGoal === value;
                 return (
@@ -286,7 +286,7 @@ export function QuickPersonaForm({
                     onClick={() =>
                       setPrimaryGoal((current) => (current === value ? null : value))
                     }
-                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
                       pressed
                         ? "border-primary bg-primary/12 text-primary"
                         : "border-border/80 bg-background text-muted-foreground hover:text-foreground"
@@ -305,7 +305,7 @@ export function QuickPersonaForm({
             <legend className="!min-h-0 !pb-2">
               Optional · Income preference
             </legend>
-            <div className="flex flex-wrap gap-2">
+            <div className="clear-both flex flex-wrap gap-2 pt-0.5">
               {INCOME_OPTIONS.map(({ value, label }) => {
                 const pressed = incomePreference === value;
                 return (
@@ -316,7 +316,7 @@ export function QuickPersonaForm({
                     onClick={() =>
                       setIncomePreference((current) => (current === value ? null : value))
                     }
-                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
                       pressed
                         ? "border-primary bg-primary/12 text-primary"
                         : "border-border/80 bg-background text-muted-foreground hover:text-foreground"

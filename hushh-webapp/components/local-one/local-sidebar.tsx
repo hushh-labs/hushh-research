@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { ElementType } from "react";
 
 import { AgentHistorySidebar } from "@/components/agent/agent-history-sidebar";
-import { ClipboardList, Cpu, FileText, Lock } from "@/components/icons";
+import { ClipboardList, Cpu, Download, FileText, Globe, Lock } from "@/components/icons";
 import { BOTTOM_NAVIGATION_ICONS } from "@/components/icons/bottom-navigation-icons";
 import { LOCAL_PAGE_TITLES } from "@/components/local-one/local-page";
 import { LocalRelayControl } from "@/components/local-one/local-relay-control";
@@ -35,7 +35,9 @@ export function LocalSidebar({
   onDeleteChat,
   onTasks,
   onFiles,
+  onTools,
   onChangeModel,
+  onBackUp,
   onLock,
 }: {
   agent: LocalAgentBridge;
@@ -50,7 +52,9 @@ export function LocalSidebar({
   onDeleteChat: (chatId: string) => Promise<void>;
   onTasks: () => void;
   onFiles: () => void;
+  onTools: () => void;
   onChangeModel: () => void;
+  onBackUp: () => void;
   onLock: () => void;
 }) {
   const search = useLocalChatSearch(agent);
@@ -88,6 +92,8 @@ export function LocalSidebar({
         loading={!chats}
         search={search}
         searchFirst
+        ownedOrigin="local"
+        showOriginLabels
         activeConversationId={page === "chat" ? (chatId ?? null) : null}
         onCreateNew={onNewChat}
         onSelectConversation={onOpenChat}
@@ -98,7 +104,9 @@ export function LocalSidebar({
       <LocalRelayControl />
       <div className="grid shrink-0 gap-0.5 border-t border-[color:var(--one-chat-divider)] px-2.5 py-2 [@media(max-height:760px)]:grid-cols-[repeat(2,minmax(0,auto))] [@media(max-height:760px)]:px-1.5">
         <SidebarRow icon={ClipboardList} label="Tasks" small onClick={onTasks} />
-        <SidebarRow icon={FileText} label="Your files" small onClick={onFiles} />
+        <SidebarRow icon={FileText} label="Your files" small active={page === "files"} onClick={onFiles} />
+        <SidebarRow icon={Globe} label="Search and voice" small onClick={onTools} />
+        <SidebarRow icon={Download} label="Back up" small onClick={onBackUp} />
         <SidebarRow icon={Cpu} label="Change model" small onClick={onChangeModel} />
         <SidebarRow icon={Lock} label="Lock" small onClick={onLock} />
       </div>

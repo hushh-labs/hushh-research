@@ -16,6 +16,7 @@ import { ArrowLeft } from "@/components/icons";
 import type { LocalPageProps } from "@/components/local-one/local-page";
 import { NeedsAccount } from "@/components/local-one/needs-account";
 import { Button } from "@/components/ui/button";
+import type { LocalItem } from "@/lib/desktop/library";
 import { countSaved } from "@/lib/desktop/local-memory";
 import { openLocalAgent } from "@/lib/desktop/local-pages";
 import { getCapabilitySetupCopy } from "@/lib/onboarding/capability-setup-copy";
@@ -30,6 +31,14 @@ interface Counts {
   tasks: number;
 }
 
+/** The files on the Files page: not in the trash, also not inside a folder that is. */
+function countFiles(items: LocalItem[]): number {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const inTrash = (item: LocalItem | undefined): boolean =>
+    Boolean(item && (item.trashedAt || (item.folderId && inTrash(byId.get(item.folderId)))));
+  return items.filter((item) => item.kind === "file" && !inTrash(item)).length;
+}
+
 const counted = (count: number | undefined, one: string, many: string): AgentMetric => ({
   value: count === undefined ? "—" : String(count),
   label: count === 1 ? one : many,
@@ -42,10 +51,14 @@ export function LocalDashboard({ agent, onFiles, onTasks }: LocalPageProps) {
 
   const read = useCallback(async () => {
     try {
-      const [files, { tasks }] = await Promise.all([agent.listFiles(), agent.listPlans()]);
+      const [about, { tasks }, items] = await Promise.all([
+        agent.listFiles(),
+        agent.listPlans(),
+        window.__HUSHH_DESKTOP__?.library?.list() ?? [],
+      ]);
       setCounts({
-        saved: countSaved(files.find(({ name }) => name === "memory.md")?.text ?? ""),
-        files: files.length,
+        saved: countSaved(about.find(({ name }) => name === "memory.md")?.text ?? ""),
+        files: countFiles(items),
         tasks: tasks.filter(({ completed }) => !completed).length,
       });
     } catch {
@@ -93,7 +106,7 @@ export function LocalDashboard({ agent, onFiles, onTasks }: LocalPageProps) {
         />
       </div>
     );
-  const here: Record<string, () => void> = { pkm: onFiles, files: onFiles, goals: onTasks };
+  const here: Record<string, () => void> = { pkm: () => onFiles("you"), files: () => onFiles("files"), goals: onTasks };
   return (
     <OneAgentRosterBody
       model={model}

@@ -3,20 +3,77 @@
 import { useState } from "react";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
+import { LocalAccountPlacementBanner } from "@/components/local-one/local-account-placement";
 import { LocalModelSetup } from "@/components/local-one/local-model-setup";
 import { LocalOneChat } from "@/components/local-one/local-one-chat";
 import { LocalStart, LocalStartProblem } from "@/components/local-one/local-start";
 import { readLocalPrincipal } from "@/lib/desktop/local-principal";
+import type { AccountPlacementState } from "@/lib/desktop/use-account-placement";
 import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
 import { useLocalModels } from "@/lib/desktop/use-local-models";
 
-/** One in the desktop app without an account: start, get a model, then the chat on this computer. */
-export function LocalEntry() {
+type LocalEntryProps = {
+  signedIn?: boolean;
+  placement?: AccountPlacementState;
+  onOpenCloud?: () => void;
+  onSetupCloud?: () => void;
+};
+
+/** One in the desktop app: start, get a model, then the chat on this computer. */
+export function LocalEntry({
+  signedIn = false,
+  placement,
+  onOpenCloud,
+  onSetupCloud,
+}: LocalEntryProps = {}) {
   const { status } = useLocalPrincipal();
+  const banner = signedIn ? (
+    <LocalAccountPlacementBanner
+      mode="local"
+      placement={placement}
+      onOpenCloud={onOpenCloud}
+      onSetupCloud={onSetupCloud}
+    />
+  ) : null;
+
   if (status === "loading") return <HushhLoader stage="session" label="Opening One" />;
-  if (status === "none") return <LocalStart />;
-  if (status === "failed") return <LocalStartProblem onRetry={() => void readLocalPrincipal()} />;
-  return <LocalOne />;
+  if (status === "none") {
+    return banner ? (
+      <div className="flex h-dvh min-h-0 flex-col">
+        {banner}
+        <div className="relative min-h-0 flex-1">
+          <LocalStart />
+        </div>
+      </div>
+    ) : (
+      <LocalStart />
+    );
+  }
+  if (status === "failed") {
+    return banner ? (
+      <div className="flex h-dvh min-h-0 flex-col">
+        {banner}
+        <div className="relative min-h-0 flex-1">
+          <LocalStartProblem onRetry={() => void readLocalPrincipal()} />
+        </div>
+      </div>
+    ) : (
+      <LocalStartProblem onRetry={() => void readLocalPrincipal()} />
+    );
+  }
+
+  return banner ? (
+    <div className="flex h-dvh min-h-0 flex-col">
+      {banner}
+      <div className="min-h-0 flex-1">
+        <LocalOne />
+      </div>
+    </div>
+  ) : (
+    <div className="h-dvh min-h-0">
+      <LocalOne />
+    </div>
+  );
 }
 
 function LocalOne() {

@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { DirectCallsService } from "@/lib/services/direct-calls-service";
 import { DirectCallSession, type CallView } from "@/lib/direct-messages/call-session";
 import { NativeCallSession } from "@/lib/direct-messages/native-call-session";
+import { desktopNotifications } from "@/lib/desktop/notifications";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { subscribeAuthSessionGeneration, getAuthSessionGeneration } from "@/lib/auth/session-owner";
 
@@ -64,6 +65,8 @@ export function DirectCallControl(props: Props) {
     const engine = native ? new NativeCallSession(props.ownerId, publish, verifyPeer)
       : new DirectCallSession(service, publish, verifyPeer);
     session.current = engine;
+    const desktop = desktopNotifications();
+    let stopDesktop: (() => void) | undefined;
     const initialize = native ? async () => {
       const available = await (engine as NativeCallSession).initialize();
       if (current) setAvailable(available);
@@ -71,19 +74,25 @@ export function DirectCallControl(props: Props) {
       const capabilities = await service.capabilities();
       if (!current || !capabilities.available) return;
       await engine.initialize();
-      if (current) setAvailable(true);
+      if (!current) return;
+      setAvailable(true);
+      stopDesktop = desktop?.onCall(({ type, callId }) => {
+        void (engine as DirectCallSession).take(callId, type === "ringing" ? undefined : type).catch(() => undefined);
+        return document.visibilityState === "visible";
+      });
     };
     void initialize().catch(() => { /* Failed admission keeps the control unavailable. */ });
     const leave = () => { pending.current?.(false); pending.current = null; setVerification(null); void engine.end(); };
     const hidden = () => { if (document.visibilityState === "hidden") leave(); };
     if (!native) {
       window.addEventListener("pagehide", leave);
-      document.addEventListener("visibilitychange", hidden);
+      if (!desktop) document.addEventListener("visibilitychange", hidden);
     }
     return () => {
       current = false;
       epoch.current += 1;
       pending.current?.(false); pending.current = null;
+      stopDesktop?.();
       engine.dispose();
       if (session.current === engine) session.current = null;
       window.removeEventListener("pagehide", leave);

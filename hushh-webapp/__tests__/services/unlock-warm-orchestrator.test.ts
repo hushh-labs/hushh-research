@@ -259,41 +259,6 @@ describe("UnlockWarmOrchestrator", () => {
       expect(consentRefreshEnsureRunningMock).toHaveBeenCalledTimes(1);
     } finally { target.__HUSHH_NATIVE_TEST__ = original; }
   });
-  it("blocks automatic Marketplace recipient-key registration on desktop until multi-device sync is enabled", async () => {
-    const target = window as unknown as { __HUSHH_DESKTOP__?: Record<string, unknown> };
-    const original = target.__HUSHH_DESKTOP__;
-    try {
-      target.__HUSHH_DESKTOP__ = {
-        bridgeVersion: 1,
-        platform: "windows",
-        appVersion: "0.1.0",
-        getExecutionTarget: async () => "hybrid",
-        setExecutionTarget: async () => "hybrid",
-        getLocalPrincipalState: async () => ({
-          mode: "cloud_linked",
-          localProfileId: "loc_win_1",
-          vaultUnlocked: true,
-          cloudPlacement: "private_sandbox",
-        }),
-        getKeyringStatus: async () => ({
-          backend: "windows_dpapi",
-          secureAvailable: true,
-          ephemeralSessionOnly: false,
-        }),
-        openExternalAuth: async () => undefined,
-      };
-      setupDefaultMocks();
-      await UnlockWarmOrchestrator.run({
-        ...BASE_PARAMS,
-        userId: "desktop-guard-user-1",
-        routePath: "/one",
-      });
-      expect(bootstrapCurrentUserMarketplaceRecipientKey).not.toHaveBeenCalled();
-    } finally {
-      if (original === undefined) delete target.__HUSHH_DESKTOP__;
-      else target.__HUSHH_DESKTOP__ = original;
-    }
-  });
   it.each(["/one", "/one/consent", "/one/location"])(
     "refreshes vault-sealed Plaid connections on unlock from %s, not only from the Kai dashboard",
     async (routePath) => {

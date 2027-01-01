@@ -9,15 +9,19 @@ import path from "node:path";
 import type { LocalNotice } from "../../../../lib/desktop/agent";
 import type { DesktopCalls } from "../../../../lib/desktop/calls";
 import type { Desktop } from "../desktop";
+import type { LocalModels } from "../models/local-models";
 import type { ModelHost } from "../models/model-host";
 import { serializeEngineError, type EngineBridgeFromMain, type EngineBridgeToMain } from "../models/model-protocol";
+import { voiceFolder } from "../voice";
+import { addBackup } from "./backup";
 import type { AgentCall, FromAgent } from "./process";
 
-const CALLS: AgentCall[] = [
+const CALLS: Exclude<AgentCall, "listening:stop" | "vault:back-up" | "vault:restore">[] = [
   "vault:status",
   "vault:create",
   "vault:unlock",
   "vault:recover",
+  "vault:last-backup",
   "vault:needs-recovery-key",
   "vault:renew-recovery-key",
   "vault:confirm-recovery-key",
@@ -27,6 +31,7 @@ const CALLS: AgentCall[] = [
   "agent:delete-chat",
   "agent:search-chats",
   "agent:send",
+  "agent:read-picture",
   "agent:regenerate",
   "agent:delete-exchange",
   "agent:rate-reply",
@@ -39,17 +44,35 @@ const CALLS: AgentCall[] = [
   "agent:list-plans",
   "agent:set-task-completed",
   "agent:remove-plan",
+  "agent:get-feed",
+  "agent:hide-feed-card",
+  "library:list",
+  "library:add",
+  "library:create-folder",
+  "library:read",
+  "library:read-words",
+  "library:rename",
+  "library:move",
+  "library:trash",
+  "library:restore",
+  "library:remove",
+  "library:search",
+  "agent:get-web-search",
+  "agent:set-web-search",
+  "agent:prepare-listening",
+  "agent:transcribe",
 ];
 const LOCK_LIMIT = 3_000;
 /** Without details: the system keeps notifications outside the vault. */
-const NOTICES: Record<LocalNotice, string> = {
+const NOTICES: Partial<Record<LocalNotice, string>> = {
   task_due: "A task is due.",
   schedule_done: "Something you scheduled is ready.",
   schedule_failed: "Something you scheduled didn't work.",
 };
 
 /** Starts the agent's process when it is needed, and ends it to lock the vault. */
-export function addAgent(desktop: Desktop, modelHost: ModelHost) {
+export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalModels) {
+  const folder = path.join(app.getPath("userData"), "vault");
   let running: UtilityProcess | null = null;
   let server: number | null = null;
   let locking: Promise<void> | null = null;
@@ -122,11 +145,10 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
   }
 
   function start() {
-    const folder = path.join(app.getPath("userData"), "vault");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const agent = utilityProcess.fork(
       path.join(app.getAppPath(), "out/agent.mjs"),
-      [path.join(folder, "one.db")],
+      [path.join(folder, "one.db"), voiceFolder()],
       { serviceName: "One agent" },
     );
     agent.on("message", (message: FromAgent) => {
@@ -156,7 +178,9 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
   }
 
   function notify(notice: LocalNotice) {
-    const shown = new Notification({ title: "One", body: NOTICES[notice] });
+    const body = NOTICES[notice];
+    if (!body) return;
+    const shown = new Notification({ title: "One", body });
     shown.on("click", () => {
       desktop.window?.show();
       desktop.window?.focus();
@@ -209,6 +233,10 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
     desktop.answer(name, ((...args: unknown[]) => ask(name, args)) as never);
   desktop.answer("vault:lock", lock as DesktopCalls["vault:lock"]);
 
+  addBackup(desktop, folder, ask);
+  voice.releaseEngine = async () => {
+    if (running) await send(running, "listening:stop", []);
+  };
   powerMonitor.on("suspend", lock);
   powerMonitor.on("lock-screen", lock);
   // A page that loads again starts locked, as on the web.

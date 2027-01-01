@@ -37,6 +37,7 @@ from hushh_mcp.services.consent_request_links import (
     build_consent_request_path,
     build_consent_request_url,
 )
+from hushh_mcp.services.desktop_push import send_push
 from hushh_mcp.services.pod_access_audit import OWNER_RECEIPT_ACTIONS
 from hushh_mcp.services.push_tokens_service import PUSH_TOKENS_FOR_USER_SQL, remove_stale_push_token
 from hushh_mcp.services.system_push_delivery import SYSTEM_PUSH_NOTIFICATION_TYPES
@@ -1144,7 +1145,7 @@ def _send_fcm_for_user_sync(user_id: str, data: Dict[str, Any]):
                 show_alert=show_alert,
             )
             try:
-                messaging.send(message)
+                send_push(messaging, message)
             except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
                 # Token is stale/invalid -- remove it
                 logger.warning("FCM stale token for user %s, deleting", user_id)

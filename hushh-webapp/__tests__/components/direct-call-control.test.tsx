@@ -11,7 +11,7 @@ const harness = vi.hoisted(() => ({ native: false, available: false, pathname: "
   userId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", firebaseUid: "firebase-caller", loading: false, sessionVerificationRequired: false,
   platform: "web", nativeInitialized: vi.fn(),
   publish: null as ((view: CallView) => void) | null, verify: null as VerifyPeer | null,
-  start: vi.fn(async () => undefined), end: vi.fn(async () => undefined), dispose: vi.fn(), initialized: vi.fn() }));
+  start: vi.fn(async () => undefined), take: vi.fn(async () => undefined), end: vi.fn(async () => undefined), dispose: vi.fn(), initialized: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => harness.pathname }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { uid: harness.firebaseUid, getIdToken: async () => "synthetic-token" },
   userId: harness.userId, loading: harness.loading, sessionVerificationRequired: harness.sessionVerificationRequired }) }));
@@ -25,7 +25,7 @@ vi.mock("@/lib/services/direct-calls-service", () => ({ DirectCallsService: clas
 vi.mock("@/lib/direct-messages/call-session", () => ({ DirectCallSession: class {
   constructor(_service: unknown, publish: (view: CallView) => void, verify: VerifyPeer) { harness.publish = publish; harness.verify = verify; }
   initialize = async () => { harness.initialized(); };
-  start = harness.start; end = harness.end; dispose = harness.dispose; answer = vi.fn(); mute = vi.fn();
+  start = harness.start; end = harness.end; dispose = harness.dispose; answer = vi.fn(); mute = vi.fn(); take = harness.take;
 } }));
 vi.mock("@/lib/direct-messages/native-call-session", () => ({ NativeCallSession: class {
   constructor(_owner: string, publish: (view: CallView) => void, verify: VerifyPeer) { harness.publish = publish; harness.verify = verify; }
@@ -68,6 +68,24 @@ describe("Messages call presentation", () => {
     expect(harness.end).not.toHaveBeenCalled();
     unmount();
     expect(harness.dispose).toHaveBeenCalledOnce();
+  });
+  it("keeps a desktop call when the window is hidden and takes the one the app rang for", async () => {
+    harness.available = true;
+    let ring!: (message: { type: string; callId: string }) => boolean;
+    const stop = vi.fn();
+    Object.assign(window, { __HUSHH_DESKTOP__: { notifications: { onCall: (listener: typeof ring) => { ring = listener; return stop; } } } });
+    const { unmount } = render(<DirectCallControl {...props} />);
+    await waitFor(() => expect(ring).toBeDefined());
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(harness.end).not.toHaveBeenCalled();
+    expect(ring({ type: "ringing", callId: "c1" })).toBe(false);
+    visibility.mockRestore();
+    expect(ring({ type: "answer", callId: "c1" })).toBe(true);
+    expect(harness.take.mock.calls).toEqual([["c1", undefined], ["c1", "answer"]]);
+    unmount();
+    expect(stop).toHaveBeenCalledOnce();
+    Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
   });
   it("keeps disabled release and native callers from opening a foreground substitute", async () => {
     const { unmount } = render(<DirectCallControl {...props} />);

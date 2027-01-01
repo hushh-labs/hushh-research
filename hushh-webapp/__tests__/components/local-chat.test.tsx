@@ -18,6 +18,7 @@ const message = (id: string, role: "user" | "assistant", text: string): LocalCha
 });
 const chat = { id: "chat:1", title: "Trip", updatedAt: at };
 let saved: LocalChatMessage[];
+let hear: (message: LocalChatMessage) => void;
 const agent = {
   listChats: vi.fn(async () => (saved.length ? [chat] : [])),
   openChat: vi.fn(async () => saved),
@@ -27,16 +28,18 @@ const agent = {
   rateReply: vi.fn(async () => {}),
   renameChat: vi.fn(async () => {}),
   searchChats: vi.fn(async () => []),
+  getFeed: vi.fn(async () => ({ status: "none", generatedAt: null, preparing: false, cards: [] })),
   listDrafts: vi.fn(async (): Promise<LocalDraft[]> => []),
-  saveDraft: vi.fn(async () => {}),
-  stop: vi.fn(async () => {}),
   listFiles: vi.fn(async () => [{ name: "memory.md", text: "- Likes tea\n- Has a cat" }]),
   listPlans: vi.fn(async () => ({
     tasks: [{ id: "t1", title: "Pay rent", dueAt: "2026-12-30T10:00:00.000Z", completed: false }],
     schedules: [],
   })),
+  saveDraft: vi.fn(async () => {}),
+  getWebSearch: vi.fn(async () => ({ service: null, withKey: [] })),
   onNotice: () => () => {},
-  onMessage: () => () => {},
+  stop: vi.fn(async () => {}),
+  onMessage: (listener: (message: LocalChatMessage) => void) => ((hear = listener), () => {}),
 };
 
 async function show() {
@@ -168,6 +171,17 @@ describe("the offline chat", () => {
     expect(agent.saveDraft).toHaveBeenCalledWith(null, "Something new");
   });
 
+  it("gives the keyboard back to the sidebar after Search and voice", async () => {
+    await show();
+    const row = screen.getByRole("button", { name: "Search and voice" });
+    row.focus();
+    fireEvent.click(row);
+    const sheet = await screen.findByRole("dialog", { name: "Search and voice" });
+    await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
   it("opens Dashboard, Connect and Feed, and keeps the draft", async () => {
     const pushed = vi.spyOn(window.history, "pushState");
     const view = await show();
@@ -195,6 +209,37 @@ describe("the offline chat", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  it("keeps what is typed during an answer, and sends it afterwards", async () => {
+    await show();
+    const answer = { ...message("a3", "assistant", "Working"), status: "running" as const };
+    agent.send.mockResolvedValueOnce([message("q3", "user", "Third"), answer]);
+    const type = (text: string) => {
+      const box = screen.getByRole("textbox", { name: "Message One" });
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.submit(box.closest("form")!);
+    };
+    type("Third");
+    await screen.findByText("Working");
+    type("Fourth");
+    type("Fifth");
+    const queue = await screen.findByRole("region", { name: "Queued messages" });
+    expect(within(queue).getByText("2 queued")).toBeTruthy();
+    fireEvent.click(within(queue).getByRole("button", { name: "Remove queued message 2" }));
+    expect(agent.send).toHaveBeenCalledTimes(1);
+    act(() => hear({ ...answer, status: "done", text: "Finished" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
+    expect(agent.send).toHaveBeenLastCalledWith("Fourth", "chat:1", []);
+    expect(agent.stop).not.toHaveBeenCalled();
+  });
+
+  it("sends a suggested next step, only from the newest reply", async () => {
+    const followUps = ["Shorter", "Longer"].map((label) => ({ label, prompt: label, kind: "reply" as const }));
+    saved = saved.map((old) => (old.role === "assistant" ? { ...old, followUps } : old));
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Shorter" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Shorter", "chat:1", []));
+  });
+
   it("counts what is saved here, and says which agents need an account", async () => {
     const pushed = vi.spyOn(window.history, "pushState");
     const view = await show();
@@ -204,7 +249,11 @@ describe("the offline chat", () => {
         <LocalChat agent={agent as unknown as LocalAgentBridge} onChangeModel={() => {}} onLock={() => {}} />,
       );
     };
+    const item = (id: string, folderId: string | null, more = {}) => ({ id, kind: "file", folderId, ...more });
+    const items = [item("a", null), item("b", null, { trashedAt: 1 }), item("c", "d"), item("d", null, { kind: "folder", trashedAt: 1 })];
+    vi.stubGlobal("__HUSHH_DESKTOP__", { library: { list: async () => items } });
     open("");
+    expect((await screen.findByText("file")).parentElement?.textContent).toContain("1");
     expect((await screen.findByText("saved")).parentElement?.textContent).toContain("2");
     // The app's page-wide link handler would load the web's page, which locks the vault.
     for (const tile of screen.getAllByRole("link")) expect(tile.dataset.noRouteTransition).toBe("true");
@@ -213,6 +262,7 @@ describe("the offline chat", () => {
     open("open=gmail");
     expect(screen.getByRole("heading", { name: "Mail" })).toBeTruthy();
     expect(screen.getByText(/needs an account/)).toBeTruthy();
+    vi.unstubAllGlobals();
     window.history.replaceState(null, "", "/");
   });
 

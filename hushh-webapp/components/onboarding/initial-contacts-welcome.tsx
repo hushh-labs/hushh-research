@@ -18,6 +18,8 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
 import { useInitialContacts } from "./initial-contacts-bridge";
 import { InitialContactsOnboardingService as InitialContacts } from "@/lib/services/initial-contacts-onboarding-service";
+import { preloadGoogleContactsAuth } from "@/lib/contacts/google-contacts-token";
+import { googleContactsAvailability } from "@/lib/contacts/google-people-source";
 import { useContactInvitationSession } from "@/lib/contacts/use-contact-invitations";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationCircleOverview, OneLocationCircleMember, OneLocationCircleSummary } from "@/lib/one-location/types";
@@ -247,6 +249,12 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
   }));
   const canFindContacts = (!['ready', 'reading', 'matching'].includes(snapshot.status) || snapshot.result?.partial)
     && snapshot.source !== 'none';
+
+  useEffect(() => {
+    if (!canFindContacts || snapshot.source !== "google") return;
+    if (googleContactsAvailability() !== "connectable") return;
+    void preloadGoogleContactsAuth().catch(() => undefined);
+  }, [canFindContacts, snapshot.source]);
 
   return <FullscreenFlowShell as="main" width="expanded" className="oc-host">
     <NativeTestBeacon routeId={ROUTES.ONE_WELCOME} marker="native-route-one-welcome"

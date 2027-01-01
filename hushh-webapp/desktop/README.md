@@ -52,9 +52,11 @@ desktop/src/main/     the app's own process
   account/            signing in, One's servers, and answers from the browser
   models/             hardware check, model download and the model server
   vault/              the key store and encrypted storage
+  agent/              One's own work without the internet: tools, cards, files and folders, the Feed and backups
   bank/               Plaid, in a window of its own that can't reach One or its sign-in
   location/           where the person is: the Mac's own service, or Chromium's on Windows
-  agent/              One's own work without the internet: files, tools and cards
+  voice/              the listening model, and turning speech into text
+  notifications/      One's messages and calls, also while the window is hidden
 desktop/src/preload/  what One's pages can see of the app
 ```
 
@@ -75,6 +77,14 @@ Without an account, nothing leaves this computer: `/api` answers 404 and other s
 - **Google and other providers** (`returns.ts`, `waiting-popup.ts`): their page opens in the system browser. It returns to One's website as on the web, and `proxy.ts` hands the answer back to the popup that waits in the app. A provider whose address doesn't carry its own return calls `expectPopupReturn` or `leaveForProvider` first. Use `oneWebOrigin()` instead of `window.location.origin` for an address that a server or a provider sees.
 - **Not there yet:** a new account's phone check and Google Drive's file picker need the browser.
 
+## The vault's entries
+
+Everything is one sealed entry in `one.db`, with a kind and a parent. Removing an entry removes what belongs to it.
+
+- **Files** (`agent/library.ts`): an `item` is a file or a folder. Its `content` is kept in parts, and its `words` are what One and the search read. Pictures sent in a chat are entries of their own, so the chat stays quick to open.
+- **Backups** (`agent/backup.ts`, `vault/store.ts`): a backup is a sealed copy that opens with the password or recovery key of that day. The app's own process asks for the file, so a page never names one. Restoring sets the old vault aside as `one-before-<time>.db` and never deletes it.
+- **The Feed** (`agent/feed.ts`): once a day, when nobody waits, the model writes a few ideas from memory. Lines about health, money and similar things are left out before it reads them.
+
 ## Local models
 
 `src/main/models/` runs in two processes. The main process owns the hardware check, the list and the download (`index.ts`). The agent's process answers with `createLocalEngine(modelFolders())` (`engine.ts`), which reads the person's choice from disk before each request. Nothing here ever asks a cloud model.
@@ -83,3 +93,15 @@ Without an account, nothing leaves this computer: `/api` answers 404 and other s
 - **Tested or not:** `node scripts/test-model.mjs model.gguf` runs a model through One's real tools, and its result goes in `harness`. It needs 90 of 100. An entry with `suiteVersion` "none" is untested. People can choose it, but it is never recommended. One that failed is left out. `choose.ts` picks the recommendation from memory, disk and expected speed, and `tests/models.test.mjs` holds it against typical computers.
 - **Signing:** after a change, run `node scripts/sign-test-list.mjs`. That list is for test builds: a release needs one signed with Hussh's own key.
 - **Which engine:** the llama.cpp build and its checksums in `scripts/get-engine.mjs`. To update it, change both and run `npm run check` and a real chat. There is none for Macs with an Intel chip. On Linux it needs `libgomp1`, and `libvulkan1` for the graphics card: the .deb asks for both, the AppImage expects them on the computer.
+
+## Web search
+
+Off until the person picks a service in "Search and voice". The model gets the `web_search` tool only then, and only the search words leave the computer, never the chat. The choice and the keys are in the vault. To add a service, add it to `SERVICES` in `src/main/agent/web-search.ts` and to the sheet.
+
+## Voice
+
+`llama-server` turns speech into text with its own small model, on the processor, and only while someone talks. `lib/desktop/speech-turns.ts` finds the end of a sentence, and `lib/desktop/read-aloud.ts` reads the answer with one of the computer's own voices. Sound is never written to disk or sent.
+
+## Notifications and calls
+
+Web push does not work in Electron. The app registers as platform `desktop` and reads its inbox at `/api/notifications/desktop/inbox` with a credential the page never sees. The server can name a signal address, `DESKTOP_SIGNAL_DATABASE_URL`, that says "look now" without any content. Without one the app looks about every 10 seconds. One's page gets each message first, and a banner or the ring window appears when the page isn't in front. `tests/calls.e2e.mjs` rings the real app from a stand-in server.

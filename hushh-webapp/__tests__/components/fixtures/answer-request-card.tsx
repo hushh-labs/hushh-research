@@ -67,9 +67,11 @@ vi.mock("@/lib/services/answer-request-service", () => ({
 }));
 vi.mock("@/lib/one-marketplace/encryption", () => ({
   decryptMarketplaceEnvelope: m.decrypt,
-  marketplaceRecipientKeyId: m.keyId,
 }));
-vi.mock("@/lib/one-marketplace/key-bootstrap", () => ({ bootstrapCurrentUserMarketplaceRecipientKey: m.setup }));
+vi.mock("@/lib/one-marketplace/key-bootstrap", () => ({
+  bootstrapCurrentUserMarketplaceRecipientKey: m.setup,
+  canReceiveWithMarketplaceKey: async ({ keyId }: { keyId: string }) => await m.keyId() === keyId,
+}));
 vi.mock("@/lib/answers/answer-delivery-sweep", () => ({
   runAnswerDeliverySweep: m.sweep,
 }));

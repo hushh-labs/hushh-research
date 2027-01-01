@@ -12,8 +12,8 @@ import pytest
 from tests.test_dev_migration_lane import DB_DIR, _load_ops_module
 
 ROOT = DB_DIR.parents[1]
-DARK = _load_ops_module("schema_508", "scripts/ops/dark_stage_schema.py")
-GUARD = _load_ops_module("guard_508", "scripts/ops/db_migration_release_guard.py")
+DARK = _load_ops_module("schema_509", "scripts/ops/dark_stage_schema.py")
+GUARD = _load_ops_module("guard_509", "scripts/ops/db_migration_release_guard.py")
 
 
 def current_inputs():
@@ -35,9 +35,12 @@ def historical_inputs():
         manifest["ordered_migrations"].remove(name)
         manifest["groups"][group].remove(name)
         del manifest["rollback_migrations"][name]
+    manifest["ordered_migrations"].remove(DARK.DESKTOP)
+    del manifest["rollback_migrations"][DARK.DESKTOP]
     contract["required_functions"].remove("erase_mixed_writer_owner_rows")
     del contract["required_tables"]["connection_request_budgets"]
     del contract["required_tables"]["information_subscriptions"]
+    del contract["required_tables"]["desktop_push_inbox"]
     for column in ("one_write_minute", "one_write_count"):
         contract["required_tables"]["vault_keys"].remove(column)
     contract["expected_migration_version"] = 504
@@ -49,7 +52,7 @@ def test_dark_view_rejects_migrations_outside_the_reviewed_pin():
     manifest, contract = current_inputs()
     old_manifest, old_contract = historical_inputs()
     for pair in ((old_manifest, old_contract), (manifest, old_contract), (old_manifest, contract)):
-        with pytest.raises(ValueError, match="unexpected canonical 508"):
+        with pytest.raises(ValueError, match="unexpected canonical 509"):
             DARK.dark_view(*pair)
 
 
@@ -75,7 +78,7 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     )
     assert not errors
     assert selected == [f for f in manifest["ordered_migrations"] if f != DARK.STRICT]
-    assert [f[:3] for f in selected[-12:]] == [
+    assert [f[:3] for f in selected[-13:]] == [
         "495",
         "496",
         "498",
@@ -88,6 +91,7 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
         "506",
         "507",
         "508",
+        "509",
     ]
     assert not any(f.startswith(("491_", "499_")) for f in selected)
     assert GUARD._load_contract(contract_path) == (schema, [])
@@ -139,12 +143,13 @@ def test_projection_requires_push_columns(table):
         ("vault_keys", "one_write_count"),
         ("information_subscriptions", "subscriber_id"),
         ("information_subscriptions", "owner_user_id"),
+        ("desktop_push_inbox", "token"),
     ],
 )
 def test_projection_requires_new_owner_columns(table, column):
     manifest, contract = current_inputs()
     contract["required_tables"][table].remove(column)
-    with pytest.raises(ValueError, match="508"):
+    with pytest.raises(ValueError, match="509"):
         DARK.dark_view(manifest, contract)
 
 
@@ -296,6 +301,27 @@ async def test_push_expansion_rejects_live_catalog_drift():
                     await conn.execute(ddl)
                     with pytest.raises(ValueError, match="owner expansion"):
                         await DARK.verify_owner_expansion(conn)
+                finally:
+                    await tx.rollback()
+            with pytest.raises(ValueError, match="509"):
+                await DARK.verify_desktop_push(conn)
+            await conn.execute(
+                "ALTER TABLE user_push_installations ADD COLUMN token text, ADD COLUMN platform text"
+            )
+            await conn.execute((DB_DIR / "migrations" / DARK.DESKTOP).read_text())
+            await DARK.verify_desktop_push(conn)
+            for ddl in (
+                "ALTER TABLE desktop_push_inbox DISABLE ROW LEVEL SECURITY",
+                "CREATE POLICY exposed ON desktop_push_inbox USING (true)",
+                "ALTER TABLE user_push_installations DROP CONSTRAINT user_push_installations_platform_check",
+                "ALTER TABLE user_push_installations DISABLE TRIGGER push_desktop_inbox_cleared",
+            ):
+                tx = conn.transaction()
+                await tx.start()
+                try:
+                    await conn.execute(ddl)
+                    with pytest.raises(ValueError, match="509"):
+                        await DARK.verify_desktop_push(conn)
                 finally:
                     await tx.rollback()
         finally:
