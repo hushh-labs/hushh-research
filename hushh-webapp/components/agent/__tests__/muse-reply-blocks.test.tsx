@@ -273,7 +273,7 @@ describe("AgentBubble Muse reply interactions", () => {
     const streamBubble = document.querySelector('[data-one-muse-streaming="true"]');
     expect(streamBubble).not.toBeNull();
     expect(streamBubble).toHaveAttribute("data-agent-streaming-cursor", "true");
-    expect(streamBubble?.className).toContain("rounded-[6px_18px_18px_18px]");
+    expect(streamBubble?.className).toContain("rounded-[16px]");
   });
 
   it("renders suggested follow-ups above response actions as a separate section", () => {

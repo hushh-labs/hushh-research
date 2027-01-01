@@ -29,7 +29,7 @@ describe("AgentMarkdown", () => {
     expect(stackOf(["Dec 20, 2026", "owner.with.a.long.name@example.test", "notifications@long-company-name.example", "Receipt", "Open in Gmail"])).toBe("always");
   });
 
-  it("renders wide tables on the Muse message block surface and keeps empty cells empty", () => {
+  it("renders wide tables at the card width and keeps empty cells empty", () => {
     const losers = [
       "| Ticker | Market Value | Cost Basis | Unrealized Loss | Loss % | Breakeven Needed | Price Basis | Suggested Action |",
       "| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
@@ -40,7 +40,7 @@ describe("AgentMarkdown", () => {
     const { container } = render(<AgentMarkdown text={losers} />);
     const region = within(container).getByRole("region", { name: "Table" });
     expect(region.dataset.stack).toBe("always");
-    expect(region.className).toContain("rounded-[6px_18px_18px_18px]");
+    expect(region.className).toContain("rounded-[10px]");
     expect(region.className).not.toContain("border-t-[color:var(--app-accent)]");
     expect(region.parentElement?.className).toContain("grid-cols-[minmax(0,32rem)]");
 

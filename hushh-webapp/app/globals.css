@@ -9055,7 +9055,9 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 .agent-markdown {
   --agent-md-surface: var(--background);
   --agent-md-well: var(--muted);
-  --agent-md-rule: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --agent-md-table-surface: #ffffff;
+  --agent-md-table-header: #f4f5f8;
+  --agent-md-rule: rgba(15, 23, 42, 0.1);
   --agent-md-rule-strong: color-mix(in oklab, var(--foreground) 28%, transparent);
   --agent-md-muted: color-mix(in oklab, var(--foreground) 62%, transparent);
   --agent-md-quote: color-mix(in oklab, var(--foreground) 80%, transparent);
@@ -9093,6 +9095,9 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 }
 
 .dark .agent-markdown {
+  --agent-md-table-surface: #16181f;
+  --agent-md-table-header: #1e212b;
+  --agent-md-rule: rgba(255, 255, 255, 0.1);
   --agent-md-link: var(--app-accent-bright);
   /* Syntax highlighting tokens (>= 7.7:1 WCAG AA contrast on Dark #0A0A0C). */
   --agent-md-tok-keyword: #c4b5fd;
@@ -9204,11 +9209,16 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   position: sticky;
   left: 0;
   z-index: 1;
-  background: var(--agent-md-surface);
+  background: var(--agent-md-table-surface);
 }
 
 .agent-md-table thead tr > :first-child {
-  background: var(--agent-md-well);
+  background: var(--agent-md-table-header);
+}
+
+.agent-md-table thead th {
+  font-family: var(--font-app-body);
+  font-weight: 600;
 }
 
 .agent-md-table tbody tr:not(:last-child) > td {
@@ -9216,16 +9226,9 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 }
 
 @media (hover: hover) {
-  .agent-md-table tbody tr:hover {
-    background: color-mix(in oklab, var(--foreground) 3.5%, transparent);
+  .agent-md-table tbody tr:hover > td {
+    background: var(--agent-md-table-header);
   }
-}
-
-/* A table nested inside a single-bubble Muse reply becomes a concentric inset surface. */
-.one-muse-bubble [data-agent-table-scroll] {
-  border-radius: 0.75rem;
-  background: color-mix(in oklab, var(--foreground) 4%, var(--background));
-  box-shadow: inset 0 0 0 1px var(--agent-md-rule);
 }
 
 /* A table with more in it than its box can show becomes one Muse key-value
@@ -9248,7 +9251,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
       display: block;
       padding: 0.75rem 1rem;
     }
-    tbody tr:hover {
+    tbody tr:hover > td {
       background: transparent;
     }
     tbody tr:not(:last-child) {
