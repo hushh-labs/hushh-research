@@ -5825,13 +5825,16 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: a654071b0ca0bc48a19446cc2ccde48ae0ddbf52
+          path: pinned-261219
           fetch-depth: 1
           persist-credentials: false
       - name: Reconcile Production Confidential Sandbox cluster and Edge Gateway for 26.12.19
         shell: bash
+        working-directory: pinned-261219
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
+          test -s "$GOOGLE_APPLICATION_CREDENTIALS"
           HUSSH_EXPECTED_POD_TAG="prod-a654071b0ca0bc48a19446cc2ccde48ae0ddbf52-53180473492-1" \
             bash scripts/deploy/reconcile-sandbox-cluster.sh
       - name: Verify post-reconcile Production sandbox state (26.12.19)
