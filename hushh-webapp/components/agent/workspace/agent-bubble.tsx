@@ -294,8 +294,6 @@ type AgentBubbleProps = {
     item: SpecialistPendingConsentRequestItem,
   ) => Promise<void> | void;
   onPendingConsentDetails?: (item: SpecialistPendingConsentRequestItem) => void;
-  onOneStreamAccept?: (item: OneStreamEventItem) => Promise<void> | void;
-  onOneStreamDecline?: (item: OneStreamEventItem) => Promise<void> | void;
   onOneStreamOpen?: (item: OneStreamEventItem) => void;
   rating?: "up" | "down" | null;
   onRate?: (rating: "up" | "down" | null) => void;
@@ -431,8 +429,6 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onPendingConsentApprove) === Boolean(next.onPendingConsentApprove) &&
     Boolean(prev.onPendingConsentDeny) === Boolean(next.onPendingConsentDeny) &&
     Boolean(prev.onPendingConsentDetails) === Boolean(next.onPendingConsentDetails) &&
-    Boolean(prev.onOneStreamAccept) === Boolean(next.onOneStreamAccept) &&
-    Boolean(prev.onOneStreamDecline) === Boolean(next.onOneStreamDecline) &&
     Boolean(prev.onOneStreamOpen) === Boolean(next.onOneStreamOpen) &&
     Boolean(prev.onRate) === Boolean(next.onRate) &&
     Boolean(prev.onReport) === Boolean(next.onReport) &&
@@ -476,8 +472,6 @@ export const AgentBubble = memo(function AgentBubble({
   onPendingConsentApprove,
   onPendingConsentDeny,
   onPendingConsentDetails,
-  onOneStreamAccept,
-  onOneStreamDecline,
   onOneStreamOpen,
   rating = null,
   onRate,
@@ -838,8 +832,7 @@ export const AgentBubble = memo(function AgentBubble({
     ? getOneStreamEventPayload(message.specialistDirective ?? null)
     : null;
   const canRenderOneStreamEvent = Boolean(
-    oneStreamEventPayload &&
-    (onOneStreamAccept || onOneStreamDecline || onOneStreamOpen),
+    oneStreamEventPayload && onOneStreamOpen,
   );
   const isRedundantPendingConsentLead =
     canRenderPendingConsentRequest &&
@@ -1836,20 +1829,6 @@ export const AgentBubble = memo(function AgentBubble({
             <OneStreamEventCard
               item={oneStreamEventPayload.item}
               busy={busyConsentItemId === oneStreamEventPayload.item.id}
-              onAccept={
-                onOneStreamAccept
-                  ? (item) => {
-                      void onOneStreamAccept(item);
-                    }
-                  : undefined
-              }
-              onDecline={
-                onOneStreamDecline
-                  ? (item) => {
-                      void onOneStreamDecline(item);
-                    }
-                  : undefined
-              }
               onOpen={onOneStreamOpen}
             />
           </div>
