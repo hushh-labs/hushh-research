@@ -262,7 +262,7 @@ function CalendarCard({ card: item, now, onAsk, onHide, onOpenCalendar }: {
         hideLabel={today ? `Hide ${item.title} for today` : `Hide ${item.title}`}
         onHide={() => onHide(item.id)}
       />
-      <h3 className="break-words text-[17px] font-semibold leading-snug text-[color:var(--app-label)]">{item.title}</h3>
+      <h3 className="break-words text-[18px] font-semibold leading-snug tracking-[-0.01em] text-[color:var(--app-label)]">{item.title}</h3>
       <p className={cn("text-sm", secondaryText)}>{item.when}</p>
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <Button type="button" size="action" className="rounded-full" onClick={() => onAsk(meetingPrepPrompt(item))}>
@@ -297,7 +297,7 @@ function InboxCard({ inbox, onAsk, onHide, onOpenMail }: {
         hideLabel="Hide emails waiting for a reply for today"
         onHide={() => onHide("gmail:needs-reply")}
       />
-      <h3 className="text-[17px] font-semibold leading-snug text-[color:var(--app-label)]">{inboxTitle(inbox.count)}</h3>
+      <h3 className="text-[18px] font-semibold leading-snug tracking-[-0.01em] text-[color:var(--app-label)]">{inboxTitle(inbox.count)}</h3>
       <ul className="space-y-1">
         {inbox.lines.map((line) => (
           <li key={line.id} className={cn("break-words text-sm", secondaryText)}>
@@ -326,7 +326,7 @@ function WeekClearCard({ onAsk, onOpenCalendar }: { onAsk: (prompt: string) => v
         <CalendarClock aria-hidden="true" className="size-3.5" />
         Your week
       </span>
-      <h3 className="text-[17px] font-semibold leading-snug text-[color:var(--app-label)]">Nothing on your calendar for 7 days</h3>
+      <h3 className="text-[18px] font-semibold leading-snug tracking-[-0.01em] text-[color:var(--app-label)]">Nothing on your calendar for 7 days</h3>
       <p className={cn("text-sm", secondaryText)}>A good time to plan something. One can suggest how to use the week.</p>
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <Button type="button" size="action" className="rounded-full" onClick={() => onAsk(WEEK_PLAN_PROMPT)}>
@@ -346,29 +346,67 @@ function PickCard({ card: item, onAsk, onHide }: {
   onHide: (cardId: string) => void;
 }) {
   const news = item.kind === "news";
+  // A picture that fails to load leaves the card as it would be without one.
+  const [pictureFailed, setPictureFailed] = useState(false);
+  const picture = news && item.image && !pictureFailed ? item.image : null;
   return (
-    <article className={cn(card, "space-y-2.5 p-4")} data-testid="feed-for-you-pick">
-      <CardHeader
-        icon={news ? <Newspaper aria-hidden="true" className="size-3.5" /> : <Lightbulb aria-hidden="true" className="size-3.5" />}
-        label={news ? "News" : "Idea"}
-        source={news ? (item.source ?? "") : (item.topic || "")}
-        hideLabel={`Hide ${item.title}`}
-        onHide={() => onHide(`pick:${item.id}`)}
-      />
-      <h3 className="break-words text-[17px] font-semibold leading-snug text-[color:var(--app-label)]">{item.title}</h3>
-      {item.summary ? <p className="text-[15px] leading-snug text-[color:var(--app-label)]">{item.summary}</p> : null}
-      {item.why ? <p className={cn("text-sm", secondaryText)}>{item.why}</p> : null}
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <Button type="button" size="action" className="rounded-full" onClick={() => onAsk(suggestionPrompt(item))}>
-          {news ? "Ask One" : "Do this with One"}
-        </Button>
-        {news && item.url ? (
-          <Button asChild variant="secondary" size="action" className="rounded-full">
-            <a href={item.url} target="_blank" rel="noopener noreferrer">
-              Read <ArrowUpRight aria-hidden="true" className="size-4" />
-            </a>
-          </Button>
+    <article
+      className={cn(
+        card,
+        "overflow-hidden",
+        !news && "bg-[linear-gradient(160deg,var(--app-accent-tint),transparent_55%),var(--app-card-surface-default-solid)]",
+      )}
+      data-testid="feed-for-you-pick"
+      data-kind={item.kind}
+    >
+      {picture ? (
+        <div className="relative aspect-[16/9] max-h-[260px] w-full overflow-hidden bg-[color:var(--app-separator)]">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a story's own picture, from its publisher; next/image cannot take every host. */}
+          <img
+            src={picture}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setPictureFailed(true)}
+            className="absolute inset-0 size-full object-cover"
+            data-testid="feed-for-you-pick-image"
+          />
+        </div>
+      ) : null}
+      <div className="space-y-2.5 p-4">
+        <CardHeader
+          icon={news ? <Newspaper aria-hidden="true" className="size-3.5" /> : <Lightbulb aria-hidden="true" className="size-3.5" />}
+          label={news ? "News" : "Idea"}
+          source={news ? (item.source ?? "") : (item.topic || "")}
+          hideLabel={`Hide ${item.title}`}
+          onHide={() => onHide(`pick:${item.id}`)}
+        />
+        <h3 className="line-clamp-3 break-words text-[18px] font-semibold leading-snug tracking-[-0.01em] text-[color:var(--app-label)]">
+          {item.title}
+        </h3>
+        {item.summary ? (
+          <p className={cn("line-clamp-3 text-[15px] leading-relaxed", secondaryText)}>{item.summary}</p>
         ) : null}
+        {item.why ? (
+          <p className="inline-flex max-w-full items-start gap-1.5 rounded-full bg-[color:var(--app-accent-tint)] px-2.5 py-1 text-[13px] leading-snug text-[color:var(--app-label)]">
+            <Lightbulb aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-[color:var(--app-accent)]" />
+            <span className="min-w-0 break-words">{item.why}</span>
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Button type="button" size="action" className="rounded-full" onClick={() => onAsk(suggestionPrompt(item))}>
+            <MessageCircle aria-hidden="true" className="size-4" />
+            {news ? "Ask One" : "Do this with One"}
+          </Button>
+          {news && item.url ? (
+            <Button asChild variant="secondary" size="action" className="rounded-full">
+              <a href={item.url} target="_blank" rel="noopener noreferrer">
+                Read <ArrowUpRight aria-hidden="true" className="size-4" />
+              </a>
+            </Button>
+          ) : null}
+        </div>
       </div>
     </article>
   );
@@ -384,14 +422,17 @@ export function madeBeforeToday(generatedAt: string | null | undefined, now: num
 
 function PicksPreparing({ compact = false }: { compact?: boolean }) {
   return (
-    <div role="status" className={cn(card, "space-y-3 p-4")} data-testid="feed-for-you-picks-preparing">
-      <p className={cn("text-sm", secondaryText)}>One is picking news and ideas for you</p>
-      {compact ? null : (
-        <>
-          <div className="h-5 w-3/4 animate-pulse rounded bg-[color:var(--app-separator)]" />
-          <div className="h-4 w-1/2 animate-pulse rounded bg-[color:var(--app-separator)]" />
-        </>
-      )}
+    <div role="status" className={cn(card, "overflow-hidden")} data-testid="feed-for-you-picks-preparing">
+      {compact ? null : <div className="aspect-[16/9] max-h-[260px] w-full animate-pulse bg-[color:var(--app-separator)]" />}
+      <div className="space-y-3 p-4">
+        <p className={cn("text-sm", secondaryText)}>One is picking news and ideas for you</p>
+        {compact ? null : (
+          <>
+            <div className="h-5 w-3/4 animate-pulse rounded bg-[color:var(--app-separator)]" />
+            <div className="h-4 w-1/2 animate-pulse rounded bg-[color:var(--app-separator)]" />
+          </>
+        )}
+      </div>
     </div>
   );
 }

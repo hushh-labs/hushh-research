@@ -14,7 +14,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
 } from "react";
 import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -28,7 +27,6 @@ import {
 } from "@/components/app-ui/app-page-shell";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 
-import { SectionLabel as AppSectionLabel } from "@/components/app-ui/typography";
 import { Button as StockButton } from "@/components/ui/button";
 import { Button } from "@hushh/morphy/ui/button";
 import { useAuth } from "@/hooks/use-auth";
@@ -55,6 +53,9 @@ import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activ
 import { FeedActivityDetail } from "@/components/feed/feed-activity-detail";
 import { isFeedPaymentMatch } from "@/lib/feed/payment-result-selection";
 import { FeedRow } from "@/components/feed/feed-row";
+import { FeedDays, FeedNeedsYou, FeedSectionLabel as SectionLabel } from "@/components/feed/feed-notification-sections";
+import { FEED_ROW_GRID_CLASSNAME } from "@/components/feed/feed-row-metadata";
+import { groupRepeatedFeedItems } from "@/lib/feed/feed-repeat-grouping";
 import {
   feedClearedThroughStorageKey,
   feedLegacyClearedAtStorageKey,
@@ -1055,21 +1056,23 @@ function FeedPageSession({
         ),
     [allActionables],
   );
+  // Requests wait above the history, undated ones first, then the newest.
+  const needsYou = useMemo(() => [...regularActionables].sort((a, b) =>
+    Number(b.displayTimestamp == null) - Number(a.displayTimestamp == null) ||
+    (b.displayTimestamp ?? b.sortAt) - (a.displayTimestamp ?? a.sortAt)), [regularActionables]);
   const dayGroups = useMemo(() => {
-    const timeline = [
-      ...historyItems.map(item=>({kind:"history" as const,item,created_at:feedItemPresentationTime(item)})),
-      ...regularActionables.map(item=>({kind:"action" as const,item,created_at:item.displayTimestamp ? new Date(item.displayTimestamp).toISOString() : ""})),
-    ].sort((a,b)=>{
-      const aPending = a.kind === "action" && !a.created_at;
-      const bPending = b.kind === "action" && !b.created_at;
-      if (aPending !== bPending) return aPending ? -1 : 1;
-      if (aPending && bPending) return b.item.sortAt - a.item.sortAt;
-      return (Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0);
-    });
-    const groups:Array<{label:string;items:typeof timeline}>=[];
-    for(const row of timeline){const label=dayLabel(row.created_at)||"Pending";const last=groups[groups.length-1];if(last?.label===label)last.items.push(row);else groups.push({label,items:[row]});}
-    return groups;
-  }, [historyItems,regularActionables]);
+    const timeline = historyItems
+      .map(item => ({ item, at: feedItemPresentationTime(item) }))
+      .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+    const days: Array<{ label: string; items: FeedItem[] }> = [];
+    for (const { item, at } of timeline) {
+      const label = dayLabel(at);
+      const last = days[days.length - 1];
+      if (last?.label === label) last.items.push(item);
+      else days.push({ label, items: [item] });
+    }
+    return days.map(({ label, items: dayItems }) => ({ label, repeats: groupRepeatedFeedItems(dayItems) }));
+  }, [historyItems]);
   const hasLiveActionables = liveActionables.length > 0 || serverLive.length > 0;
   const waiting = regularActionables.length;
   const tab: FeedTab = pickedTab ?? defaultFeedTab({
@@ -1261,29 +1264,15 @@ function FeedPageSession({
             ) : null}
 
             {hasNew ? <div role="status"><Button type="button" variant="none" onClick={showNew}>New activity</Button></div> : null}
-            {!searchingActivity && dayGroups.length > 0
-              ? dayGroups.map((group) => (
-                  <section key={group.label} aria-label={group.label}>
-                    <SectionLabel>{group.label}</SectionLabel>
-                    <SettingsGroup separatorInset>
-                      {group.items.map(({kind,item}) => kind === "action" ? <FeedActionableRow key={item.id} item={item} /> : (
-                        <FeedRow
-                          key={feedItemIdentity(item)}
-                          item={item}
-                          openable
-                          unread={
-                            !item.read || visitUnreadIdsRef.current.has(item.id)
-                          }
-                          onOpen={openItem}
-                          onRemove={removeItem}
-                          onKeep={notifyItemKept}
-                          removing={removingItemId === item.id}
-                        />
-                      ))}
-                    </SettingsGroup>
-                  </section>
-                ))
-              : null}
+            <FeedNeedsYou items={needsYou} />
+            <FeedDays
+              days={dayGroups}
+              isUnread={(item) => !item.read || visitUnreadIdsRef.current.has(item.id)}
+              onOpen={openItem}
+              onRemove={removeItem}
+              onKeep={notifyItemKept}
+              removingItemId={removingItemId}
+            />
 
             {pagination.nextCursor ? (
               <div
@@ -1412,23 +1401,9 @@ function FeedLaneStatus({ label, loading, error, retry }: { label: string; loadi
   </section>;
 }
 
-/** Day / section divider that follows the shared readable label scale. */
-function SectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <AppSectionLabel
-      as="h2"
-      compact
-      data-profile-role="group-label"
-      className="px-1 pb-1.5 pt-5 text-[color:var(--app-section-label)]"
-    >
-      {children}
-    </AppSectionLabel>
-  );
-}
-
 /**
- * A FeedRow in waiting: the same 64px row, 30px icon well with a 26px circle,
- * text column, time and 14px chevron well, in the same inset group. The rows
+ * A FeedRow in waiting: the same 64px row, 36px lead, text column, time and
+ * 14px chevron well, in the same inset group. The rows
  * that arrive take its place without moving anything around them.
  */
 function FeedSkeletonGroup({ rows }: { rows: number }) {
@@ -1439,17 +1414,14 @@ function FeedSkeletonGroup({ rows }: { rows: number }) {
           key={index}
           data-feed-row-skeleton=""
           aria-hidden="true"
-          className="grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 px-3 py-2.5 max-[360px]:gap-x-[7px] max-[360px]:px-[9px]"
+          className={`grid min-h-[64px] w-full items-center ${FEED_ROW_GRID_CLASSNAME}`}
         >
-          <span className="grid w-[30px] place-items-center">
-            <span className="size-[26px] rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
-          </span>
+          <span className="size-9 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
           <span className="min-w-0 space-y-1.5">
-            <span className="block h-3 w-1/4 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
             <span className="block h-3.5 w-2/3 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
+            <span className="block h-3 w-1/4 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
           </span>
-          <span className="h-3 w-9 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
-          <span className="size-[14px]" />
+          <span className="mr-5 h-3 w-9 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
         </div>
       ))}
     </SettingsGroup>

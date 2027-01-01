@@ -385,3 +385,63 @@ def test_vault_login_cards_offer_labels_only_and_restore():
         function_response=SimpleNamespace(name="show_share_login_card", response=forged)
     )
     assert vault_login_card_history_descriptor(part) is None
+
+
+def test_vault_login_cards_reach_the_app_live_with_only_their_labels():
+    import json
+    from types import SimpleNamespace
+
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+    from hushh_mcp.one_adk.vault_login_cards import show_save_login_card
+
+    ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"})
+    offered = show_save_login_card("lenr.com", ctx)
+    smuggled = dict(
+        offered, structured={**offered["structured"], "secret": "-".join(("Fake", "42"))}
+    )
+
+    def stream(name, response):
+        event = Event(
+            id="e-card",
+            invocation_id="t1",
+            author="one",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id="call-1", name=name, response=response
+                        )
+                    )
+                ],
+            ),
+        )
+        lines = encode_native_chat_output(event).decode().splitlines()
+        frames = [json.loads(line[6:]) for line in lines if line.startswith("data: ")]
+        return [part for frame in frames for part in frame["content"]["parts"]]
+
+    # The card shows under One's reply at once, not only after a reload.
+    assert stream("show_save_login_card", smuggled) == [
+        {
+            "functionResponse": {
+                "id": "call-1",
+                "name": "show_save_login_card",
+                "response": {
+                    "status": "card_offered",
+                    "structured": {
+                        "type": "one.vault_login_save.v1",
+                        "offerId": offered["structured"]["offerId"],
+                        "website": "lenr.com",
+                    },
+                },
+            }
+        }
+    ]
+    forged = dict(offered, structured=dict(offered["structured"], offerId="nope"))
+    assert stream("show_save_login_card", forged) == []
+    assert stream("show_save_login_card", {"status": "unavailable"}) == []

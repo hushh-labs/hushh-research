@@ -10,7 +10,7 @@ import { Check, Loader2, X } from "@/components/icons";
 
 import { SettingsRow } from "@/components/app-ui/settings-ui";
 import { AgentUpdateProgress } from "@/components/agent/agent-update-progress";
-import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
+import { FeedRowLeading } from "./feed-row-leading";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
@@ -356,27 +356,6 @@ function CompactFeedRowCopy({
   );
 }
 
-function FeedActionableIdentity({
-  person,
-  compact = false,
-}: {
-  person: NonNullable<FeedActionable["person"]>;
-  compact?: boolean;
-}) {
-  return (
-    <ConnectionPersonAvatar userId={person.userId} personRef={person.personRef} minimumHitArea={compact}
-      label={person.displayName}
-      photoUrl={person.photoUrl}
-      size={compact ? "compact" : "list"}
-      className={cn(
-        "bg-[color:var(--app-neutral-fill)] text-one-label font-semibold text-[color:var(--app-secondary-label)]",
-        compact && "size-[26px]",
-      )}
-      testId="feed-actionable-avatar"
-    />
-  );
-}
-
 /**
  * A live "Needs you" row: a pending request or in-flight task with its inline
  * actions. Reuses SettingsRow — a consent row is a whole-row Review link; a
@@ -396,23 +375,13 @@ export function FeedActionableRow({ item, onNavigate }: { item: FeedActionable; 
   ) : null;
   const router = useRouter();
   const hasActions = item.actions.length > 0;
-  const leading = (
-    <span className="grid w-[30px] place-items-center">
-      {item.person && item.sourceLabel !== "Location" ? (
-        <FeedActionableIdentity person={item.person} compact />
-      ) : (
-        <span data-slot="feed-domain-icon" className="grid size-[22px] place-items-center text-[color:var(--app-label)]" aria-hidden="true">
-          <item.icon className="size-[22px]" />
-        </span>
-      )}
-    </span>
-  );
+  const leading = <FeedRowLeading person={item.person} icon={item.icon} scope={item.scopeId} testId="feed-actionable-avatar" />;
 
   const shared = {
     layout: "settings",
     density: "compact",
     leading,
-    leadingInteractive: item.sourceLabel !== "Location" && Boolean(item.person?.userId || item.person?.personRef),
+    leadingInteractive: Boolean(item.person?.userId || item.person?.personRef),
     title: item.smsEmergency ? (
       <span className="block min-w-0 space-y-0.5 py-1">
         {item.sourceLabel ? <span data-slot="feed-source-label" className="block text-xs font-medium text-muted-foreground">{item.sourceLabel}</span> : null}

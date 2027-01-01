@@ -3,7 +3,7 @@ import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT, loadAgentPkmAutoSavePolicy } fr
 import { measureMemoryOperation, recordMemoryCheck } from "@/lib/agent/memory-autowriter-telemetry";
 import { hasWikiCredential } from "@/lib/files/wiki/canonical-autowriter";
 import { syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
-import { asksBeforeSavingMemory, loadOlderNotesSource, peekMemoryProvenance, replaceChatMarkdownMemory } from "./markdown-memory";
+import { asksBeforeSavingMemory, loadOlderNotesSource, replaceChatMarkdownMemory } from "./markdown-memory";
 import { parseMemoryV2 } from "./memory-v2";
 import { mergeOlderNotes } from "./memory-v3";
 
@@ -45,7 +45,8 @@ export async function exchangeReviewedPodFacts(getSession: CurrentSession): Prom
   const enabled = (await allowed()) && !asksBeforeSavingMemory(userId);
   if (!current()) return;
   await syncMemoryDocumentToPod({
-    userId, markdown: base.current, updatedAt: base.updatedAt, provenance: peekMemoryProvenance(userId),
+    userId, markdown: base.current, updatedAt: base.updatedAt, provenance: base.provenance,
+    pageSensitivity: base.pageSensitivity,
     exchange: enabled && (async facts => {
       const markdown = await measureMemoryOperation(
         "compile",

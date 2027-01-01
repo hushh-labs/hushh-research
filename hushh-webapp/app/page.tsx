@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
@@ -10,6 +11,7 @@ import { hasPriorWebAuthSessionHint } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { IntroStep } from "@/components/onboarding/IntroStep";
 import { INVITE_TO_ONE_PATH, normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { buildLoginHrefWithAttribution } from "@/lib/referral/attribution-handoff";
@@ -23,6 +25,11 @@ import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
 import { useVault } from "@/lib/vault/vault-context";
 import { isDurableAgentConversationId } from "@/lib/agent/agent-chat-turn-watch";
+
+// Only the desktop app loads these screens.
+const LocalEntry = dynamic(() =>
+  import("@/components/local-one/local-entry").then((module) => module.LocalEntry),
+);
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -201,6 +208,11 @@ function HomeContent() {
     ownerId,
   ]);
 
+  if (!user && !sessionVerificationRequired && isDesktopRuntime()) {
+    if (loading) return <HushhLoader stage="session" label="Opening One" />;
+    return <LocalEntry />;
+  }
+
   if (loading) {
     if (shouldHoldSessionBoot) {
       return (
@@ -289,9 +301,13 @@ export default function Home() {
     <>
       <Suspense
         fallback={
-          <div data-guest-entry-fallback="" className="contents">
-            <IntroStep />
-          </div>
+          isDesktopRuntime() ? (
+            <HushhLoader stage="session" label="Opening One" />
+          ) : (
+            <div data-guest-entry-fallback="" className="contents">
+              <IntroStep />
+            </div>
+          )
         }
       >
         <HomeContent />

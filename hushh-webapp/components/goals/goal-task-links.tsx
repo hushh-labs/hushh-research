@@ -96,7 +96,7 @@ export function GoalTaskLinks({ goal, tasks, linkedIds, owner, review, savedTask
 
   function row(id: string, reason?: string) {
     const task = saved.get(id);
-    return <label key={id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-[8px] px-2 text-one-body hover:bg-muted/50">
+    return <label key={id} className={disabled ? "flex min-h-11 cursor-not-allowed items-center gap-3 rounded-[8px] px-2 text-one-body opacity-60" : "flex min-h-11 cursor-pointer items-center gap-3 rounded-[8px] px-2 text-one-body hover:bg-muted/50"}>
       <input type="checkbox" checked={linked.has(id)} className="size-4 shrink-0 accent-primary"
         ref={node => { if (node) rowInputs.current.set(id, node); else rowInputs.current.delete(id); }}
         onChange={event => {
@@ -107,7 +107,7 @@ export function GoalTaskLinks({ goal, tasks, linkedIds, owner, review, savedTask
         {task?.title ?? "Unavailable task"}
         {reason ? <span data-one-type-role="caption" className="block text-one-caption leading-relaxed text-[color:var(--app-secondary-label)]">{reason}</span> : null}
       </span>
-      {task?.status === "done" ? <span data-one-type-role="caption" className="ml-auto text-one-caption text-[color:var(--app-secondary-label)]">Done</span> : null}
+      {task?.status === "done" ? <span data-one-type-role="caption" className="ml-auto shrink-0 whitespace-nowrap text-one-caption text-[color:var(--app-secondary-label)]">Done</span> : null}
     </label>;
   }
 

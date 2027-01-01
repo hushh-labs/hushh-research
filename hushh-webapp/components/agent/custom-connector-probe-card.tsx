@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { Button } from "@hushh/morphy/ui/button";
@@ -177,7 +178,7 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
     const copy = PROBE_FAILURE_COPY[experience.failure];
     return (
       <section aria-label="MCP server check" data-testid="custom-connector-probe"
-        className="w-full min-w-0 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.035] p-4 text-sm dark:bg-white/[0.045]">
+        className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4 text-sm`}>
         <div className="flex items-start gap-3" data-probe-line>
           <span aria-hidden className={GLYPH_WELL} data-probe-glyph>
             <ConnectedSystemsAgentIcon className={GLYPH} />
@@ -201,7 +202,7 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
 
   return (
     <section aria-label={`MCP server ${name}`} data-testid="custom-connector-probe"
-      className="w-full min-w-0 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.035] p-4 text-sm dark:bg-white/[0.045]">
+      className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4 text-sm`}>
       <div className="flex items-start gap-3" data-probe-header data-probe-line>
         <span aria-hidden className={GLYPH_WELL} data-probe-glyph>
           <ConnectedSystemsAgentIcon className={GLYPH} />

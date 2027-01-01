@@ -41,6 +41,37 @@ describe("a password typed into chat", () => {
   });
 });
 
+describe("the ways people type a password into chat", () => {
+  // Built from parts so no literal reads as a real credential.
+  const pw = ["Fake", "-pass-", "42"].join("");
+  const digits = ["123", "45"].join("");
+  it.each([
+    [`my instagram password is ${pw}`, pw, "instagram", ""],
+    [`password for spotify is ${pw}`, pw, "spotify", ""],
+    // The message in Akshat's screenshot.
+    [`Hi I want to store my password for lenr.com as ${digits}`, digits, "lenr.com", ""],
+    [`Hi I want to store my password for lenr.com as ${pw}`, pw, "lenr.com", ""],
+    [`password for lenr.com: ${pw}`, pw, "lenr.com", ""],
+    [`save my password as ${pw}`, pw, "", ""],
+    [`save my netflix.com login, email maya@example.com, password: ${pw}`, pw, "netflix.com", "maya@example.com"],
+    [`my netflix password was ${pw}`, pw, "netflix", ""],
+  ])("keeps %j off chat and opens the card", (text, password, website, username) => {
+    const offer = loginOfferFromTypedText(text);
+    expect(offer).toMatchObject({ password, website, username });
+    expect(offer!.shownText).not.toContain(password);
+  });
+
+  it.each([
+    "I want to save my instagram password",
+    "change the password as soon as you can",
+    "what is a good password manager",
+    "the password for the wifi is on the fridge",
+    "how do I reset my password for lenr.com?",
+  ])("leaves %j to One, since it holds no password", (text) => {
+    expect(loginOfferFromTypedText(text)).toBeNull();
+  });
+});
+
 describe("the prefill hand-off", () => {
   it("is read once, by the same owner only", () => {
     stageLoginCardPrefill("offer-a", { ownerUserId: "uid-1", username: "u", password: "p" });

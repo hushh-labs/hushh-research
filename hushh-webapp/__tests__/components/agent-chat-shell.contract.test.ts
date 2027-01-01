@@ -188,8 +188,10 @@ describe("private-agent chat shell contract", () => {
     // composed between Soul.md and its Live Mirror block within the server's limit
     // (composeAgentPkmContext), so the mirror's END line still closes the packet.
     expect(workspace).toMatch(
-      /pkmContext: composeAgentPkmContext\(\{[\s\S]{0,240}memory: agentPkmContext\.text \|\| "", events: peekLiveActivity\(userId\)/,
+      /composeAgentPkmContextWithBoundary\(\{[\s\S]{0,280}memory: memoryWithoutMirror, liveMirror: liveMirrorBlock, events: peekLiveActivity\(userId\)/,
     );
+    expect(workspace).toContain("pkmMemoryEnd: composedPkm.memoryEnd");
+    expect(workspace).toContain("pkmPageSensitivity: turnPageSensitivity");
     expect(workspace).not.toContain("Long paste detected — choose where it belongs.");
     expect(workspace).not.toContain("composerPurpose");
     expect(workspace).not.toContain("Review for Memory");

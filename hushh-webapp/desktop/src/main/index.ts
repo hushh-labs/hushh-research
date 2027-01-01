@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
+import path from "node:path";
+
+import { addAgent } from "./agent";
+import { addContextMenu } from "./context-menu";
+import { Desktop } from "./desktop";
+import { addModels } from "./models";
+import { registerPageScheme, servePages } from "./pages";
+import { addProfile } from "./profile/profile";
+import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
+import { addKeyring } from "./vault/keyring";
+import { lastPlace, rememberPlace } from "./window-place";
+import { keepOnOne, limitPermissions, recover } from "./window-rules";
+
+const MAC = process.platform === "darwin";
+/** Many Linux desktops have no tray, so a hidden window could not be found again. */
+const HIDES_ON_CLOSE = process.platform !== "linux";
+const root = app.getAppPath();
+const packaged = (inApp: string, inRepo: string) =>
+  path.join(root, app.isPackaged ? inApp : inRepo);
+const pages = packaged("pages", "../out");
+const icon = packaged("play-store-icon-512.png", "../assets/android/play-store-icon-512.png");
+
+const desktop = new Desktop();
+let tray: Tray; // A tray that is garbage collected disappears.
+let quitting = false;
+
+app.enableSandbox();
+registerPageScheme();
+app.on("web-contents-created", (_event, contents) => {
+  keepOnOne(contents);
+  addContextMenu(contents);
+});
+
+if (app.requestSingleInstanceLock()) start();
+else app.quit();
+
+function start() {
+  app.on("second-instance", showWindow);
+  app.on("activate", showWindow);
+  app.on("before-quit", () => (quitting = true));
+  app.on("will-quit", () => desktop.quit());
+  app.on("window-all-closed", () => app.quit());
+
+  void app.whenReady().then(() => {
+    limitPermissions(session.defaultSession);
+    servePages(pages);
+    addParts();
+    addMenus();
+    openWindow();
+  });
+}
+
+/** Each part of the app plugs into `desktop`, one line each. */
+function addParts() {
+  addKeyring(desktop);
+  const vault = addAgent(desktop, addModels(desktop));
+  addProfile(desktop, vault);
+}
+
+function openWindow() {
+  const { maximized, ...place } = lastPlace();
+  const window = new BrowserWindow({
+    title: "One",
+    icon,
+    width: 1200,
+    height: 820,
+    ...place,
+    minWidth: 380,
+    minHeight: 560,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e10" : "#f2f2f7",
+    webPreferences: buildHardenedWebPreferences(path.join(root, "out/preload.cjs")),
+  });
+  if (maximized) window.maximize();
+  desktop.window = window;
+  recover(window);
+  window.on("page-title-updated", (event) => event.preventDefault());
+  window.on("close", (event) => {
+    rememberPlace(window);
+    if (quitting || !HIDES_ON_CLOSE) return;
+    event.preventDefault();
+    window.hide();
+  });
+  void window.loadURL(`${DEFAULT_LOCAL_APP_ORIGIN}/`);
+}
+
+function showWindow() {
+  const { window } = desktop;
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+function addMenus() {
+  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: MAC ? 18 : 24 }));
+  tray.setToolTip("One");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open One", click: showWindow },
+      { type: "separator" },
+      { label: "Quit One", click: () => app.quit() },
+    ]),
+  );
+  if (!MAC) tray.on("click", showWindow);
+
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(MAC ? [{ role: "appMenu" as const }] : []),
+      {
+        label: "File",
+        submenu: [
+          {
+            label: "Print",
+            accelerator: "CmdOrCtrl+P",
+            click: () => BrowserWindow.getFocusedWindow()?.webContents.print(),
+          },
+          { role: MAC ? ("close" as const) : ("quit" as const) },
+        ],
+      },
+      { role: "editMenu" as const },
+      {
+        label: "View",
+        submenu: [
+          { role: "reload" as const },
+          { role: "resetZoom" as const },
+          { role: "zoomIn" as const },
+          { role: "zoomOut" as const },
+          { role: "togglefullscreen" as const },
+          ...(app.isPackaged ? [] : [{ role: "toggleDevTools" as const }]),
+        ],
+      },
+      { role: "windowMenu" as const },
+    ]),
+  );
+}

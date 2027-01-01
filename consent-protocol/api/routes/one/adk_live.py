@@ -834,7 +834,13 @@ async def run_one_live_session(
             STATE_TIMEZONE: "",
             STATE_EXECUTION_SURFACE: "voice",
             **(
-                {STATE_PKM_CONTEXT: memory_excerpt(memory_document.markdown, 20_000)}
+                {
+                    STATE_PKM_CONTEXT: memory_excerpt(
+                        memory_document.markdown,
+                        20_000,
+                        page_sensitivity=memory_document.page_sensitivity,
+                    )
+                }
                 if memory_document is not None and memory_document.markdown
                 else {}
             ),

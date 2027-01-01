@@ -160,6 +160,31 @@ describe("FeedForYouView", () => {
     expect(screen.getByTestId("feed-for-you-background-off")).toBeInTheDocument();
   });
 
+  it("shows a story's own picture on its news card, and leaves it out when it fails or for ideas", () => {
+    renderView({
+      suggestions: [
+        { id: "n1", kind: "news", title: "F1 2027 calendar announced", summary: "Two new races.", why: "Because you follow F1",
+          topic: "Formula 1", url: "https://news.example/f1", source: "news.example", image: "https://cdn.news.example/f1.jpg" },
+        { id: "n2", kind: "news", title: "Ferrari unveils its car", summary: "", why: "",
+          topic: "Formula 1", url: "https://news.example/ferrari", source: "news.example", image: null },
+        { id: "i1", kind: "idea", title: "Plan a race weekend", summary: "Pick one race.", why: "",
+          topic: "Formula 1", url: null, source: null, image: null },
+      ],
+      picks: { preparing: false, status: "ready" },
+    });
+    const [withPicture, without, idea] = screen.getAllByTestId("feed-for-you-pick");
+    const picture = within(withPicture!).getByTestId("feed-for-you-pick-image");
+    expect(picture).toHaveAttribute("src", "https://cdn.news.example/f1.jpg");
+    expect(picture).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(picture).toHaveAttribute("alt", "");
+    expect(within(without!).queryByTestId("feed-for-you-pick-image")).toBeNull();
+    expect(within(idea!).queryByTestId("feed-for-you-pick-image")).toBeNull();
+    expect(idea).toHaveAttribute("data-kind", "idea");
+    fireEvent.error(picture);
+    expect(within(withPicture!).queryByTestId("feed-for-you-pick-image")).toBeNull();
+    expect(within(withPicture!).getByRole("heading", { name: "F1 2027 calendar announced" })).toBeInTheDocument();
+  });
+
   it("keeps yesterday's picks under Earlier until today's arrive", () => {
     const pick = { id: "n1", kind: "news" as const, title: "Yesterday's race", summary: "", why: "", topic: "F1",
       url: "https://news.example/a", source: "news.example" };

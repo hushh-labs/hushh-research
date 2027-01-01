@@ -686,22 +686,62 @@ for (const width of [320, 375, 390, 1440]) {
   });
 }
 
-for (const [pending, headline] of [[0, "No pending invitations"], [1, "1 invitation"], [2, "2 invitations"]] as const) {
-  test(`Invitations banner shows ${headline} across accounts`, async ({ page }) => {
+// Only the first fixture event overlaps, so leave it pending only in the two-invitation case.
+for (const { pending, headline, badge, complete } of [
+  { pending: 0, headline: "No pending invitations", badge: "check", complete: true },
+  { pending: 1, headline: "1 invitation", badge: "clock", complete: true },
+  { pending: 2, headline: "2 invitations", badge: "overlap", complete: true },
+  { pending: 0, headline: "Invitations", badge: "clock", complete: false },
+] as const) {
+  test(`Invitations banner shows ${headline} across accounts`, async ({ page }, testInfo) => {
     const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
       const { account_id, time_zone } = route.request().postDataJSON();
       const events = account_id ? [] : dayEvents("2026-10-14").slice(0, 2).map((event, index) => ({
-        ...event, response_status: index < pending ? "needsAction" : "accepted", can_respond: true, conflicts: [],
+        ...event, response_status: index >= 2 - pending ? "needsAction" : "accepted", can_respond: true, conflicts: [],
       }));
       return route.fulfill({ json: {
-        events, pending_count: account_id ? 0 : pending, complete: true, unreadable_calendars: [], time_zone,
+        events, pending_count: account_id ? 0 : pending, complete: complete || !account_id, unreadable_calendars: [], time_zone,
         start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
       } });
     });
     await openFixture(page, 390, false, "standard", false, true, { beforeOpen });
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     await expect(invitationsHeadline(page)).toHaveText(headline);
+    const banner = page.locator('[data-calendar-hero-banner="invitations"]');
+    await expect(banner.locator("[data-invitation-art]")).toHaveAttribute("data-invitation-art", badge);
+    if (!complete) await expect(banner).toContainText("Some invitations unavailable");
+    await banner.screenshot({ animations: "disabled", path: testInfo.outputPath(`invitation-${complete ? badge : "partial"}.png`) });
     if (!pending) await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
+  });
+}
+
+for (const coverage of ["fourth", "over-limit", "unsupported", "unavailable"] as const) {
+  test(`Invitations requires full coverage for All calendars (${coverage})`, async ({ page }) => {
+    const checked = new Set<string>();
+    const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
+      const { account_id, time_zone } = route.request().postDataJSON();
+      checked.add(account_id || "default");
+      return route.fulfill({ json: {
+        events: [], pending_count: 0, complete: true, unreadable_calendars: [], time_zone,
+        start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
+      } });
+    });
+    const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, { coverage, beforeOpen });
+    await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+    const banner = page.locator('[data-calendar-hero-banner="invitations"]');
+    const badge = banner.locator("[data-invitation-art]");
+    await expect(banner.locator("[data-calendar-summary]")).not.toHaveAttribute("aria-busy", "true");
+    expect([...checked].sort()).toEqual(["default", "projects", "work"]);
+    await expect(invitationsHeadline(page)).toHaveText("Invitations");
+    await expect(badge).toHaveAttribute("data-invitation-art", "clock");
+    await expect(page.getByText(/No invitations today/)).toHaveCount(0);
+
+    await page.getByTestId("calendar-account-chip").press("Enter");
+    await page.getByRole("menuitemradio", { name: /qa-work@example.com/ }).click();
+    await expect(invitationsHeadline(page)).toHaveText("No pending invitations");
+    await expect(badge).toHaveAttribute("data-invitation-art", "check");
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
   });
 }
 
@@ -844,23 +884,30 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
-        const artwork = heroBanner.locator(schedule
-          ? 'svg[data-calendar-art="pencil-in"][viewBox="0 0 250 148"]'
-          : 'svg[viewBox="0 0 360 200"]');
+        const artwork = heroBanner.locator(':scope > div > [aria-hidden="true"] > svg[focusable="false"]');
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
         if (schedule) await expect(artwork.locator("[data-art-day]")).toHaveText("14");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
         // Measure in a single frame while the tab slides into place.
-        const gaps = await artwork.evaluate((svg, onRight) => {
+        const { gaps, periodGap, alignment } = await artwork.evaluate(svg => {
           const banner = svg.closest("[data-calendar-hero-banner]")!;
           const frame = banner.getBoundingClientRect();
           const art = svg.getBoundingClientRect();
-          const text = banner.querySelector("[data-calendar-summary]")!.getBoundingClientRect();
-          return [art.left - frame.left, frame.right - art.right, art.top - frame.top, frame.bottom - art.bottom,
-            onRight ? art.left - text.right : text.left - art.right];
-        }, schedule);
-        expect(Math.min(...gaps), "Full drawing fits beside the summary").toBeGreaterThan(0);
+          const summary = banner.querySelector("[data-calendar-summary]")!;
+          const text = summary.getBoundingClientRect();
+          const period = summary.nextElementSibling?.getBoundingClientRect();
+          const compact = frame.width <= 540;
+          return {
+            gaps: [art.left - frame.left, frame.right - art.right, art.top - frame.top, frame.bottom - art.bottom, text.left - art.right],
+            periodGap: period && (compact ? period.top - text.bottom : period.left - text.right),
+            alignment: compact && period ? Math.abs(period.left - text.left) : 0,
+          };
+        });
+        expect(Math.min(...gaps), "Full drawing fits to the left of the summary").toBeGreaterThan(0);
+        if (tab !== "Insights") expect(periodGap).toBeDefined();
+        if (periodGap !== undefined) expect(periodGap).toBeGreaterThanOrEqual(-1);
+        expect(alignment, "Compact period aligns below the summary").toBeLessThanOrEqual(2);
         await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;

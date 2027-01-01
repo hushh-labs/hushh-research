@@ -26,6 +26,14 @@ export const ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME =
 export const ONE_CHAT_MUSE_BUBBLE_CLASSNAME =
   "rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] px-[clamp(0.875rem,2.2vw,1rem)] py-[clamp(0.7rem,2vw,0.8rem)] text-one-body leading-[1.5] text-foreground [overflow-wrap:anywhere]";
 
+/**
+ * Muse-style incoming message-block card surface shared by structured cards
+ * in One chat: left-aligned at 32rem, asymmetric bubble corners, 6% tonal tint,
+ * no outer shadow or border, and readable muted contrast.
+ */
+export const ONE_CHAT_MUSE_CARD_CLASSNAME =
+  "w-full min-w-0 max-w-[32rem] overflow-hidden rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)]";
+
 type OneChatBubbleProps = Omit<ComponentPropsWithoutRef<"div">, "children"> & {
   children: ReactNode;
   tone: "user" | "assistant" | "plain";

@@ -2,7 +2,7 @@
 import { ApiService } from "@/lib/services/api-service";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { assertNoUnguardedSecrets } from "@/lib/pkm/secret-span-guard";
-import type { MemoryV2OwnerRequest, MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
+import type { MemoryV2OwnerRequest, MemoryV2PendingConflict, MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
 import type { ChatMemoryMessage, ChatMemoryRewrite, ChatMemorySession } from "./chat-memory-runtime";
 
 function readOwnerRequests(value: unknown): MemoryV2OwnerRequest[] {
@@ -10,6 +10,36 @@ function readOwnerRequests(value: unknown): MemoryV2OwnerRequest[] {
   return value.filter((entry): entry is MemoryV2OwnerRequest => Boolean(entry) && typeof entry === "object" &&
     typeof entry.page === "string" && typeof entry.quote === "string" &&
     (entry.action === "correct" || entry.action === "remove"));
+}
+
+function readPendingConflicts(value: unknown): MemoryV2PendingConflict[] {
+  if (!Array.isArray(value)) return [];
+  const out: MemoryV2PendingConflict[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    const id = typeof raw.id === "string" ? raw.id : "";
+    const page = typeof raw.page === "string" ? raw.page : "";
+    const existing = typeof raw.existing === "string" ? raw.existing : "";
+    const proposed = typeof raw.proposed === "string" ? raw.proposed : "";
+    const baseRevisionHash =
+      typeof raw.base_revision_hash === "string"
+        ? raw.base_revision_hash
+        : typeof raw.baseRevisionHash === "string"
+          ? raw.baseRevisionHash
+          : "";
+    const baseUpdated =
+      typeof raw.base_updated === "string"
+        ? raw.base_updated
+        : typeof raw.baseUpdated === "string"
+          ? raw.baseUpdated
+          : null;
+    const question = typeof raw.question === "string" ? raw.question : "";
+    if (id && page && existing && proposed && baseRevisionHash && question) {
+      out.push({ id, page, existing, proposed, baseRevisionHash, baseUpdated, question });
+    }
+  }
+  return out;
 }
 
 export async function rewriteChatMemory(
@@ -65,6 +95,14 @@ export async function rewriteChatMemory(
   if (!result || typeof result !== "object" || !("markdown" in result) || typeof result.markdown !== "string") {
     throw new Error("INVALID_MEMORY_DOCUMENT");
   }
+  const pendingConflicts = "pending_conflicts" in result ? readPendingConflicts(result.pending_conflicts) : [];
+  const rawOverflow = "pending_overflow_count" in result ? result.pending_overflow_count : 0;
+  const pendingOverflowCount =
+    typeof rawOverflow === "number" && Number.isFinite(rawOverflow) && rawOverflow > 0
+      ? Math.floor(rawOverflow)
+      : 0;
   return { markdown: result.markdown,
-    ...("owner_requests" in result ? { ownerRequests: readOwnerRequests(result.owner_requests) } : {}) };
+    ...("owner_requests" in result ? { ownerRequests: readOwnerRequests(result.owner_requests) } : {}),
+    ...(pendingConflicts.length > 0 ? { pendingConflicts } : {}),
+    ...(pendingOverflowCount > 0 ? { pendingOverflowCount } : {}) };
 }

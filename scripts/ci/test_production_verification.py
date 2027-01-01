@@ -139,6 +139,79 @@ def validate_dispatch(
 
 
 class ProductionVerificationTests(unittest.TestCase):
+    def test_maintenance_web_alias_requires_notice_or_verified_permanent_redirect(self):
+        from scripts.ops import maintenance_checks as checks
+
+        run_hosts = (
+            "hushh-webapp-745506018753.us-central1.run.app",
+            "hushh-webapp-f2gsa4kfsq-uc.a.run.app",
+        )
+        deadline = checks.time.monotonic() + 60
+        notice = checks.NOTICE.encode()
+        self.addCleanup(checks.configure_hosts, ("stage",))
+        for target, prefix, extra in (
+            (checks.cfg.PRODUCTION, "", ()),
+            (checks.cfg.UAT, "uat.", run_hosts),
+        ):
+            with mock.patch.object(checks.cfg, "current", target):
+                checks.configure_hosts(("stage",))
+            alias = prefix + "one.hushh.ai"
+            ai, si = prefix + "one.hussh.ai", prefix + "one.hussh.si"
+            self.assertEqual(checks.WEB, (ai, si, *extra))
+            self.assertEqual(checks.WEB_REDIRECTS, (alias,))
+            for host in (ai, si, alias):
+                self.assertIn("https://" + host, checks.ORIGINS)
+            for host in extra:
+                self.assertNotIn("https://" + host, checks.ORIGINS)
+
+            required = [(host, "/") for host in (*checks.WEB, alias)]
+            for failed in [*required, (alias, checks.SESSION)]:
+                with self.subTest(failed=failed), mock.patch.object(
+                    checks, "_probe", side_effect=lambda _, host, path, fail=failed, **kw: (host, path) != fail
+                ):
+                    self.assertFalse(checks._closed(deadline))
+
+            root = f"https://{ai}/"
+            other = "https://one.hussh.ai/" if prefix else "https://uat.one.hussh.ai/"
+            for status, location, body, reason, accepted in (
+                (301, root, b"", "Moved", True),
+                (308, f"https://{si}/", b"", "Moved", True),
+                (503, None, notice, "Unavailable", True),
+                (503, None, b"missing notice", "Unavailable", False),
+                (200, root, notice, "OK", False),
+                (404, root, b"", "Missing", False),
+                (302, root, b"", "Moved", False),
+                (307, root, b"", "Moved", False),
+                (301, None, b"", "Moved", False),
+                (301, other, b"", "Moved", False),
+                (301, f"https://{alias}/", b"", "Moved", False),
+                (301, "https://evil.example/", b"", "Moved", False),
+                (301, f"https://{run_hosts[0]}/", b"", "Moved", False),
+                (301, f"http://{ai}/", b"", "Moved", False),
+                (301, root + "login", b"", "Moved", False),
+                (301, root, b"404", "Moved", False),
+                (301, root, b"", "ref404", False),
+            ):
+                with self.subTest(alias=alias, status=status, location=location, body=body, reason=reason):
+                    headers = {"Retry-After": "60", "Content-Type": "text/html", "Cache-Control": "no-store"}
+                    if location:
+                        headers["Location"] = location
+                    with mock.patch.object(checks.http.client, "HTTPSConnection") as connect:
+                        conn = connect.return_value
+                        response = conn.getresponse.return_value
+                        response.status, response.reason = status, reason
+                        response.read.return_value = body
+                        response.getheader.side_effect = headers.get
+                        self.assertEqual(checks._probe_web_redirect(deadline, alias), accepted)
+                        connect.assert_called_once_with(alias, timeout=mock.ANY)
+                        conn.request.assert_called_once_with(
+                            "GET", "/", headers={"Accept": "text/html", "Cache-Control": "no-cache"}
+                        )
+                        if status in (301, 308):
+                            response.read.assert_called_once_with(4096)
+                            self.assertFalse(checks._probe(deadline, ai, "/"))
+                            self.assertFalse(checks._probe(deadline, alias, checks.SESSION))
+
     def test_maintenance_vault_probes_never_signal_a_missing_vault(self):
         from scripts.ops import maintenance_checks as checks
 
@@ -237,10 +310,11 @@ class ProductionVerificationTests(unittest.TestCase):
             ]}]},
         }
         service = {
-            "metadata": {"annotations": {}},
+            "metadata": {"annotations": {}, "generation": 2},
             "spec": {"template": template},
             "status": {
-                "latestReadyRevisionName": baseline,
+                "observedGeneration": 2,
+                "latestReadyRevisionName": "notice",
                 "latestCreatedRevisionName": baseline,
                 "traffic": [{"revisionName": "notice", "percent": 100}],
             },
@@ -282,9 +356,12 @@ class ProductionVerificationTests(unittest.TestCase):
                 image=f"gcr.io/hushh-pda-uat/notice@{DIGEST}",
                 notice_account="notice@hushh-pda-uat.iam.gserviceaccount.com",
             )
+            template["spec"]["serviceAccountName"] = "app"
             revision["spec"]["serviceAccountName"] = "app"
             labels = revision["metadata"]["labels"]
-            labels.update({"deploy-sha": "b" * 40, "github-run-id": "6"})
+            labels.update(
+                {"deploy-sha": "b" * 40, "github-run-id": "6", "maintenance-base": "7"}
+            )
             with mock.patch.object(revisions.cfg, "current", revisions.cfg.UAT):
                 with mock.patch.dict(labels, {"account-deletion-contract": "v200"}):
                     with self.assertRaisesRegex(SystemExit, "cleanup contract"):
@@ -297,6 +374,269 @@ class ProductionVerificationTests(unittest.TestCase):
                         "account-deletion-contract": "v201",
                     },
                 )
+
+    def test_maintenance_proves_tagged_notices_and_recovers_unrouted_templates(self):
+        self._exercise_maintenance(staged=False)
+
+    def test_maintenance_restores_only_the_reviewed_stage_or_serving_baseline(self):
+        self._exercise_maintenance(staged=True)
+
+    def _exercise_maintenance(self, *, staged):
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as r
+            import maintenance_checks as checks
+
+        target = r.cfg.PRODUCTION if staged else r.cfg.UAT
+        registry = f"gcr.io/{target.project}"
+        plan = {
+            "run": "7",
+            "sha": SHA,
+            "stage": None,
+            "settings": {},
+            "rehearsal_images": {},
+            "image": f"{registry}/notice@{DIGEST}",
+            "notice_account": f"notice@{target.project}.iam.gserviceaccount.com",
+        }
+        services, revisions, probes = {}, {}, []
+        fail = unready = None
+        probe_status = 503
+
+        def replace(current, template, active, tags):
+            name = current["metadata"]["name"]
+            latest = template["metadata"]["name"]
+            routed = latest in (active, *tags.values())
+            generation = current["metadata"]["generation"] + 1
+            rows = [{"revisionName": active, "percent": 100}]
+            host = target.hashed.replace(r.API, name)
+            rows.extend(
+                {"revisionName": rev, "tag": tag, "url": f"https://{tag}---{host}"}
+                for tag, rev in tags.items()
+            )
+            services[name] = {
+                "metadata": {"name": name, "generation": generation, "annotations": {}},
+                "spec": {"template": copy.deepcopy(template)},
+                "status": {
+                    "traffic": rows,
+                    "observedGeneration": generation,
+                    "latestCreatedRevisionName": latest,
+                    "latestReadyRevisionName": latest
+                    if routed
+                    else current["status"]["latestReadyRevisionName"],
+                },
+            }
+            rev = copy.deepcopy(template)
+            rev["metadata"]["labels"]["serving.knative.dev/service"] = name
+            rev["status"] = {
+                "imageDigest": rev["spec"]["containers"][0]["image"],
+                "conditions": [
+                    {
+                        "type": "Ready",
+                        "status": "True",
+                        "reason": "Active" if routed else "Retired",
+                    }
+                ],
+            }
+            revisions[latest] = rev
+            if latest == unready:
+                rev["status"]["conditions"][0]["status"] = "False"
+            if latest == fail:
+                raise TimeoutError("lost replace response")
+
+        def connect(host, timeout):
+            name = next(n for n in r.SERVICES if f"---{n}-" in host)
+            self.assertEqual(
+                r.routes(services[name]), r.desired(plan, name, "prepared")
+            )
+            probes.append(host)
+            web = name == r.WEB_SERVICE
+            detail = {"code": "MAINTENANCE", "message": checks.NOTICE}
+            response = mock.Mock(status=probe_status, reason="Service Unavailable")
+            response.getheader.side_effect = {
+                "Retry-After": "60",
+                "Cache-Control": "no-store",
+                "Content-Type": "text/html" if web else "application/json",
+            }.get
+            response.read.return_value = (
+                checks.NOTICE.encode()
+                if web
+                else json.dumps({**detail, "detail": detail}).encode()
+            )
+            conn = mock.Mock()
+            conn.getresponse.return_value = response
+            return conn
+
+        for name, key in r.SERVICES.items():
+            active = plan[key] = name + "-app"
+            image = plan["rehearsal_images"][name] = f"{registry}/{name}@{DIGEST}"
+            template = {
+                "metadata": {
+                    "name": active,
+                    "annotations": {},
+                    "labels": {"deploy-sha": SHA, "account-deletion-contract": "v201"},
+                },
+                "spec": {
+                    "serviceAccountName": f"{name}-runtime@{target.project}.iam.gserviceaccount.com",
+                    "containers": [{"image": image}],
+                },
+            }
+            replace(
+                {"metadata": {"name": name, "generation": 0}},
+                template,
+                active,
+                {"prior": active},
+            )
+            plan["settings"][name] = r.settings(services[name], revisions[active], "7")
+
+        with (
+            mock.patch.object(r.cfg, "current", target),
+            mock.patch.object(
+                r, "service", side_effect=lambda n: copy.deepcopy(services[n])
+            ),
+            mock.patch.object(r, "cloud", side_effect=lambda *args: revisions[args[3]]),
+            mock.patch.object(r, "replace", side_effect=replace),
+            mock.patch.object(
+                checks.http.client, "HTTPSConnection", side_effect=connect
+            ),
+        ):
+            if staged:
+                stages = {name: f"{name}-stage" for name in r.SERVICES}
+                plan.update(stage=stages[r.API], sha="c" * 40)
+                for name, key in r.SERVICES.items():
+                    stage = copy.deepcopy(services[name]["spec"]["template"])
+                    stage["metadata"]["name"] = stages[name]
+                    stage["metadata"]["labels"]["deploy-sha"] = plan["sha"]
+                    stage["spec"]["containers"][0]["image"] = (
+                        f"{registry}/{name}@sha256:" + "d" * 64
+                    )
+                    replace(services[name], stage, plan[key], {"stage": stages[name]})
+                del services[r.WEB_SERVICE]["spec"]["template"]["metadata"]["name"]
+                labels = revisions[stages[r.API]]["metadata"]["labels"]
+                with mock.patch.dict(labels, {"deploy-sha": SHA}):
+                    with self.assertRaisesRegex(SystemExit, "stage source"):
+                        r.prepare(plan)
+                with mock.patch.dict(labels, {"account-deletion-contract": "v200"}):
+                    with self.assertRaisesRegex(SystemExit, "cleanup contract"):
+                        r.prepare(plan)
+                web = services[r.WEB_SERVICE]["status"]
+                with mock.patch.dict(web, traffic=web["traffic"][:1]):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(plan)
+                with mock.patch.dict(web, latestReadyRevisionName=plan["web"]):
+                    with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                        r.prepare(plan)
+                originals = r.prepare(plan)
+                self.assertEqual(plan["templates"], stages)
+                fail = plan["notices"][r.WEB_SERVICE]
+                with self.assertRaises(TimeoutError):
+                    r.reset_templates(plan, originals)
+                r.verify(plan, "abort")
+                for name in stages:
+                    self.assertEqual(
+                        services[name]["spec"]["template"]["spec"],
+                        revisions[stages[name]]["spec"],
+                    )
+                recovered = revisions[f"{r.API}-baseline-7"]
+                for sha in (SHA, "e" * 40):
+                    with mock.patch.dict(
+                        recovered["metadata"]["labels"], {"deploy-sha": sha}
+                    ):
+                        with self.assertRaisesRegex(SystemExit, "baseline source"):
+                            r.prepare(dict(plan))
+                with mock.patch.dict(recovered["spec"], timeoutSeconds=31):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(dict(plan))
+
+                moved = f"{r.API}-next-stage"
+                next_stage = copy.deepcopy(revisions[stages[r.API]])
+                next_stage["metadata"]["name"] = moved
+                next_stage["metadata"]["labels"]["deploy-sha"] = "f" * 40
+                revisions[moved] = next_stage
+                tag = next(
+                    row
+                    for row in services[r.API]["status"]["traffic"]
+                    if row.get("tag") == "stage"
+                )
+                with mock.patch.dict(tag, revisionName=moved):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(dict(plan, stage=moved, sha="f" * 40))
+
+                fail = None
+                plan["run"] = "8"
+                originals = r.prepare(plan)
+                self.assertEqual(
+                    plan["templates"], {name: f"{name}-baseline-7" for name in stages}
+                )
+                r.reset_templates(plan, originals)
+                r.abortable(plan)
+                for name in stages:
+                    template = services[name]["spec"]["template"]
+                    self.assertEqual(template["spec"], revisions[stages[name]]["spec"])
+                    self.assertEqual(
+                        template["metadata"]["labels"]["deploy-sha"], plan["sha"]
+                    )
+                return
+
+            with mock.patch.dict(services[r.API]["status"], observedGeneration=0):
+                with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                    r.prepare(plan)
+            with mock.patch.dict(
+                services[r.API]["spec"]["template"]["spec"], timeoutSeconds=30
+            ):
+                with self.assertRaisesRegex(SystemExit, "does not match"):
+                    r.prepare(plan)
+            originals = r.prepare(plan)
+            fail = plan["notices"][r.WEB_SERVICE]
+            with self.assertRaises(TimeoutError):
+                r.reset_templates(plan, originals)
+            for name, key in r.SERVICES.items():
+                self.assertEqual(
+                    r.routes(services[name]), r.desired(plan, name, "abort")
+                )
+                self.assertEqual(
+                    services[name]["spec"]["template"]["spec"],
+                    revisions[plan[key]]["spec"],
+                )
+            fail = None
+            with mock.patch.dict(
+                revisions[f"{r.API}-baseline-7"]["metadata"]["labels"],
+                {"maintenance-base": ""},
+            ):
+                with self.assertRaisesRegex(SystemExit, "baseline source"):
+                    r.prepare(dict(plan))
+            plan["run"] = "70"
+            probe_status = 404
+            with mock.patch.object(checks.time, "sleep"):
+                with self.assertRaisesRegex(SystemExit, "did not serve"):
+                    r.reset_templates(plan, r.prepare(plan))
+            r.verify(plan, "abort")
+            probe_status = 503
+            for run, mode in (("8", "abort"), ("9", "open")):
+                plan["run"] = run
+                probes.clear()
+                originals = r.prepare(plan)
+                r.reset_templates(plan, originals)
+                self.assertEqual(len(set(probes)), 2)
+                r.abortable(plan)
+                with self.assertRaisesRegex(SystemExit, "notice tag collision"):
+                    r.prepare(dict(plan))
+                if mode == "open":
+                    r.switch(plan, "closed")
+                    r.stage_rehearsal(plan)
+                r.switch(plan, mode)
+                r.verify(plan, mode)
+                for name in r.SERVICES:
+                    active, tags = r.routes(services[name])
+                    self.assertNotIn(plan["notices"][name], (active, *tags.values()))
+                    self.assertEqual(set(tags), {"prior"})
+
+            plan.update(run="71", api=plan["candidate_api"], web=plan["candidate_web"])
+            unready = f"{r.API}-baseline-71"
+            with self.assertRaisesRegex(
+                SystemExit, "recovery failed for consent-protocol"
+            ):
+                r.reset_templates(plan, r.prepare(plan))
 
     def test_uat_inventory_requires_both_live_queues(self):
         import sys
@@ -312,6 +652,204 @@ class ProductionVerificationTests(unittest.TestCase):
             maintenance.inventory(plan)
             with self.assertRaisesRegex(SystemExit, "inventory drift"):
                 maintenance.inventory({**plan, "queues": queues[1:]})
+
+    def test_outside_clients_block_preparation_closure_and_drain(self):
+        with mock.patch.object(sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]):
+            import maintenance_revisions as revisions
+            import production_maintenance as engine
+        from scripts.ops import maintenance_drain as drain
+
+        target = engine.cfg.UAT
+        outside = "outside@example.test"
+        now = 1_800_000_000
+        database = f"{target.project}:{target.instance}"
+
+        def connect(principal, stamp="2027-01-15T07:59:00Z", instance=database):
+            return {
+                "logName": f"projects/{target.project}/logs/cloudaudit.googleapis.com%2Factivity",
+                "resource": {"type": "cloudsql_database", "labels": {"database_id": instance}},
+                "timestamp": stamp,
+                "protoPayload": {
+                    "methodName": "cloudsql.instances.connect",
+                    "authenticationInfo": {"principalEmail": principal},
+                    "requestMetadata": {"callerIp": "192.0.2.1", "callerSuppliedUserAgent": "private-agent"},
+                },
+            }
+
+        runtime = connect(target.runtime_account)
+        other = connect(outside)
+        deployer = connect(target.deployer_account)
+        cleared = {"principal": outside, "cleared_at": now - 60}
+        window = dict(
+            main=SHA, sha=SHA, expires=now + 3600, drain_seconds=1200, api="api", web="web",
+            jobs=sorted(target.jobs), queues=sorted(target.queues), image=DIGEST,
+            notice_account="notice", settings={}, cleared_clients=[cleared],
+        )
+        env = dict(
+            GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=SHA, APPLICATION_SHA=SHA,
+            RUNNER_TEMP=".", MAINTENANCE_BUCKET=target.bucket, MAINTENANCE_ENVIRONMENT="uat",
+            PRIOR_API="api", PRIOR_WEB="web", ACTIVE="false", STAGED="false",
+            PREVIOUS_ACTIVE="false", FENCE="false", WINDOW=json.dumps(window),
+        )
+        window["templates"] = revisions.SERVICES.copy()
+        window["tags"] = dict.fromkeys(revisions.SERVICES, {})
+        pending = None
+
+        def service(name):
+            rev = revisions.SERVICES[name]
+            return {
+                "metadata": {"generation": 2},
+                "status": {
+                    "observedGeneration": 1 if pending == "generation" else 2,
+                    "conditions": [{"type": "Ready", "status": "Unknown" if pending == "status" else "True"}],
+                    "latestCreatedRevisionName": rev, "latestReadyRevisionName": rev,
+                    "traffic": [{"revisionName": rev, "percent": 100}],
+                },
+            }
+
+        with (
+            mock.patch.object(engine.cfg, "current", target),
+            mock.patch.object(engine.time, "time", return_value=now),
+            mock.patch.object(revisions, "service", side_effect=service),
+            mock.patch.object(engine, "cloud") as read,
+        ):
+            read.return_value = [runtime, other, connect(target.maintenance_account), deployer]
+            engine.check_clients(window)
+            query = read.call_args.args
+            self.assertIn(f'resource.labels.database_id="{database}"', query[2])
+            self.assertIn("AND (NOT protoPayload.status.code:* OR protoPayload.status.code=0)", query[2])
+            self.assertIn("--freshness=90m", query)
+            self.assertIn("--limit=1000", query)
+            for pending in ("generation", "status"):
+                with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                    engine.check_clients(window)
+            pending = None
+            for case, rows in enumerate((
+                [], None, {}, [other], [runtime] * 1000, [runtime, {}],
+                [runtime, connect("")], [runtime, connect(outside, "bad")],
+                [runtime, dict(other, logName="wrong")], [runtime, connect(outside, instance="other")],
+                [runtime, connect(outside, "2027-01-15T07:59:00.000000001Z")],
+            )):
+                read.return_value = rows
+                with self.subTest(audit_case=case), self.assertRaises(SystemExit):
+                    engine.check_clients(window)
+            read.return_value = [runtime, other]
+            for stamp in ("2027-01-15T07:59:00Z", now - 59.5):
+                engine.check_clients(dict(window, cleared_clients=[dict(cleared, cleared_at=stamp)]))
+            # Denied connect retries (status.code > 0) must not block after revocation,
+            # while granted connects (missing status, OK message, or code=0) still count,
+            # and malformed status payloads fail closed.
+            denied_recent = connect(outside, "2027-01-15T08:00:00Z")
+            denied_recent["protoPayload"]["status"] = {"code": 7, "message": "NOT_AUTHORIZED"}
+            denied_anon = {
+                "logName": runtime["logName"],
+                "resource": runtime["resource"],
+                "timestamp": "2027-01-15T08:00:00Z",
+                "protoPayload": {"methodName": "cloudsql.instances.connect", "status": {"code": 16}},
+            }
+            read.return_value = [runtime, other, denied_recent, denied_anon]
+            engine.check_clients(window)
+            for granted_status in ({}, {"message": "OK"}, {"code": 0}):
+                granted_recent = connect(outside, "2027-01-15T08:00:00Z")
+                granted_recent["protoPayload"]["status"] = granted_status
+                read.return_value = [runtime, granted_recent]
+                with self.subTest(granted_status=granted_status), self.assertRaisesRegex(SystemExit, "Outside database client"):
+                    engine.check_clients(window)
+            for bad_status in ("bad", {"code": "7"}, {"code": True}, {"code": -1}):
+                malformed = connect(outside, "2027-01-15T08:00:00Z")
+                malformed["protoPayload"]["status"] = bad_status
+                read.return_value = [runtime, malformed]
+                with self.subTest(bad_status=bad_status), self.assertRaisesRegex(SystemExit, "audit status"):
+                    engine.check_clients(window)
+            for failure in (OSError(), ValueError()):
+                read.side_effect = failure
+                with self.assertRaisesRegex(SystemExit, "audit unavailable"):
+                    engine.check_clients(window)
+            read.side_effect = None
+            read.return_value = [runtime]
+            for case, invalid in enumerate((
+                None, {}, [cleared, cleared], [dict(cleared, extra=True)],
+                [dict(cleared, principal="*@example.test")], [dict(cleared, principal=target.deployer_account)],
+                [dict(cleared, cleared_at=now + 1)], [dict(cleared, cleared_at=now - 5401)],
+                [dict(cleared, cleared_at="2027-01-15T07:59:00")],
+            )):
+                with self.subTest(clearance_case=case), self.assertRaises(SystemExit):
+                    engine.check_clients(dict(window, cleared_clients=invalid))
+
+            def filtered(*args):
+                return [
+                    row for row in events
+                    if f'resource.labels.database_id="{row["resource"]["labels"]["database_id"]}"' in args[2]
+                ]
+
+            events = [runtime, connect(outside, instance="elsewhere"), other]
+            read.side_effect = filtered
+            with (
+                mock.patch.dict("os.environ", env, clear=True),
+                mock.patch.multiple(engine, **dict.fromkeys((
+                    "unlocked", "inventory", "configure_hosts", "maintenance_database",
+                    "preflight_database", "preflight_monitoring", "preflight_tasks", "restore_audit",
+                    "review", "backup", "record", "start_watch", "snapshot_instances",
+                ), mock.DEFAULT)) as ops,
+                mock.patch.multiple(revisions, **dict.fromkeys((
+                    "prepare", "probe_tags", "application", "reset_templates", "verify_prepared", "switch",
+                ), mock.DEFAULT)) as controls,
+            ):
+                def approve(plan, phase, *_):
+                    self.assertEqual(plan["cleared_clients"], [cleared])
+                    if phase == "drained":
+                        events.append(connect(outside, "2027-01-15T07:59:45Z"))
+
+                ops["review"].side_effect = approve
+                for warm_count in (1, 0):
+                    ops["backup"].reset_mock()
+                    with self.subTest(warm_backups=warm_count), self.assertRaises(SystemExit) as blocked:
+                        engine.main("close")
+                    self.assertEqual(
+                        str(blocked.exception), f"Outside database client: {outside} 2027-01-15T07:59:45Z"
+                    )
+                    self.assertEqual(ops["backup"].call_count, warm_count)
+                    controls["switch"].assert_not_called()
+
+        for wait, argument, clears_at, expected in (
+            (drain.drain, window, None, 420),
+            (drain.drain, window, 500, 560),
+            (drain.idle_database, 1200, None, 180),
+            (drain.idle_database, 1200, 175, 235),
+        ):
+            clock = 0
+
+            def advance(seconds):
+                nonlocal clock
+                clock += seconds
+
+            def clients(sql, timeout):
+                self.assertNotIn("pg_terminate_backend", sql)
+                if sql == drain.CLIENTS:
+                    return "0" if clears_at is not None and clock >= clears_at else "3"
+                self.assertIn("idle in transaction", sql)
+                return "3|2|1"
+
+            def stopped(*_):
+                self.assertIs(wait, drain.drain)
+                return clock >= max(240, clears_at or 0)
+
+            with (
+                self.subTest(phase=wait.__name__, clears_at=clears_at),
+                mock.patch.object(drain.time, "monotonic", side_effect=lambda: clock),
+                mock.patch.object(drain.time, "sleep", side_effect=advance),
+                mock.patch.object(drain, "_psql", side_effect=clients),
+                mock.patch.object(drain, "_instances", side_effect=stopped),
+            ):
+                if clears_at is not None:
+                    wait(argument)
+                else:
+                    with self.assertRaisesRegex(
+                        SystemExit,
+                        "^database clients remain after the application stopped: 2 idle, 1 in transaction$",
+                    ):
+                        wait(argument)
+                self.assertEqual(clock, expected)
 
     def test_maintenance_drain_monitoring_filter_uses_one_of_not_mixed_or(self):
         # Guards Cloud Monitoring v3 timeSeries filter syntax during the 26.12.19 drain.
@@ -1116,6 +1654,1989 @@ class ProductionVerificationTests(unittest.TestCase):
             self.assertEqual(states[cleanup], "ENABLED")
             self.assertEqual(states["q"], "RUNNING")
             self.assertIn("7/resumed", objects)
+
+    def test_uat_open_passes_reviewed_public_passkey_config_without_secret_manager(self):
+        import sys
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_checks as checks
+            import maintenance_target as cfg
+
+        with (
+            mock.patch.object(checks, "_vault_open", return_value=True),
+            mock.patch.object(checks, "_probe", return_value=True),
+            mock.patch.object(checks.subprocess, "run") as run,
+        ):
+            run.return_value = mock.Mock(returncode=0)
+            with mock.patch.object(cfg, "current", cfg.UAT):
+                checks.configure_hosts(())
+                self.assertTrue(checks._open(checks.time.monotonic() + 60))
+                uat_cmd = run.call_args[0][0]
+                self.assertNotIn("--project", uat_cmd)
+                self.assertIn("--ios-app-id", uat_cmd)
+                self.assertIn("WVDK9JW99C.com.hushh.app", uat_cmd)
+                self.assertIn("--android-package", uat_cmd)
+                self.assertIn("com.hussh.app", uat_cmd)
+                self.assertIn("--android-cert-fingerprints", uat_cmd)
+            run.reset_mock()
+            with mock.patch.object(cfg, "current", cfg.PRODUCTION):
+                checks.configure_hosts(("stage",))
+                self.assertTrue(checks._open(checks.time.monotonic() + 60))
+                prod_cmd = run.call_args[0][0]
+                self.assertIn("--project", prod_cmd)
+                self.assertIn("hushh-pda", prod_cmd)
+                self.assertNotIn("--ios-app-id", prod_cmd)
+
+    def test_uat_recovery_admits_ops_only_descendant_engine_sha_while_production_stays_strict(
+        self,
+    ):
+        import sys
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import production_maintenance as maintenance
+
+        next_sha = "b" * 40
+        plan = {"main": SHA, "sha": SHA, "expires": maintenance.time.time() + 600}
+        env = {
+            "GITHUB_RUN_ATTEMPT": "1",
+            "APPLICATION_SHA": next_sha,
+            "GITHUB_SHA": SHA,
+        }
+        with mock.patch.dict(maintenance.os.environ, env):
+            with mock.patch.object(maintenance.cfg, "current", maintenance.cfg.PRODUCTION):
+                with self.assertRaisesRegex(SystemExit, "source or attempt"):
+                    maintenance.valid(plan, "open")
+            with mock.patch.object(maintenance.cfg, "current", maintenance.cfg.UAT):
+                for phase in ("close", "replay", "promote"):
+                    with self.assertRaisesRegex(SystemExit, "source or attempt"):
+                        maintenance.valid(plan, phase)
+                with mock.patch.object(maintenance.subprocess, "run") as git:
+                    git.side_effect = [
+                        mock.Mock(returncode=0),
+                        mock.Mock(
+                            returncode=0,
+                            stdout="scripts/ops/maintenance_checks.py\nscripts/ci/test_production_verification.py\n",
+                        ),
+                    ]
+                    maintenance.valid(plan, "open")
+                    git.side_effect = [
+                        mock.Mock(returncode=0),
+                        mock.Mock(
+                            returncode=0,
+                            stdout="consent-protocol/server.py\n",
+                        ),
+                    ]
+                    with self.assertRaisesRegex(SystemExit, "source ancestry"):
+                        maintenance.valid(plan, "open")
+                    git.side_effect = [
+                        mock.Mock(returncode=1),
+                        mock.Mock(
+                            returncode=0,
+                            stdout="scripts/ops/maintenance_checks.py\n",
+                        ),
+                    ]
+                    with self.assertRaisesRegex(SystemExit, "source ancestry"):
+                        maintenance.valid(plan, "open")
+
+    def test_uat_recovery_rejects_moving_app_file_into_scripts_ops(self):
+        import os
+        import subprocess as sp
+        import sys
+        import tempfile
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import production_maintenance as maintenance
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def run_git(*args):
+                return sp.run(
+                    ["git", *args],
+                    cwd=tmp,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            run_git("init", "-q")
+            run_git("config", "user.email", "test@example.com")
+            run_git("config", "user.name", "Test")
+            app_dir = Path(tmp) / "consent-protocol"
+            ops_dir = Path(tmp) / "scripts" / "ops"
+            app_dir.mkdir(parents=True)
+            ops_dir.mkdir(parents=True)
+            (app_dir / "moved.py").write_text("VALUE = 1\n" * 20, encoding="utf-8")
+            run_git("add", ".")
+            run_git("commit", "-q", "-m", "base")
+            base_sha = run_git("rev-parse", "HEAD")
+
+            run_git("mv", "consent-protocol/moved.py", "scripts/ops/moved.py")
+            run_git("commit", "-q", "-m", "move app file into scripts/ops")
+            next_sha = run_git("rev-parse", "HEAD")
+
+            plan = {"main": base_sha, "sha": base_sha, "expires": maintenance.time.time() + 600}
+            env = {
+                "GITHUB_RUN_ATTEMPT": "1",
+                "APPLICATION_SHA": next_sha,
+                "GITHUB_SHA": base_sha,
+            }
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with mock.patch.dict(maintenance.os.environ, env):
+                    with mock.patch.object(maintenance.cfg, "current", maintenance.cfg.UAT):
+                        with self.assertRaisesRegex(SystemExit, "source ancestry"):
+                            maintenance.valid(plan, "open")
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_overdue_task_delivery_uses_cloud_tasks_attempt_response_log_schema(self):
+        import hashlib
+        import sys
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_tasks as tasks
+            import production_maintenance as maintenance
+
+        task_name = "projects/hushh-pda-uat/locations/us-central1/queues/hussh-sandbox-schedules/tasks/drill3-health-probe-53033114699"
+        due_key = hashlib.sha256(b"drill3-health-probe-53033114699").hexdigest()
+        real_row = {
+            "jsonPayload": {
+                "@type": "type.googleapis.com/google.cloud.tasks.logging.v1.TaskActivityLog",
+                "attemptResponseLog": {
+                    "dispatchCount": "1",
+                    "responseCount": "1",
+                    "status": "OK",
+                },
+                "task": task_name,
+            }
+        }
+        failed_row = {
+            "jsonPayload": {
+                "@type": "type.googleapis.com/google.cloud.tasks.logging.v1.TaskActivityLog",
+                "attemptResponseLog": {
+                    "dispatchCount": "1",
+                    "responseCount": "1",
+                    "status": "UNAVAILABLE",
+                },
+                "task": task_name,
+            }
+        }
+
+        queries = []
+
+        def fake_cloud(*args):
+            if args[:2] == ("logging", "read"):
+                queries.append(args[2])
+                return [failed_row, real_row]
+            if args[:2] == ("tasks", "list"):
+                return []
+            raise AssertionError(f"unexpected cloud call: {args}")
+
+        plan = {
+            "_pending_delivery": {
+                "hussh-sandbox-schedules": ["2026-12-31T20:41:04+00:00", [due_key]]
+            }
+        }
+        with mock.patch.object(maintenance, "cloud", side_effect=fake_cloud):
+            tasks.verify_overdue(plan)
+        self.assertEqual(plan["overdue_delivered"], {"hussh-sandbox-schedules": 1})
+        self.assertNotIn("_pending_delivery", plan)
+        self.assertEqual(len(queries), 1)
+        self.assertIn("jsonPayload.attemptResponseLog:*", queries[0])
+        self.assertNotIn("jsonPayload.attemptResponse:*", queries[0])
+
+        def duplicate_ok_cloud(*args):
+            if args[:2] == ("logging", "read"):
+                return [real_row, real_row]
+            if args[:2] == ("tasks", "list"):
+                return []
+            if args[:3] == ("tasks", "queues", "pause"):
+                return {}
+            raise AssertionError(f"unexpected cloud call: {args}")
+
+        dup_plan = {
+            "_pending_delivery": {
+                "hussh-sandbox-schedules": ["2026-12-31T20:41:04+00:00", [due_key]]
+            }
+        }
+        with mock.patch.object(maintenance, "cloud", side_effect=duplicate_ok_cloud):
+            with self.assertRaisesRegex(
+                SystemExit, "repeated successful overdue task delivery"
+            ):
+                tasks.verify_overdue(dup_plan)
+
+    def test_production_target_pins_jobs_queues_and_supports_preflight_and_continue(self):
+        import json
+        import os
+        import sys
+        import tempfile
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_target as cfg
+            import production_maintenance as maintenance
+
+        self.assertEqual(
+            cfg.PRODUCTION.jobs,
+            frozenset(
+                {
+                    "drive-work-drain-prod",
+                    "drive-work-suggestions-prod",
+                    "drive-work-sharing-prod",
+                    "account-deletion-cleanup-production",
+                    "protected-configuration-health",
+                    "gmail-personal-information-request-monitor-production",
+                }
+            ),
+        )
+        self.assertEqual(cfg.PRODUCTION.queues, frozenset({"hussh-sandbox-schedules"}))
+
+        # Validate dispatch routing: maintenance_preflight -> maintenance-control,
+        # while maintenance_continue shares the exact same deploy-job live contract as maintenance_261219.
+        valid_defaults = {
+            **verify.VERIFY_DEFAULTS,
+            "sha": SHA,
+        }
+        live_maintenance = {
+            **valid_defaults,
+            "scope": "all",
+            "run_predeploy_backup_job": "true",
+            "traffic_posture": "live",
+            "promote_dark_train": "true",
+            "drive_live_mode": "disable",
+        }
+        with tempfile.TemporaryDirectory() as hold_dir:
+            clear_hold = Path(hold_dir) / "hold.json"
+            clear_hold.write_text('{"active": false}\n', encoding="utf-8")
+            with mock.patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "1"}):
+                self.assertEqual(
+                    verify.validate_dispatch(
+                        {**valid_defaults, "operation": "maintenance_preflight"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                    ),
+                    "maintenance_preflight",
+                )
+                self.assertEqual(
+                    verify.validate_dispatch(
+                        {**live_maintenance, "operation": "maintenance_continue"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                        hold_path=clear_hold,
+                    ),
+                    "deploy",
+                )
+                with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_active"):
+                    verify.validate_dispatch(
+                        {**live_maintenance, "operation": "maintenance_continue"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                    )
+                with self.assertRaisesRegex(verify.VerificationError, "maintenance_dispatch_invalid"):
+                    verify.validate_dispatch(
+                        {**valid_defaults, "operation": "maintenance_continue"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                        hold_path=clear_hold,
+                    )
+
+        # Verify preflight runs strictly read-only with zero mutations, pauses, or backups.
+        window = {
+            "main": SHA,
+            "sha": SHA,
+            "expires": maintenance.time.time() + 3600,
+            "drain_seconds": 3900,
+            "api": "consent-protocol-00001-abc",
+            "web": "hushh-webapp-00001-abc",
+            "stage": "consent-protocol-00002-stg",
+            "jobs": sorted(cfg.PRODUCTION.jobs),
+            "queues": sorted(cfg.PRODUCTION.queues),
+            "image": "gcr.io/hushh-pda/maintenance-responder@" + "sha256:" + "a" * 64,
+            "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+            "settings": {
+                "consent-protocol": "1" * 64,
+                "hushh-webapp": "2" * 64,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "GITHUB_RUN_ID": "99001",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_SHA": SHA,
+                "APPLICATION_SHA": SHA,
+                "MAINTENANCE_BUCKET": "hushh-pda-maintenance-state",
+                "MAINTENANCE_ENVIRONMENT": "production",
+                "RUNNER_TEMP": tmp,
+                "WINDOW": json.dumps(window),
+                "PRIOR_API": window["api"],
+                "PRIOR_WEB": window["web"],
+                "PREVIOUS_ACTIVE": "false",
+                "ACTIVE": "false",
+                "STAGED": "false",
+                "FENCE": "true",
+            }
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, env, clear=False),
+                mock.patch.object(maintenance, "unlocked") as unlocked,
+                mock.patch.object(maintenance, "inventory") as inv,
+                mock.patch.object(maintenance, "maintenance_database") as mdb,
+                mock.patch.object(maintenance, "preflight_database") as pf_db,
+                mock.patch.object(maintenance, "preflight_monitoring") as pf_mon,
+                mock.patch.object(maintenance, "preflight_tasks") as pf_tasks,
+                mock.patch.object(maintenance, "restore_audit") as r_audit,
+                mock.patch.object(maintenance, "check_clients") as chk_cli,
+                mock.patch.object(maintenance, "backup") as mk_backup,
+                mock.patch.object(maintenance, "review") as mk_review,
+                mock.patch.object(maintenance, "record") as mk_record,
+                mock.patch("maintenance_revisions.prepare") as rev_prep,
+                mock.patch("maintenance_revisions.probe_tags", return_value=("stage",)) as rev_tags,
+                mock.patch("maintenance_revisions.reset_templates") as rev_reset,
+                mock.patch("maintenance_revisions.application", return_value={"metadata": {"annotations": {}}}),
+            ):
+                mdb.return_value.__enter__.return_value = {}
+                maintenance.main("preflight")
+                unlocked.assert_called_once()
+                inv.assert_called_once()
+                rev_prep.assert_called_once()
+                rev_tags.assert_called_once()
+                pf_db.assert_called_once()
+                pf_mon.assert_called_once()
+                pf_tasks.assert_called_once()
+                r_audit.assert_called_once()
+                chk_cli.assert_called_once()
+                mk_backup.assert_not_called()
+                mk_review.assert_not_called()
+                mk_record.assert_not_called()
+                rev_reset.assert_not_called()
+
+            # Real read-only prepare + check_clients when deployer SA appears in 24h audit log
+            # (reproduces UAT run 53076913972 KeyError: 'templates').
+            def fake_prepare(plan_obj):
+                plan_obj["tags"] = {"consent-protocol": {"stage": window["stage"]}, "hushh-webapp": {}}
+                plan_obj["templates"] = {"consent-protocol": window["api"], "hushh-webapp": window["web"]}
+                plan_obj["notices"] = {
+                    "consent-protocol": "consent-protocol-notice-99001",
+                    "hushh-webapp": "hushh-webapp-notice-99001",
+                }
+                return {}
+
+            ready_services = {
+                "consent-protocol": {
+                    "metadata": {"name": "consent-protocol", "generation": 5},
+                    "spec": {"template": {"metadata": {"name": window["api"]}}},
+                    "status": {
+                        "observedGeneration": 5,
+                        "latestCreatedRevisionName": window["api"],
+                        "latestReadyRevisionName": window["api"],
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "traffic": [
+                            {"revisionName": window["api"], "percent": 100},
+                            {"revisionName": window["stage"], "tag": "stage"},
+                        ],
+                    },
+                },
+                "hushh-webapp": {
+                    "metadata": {"name": "hushh-webapp", "generation": 3},
+                    "spec": {"template": {"metadata": {"name": window["web"]}}},
+                    "status": {
+                        "observedGeneration": 3,
+                        "latestCreatedRevisionName": window["web"],
+                        "latestReadyRevisionName": window["web"],
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "traffic": [{"revisionName": window["web"], "percent": 100}],
+                    },
+                },
+            }
+            now_iso = maintenance.time.strftime("%Y-%m-%dT%H:%M:%SZ", maintenance.time.gmtime())
+            deployer_audit = [
+                {
+                    "logName": f"projects/{cfg.PRODUCTION.project}/logs/cloudaudit.googleapis.com%2Factivity",
+                    "timestamp": now_iso,
+                    "resource": {
+                        "type": "cloudsql_database",
+                        "labels": {
+                            "database_id": f"{cfg.PRODUCTION.project}:{cfg.PRODUCTION.instance}",
+                        },
+                    },
+                    "protoPayload": {
+                        "methodName": "cloudsql.instances.connect",
+                        "authenticationInfo": {"principalEmail": principal},
+                    },
+                }
+                for principal in (cfg.PRODUCTION.runtime_account, cfg.PRODUCTION.deployer_account)
+            ]
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, env, clear=False),
+                mock.patch.object(maintenance, "unlocked"),
+                mock.patch.object(maintenance, "inventory"),
+                mock.patch.object(maintenance, "maintenance_database") as mdb2,
+                mock.patch.object(maintenance, "preflight_database"),
+                mock.patch.object(maintenance, "preflight_monitoring"),
+                mock.patch.object(maintenance, "preflight_tasks"),
+                mock.patch.object(maintenance, "restore_audit"),
+                mock.patch.object(maintenance, "cloud", return_value=deployer_audit),
+                mock.patch("maintenance_revisions.prepare", side_effect=fake_prepare) as rev_prep2,
+                mock.patch("maintenance_revisions.service", side_effect=lambda name: ready_services[name]),
+                mock.patch("maintenance_revisions.reset_templates") as rev_reset2,
+                mock.patch("maintenance_revisions.application", return_value={"metadata": {"annotations": {}}}),
+            ):
+                mdb2.return_value.__enter__.return_value = {}
+                maintenance.main("preflight")
+                rev_prep2.assert_called_once()
+                rev_reset2.assert_not_called()
+
+        # Verify continue_plan reads only the two pinned digests and continue recovers cleanly.
+        locked_plan = {
+            **window,
+            "run": "77001",
+            "bucket": "hushh-pda-maintenance-state",
+            "project": "hushh-pda",
+            "fence": "true",
+            "previous_drive_active": "false",
+            "notices": {
+                "consent-protocol": "consent-protocol-notice-77001",
+                "hushh-webapp": "hushh-webapp-notice-77001",
+            },
+            "tags": {"consent-protocol": {}, "hushh-webapp": {}},
+            "continue_spec": {
+                "api_image": "gcr.io/hushh-pda/consent-protocol@sha256:" + "b" * 64,
+                "web_image": "gcr.io/hushh-pda/hushh-webapp@sha256:" + "c" * 64,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "maintenance-vault").mkdir(parents=True, exist_ok=True)
+            spec_out = Path(tmp) / "continue-spec.json"
+            cont_env = {
+                "GITHUB_RUN_ID": "77099",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_SHA": SHA,
+                "APPLICATION_SHA": SHA,
+                "MAINTENANCE_RUN": "77001",
+                "MAINTENANCE_BUCKET": "hushh-pda-maintenance-state",
+                "MAINTENANCE_ENVIRONMENT": "production",
+                "RUNNER_TEMP": tmp,
+                "CONTINUE_SPEC_OUT": str(spec_out),
+            }
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, cont_env, clear=False),
+                mock.patch.object(maintenance, "read", return_value=json.dumps(locked_plan)),
+                mock.patch.object(maintenance, "verify_unrestored") as vunr,
+                mock.patch.object(maintenance, "configure_hosts"),
+                mock.patch("maintenance_revisions.probe_tags", return_value=()),
+                mock.patch.object(
+                    maintenance.subprocess,
+                    "check_output",
+                    return_value="gs://hushh-pda-maintenance-state/maintenance/26.12.19/77001/closed\n",
+                ),
+            ):
+                maintenance.main("continue_plan")
+                loaded = json.loads(spec_out.read_text())
+                self.assertEqual(loaded["run"], "77001")
+                self.assertEqual(loaded["api"], window["api"])
+                self.assertEqual(loaded["web"], window["web"])
+                self.assertEqual(loaded["api_image"], locked_plan["continue_spec"]["api_image"])
+                self.assertEqual(loaded["web_image"], locked_plan["continue_spec"]["web_image"])
+                vunr.assert_called_once()
+
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, cont_env, clear=False),
+                mock.patch.object(maintenance, "read", return_value=json.dumps(locked_plan)),
+                mock.patch.object(maintenance, "verify_unrestored") as vunr,
+                mock.patch.object(maintenance, "configure_hosts"),
+                mock.patch.object(maintenance, "inventory") as inv,
+                mock.patch.object(maintenance, "review") as rev,
+                mock.patch.object(maintenance, "poll_closed") as pclosed,
+                mock.patch.object(maintenance, "maintenance_database") as mdb,
+                mock.patch.object(maintenance, "idle_database") as idledb,
+                mock.patch.object(maintenance, "start_watch") as swatch,
+                mock.patch.object(maintenance, "check_watch"),
+                mock.patch.object(maintenance, "backup") as mk_backup,
+                mock.patch.object(maintenance, "record") as mk_record,
+                mock.patch("maintenance_revisions.verify") as rver,
+                mock.patch("maintenance_revisions.find_leftovers", return_value=[]),
+                mock.patch("maintenance_revisions.retire_leftovers") as rretire,
+                mock.patch("maintenance_revisions.probe_tags", return_value=()),
+                mock.patch.object(
+                    maintenance.subprocess,
+                    "check_output",
+                    return_value="gs://hushh-pda-maintenance-state/maintenance/26.12.19/77001/closed\n",
+                ),
+            ):
+                mdb.return_value.__enter__.return_value = {"PGHOST": "127.0.0.1"}
+                maintenance.main("continue")
+                vunr.assert_called()
+                rev.assert_called_once_with(
+                    locked_plan,
+                    "continue",
+                    "consent-protocol-notice-77001",
+                    "hushh-webapp-notice-77001",
+                )
+                rver.assert_called_with(locked_plan, "closed", probe=False, allow_candidate_tag=True)
+                rretire.assert_not_called()
+                pclosed.assert_called_once()
+                idledb.assert_called_once_with(3900)
+                swatch.assert_called_once()
+                mk_backup.assert_not_called()
+                mk_record.assert_not_called()
+
+            # Must refuse continue once candidate receipt exists (forces maintenance_open instead).
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, cont_env, clear=False),
+                mock.patch.object(maintenance, "read", return_value=json.dumps(locked_plan)),
+                mock.patch.object(maintenance, "verify_unrestored"),
+                mock.patch.object(maintenance, "configure_hosts"),
+                mock.patch("maintenance_revisions.probe_tags", return_value=()),
+                mock.patch.object(
+                    maintenance.subprocess,
+                    "check_output",
+                    return_value="gs://hushh-pda-maintenance-state/maintenance/26.12.19/77001/candidate\n",
+                ),
+            ):
+                with self.assertRaisesRegex(SystemExit, "candidate already exists"):
+                    maintenance.main("continue")
+
+    def test_real_verify_and_ensure_probe_handle_post_failure_routes_and_reject_drift(self):
+        import json
+        import os
+        import sys
+        import tempfile
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as revisions
+            import maintenance_target as cfg
+            import production_maintenance as maintenance
+
+        base_plan = {
+            "run": "88001",
+            "bucket": "hushh-pda-maintenance-state",
+            "project": "hushh-pda",
+            "sha": SHA,
+            "main": SHA,
+            "drain_seconds": 3900,
+            "api": "consent-protocol-00001-old",
+            "web": "hushh-webapp-00001-old",
+            "stage": "consent-protocol-00002-stg",
+            "fence": "false",
+            "previous_drive_active": "false",
+            "jobs": sorted(cfg.PRODUCTION.jobs),
+            "queues": sorted(cfg.PRODUCTION.queues),
+            "image": "gcr.io/hushh-pda/maintenance-responder@" + DIGEST,
+            "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+            "notices": {
+                "consent-protocol": "consent-protocol-notice-88001",
+                "hushh-webapp": "hushh-webapp-notice-88001",
+            },
+            "tags": {
+                "consent-protocol": {"stage": "consent-protocol-00002-stg"},
+                "hushh-webapp": {"stage": "hushh-webapp-00002-stg"},
+            },
+        }
+
+        def make_rev(svc, name, *, sha=SHA, run="88001"):
+            return {
+                "metadata": {
+                    "name": name,
+                    "labels": {
+                        "serving.knative.dev/service": svc,
+                        "deploy-sha": sha,
+                        "github-run-id": run,
+                    },
+                },
+                "spec": {
+                    "serviceAccountName": f"{svc}-runtime@hushh-pda.iam.gserviceaccount.com"
+                },
+                "status": {
+                    "imageDigest": f"gcr.io/hushh-pda/{svc}@{DIGEST}",
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+
+        def make_svc(svc, traffic, latest):
+            return {
+                "metadata": {"name": svc, "resourceVersion": "42"},
+                "spec": {"template": {"metadata": {"name": latest}}},
+                "status": {"latestCreatedRevisionName": latest, "traffic": traffic},
+            }
+
+        # 1. Failure after migration: notices only, no candidate tag yet.
+        # 2. Failure after backend deploy: API already carries account-deletion-88001 at 0% on rev1.
+        # 3. Failure after frontend deploy: API has account-deletion-88001 on rev1, web has unrouted rev1.
+        scenarios = {
+            "after_migration": (
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                "consent-protocol-baseline-88001",
+                "hushh-webapp-baseline-88001",
+                False,
+            ),
+            "after_backend_deploy": (
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {
+                        "revisionName": "consent-protocol-00010-attempt1",
+                        "percent": 0,
+                        "tag": "account-deletion-88001",
+                    },
+                ],
+                "consent-protocol-00010-attempt1",
+                "hushh-webapp-baseline-88001",
+                True,
+            ),
+            "after_frontend_deploy": (
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {
+                        "revisionName": "consent-protocol-00010-attempt1",
+                        "percent": 0,
+                        "tag": "account-deletion-88001",
+                    },
+                ],
+                "consent-protocol-00010-attempt1",
+                "hushh-webapp-00010-attempt1",
+                True,
+            ),
+        }
+
+        for label, (api_traffic, api_latest, web_latest, has_prior_tag) in scenarios.items():
+            with self.subTest(scenario=label):
+                web_traffic = [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ]
+                state = {
+                    "consent-protocol": make_svc("consent-protocol", list(api_traffic), api_latest),
+                    "hushh-webapp": make_svc("hushh-webapp", list(web_traffic), web_latest),
+                }
+                rev_map = {
+                    ("consent-protocol", "consent-protocol-00010-attempt1"): make_rev(
+                        "consent-protocol", "consent-protocol-00010-attempt1"
+                    ),
+                    ("consent-protocol", "consent-protocol-00011-attempt2"): make_rev(
+                        "consent-protocol", "consent-protocol-00011-attempt2"
+                    ),
+                }
+                moved = []
+
+                def fake_replace(current, _template, active, tags):
+                    svc_name = current["metadata"]["name"]
+                    moved.append((svc_name, active, dict(tags)))
+                    rows = [{"revisionName": active, "percent": 100}]
+                    rows.extend({"tag": k, "revisionName": v, "percent": 0} for k, v in tags.items())
+                    state[svc_name] = make_svc(svc_name, rows, "consent-protocol-00011-attempt2")
+
+                with (
+                    mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                    mock.patch.object(revisions, "service", side_effect=lambda name: state[name]),
+                    mock.patch.object(revisions, "revision", side_effect=lambda s, r: rev_map[(s, r)]),
+                    mock.patch.object(revisions, "replace_with_retry", side_effect=fake_replace),
+                ):
+                    if has_prior_tag:
+                        with self.assertRaisesRegex(SystemExit, "traffic or tag drift"):
+                            revisions.verify(base_plan, "closed", probe=False, allow_candidate_tag=False)
+                    # Real verify accepts the exact locked post-failure route state.
+                    revisions.verify(base_plan, "closed", probe=False, allow_candidate_tag=True)
+                    # Real ensure_probe attaches or moves account-deletion-88001 to attempt 2.
+                    plan_with_new = {
+                        **base_plan,
+                        "candidate_api": "consent-protocol-00011-attempt2",
+                    }
+                    revisions.ensure_probe(plan_with_new)
+                    self.assertEqual(len(moved), 1)
+                    self.assertEqual(
+                        moved[0][2]["account-deletion-88001"],
+                        "consent-protocol-00011-attempt2",
+                    )
+
+        # Negative controls: wrong SHA, wrong run ID, unexpected API tag, web tag, or non-zero traffic MUST fail closed.
+        bad_cases = [
+            (
+                "wrong_sha",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "consent-protocol-badsha", "percent": 0, "tag": "account-deletion-88001"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-badsha"): make_rev("consent-protocol", "consent-protocol-badsha", sha="0" * 40)},
+            ),
+            (
+                "wrong_run",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "consent-protocol-badrun", "percent": 0, "tag": "account-deletion-88001"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-badrun"): make_rev("consent-protocol", "consent-protocol-badrun", run="99999")},
+            ),
+            (
+                "unexpected_api_tag",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "consent-protocol-00010-attempt1", "percent": 0, "tag": "rogue-tag"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-00010-attempt1"): make_rev("consent-protocol", "consent-protocol-00010-attempt1")},
+            ),
+            (
+                "extra_web_tag",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "hushh-webapp-00010-attempt1", "percent": 0, "tag": "account-deletion-88001"},
+                ],
+                {},
+            ),
+            (
+                "nonzero_candidate_traffic",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 90},
+                    {"revisionName": "consent-protocol-00010-attempt1", "percent": 10, "tag": "account-deletion-88001"},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-00010-attempt1"): make_rev("consent-protocol", "consent-protocol-00010-attempt1")},
+            ),
+        ]
+        for case_name, api_t, web_t, revs in bad_cases:
+            with self.subTest(bad_case=case_name):
+                state = {
+                    "consent-protocol": make_svc("consent-protocol", api_t, "consent-protocol-00010-attempt1"),
+                    "hushh-webapp": make_svc("hushh-webapp", web_t, "hushh-webapp-baseline-88001"),
+                }
+                with (
+                    mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                    mock.patch.object(revisions, "service", side_effect=lambda name: state[name]),
+                    mock.patch.object(revisions, "revision", side_effect=lambda s, r: revs[(s, r)]),
+                ):
+                    with self.assertRaises(SystemExit):
+                        revisions.verify(base_plan, "closed", probe=False, allow_candidate_tag=True)
+                    with self.assertRaises(SystemExit):
+                        revisions.ensure_probe({**base_plan, "candidate_api": "consent-protocol-00011-attempt2"})
+
+        # Verify UAT stop_after=staged persists rehearsal_images so post-tag retry rehearsal works.
+        uat_window = {
+            "main": SHA,
+            "sha": SHA,
+            "expires": maintenance.time.time() + 3600,
+            "drain_seconds": 600,
+            "api": "consent-protocol-00001-uat",
+            "web": "hushh-webapp-00001-uat",
+            "jobs": sorted(cfg.UAT.jobs),
+            "queues": sorted(cfg.UAT.queues),
+            "image": "gcr.io/hushh-pda-uat/maintenance-responder@" + DIGEST,
+            "notice_account": "maintenance-notice-uat@hushh-pda-uat.iam.gserviceaccount.com",
+            "settings": {"consent-protocol": "1" * 64, "hushh-webapp": "2" * 64},
+            "candidate_images": {
+                "consent-protocol": "gcr.io/hushh-pda-uat/consent-protocol@" + DIGEST,
+                "hushh-webapp": "gcr.io/hushh-pda-uat/hushh-webapp@" + DIGEST,
+            },
+        }
+        recorded = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "maintenance-vault").mkdir(parents=True, exist_ok=True)
+            uat_env = {
+                "GITHUB_RUN_ID": "89001",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_SHA": SHA,
+                "APPLICATION_SHA": SHA,
+                "MAINTENANCE_BUCKET": cfg.UAT.bucket,
+                "MAINTENANCE_ENVIRONMENT": "uat",
+                "RUNNER_TEMP": tmp,
+                "WINDOW": json.dumps(uat_window),
+                "PRIOR_API": uat_window["api"],
+                "PRIOR_WEB": uat_window["web"],
+                "PREVIOUS_ACTIVE": "false",
+                "ACTIVE": "false",
+                "STAGED": "false",
+                "FENCE": "true",
+                "STOP_AFTER": "staged",
+            }
+            with (
+                mock.patch.object(cfg, "current", cfg.UAT),
+                mock.patch.dict(os.environ, uat_env, clear=False),
+                mock.patch.multiple(
+                    maintenance,
+                    unlocked=mock.DEFAULT,
+                    inventory=mock.DEFAULT,
+                    maintenance_database=mock.MagicMock(),
+                    preflight_database=mock.DEFAULT,
+                    preflight_monitoring=mock.DEFAULT,
+                    preflight_tasks=mock.DEFAULT,
+                    restore_audit=mock.DEFAULT,
+                    check_clients=mock.DEFAULT,
+                    review=mock.DEFAULT,
+                    backup=mock.MagicMock(return_value={"id": "b1"}),
+                    record=mock.MagicMock(
+                        side_effect=lambda p, ph: recorded.setdefault(ph, dict(p))
+                    ),
+                    start_watch=mock.DEFAULT,
+                    snapshot_instances=mock.DEFAULT,
+                    valid=mock.DEFAULT,
+                    poll_closed=mock.DEFAULT,
+                    check_watch=mock.DEFAULT,
+                ),
+                mock.patch.multiple(
+                    revisions,
+                    prepare=mock.MagicMock(return_value={}),
+                    probe_tags=mock.MagicMock(return_value=()),
+                    application=mock.MagicMock(return_value={"metadata": {"annotations": {}}}),
+                    reset_templates=mock.DEFAULT,
+                    verify_prepared=mock.DEFAULT,
+                    switch=mock.DEFAULT,
+                    verify=mock.DEFAULT,
+                ),
+            ):
+                maintenance.maintenance_database.return_value.__enter__.return_value = {}
+                maintenance.main("close")
+                self.assertEqual(recorded["closed"]["rehearsal_images"], uat_window["candidate_images"])
+
+    def test_end_to_end_real_scripts_against_shared_fake_cloud_run_state(self):
+        import importlib.util
+        import json
+        import os
+        import sys
+        import tempfile
+
+        root = SOURCE.parents[2]
+        with mock.patch.object(
+            sys,
+            "path",
+            [str(root / "scripts/ops"), str(root / "deploy/phone"), str(root / "scripts/ci"), *sys.path],
+        ):
+            import maintenance_revisions as revisions
+            import maintenance_target as cfg
+            import production_maintenance as maintenance
+            import revision_qualification as phone_qual
+
+            cap_spec = importlib.util.spec_from_file_location(
+                "runtime_capacity_budget_e2e", root / "scripts/ci/runtime-capacity-budget.py"
+            )
+            assert cap_spec and cap_spec.loader
+            cap = importlib.util.module_from_spec(cap_spec)
+            cap_spec.loader.exec_module(cap)
+
+        old_sha = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
+        rb_sha = "7" * 40
+        new_main = "9" * 40
+        old_img = "gcr.io/hushh-pda/consent-protocol@sha256:" + "1" * 64
+        rb_img = "gcr.io/hushh-pda/consent-protocol@sha256:" + "2" * 64
+        cand_img = "gcr.io/hushh-pda/consent-protocol@sha256:" + "3" * 64
+        web_img = "gcr.io/hushh-pda/hushh-webapp@sha256:" + "4" * 64
+        notice_img = "gcr.io/hushh-pda/maintenance-responder@sha256:" + "5" * 64
+        run_id = "88100"
+        notice_api = f"consent-protocol-notice-{run_id}"
+        notice_web = f"hushh-webapp-notice-{run_id}"
+        old_api = "consent-protocol-00001-old"
+        old_web = "hushh-webapp-00001-old"
+        stage_api = "consent-protocol-00002-stg"
+        stage_web = "hushh-webapp-00002-stg"
+        cand1_api = "consent-protocol-00010-c1"
+        cand2_api = "consent-protocol-00011-c2"
+        rb_rev_name = "consent-protocol-00009-rb"
+        db_conn = "hushh-pda:us-central1:hushh-vault-db"
+        cap_settings = json.loads((root / "config/runtime-capacity.json").read_text())["environments"][
+            "production"
+        ]["services"]["consent-protocol"]
+
+        def app_rev(svc, name, *, sha, img, run, source="deploy-production", created="2026-12-31T00:00:00Z"):
+            env = [
+                {"name": "HUSHH_DEPLOY_ENV", "value": "production"},
+                {"name": "ENVIRONMENT", "value": "production"},
+                {"name": "GOOGLE_CLOUD_PROJECT", "value": "hushh-pda"},
+                {"name": "HUSHH_DEPLOY_SOURCE", "value": source},
+                {"name": "HUSHH_DEPLOY_SHA", "value": sha},
+                {"name": "HUSHH_DEPLOY_RUN_ID", "value": run},
+                {"name": "DB_POOL_MAX_SIZE", "value": "4"},
+                {"name": "DB_SQLALCHEMY_POOL_SIZE", "value": "3"},
+                {"name": "DB_SQLALCHEMY_MAX_OVERFLOW", "value": "0"},
+                {"name": "WEB_CONCURRENCY", "value": "2"},
+                {"name": "ACCOUNT_GENERATION_ADMISSION_ENABLED", "value": "false"},
+            ]
+            if source == "deploy-production-phone-rollback":
+                env.extend(
+                    [
+                        {"name": "AUTH_PHONE_RECOVERY_ENABLED", "value": "false"},
+                        {"name": "WORKOS_SSO_ENABLED", "value": "false"},
+                    ]
+                )
+            return {
+                "metadata": {
+                    "name": name,
+                    "creationTimestamp": created,
+                    "labels": {
+                        "serving.knative.dev/service": svc,
+                        "deploy-env": "production",
+                        "deploy-source": source,
+                        "deploy-sha": sha,
+                        "github-run-id": run,
+                        "account-deletion-contract": "v201",
+                    },
+                    "annotations": {
+                        "autoscaling.knative.dev/maxScale": "10",
+                        "run.googleapis.com/cloudsql-instances": db_conn,
+                    },
+                },
+                "spec": {
+                    "serviceAccountName": f"{svc}-runtime@hushh-pda.iam.gserviceaccount.com",
+                    "containers": [{"image": img, "env": env}],
+                },
+                "status": {
+                    "imageDigest": img,
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+
+        def notice_rev(svc, name):
+            return {
+                "metadata": {
+                    "name": name,
+                    "creationTimestamp": "2026-12-31T01:00:00Z",
+                    "labels": {
+                        "serving.knative.dev/service": svc,
+                        "maintenance-notice": run_id,
+                    },
+                    "annotations": {
+                        "autoscaling.knative.dev/minScale": "2",
+                        "autoscaling.knative.dev/maxScale": "10",
+                    },
+                },
+                "spec": {
+                    "serviceAccountName": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+                    "containerConcurrency": 32,
+                    "timeoutSeconds": 30,
+                    "containers": [
+                        {
+                            "image": notice_img,
+                            "env": [{"name": "MAINTENANCE_TARGET", "value": "production"}],
+                            "ports": [{"containerPort": 8080}],
+                            "resources": {"limits": {"cpu": "1", "memory": "512Mi"}},
+                        }
+                    ],
+                },
+                "status": {
+                    "imageDigest": notice_img,
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+
+        for rb_mode in ("existing", "replacement"):
+            with self.subTest(rollback_mode=rb_mode):
+                revs = {
+                    old_api: app_rev("consent-protocol", old_api, sha=old_sha, img=old_img, run="50001"),
+                    stage_api: app_rev("consent-protocol", stage_api, sha=SHA, img=cand_img, run="50002"),
+                    notice_api: notice_rev("consent-protocol", notice_api),
+                    old_web: app_rev("hushh-webapp", old_web, sha=old_sha, img=web_img, run="50001"),
+                    stage_web: app_rev("hushh-webapp", stage_web, sha=SHA, img=web_img, run="50002"),
+                    notice_web: notice_rev("hushh-webapp", notice_web),
+                }
+                services = {
+                    "consent-protocol": {
+                        "metadata": {"name": "consent-protocol", "resourceVersion": "1"},
+                        "spec": {
+                            "template": {"metadata": {"name": old_api}},
+                            "traffic": [
+                                {"revisionName": old_api, "percent": 100},
+                                {"revisionName": stage_api, "percent": 0, "tag": "stage"},
+                            ],
+                        },
+                        "status": {
+                            "url": "https://consent-protocol-rpphvsc3tq-uc.a.run.app",
+                            "latestCreatedRevisionName": old_api,
+                            "latestReadyRevisionName": old_api,
+                            "traffic": [
+                                {"revisionName": old_api, "percent": 100},
+                                {"revisionName": stage_api, "percent": 0, "tag": "stage"},
+                            ],
+                        },
+                    },
+                    "hushh-webapp": {
+                        "metadata": {"name": "hushh-webapp", "resourceVersion": "1"},
+                        "spec": {
+                            "template": {"metadata": {"name": old_web}},
+                            "traffic": [
+                                {"revisionName": old_web, "percent": 100},
+                                {"revisionName": stage_web, "percent": 0, "tag": "stage"},
+                            ],
+                        },
+                        "status": {
+                            "url": "https://hushh-webapp-rpphvsc3tq-uc.a.run.app",
+                            "latestCreatedRevisionName": old_web,
+                            "latestReadyRevisionName": old_web,
+                            "traffic": [
+                                {"revisionName": old_web, "percent": 100},
+                                {"revisionName": stage_web, "percent": 0, "tag": "stage"},
+                            ],
+                        },
+                    },
+                }
+
+                def fake_cloud_doc(kind, name):
+                    return services[name] if kind == "services" else revs[name]
+
+                def fake_replace(current, _template, active, tags):
+                    svc_name = current["metadata"]["name"]
+                    rows = [{"revisionName": active, "percent": 100}]
+                    rows.extend({"tag": k, "revisionName": v, "percent": 0} for k, v in tags.items())
+                    services[svc_name]["spec"]["traffic"] = list(rows)
+                    services[svc_name]["status"]["traffic"] = list(rows)
+
+                plan = {
+                    "run": run_id,
+                    "bucket": "hushh-pda-maintenance-state",
+                    "project": "hushh-pda",
+                    "main": SHA,
+                    "sha": SHA,
+                    "drain_seconds": 3900,
+                    "api": old_api,
+                    "web": old_web,
+                    "stage": stage_api,
+                    "fence": "true",
+                    "previous_drive_active": "false",
+                    "jobs": sorted(cfg.PRODUCTION.jobs),
+                    "queues": sorted(cfg.PRODUCTION.queues),
+                    "image": notice_img,
+                    "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+                    "notices": {"consent-protocol": notice_api, "hushh-webapp": notice_web},
+                    "tags": {
+                        "consent-protocol": {"stage": stage_api},
+                        "hushh-webapp": {"stage": stage_web},
+                    },
+                    "continue_spec": {
+                        "api_image": cand_img,
+                        "web_image": web_img,
+                        **(
+                            {"phone_rollback": {"sha": rb_sha, "image": rb_img}}
+                            if rb_mode == "replacement"
+                            else {}
+                        ),
+                    },
+                }
+
+                def api_revs():
+                    return [r for k, r in revs.items() if k.startswith("consent-protocol-")]
+
+                # Phase 1: Open (26.12.5 serving 100%) - capacity & inspect_existing pass strictly.
+                rows_open = cap.service_budget(
+                    "consent-protocol", cap_settings, services["consent-protocol"], api_revs(), db_conn
+                )
+                self.assertTrue(any(r["name"] == old_api and r["connections"] > 0 for r in rows_open))
+
+                fake_resp = mock.MagicMock()
+                fake_resp.__enter__.return_value.status = 200
+                with (
+                    mock.patch.object(phone_qual, "cloud_document", side_effect=fake_cloud_doc),
+                    mock.patch.object(phone_qual, "build_opener", return_value=mock.MagicMock(open=mock.MagicMock(return_value=fake_resp))),
+                ):
+                    open_phone = phone_qual.inspect_existing(
+                        revision_name=old_api, sha=old_sha, image=old_img, run_id="50001", source="deploy-production"
+                    )
+                    self.assertEqual(open_phone["health"], "passed")
+
+                # Phase 2: Closed by notice (notice_api serves 100%).
+                fake_replace(services["consent-protocol"], None, notice_api, {"stage": notice_api})
+                fake_replace(services["hushh-webapp"], None, notice_web, {"stage": notice_web})
+
+                # Without maintenance flags, both capacity and inspect_existing MUST fail closed.
+                with self.assertRaisesRegex(cap.BudgetError, "maintenance route is unsafe"):
+                    cap.service_budget(
+                        "consent-protocol", cap_settings, services["consent-protocol"], api_revs(), db_conn
+                    )
+                with mock.patch.object(phone_qual, "cloud_document", side_effect=fake_cloud_doc):
+                    with self.assertRaisesRegex(ValueError, "phone_rollback_existing_must_solely_serve_traffic"):
+                        phone_qual.inspect_existing(
+                            revision_name=old_api, sha=old_sha, image=old_img, run_id="50001", source="deploy-production"
+                        )
+
+                # Phase 3: After backend deploy (attempt 1 creates cand1_api + account-deletion-<run>
+                # and in replacement mode also rb_rev_name + phone-rollback-<run>).
+                revs[cand1_api] = app_rev("consent-protocol", cand1_api, sha=SHA, img=cand_img, run=run_id)
+                api_tags_after_deploy = {"stage": notice_api, f"account-deletion-{run_id}": cand1_api}
+                if rb_mode == "replacement":
+                    revs[rb_rev_name] = app_rev(
+                        "consent-protocol",
+                        rb_rev_name,
+                        sha=rb_sha,
+                        img=rb_img,
+                        run=run_id,
+                        source="deploy-production-phone-rollback",
+                    )
+                    api_tags_after_deploy[f"phone-rollback-{run_id}"] = rb_rev_name
+                fake_replace(services["consent-protocol"], None, notice_api, api_tags_after_deploy)
+                services["consent-protocol"]["status"]["latestCreatedRevisionName"] = cand1_api
+                services["consent-protocol"]["status"]["latestReadyRevisionName"] = cand1_api
+
+                # First attempt post-deploy checks MUST pass with notice serving!
+                with (
+                    mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                    mock.patch.object(revisions, "service", side_effect=lambda name: services[name]),
+                    mock.patch.object(revisions, "revision", side_effect=lambda _s, r: revs[r]),
+                    mock.patch.object(revisions, "replace_with_retry", side_effect=fake_replace),
+                    mock.patch.object(phone_qual, "cloud_document", side_effect=fake_cloud_doc),
+                ):
+                    # Boundary verify passes with account-deletion-<run> (and phone-rollback-<run> in replacement mode).
+                    revisions.verify({**plan, "candidate_api": cand1_api}, "closed")
+                    # Post-close inspect_existing passes ONLY with matching locked notice & image.
+                    closed_phone = phone_qual.inspect_existing(
+                        revision_name=old_api,
+                        sha=old_sha,
+                        image=old_img,
+                        run_id="50001",
+                        source="deploy-production",
+                        maintenance_notice=(notice_api, notice_img),
+                    )
+                    self.assertEqual(closed_phone["health"], "maintenance_closed")
+                    with self.assertRaisesRegex(ValueError, "phone_rollback_maintenance_notice_unqualified"):
+                        phone_qual.inspect_existing(
+                            revision_name=old_api,
+                            sha=old_sha,
+                            image=old_img,
+                            run_id="50001",
+                            source="deploy-production",
+                            maintenance_notice=(notice_api, "gcr.io/hushh-pda/maintenance-responder@sha256:" + "0" * 64),
+                        )
+
+                    # Phase 4: Simulate post-backend-deploy failure -> maintenance_continue retry (with moved Main!).
+                    # 4a. Capacity passes with locked notice and STILL counts old_api, cand1_api, and rb_rev_name.
+                    rows_cont = cap.service_budget(
+                        "consent-protocol",
+                        cap_settings,
+                        services["consent-protocol"],
+                        api_revs(),
+                        db_conn,
+                        maintenance_continue_notice=(notice_api, notice_img),
+                    )
+                    counted = {r["name"]: r["connections"] for r in rows_cont}
+                    self.assertEqual(counted[notice_api], 0)
+                    self.assertGreater(counted[old_api], 0)
+                    self.assertGreater(counted[cand1_api], 0)
+                    if rb_mode == "replacement":
+                        self.assertGreater(counted[rb_rev_name], 0)
+
+                    # 4b. Continue verify accepts the locked post-deploy tags.
+                    revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
+
+                    # 4c. Retry deploys cand2_api and ensure_probe moves account-deletion-<run> cleanly
+                    # while preserving valid phone-rollback-<run>.
+                    revs[cand2_api] = app_rev("consent-protocol", cand2_api, sha=SHA, img=cand_img, run=run_id)
+                    revisions.ensure_probe({**plan, "candidate_api": cand2_api})
+                    _, tags_now = revisions.routes(services["consent-protocol"])
+                    self.assertEqual(tags_now[f"account-deletion-{run_id}"], cand2_api)
+                    if rb_mode == "replacement":
+                        self.assertEqual(tags_now[f"phone-rollback-{run_id}"], rb_rev_name)
+
+                    # 4d. Open drops temporary account-deletion and phone-rollback tags, keeping stage.
+                    open_active, open_tags = revisions.desired(
+                        {**plan, "candidate_api": cand2_api, "candidate_web": old_web},
+                        "consent-protocol",
+                        "open",
+                    )
+                    self.assertEqual(open_active, cand2_api)
+                    self.assertEqual(open_tags, {"stage": stage_api})
+
+                    # 4e. valid() allows moved Main across EVERY maintenance_continue phase when diff is engine-only,
+                    # and fails closed on app-code changes.
+                    cont_env = {
+                        "GITHUB_RUN_ATTEMPT": "1",
+                        "GITHUB_SHA": new_main,
+                        "APPLICATION_SHA": SHA,
+                        "MAINTENANCE_CONTINUE": "true",
+                    }
+                    with mock.patch.dict(os.environ, cont_env):
+                        for ph in ("continue_plan", "continue", "boundary", "promote", "opened", "published", "reclose"):
+                            with mock.patch.object(maintenance.subprocess, "run") as git:
+                                git.side_effect = [
+                                    mock.Mock(returncode=0),
+                                    mock.Mock(
+                                        returncode=0,
+                                        stdout="scripts/ops/maintenance_revisions.py\ndeploy/phone/plan.py\n",
+                                    ),
+                                ]
+                                maintenance.valid(plan, ph)
+                        with mock.patch.object(maintenance.subprocess, "run") as git:
+                            git.side_effect = [
+                                mock.Mock(returncode=0),
+                                mock.Mock(returncode=0, stdout="consent-protocol/server.py\n"),
+                            ]
+                            with self.assertRaisesRegex(SystemExit, "source ancestry"):
+                                maintenance.valid(plan, "promote")
+
+                    # 4f. After a refence, promote switches open_inventory to "states" (matching open).
+                    seen_inv = []
+                    with (
+                        tempfile.TemporaryDirectory() as tmp,
+                        mock.patch.dict(
+                            os.environ,
+                            {
+                                "GITHUB_RUN_ID": "88199",
+                                "GITHUB_RUN_ATTEMPT": "1",
+                                "GITHUB_SHA": SHA,
+                                "APPLICATION_SHA": SHA,
+                                "MAINTENANCE_RUN": run_id,
+                                "MAINTENANCE_CONTINUE": "true",
+                                "MAINTENANCE_BUCKET": plan["bucket"],
+                                "MAINTENANCE_ENVIRONMENT": "production",
+                                "RUNNER_TEMP": tmp,
+                                "CANDIDATE_API": cand2_api,
+                                "CANDIDATE_WEB": old_web,
+                            },
+                            clear=False,
+                        ),
+                        mock.patch.multiple(
+                            maintenance,
+                            read=mock.MagicMock(return_value=json.dumps(plan)),
+                            record=mock.DEFAULT,
+                            verify_unrestored=mock.DEFAULT,
+                            configure_hosts=mock.DEFAULT,
+                            inventory=mock.MagicMock(side_effect=lambda _p, mode: seen_inv.append(mode)),
+                            review=mock.DEFAULT,
+                            poll_open=mock.DEFAULT,
+                            private_probe=mock.DEFAULT,
+                            check_watch=mock.DEFAULT,
+                            candidate_images=mock.MagicMock(
+                                return_value={"consent-protocol": cand_img, "hushh-webapp": web_img}
+                            ),
+                        ),
+                        mock.patch.object(
+                            maintenance.subprocess,
+                            "check_output",
+                            return_value=f"gs://{plan['bucket']}/maintenance/26.12.19/{run_id}/refenced-88150\n",
+                        ),
+                    ):
+                        wdir = Path(tmp) / "maintenance-vault"
+                        wdir.mkdir(parents=True, exist_ok=True)
+                        (wdir / "switching").touch()
+                        maintenance.main("promote")
+                        self.assertEqual(seen_inv, ["states"])
+
+    def test_retry_locked_rollback_reuse_capacity_360_leftover_retirement_and_restored(self):
+        import importlib.util
+        import json
+        import os
+        import subprocess
+        import sys
+        import tempfile
+
+        root = SOURCE.parents[2]
+        with mock.patch.object(
+            sys,
+            "path",
+            [str(root / "scripts/ops"), str(root / "deploy/phone"), str(root / "scripts/ci"), *sys.path],
+        ):
+            import maintenance_revisions as revisions
+            import maintenance_target as cfg
+            import plan as phone_plan
+            import production_maintenance as maintenance
+            import replacement_image
+
+            cap_spec = importlib.util.spec_from_file_location(
+                "runtime_capacity_budget_360", root / "scripts/ci/runtime-capacity-budget.py"
+            )
+            assert cap_spec and cap_spec.loader
+            cap = importlib.util.module_from_spec(cap_spec)
+            cap_spec.loader.exec_module(cap)
+
+        old_sha = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
+        rb_sha = "7" * 40
+        old_img = "gcr.io/hushh-pda/consent-protocol@sha256:" + "1" * 64
+        rb_img = "gcr.io/hushh-pda/consent-protocol@sha256:" + "2" * 64
+        rebuilt_rb_img = "gcr.io/hushh-pda/consent-protocol@sha256:" + "f" * 64
+        cand_img = "gcr.io/hushh-pda/consent-protocol@sha256:" + "3" * 64
+        web_img = "gcr.io/hushh-pda/hushh-webapp@sha256:" + "4" * 64
+        notice_img = "gcr.io/hushh-pda/maintenance-responder@sha256:" + "5" * 64
+        run_id = "99100"
+        notice_api = f"consent-protocol-notice-{run_id}"
+        notice_web = f"hushh-webapp-notice-{run_id}"
+        old_api = "consent-protocol-00461-cat"
+        prior_dark_rb = "consent-protocol-00498-zos"
+        stage_api = "consent-protocol-00499-ver"
+        base_api = f"consent-protocol-baseline-{run_id}"
+        old_web = "hushh-webapp-00461-cat"
+        stage_web = "hushh-webapp-00499-ver"
+        base_web = f"hushh-webapp-baseline-{run_id}"
+        db_conn = "hushh-pda:us-central1:hushh-vault-db"
+        profile = json.loads((root / "config/runtime-capacity.json").read_text())
+
+        # 1. plan.py prepare with --locked-fallback-sha/image reuses locked digest with ZERO Cloud Build
+        #    and fails closed on mismatched SHA or incomplete args.
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            cur_json = tdir / "current.json"
+            cur_json.write_text(
+                json.dumps(
+                    {
+                        "metadata": {
+                            "name": old_api,
+                            "labels": {
+                                "deploy-sha": old_sha,
+                                "deploy-source": "deploy-production",
+                                "github-run-id": "50178836579",
+                            },
+                        },
+                        "status": {"imageDigest": old_img},
+                    }
+                )
+            )
+            out_json = tdir / "plan.json"
+            gh_out = tdir / "gh.out"
+            args = SimpleNamespace(
+                run_id=run_id,
+                primary_sha=SHA,
+                enable_recovery="true",
+                current_json=cur_json,
+                fallback_sha=rb_sha,
+                fallback_qualification="main",
+                release_tools=tdir,
+                output=out_json,
+                github_output=gh_out,
+                operational_only=False,
+                emergency_receipt=None,
+                maintenance_notice=notice_api,
+                maintenance_notice_image=notice_img,
+                locked_fallback_sha=rb_sha,
+                locked_fallback_image=rb_img,
+            )
+
+            def fake_consumers(src, primary, **_kw):
+                if src == old_sha:
+                    raise ValueError("phone_rollback_consumer_change_unqualified")
+                return {"checked": True, "source": src, "primary": primary}
+
+            def fake_run(cmd, **_kw):
+                if cmd[:4] == ["docker", "buildx", "imagetools", "inspect"]:
+                    return b'{"schemaVersion":2}'
+                if "resolve-cloud-run-image.py" in " ".join(cmd):
+                    return (rb_img + "\n").encode()
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            with (
+                mock.patch.object(phone_plan, "_source_supported", return_value=True),
+                mock.patch.object(phone_plan, "same_backend", return_value=True),
+                mock.patch.object(phone_plan, "_readers_qualified", return_value=True),
+                mock.patch.object(phone_plan, "qualify_consumers", side_effect=fake_consumers),
+                mock.patch.object(
+                    phone_plan,
+                    "_existing",
+                    return_value={
+                        "mode": "existing",
+                        "source": old_sha,
+                        "image": old_img,
+                        "revision": old_api,
+                        "health": "maintenance_closed",
+                    },
+                ),
+                mock.patch.object(
+                    phone_plan,
+                    "qualify_replacement_image",
+                    side_effect=AssertionError("Cloud Build must NOT run during locked retry"),
+                ),
+                mock.patch.object(
+                    replacement_image,
+                    "recheck_main_source",
+                    return_value={"sha": rb_sha, "verified": True},
+                ) as recheck,
+                mock.patch.object(replacement_image.qualify_image, "run", side_effect=fake_run),
+                mock.patch.object(
+                    replacement_image.qualify_image,
+                    "qualify",
+                    return_value={"status": "passed", "image": rb_img},
+                ) as probe,
+            ):
+                built = phone_plan.prepare(args)
+                self.assertEqual(built["mode"], "cold")
+                self.assertEqual(built["source"], rb_sha)
+                self.assertEqual(built["image"], rb_img)
+                self.assertTrue(built["locked_reuse"])
+                self.assertEqual(recheck.call_count, 2)
+                probe.assert_called_once_with(rb_sha, rb_img)
+
+                bad_sha = SimpleNamespace(**{**vars(args), "fallback_sha": "8" * 40})
+                with self.assertRaisesRegex(ValueError, "phone_rollback_locked_fallback_mismatch"):
+                    phone_plan.prepare(bad_sha)
+                half_arg = SimpleNamespace(**{**vars(args), "locked_fallback_image": ""})
+                with self.assertRaisesRegex(ValueError, "phone_rollback_locked_fallback_incomplete"):
+                    phone_plan.prepare(half_arg)
+
+        # 2. Full real evaluate() against Production's 360 cap + leftover retirement +
+        #    rebuilt digest refusal + restored after failed backend deploy.
+        def prod_rev(
+            svc,
+            name,
+            *,
+            sha,
+            img,
+            run,
+            max_scale=10,
+            source="deploy-production",
+            maint_base=None,
+            created="2026-12-30T15:52:00Z",
+        ):
+            labels = {
+                "serving.knative.dev/service": svc,
+                "deploy-env": "production",
+                "deploy-sha": sha,
+                "account-deletion-contract": "v201",
+            }
+            if source:
+                labels["deploy-source"] = source
+            if run:
+                labels["github-run-id"] = run
+            if maint_base:
+                labels["maintenance-base"] = maint_base
+            return {
+                "metadata": {
+                    "name": name,
+                    "creationTimestamp": created,
+                    "labels": labels,
+                    "annotations": {
+                        "autoscaling.knative.dev/maxScale": str(max_scale),
+                        "run.googleapis.com/cloudsql-instances": db_conn,
+                    },
+                },
+                "spec": {
+                    "serviceAccountName": f"{svc}-runtime@hushh-pda.iam.gserviceaccount.com",
+                    "containers": [
+                        {
+                            "name": svc,
+                            "image": img,
+                            "env": [
+                                {"name": "DB_POOL_MIN_SIZE", "value": "1"},
+                                {"name": "DB_POOL_MAX_SIZE", "value": "4"},
+                                {"name": "DB_SQLALCHEMY_POOL_SIZE", "value": "3"},
+                                {"name": "DB_SQLALCHEMY_MAX_OVERFLOW", "value": "0"},
+                                {"name": "WEB_CONCURRENCY", "value": "1"},
+                            ],
+                        }
+                    ],
+                },
+                "status": {
+                    "imageDigest": img,
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+
+        def worker_rev(name, created):
+            return {
+                "metadata": {
+                    "name": name,
+                    "creationTimestamp": created,
+                    "annotations": {
+                        "autoscaling.knative.dev/maxScale": "2",
+                        "run.googleapis.com/cloudsql-instances": db_conn,
+                    },
+                },
+                "spec": {
+                    "serviceAccountName": "consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com",
+                    "containers": [
+                        {
+                            "name": "drive-worker",
+                            "image": old_img,
+                            "env": [
+                                {"name": "DB_POOL_MIN_SIZE", "value": "1"},
+                                {"name": "DB_POOL_MAX_SIZE", "value": "2"},
+                                {"name": "DB_SQLALCHEMY_POOL_SIZE", "value": "1"},
+                                {"name": "DB_SQLALCHEMY_MAX_OVERFLOW", "value": "0"},
+                                {"name": "WEB_CONCURRENCY", "value": "1"},
+                            ],
+                        }
+                    ],
+                },
+                "status": {
+                    "imageDigest": old_img,
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+
+        def notice_doc(svc, name):
+            return {
+                "metadata": {
+                    "name": name,
+                    "creationTimestamp": "2026-12-31T01:00:00Z",
+                    "labels": {
+                        "serving.knative.dev/service": svc,
+                        "maintenance-notice": run_id,
+                    },
+                    "annotations": {
+                        "autoscaling.knative.dev/minScale": "2",
+                        "autoscaling.knative.dev/maxScale": "10",
+                    },
+                },
+                "spec": {
+                    "serviceAccountName": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+                    "containerConcurrency": 32,
+                    "timeoutSeconds": 30,
+                    "containers": [
+                        {
+                            "image": notice_img,
+                            "env": [{"name": "MAINTENANCE_TARGET", "value": "production"}],
+                            "ports": [{"containerPort": 8080}],
+                            "resources": {"limits": {"cpu": "1", "memory": "512Mi"}},
+                        }
+                    ],
+                },
+                "status": {
+                    "imageDigest": notice_img,
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+
+        genai_job = {
+            "metadata": {"name": "consent-protocol-genai-readiness"},
+            "spec": {
+                "template": {
+                    "metadata": {"annotations": {}},
+                    "spec": {
+                        "taskCount": 1,
+                        "parallelism": 1,
+                        "template": {"spec": {"containers": [{"env": []}]}},
+                    },
+                }
+            },
+        }
+        worker_service = {
+            "metadata": {"name": "consent-protocol-drive-worker"},
+            "status": {
+                "latestReadyRevisionName": "consent-protocol-drive-worker-00028-xof",
+                "traffic": [
+                    {"revisionName": "consent-protocol-drive-worker-00025-luw", "percent": 100}
+                ],
+            },
+        }
+        worker_revs = [
+            worker_rev("consent-protocol-drive-worker-00025-luw", "2026-12-17T00:00:00Z"),
+            worker_rev("consent-protocol-drive-worker-00028-xof", "2026-12-30T00:00:00Z"),
+        ]
+
+        revs = {
+            old_api: prod_rev("consent-protocol", old_api, sha=old_sha, img=old_img, run="50178", max_scale=10, created="2026-12-17T23:31:49Z"),
+            prior_dark_rb: prod_rev("consent-protocol", prior_dark_rb, sha="0" * 40, img=old_img, run="52780", max_scale=2, source="deploy-production-phone-rollback", created="2026-12-30T15:50:20Z"),
+            stage_api: prod_rev("consent-protocol", stage_api, sha=SHA, img=cand_img, run="52780", max_scale=2, created="2026-12-30T15:52:00Z"),
+            old_web: prod_rev("hushh-webapp", old_web, sha=old_sha, img=web_img, run="50178", max_scale=10),
+            stage_web: prod_rev("hushh-webapp", stage_web, sha=SHA, img=web_img, run="52780", max_scale=2),
+        }
+        services = {
+            "consent-protocol": {
+                "metadata": {"name": "consent-protocol", "resourceVersion": "1", "generation": 1},
+                "spec": {
+                    "template": {"metadata": {"name": stage_api}},
+                    "traffic": [
+                        {"revisionName": old_api, "percent": 100},
+                        {"revisionName": stage_api, "percent": 0, "tag": "stage"},
+                    ],
+                },
+                "status": {
+                    "observedGeneration": 1,
+                    "latestCreatedRevisionName": stage_api,
+                    "latestReadyRevisionName": stage_api,
+                    "traffic": [
+                        {"revisionName": old_api, "percent": 100},
+                        {"revisionName": stage_api, "percent": 0, "tag": "stage"},
+                    ],
+                },
+            },
+            "hushh-webapp": {
+                "metadata": {"name": "hushh-webapp", "resourceVersion": "1", "generation": 1},
+                "spec": {
+                    "template": {"metadata": {"name": stage_web}},
+                    "traffic": [
+                        {"revisionName": old_web, "percent": 100},
+                        {"revisionName": stage_web, "percent": 0, "tag": "stage"},
+                    ],
+                },
+                "status": {
+                    "observedGeneration": 1,
+                    "latestCreatedRevisionName": stage_web,
+                    "latestReadyRevisionName": stage_web,
+                    "traffic": [
+                        {"revisionName": old_web, "percent": 100},
+                        {"revisionName": stage_web, "percent": 0, "tag": "stage"},
+                    ],
+                },
+            },
+        }
+
+        def eval_capacity(*, continue_notice=None):
+            inv = {
+                "database_max_connections": 400,
+                "services": {
+                    "consent-protocol": {
+                        "service": services["consent-protocol"],
+                        "revisions": [r for k, r in revs.items() if k.startswith("consent-protocol-")],
+                    },
+                    "consent-protocol-drive-worker": {
+                        "service": worker_service,
+                        "revisions": worker_revs,
+                    },
+                },
+                "jobs": {"consent-protocol-genai-readiness": genai_job},
+            }
+            return cap.evaluate(
+                profile,
+                "production",
+                inv,
+                additional_candidate_services=("consent-protocol",),
+                maintenance_continue_notice=continue_notice,
+            )
+
+        # First attempt (before close): 312 <= 360 -> admitted.
+        first_res = eval_capacity()
+        self.assertTrue(first_res["admitted"])
+        self.assertEqual(first_res["projected_connections"], 312)
+
+        # Simulate close: adds notice (0) + baseline (14, cloned from stage).
+        revs[notice_api] = notice_doc("consent-protocol", notice_api)
+        revs[notice_web] = notice_doc("hushh-webapp", notice_web)
+        revs[base_api] = prod_rev(
+            "consent-protocol", base_api, sha=SHA, img=cand_img, run="", source="", max_scale=2, maint_base=run_id
+        )
+        revs[base_web] = prod_rev(
+            "hushh-webapp", base_web, sha=SHA, img=web_img, run="", source="", max_scale=2, maint_base=run_id
+        )
+        for svc, notice, base in (
+            ("consent-protocol", notice_api, base_api),
+            ("hushh-webapp", notice_web, base_web),
+        ):
+            rows = [
+                {"revisionName": notice, "percent": 100},
+                {"revisionName": notice, "percent": 0, "tag": "stage"},
+            ]
+            services[svc]["spec"]["template"] = {"metadata": {"name": base}}
+            services[svc]["spec"]["traffic"] = list(rows)
+            services[svc]["status"]["traffic"] = list(rows)
+            services[svc]["status"]["latestCreatedRevisionName"] = base
+            services[svc]["status"]["latestReadyRevisionName"] = base
+
+        plan = {
+            "run": run_id,
+            "bucket": "hushh-pda-maintenance-state",
+            "project": "hushh-pda",
+            "main": SHA,
+            "sha": SHA,
+            "drain_seconds": 3900,
+            "api": old_api,
+            "web": old_web,
+            "stage": stage_api,
+            "fence": "true",
+            "previous_drive_active": "false",
+            "jobs": sorted(cfg.PRODUCTION.jobs),
+            "queues": sorted(cfg.PRODUCTION.queues),
+            "image": notice_img,
+            "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+            "notices": {"consent-protocol": notice_api, "hushh-webapp": notice_web},
+            "tags": {
+                "consent-protocol": {"stage": stage_api},
+                "hushh-webapp": {"stage": stage_web},
+            },
+            "templates": {"consent-protocol": stage_api, "hushh-webapp": stage_web},
+            "closed_backup": {"id": "b-closed-1"},
+            "table_counts": {"public.account_deletion_tombstones": 0},
+            "continue_spec": {
+                "api_image": cand_img,
+                "web_image": web_img,
+                "phone_rollback": {"sha": rb_sha, "image": rb_img},
+            },
+        }
+
+        # Retry after failed migration (no backend leftovers): 326 <= 360 -> admitted.
+        mig_res = eval_capacity(continue_notice=(notice_api, notice_img))
+        self.assertTrue(mig_res["admitted"])
+        self.assertEqual(mig_res["projected_connections"], 326)
+
+        deleted_revs = []
+
+        def fake_cloud(*args):
+            if args[:3] == ("run", "revisions", "list"):
+                svc = args[3].split("=", 1)[1]
+                return [r for k, r in revs.items() if k.startswith(svc + "-")]
+            raise AssertionError(f"unexpected cloud call: {args}")
+
+        def fake_replace(current, template, active, tags):
+            svc_name = current["metadata"]["name"]
+            rows = [{"revisionName": active, "percent": 100}]
+            rows.extend({"tag": k, "revisionName": v, "percent": 0} for k, v in tags.items())
+            tname = (template.get("metadata") or {}).get("name")
+            if tname and tname not in revs:
+                revs[tname] = {
+                    "metadata": {
+                        "name": tname,
+                        "creationTimestamp": "2026-12-31T02:00:00Z",
+                        "labels": {
+                            "serving.knative.dev/service": svc_name,
+                            **dict((template.get("metadata") or {}).get("labels") or {}),
+                        },
+                        "annotations": dict((template.get("metadata") or {}).get("annotations") or {}),
+                    },
+                    "spec": copy.deepcopy(template["spec"]),
+                    "status": {
+                        "imageDigest": template["spec"]["containers"][0]["image"],
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                    },
+                }
+            if tname:
+                services[svc_name]["status"]["latestCreatedRevisionName"] = tname
+                services[svc_name]["status"]["latestReadyRevisionName"] = tname
+            services[svc_name]["spec"]["template"] = copy.deepcopy(template)
+            services[svc_name]["spec"]["traffic"] = list(rows)
+            services[svc_name]["status"]["traffic"] = list(rows)
+            gen = services[svc_name]["metadata"]["generation"] + 1
+            services[svc_name]["metadata"]["generation"] = gen
+            services[svc_name]["status"]["observedGeneration"] = gen
+
+        def fake_delete(cmd, **_kw):
+            self.assertEqual(cmd[:4], ["gcloud", "run", "revisions", "delete"])
+            target_rev = cmd[4]
+            # Enforce real Cloud Run invariant: cannot delete latestCreated/Ready or routed/tagged revision!
+            for sdoc in services.values():
+                st = sdoc["status"]
+                if target_rev in {st.get("latestCreatedRevisionName"), st.get("latestReadyRevisionName")}:
+                    raise subprocess.CalledProcessError(1, cmd, stderr="Latest revision cannot be deleted")
+                if any(r.get("revisionName") == target_rev for r in st.get("traffic", [])):
+                    raise subprocess.CalledProcessError(1, cmd, stderr="Revision still referenced by traffic")
+            deleted_revs.append(target_rev)
+            revs.pop(target_rev)
+
+        def stage_attempt_leftovers(attempt_label, rb_digest=rb_img):
+            c_name = f"consent-protocol-0050{attempt_label}-cand"
+            r_name = f"consent-protocol-0050{attempt_label}-rb"
+            revs[c_name] = prod_rev(
+                "consent-protocol", c_name, sha=SHA, img=cand_img, run=run_id, max_scale=10
+            )
+            revs[r_name] = prod_rev(
+                "consent-protocol",
+                r_name,
+                sha=rb_sha,
+                img=rb_digest,
+                run=run_id,
+                max_scale=10,
+                source="deploy-production-phone-rollback",
+            )
+            rows = [
+                {"revisionName": notice_api, "percent": 100},
+                {"revisionName": notice_api, "percent": 0, "tag": "stage"},
+                {"revisionName": c_name, "percent": 0, "tag": f"account-deletion-{run_id}"},
+                {"revisionName": r_name, "percent": 0, "tag": f"phone-rollback-{run_id}"},
+            ]
+            services["consent-protocol"]["spec"]["template"] = {"metadata": {"name": r_name}}
+            services["consent-protocol"]["spec"]["traffic"] = list(rows)
+            services["consent-protocol"]["status"]["traffic"] = list(rows)
+            services["consent-protocol"]["status"]["latestCreatedRevisionName"] = r_name
+            services["consent-protocol"]["status"]["latestReadyRevisionName"] = r_name
+            return c_name, r_name
+
+        with (
+            mock.patch.object(cfg, "current", cfg.PRODUCTION),
+            mock.patch.object(revisions, "service", side_effect=lambda name: services[name]),
+            mock.patch.object(revisions, "revision", side_effect=lambda _s, r: revs[r]),
+            mock.patch.object(revisions, "cloud", side_effect=fake_cloud),
+            mock.patch.object(revisions, "replace_with_retry", side_effect=fake_replace),
+            mock.patch.object(revisions.subprocess, "run", side_effect=fake_delete),
+        ):
+            # Rebuilt rollback digest MUST be refused by verify().
+            c_bad, r_bad = stage_attempt_leftovers("0", rb_digest=rebuilt_rb_img)
+            with self.assertRaisesRegex(SystemExit, "traffic or tag drift"):
+                revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
+            with self.assertRaisesRegex(SystemExit, "traffic or tag drift"):
+                revisions.verify({**plan, "candidate_api": c_bad}, "closed")
+            revs.pop(c_bad)
+            revs.pop(r_bad)
+
+            # Attempt 1 fails after backend + rollback deploy (both 70 connections, rb is latestCreated).
+            c1, r1 = stage_attempt_leftovers("1")
+            before_cleanup = eval_capacity(continue_notice=(notice_api, notice_img))
+            self.assertFalse(before_cleanup["admitted"])
+            self.assertEqual(before_cleanup["projected_connections"], 466)
+
+            # Retry 1 through real maintenance.main("continue"):
+            # - Without approval, ZERO revisions are deleted and latest stays untouched.
+            # - With approval naming exact leftovers (c1, r1), only c1 & r1 are retired
+            #   (never 26.12.5, stage, notice, or baseline) and capacity drops 466 -> 340 <= 360.
+            with tempfile.TemporaryDirectory() as ctmp:
+                (Path(ctmp) / "maintenance-vault").mkdir(parents=True, exist_ok=True)
+                cont_env = {
+                    "GITHUB_RUN_ID": "99101",
+                    "GITHUB_RUN_ATTEMPT": "1",
+                    "GITHUB_SHA": SHA,
+                    "APPLICATION_SHA": SHA,
+                    "MAINTENANCE_RUN": run_id,
+                    "MAINTENANCE_BUCKET": plan["bucket"],
+                    "MAINTENANCE_ENVIRONMENT": "production",
+                    "RUNNER_TEMP": ctmp,
+                }
+                with (
+                    mock.patch.dict(os.environ, cont_env, clear=False),
+                    mock.patch.object(cfg, "check_runner"),
+                    mock.patch.multiple(
+                        maintenance,
+                        read=mock.MagicMock(return_value=json.dumps(plan)),
+                        valid=mock.DEFAULT,
+                        verify_unrestored=mock.DEFAULT,
+                        configure_hosts=mock.DEFAULT,
+                        inventory=mock.DEFAULT,
+                        poll_closed=mock.DEFAULT,
+                        idle_database=mock.DEFAULT,
+                        start_watch=mock.DEFAULT,
+                        check_watch=mock.DEFAULT,
+                        maintenance_database=mock.MagicMock(),
+                    ),
+                    mock.patch.object(
+                        maintenance.subprocess,
+                        "check_output",
+                        return_value=f"gs://{plan['bucket']}/maintenance/26.12.19/{run_id}/closed\n",
+                    ),
+                ):
+                    maintenance.maintenance_database.return_value.__enter__.return_value = {}
+                    with mock.patch.object(
+                        maintenance, "review", side_effect=SystemExit("Missing operator evidence")
+                    ):
+                        with self.assertRaisesRegex(SystemExit, "Missing operator evidence"):
+                            maintenance.main("continue")
+                    self.assertEqual(deleted_revs, [])
+                    self.assertIn(c1, revs)
+                    self.assertIn(r1, revs)
+                    with mock.patch.object(maintenance, "review") as review_call:
+                        maintenance.main("continue")
+                    review_call.assert_called_once_with(
+                        plan, "continue", notice_api, notice_web, c1, r1
+                    )
+            self.assertEqual(deleted_revs, [c1, r1])
+            self.assertIn(old_api, revs)
+            self.assertIn(stage_api, revs)
+            self.assertIn(notice_api, revs)
+            self.assertIn(base_api, revs)
+            self.assertEqual(
+                services["consent-protocol"]["status"]["latestCreatedRevisionName"],
+                f"consent-protocol-baseline-{run_id}-99101",
+            )
+            after_cleanup1 = eval_capacity(continue_notice=(notice_api, notice_img))
+            self.assertTrue(after_cleanup1["admitted"])
+            self.assertEqual(after_cleanup1["projected_connections"], 340)
+
+            # Retry 2 after Retry 1 also fails after backend + rollback deploy:
+            # Also cover a failed copy with NO status.imageDigest (only digest-pinned spec.containers[0].image),
+            # while verifying a mutable tag (:latest) without status.imageDigest is NEVER matched.
+            c2, r2 = stage_attempt_leftovers("2")
+            c2_no_status = "consent-protocol-00502-nostatus"
+            revs[c2_no_status] = prod_rev(
+                "consent-protocol", c2_no_status, sha=SHA, img=cand_img, run=run_id, max_scale=10
+            )
+            revs[c2_no_status]["status"].pop("imageDigest")
+            c2_mutable = "consent-protocol-00502-mutable"
+            revs[c2_mutable] = prod_rev(
+                "consent-protocol",
+                c2_mutable,
+                sha=SHA,
+                img="gcr.io/hushh-pda/consent-protocol:latest",
+                run=run_id,
+                max_scale=10,
+            )
+            revs[c2_mutable]["status"].pop("imageDigest")
+            with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "99102"}):
+                found2 = revisions.find_leftovers(plan)
+                self.assertEqual(
+                    found2,
+                    [
+                        ("consent-protocol", c2),
+                        ("consent-protocol", c2_no_status),
+                        ("consent-protocol", r2),
+                        ("consent-protocol", f"consent-protocol-baseline-{run_id}-99101"),
+                    ],
+                )
+                revisions.retire_leftovers(plan, found2)
+            self.assertNotIn(c2_no_status, revs)
+            self.assertIn(c2_mutable, revs)
+            revs.pop(c2_mutable)
+            after_cleanup2 = eval_capacity(continue_notice=(notice_api, notice_img))
+            self.assertTrue(after_cleanup2["admitted"])
+            self.assertEqual(after_cleanup2["projected_connections"], 340)
+
+            # 3. restored after a failed backend deploy accepts verified temporary tags and reopens old cleanly.
+            stage_attempt_leftovers("3")
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_RUN_ID": "99103",
+                        "GITHUB_RUN_ATTEMPT": "1",
+                        "GITHUB_SHA": SHA,
+                        "APPLICATION_SHA": SHA,
+                        "MAINTENANCE_RUN": run_id,
+                        "MAINTENANCE_BUCKET": plan["bucket"],
+                        "MAINTENANCE_ENVIRONMENT": "production",
+                        "RESTORE_OPERATION": "op-restore-1",
+                        "RUNNER_TEMP": tmp,
+                    },
+                    clear=False,
+                ),
+                mock.patch.object(cfg, "check_runner"),
+                mock.patch.multiple(
+                    maintenance,
+                    read=mock.MagicMock(return_value=json.dumps(plan)),
+                    valid=mock.DEFAULT,
+                    verify_restore=mock.DEFAULT,
+                    start_watch=mock.DEFAULT,
+                    check_watch=mock.DEFAULT,
+                    inventory=mock.DEFAULT,
+                    drain=mock.DEFAULT,
+                    idle_database=mock.DEFAULT,
+                    count_tables=mock.MagicMock(return_value=plan["table_counts"]),
+                    review=mock.DEFAULT,
+                    record=mock.DEFAULT,
+                    configure_hosts=mock.DEFAULT,
+                    poll_open=mock.DEFAULT,
+                    poll_vault_open=mock.DEFAULT,
+                    verify_overdue=mock.DEFAULT,
+                ),
+            ):
+                wdir = Path(tmp) / "maintenance-vault"
+                wdir.mkdir(parents=True, exist_ok=True)
+                (wdir / "switching").touch()
+                maintenance.main("restored")
+                api_active, api_tags = revisions.routes(services["consent-protocol"])
+                self.assertEqual(api_active, old_api)
+                self.assertEqual(api_tags, {"stage": stage_api})
+
 
 if __name__ == "__main__":
     unittest.main()

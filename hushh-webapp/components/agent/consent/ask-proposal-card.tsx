@@ -12,6 +12,7 @@
  * send path, so there is exactly one way a request is created.
  */
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { Check, ChevronRight, ConsentAgentIcon, Minus, Search } from "@/components/icons";
 import { AlwaysAllowToggle } from "@/components/agent/always-allow";
 import { AskProposalMessageContext, AskProposalRegistryContext } from "@/lib/agent/ask-proposal-registry";
@@ -399,7 +400,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
     <section
       aria-label={`Ask ${firstName(personName)}`}
       data-testid="ask-proposal-card"
-      className="consent-presentation-surface one-card-swap-enter space-y-3.5 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))] p-4 sm:p-5"
+      className={`consent-presentation-surface one-card-swap-enter space-y-3.5 p-4 ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
     >
       <div className="flex items-start gap-3">
         {/* The /one Consent glyph, bare on a transparent well: never a filled tile. */}

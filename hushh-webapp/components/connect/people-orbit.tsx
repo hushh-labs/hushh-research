@@ -123,7 +123,7 @@ function OrbitLayout({
             style={style}
             title={person.name}
             aria-label={`Open ${person.name}'s profile`}
-            onClick={event => openPersonProfilePreview({ personRef: person.publicPersonRef }, event.currentTarget)}
+            onClick={event => openPersonProfilePreview({ personRef: person.publicPersonRef, presentation: "connect" }, event.currentTarget)}
             {...dragProps}
           >
             {avatar}
@@ -131,7 +131,7 @@ function OrbitLayout({
         ) : (
           <button
             type="button"
-            onClick={event => { event.preventDefault(); event.stopPropagation(); openPersonProfilePreview({ userId: person.id }, event.currentTarget); }}
+            onClick={event => { event.preventDefault(); event.stopPropagation(); openPersonProfilePreview({ userId: person.id, presentation: "connect" }, event.currentTarget); }}
             key={person.id}
             className={sharedClass}
             style={style}

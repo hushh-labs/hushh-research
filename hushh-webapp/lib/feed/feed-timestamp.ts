@@ -15,14 +15,14 @@ export function daysSinceToday(date: Date, now: Date = new Date()): number {
 /**
  * Renders a feed row's local time only. The section header already owns the
  * calendar day, so repeating "Today" or "Yesterday" on every row adds noise.
- * Always a two-digit 12-hour clock so the timestamp column stays stable.
+ * A 12-hour clock with no leading zero; FeedRowTimestamp holds the column width.
  */
 export function formatFeedTimestamp(value: string | number | Date): string {
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) return "";
   const label =
     formatLocalDateTime(date, {
-      hour: "2-digit",
+      hour: "numeric",
       minute: "2-digit",
       hour12: true,
     }) || "";
@@ -38,5 +38,8 @@ export function feedDayLabel(value: string): string {
   const days = daysSinceToday(date);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
-  return localDateTimeFormatter({ month: "long", day: "numeric", year: "numeric" }).format(date);
+  // The weekday places a recent day; the year only matters once it is not this one.
+  return localDateTimeFormatter(date.getFullYear() === new Date().getFullYear()
+    ? { weekday: "long", month: "long", day: "numeric" }
+    : { month: "long", day: "numeric", year: "numeric" }).format(date);
 }

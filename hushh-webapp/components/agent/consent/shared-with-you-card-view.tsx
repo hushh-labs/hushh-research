@@ -12,6 +12,7 @@
  * the same height, so values arriving never move the card.
  */
 import { useEffect, useState } from "react";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { ArrowUpRight, Copy, Eye, EyeOff, Lock, LockKeyhole, RefreshCw, ShieldCheck } from "@/components/icons";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { Button } from "@/components/ui/button";
@@ -463,10 +464,9 @@ export function SharedWithYouCardView({
     <section data-testid="shared-with-you-card" data-status={status} data-variant={variant}
       aria-label={`${name} shared with you`}
       className={cn(
-        "overflow-hidden rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)]",
         variant === "chat"
-          ? "border border-border/60 shadow-[var(--app-card-shadow-standard)]"
-          : "shadow-[var(--app-card-shadow-standard)]",
+          ? ONE_CHAT_MUSE_CARD_CLASSNAME
+          : "overflow-hidden rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-standard)]",
         "consent-presentation-surface",
         className,
       )}>

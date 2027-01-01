@@ -17,11 +17,11 @@ SESSION = "/api/account/session-status"
 
 
 def configure_hosts(tags):
-    global API, WEB, ORIGINS, POD_HOSTS
+    global API, WEB, WEB_REDIRECTS, ORIGINS, POD_HOSTS
     target = cfg.current
-    API, WEB = target.api, target.web
+    API, WEB, WEB_REDIRECTS = target.api, target.web, target.web_redirects
     ORIGINS = ("app://localhost", "capacitor://localhost", "https://localhost") + tuple(
-        "https://" + host for host in WEB if not host.endswith(".run.app")
+        "https://" + host for host in WEB + WEB_REDIRECTS if not host.endswith(".run.app")
     )
     if any(not re.fullmatch("[a-z0-9][a-z0-9-]{0,62}", tag) for tag in tags):
         raise SystemExit("Invalid probe tag")
@@ -51,6 +51,7 @@ def _probe(
     origin=None,
     opened=False,
     transitioning=False,
+    redirect_roots=(),
 ):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -68,6 +69,17 @@ def _probe(
         else:
             connection.request(method, path, headers=headers)
         result = connection.getresponse()
+        if redirect_roots and result.status in (301, 308):
+            location = result.getheader("Location")
+            body = result.read(4096)
+            return (
+                location in redirect_roots
+                and result.getheader("Content-Encoding") in (None, "identity")
+                and result.getheader("Content-Length") in (None, str(len(body)))
+                and (len(body) < 4096 or result.isclosed())
+                and "404" not in result.reason
+                and b"404" not in body
+            )
         if vault:
             # The installed iPhone reads the error text, not random transport IDs.
             if (
@@ -101,7 +113,9 @@ def _probe(
         ):
             return False
         if not vault:
-            body = result.read(4096)
+            body = result.read(4097)
+            if len(body) > 4096 or b"404" in body or "404" in result.reason:
+                return False
         if method == "HEAD":
             return not body
         if media == "text/html":
@@ -114,6 +128,34 @@ def _probe(
         return valid and (not opened or transitioning)
     finally:
         connection.close()
+
+
+def _probe_web_redirect(deadline, host):
+    roots = tuple(f"https://{target}/" for target in WEB if not target.endswith(".run.app"))
+    return host in WEB_REDIRECTS and _probe(deadline, host, "/", redirect_roots=roots)
+
+
+def probe_notice(name, tag, url):
+    if name not in ("consent-protocol", "hushh-webapp") or not re.fullmatch(
+        "[a-z0-9][a-z0-9-]{0,62}", tag
+    ):
+        raise SystemExit("Maintenance blocked: invalid notice tag or service")
+    host = tag + "---" + cfg.current.hashed.replace("consent-protocol", name, 1)
+    if url != f"https://{host}":
+        raise SystemExit("Maintenance blocked: notice tag address drift")
+    path = SESSION if name == "consent-protocol" else "/"
+    deadline = time.monotonic() + 45
+    for attempt in range(4):
+        try:
+            if _probe(deadline, host, path):
+                return
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+        if attempt < 3:
+            time.sleep(2**attempt)
+    raise SystemExit(
+        f"Maintenance blocked: {name} notice did not serve maintenance 503"
+    )
 
 
 def vault_round(deadline, *, opened, transitioning=False):
@@ -133,6 +175,10 @@ def _closed(deadline):
         and all(_probe(deadline, API, SESSION, origin=origin) for origin in ORIGINS)
         and all(_probe(deadline, host, "/") for host in WEB)
         and all(
+            _probe_web_redirect(deadline, host) and _probe(deadline, host, SESSION)
+            for host in WEB_REDIRECTS
+        )
+        and all(
             _probe(deadline, host, STORAGE, method=method)
             for host in POD_HOSTS
             for method in ("GET", "HEAD", "PUT", "POST", "DELETE")
@@ -150,15 +196,30 @@ def _open(deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return False
+    command = [
+        sys.executable,
+        "scripts/ops/verify_passkey_domain_associations.py",
+        "--origin",
+        "https://" + WEB[0],
+    ]
+    if cfg.current.passkey_associations:
+        ios_app_id, android_package, android_fingerprints = (
+            cfg.current.passkey_associations
+        )
+        command.extend(
+            [
+                "--ios-app-id",
+                ios_app_id,
+                "--android-package",
+                android_package,
+                "--android-cert-fingerprints",
+                android_fingerprints,
+            ]
+        )
+    else:
+        command.extend(["--project", cfg.current.project])
     result = subprocess.run(
-        [
-            sys.executable,
-            "scripts/ops/verify_passkey_domain_associations.py",
-            "--project",
-            cfg.current.project,
-            "--origin",
-            "https://" + WEB[0],
-        ],
+        command,
         timeout=min(45, remaining),
         check=False,
     )

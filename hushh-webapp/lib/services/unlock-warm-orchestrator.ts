@@ -15,6 +15,10 @@ import { AppBackgroundTaskService } from "@/lib/services/app-background-task-ser
 import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
+import {
+  isDesktopMarketplaceMultiDeviceEnabled,
+  isDesktopRuntime,
+} from "@/lib/desktop/runtime";
 import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { runMarketplaceDeliverySweep } from "@/lib/one-marketplace/delivery-sweep";
 import { warmAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
@@ -372,6 +376,7 @@ export class UnlockWarmOrchestrator {
     vaultOwnerToken: string;
   }): void {
     if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
+    if (isDesktopRuntime() && !isDesktopMarketplaceMultiDeviceEnabled()) return;
     if (this.marketplaceKeyBootstrappedByUser.has(params.userId)) return;
     this.marketplaceKeyBootstrappedByUser.add(params.userId);
     void bootstrapCurrentUserMarketplaceRecipientKey({

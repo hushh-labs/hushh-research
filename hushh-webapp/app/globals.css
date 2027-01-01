@@ -601,7 +601,7 @@ html.native-keyboard-inset.kb-open
   --type-agent-title-tracking: normal;
   --type-navigation-title-size: 16px;
   --type-navigation-title-line: 22px;
-  --type-navigation-title-weight: 550;
+  --type-navigation-title-weight: 600;
   --type-navigation-title-tracking: normal;
   --type-major-section-title-size: 20px;
   --type-major-section-title-line: 25px;
@@ -663,9 +663,9 @@ html.native-keyboard-inset.kb-open
   --type-tab-label-line: 13px;
   --type-tab-label-weight: 550;
   --type-tab-label-tracking: 0;
-  --type-agent-tab-label-size: 15px;
+  --type-agent-tab-label-size: 14px;
   --type-agent-tab-label-line: 20px;
-  --type-agent-tab-label-weight: 550;
+  --type-agent-tab-label-weight: 600;
   --type-agent-tab-label-tracking: normal;
   --foundation-caption-tracking: 0.158em;
   --foundation-micro-size: 0.6875rem;
@@ -14733,14 +14733,9 @@ html[data-mark-location-type] [data-sonner-toast] [data-description] {
 
   [data-top-shell-tab-set="consent"] [data-ui-role="agent-tab-label"] {
     font-family: var(--font-app-body) !important;
-    font-size: 15px !important;
+    font-size: var(--one-type-heading-size) !important;
     line-height: 20px !important;
-    font-weight: 550 !important;
-
-    @media (min-width: 640px) {
-      font-size: var(--one-type-heading-size) !important;
-      font-weight: var(--one-type-heading-weight) !important;
-    }
+    font-weight: var(--one-type-heading-weight) !important;
   }
 
   :is(
@@ -15346,25 +15341,10 @@ input[type="password"]::-ms-clear,
   right: 0;
 }
 
-/* Headerless routes keep the device inset. On a shell route, the top bar
- * and its extension own the space above the first notice. */
-html[data-mark-top-bar] .toaster {
-  --notice-top: max(
-    var(--top-inset, 0px),
-    var(--top-shell-mask-solid-height, var(--top-shell-reserved-height))
-  );
-}
-
-/* Chat has its own header in place of the top bar. The portrait one also holds
- * One's picture and name, which a notice must not cover. */
-html[data-mark-chat-active]:not([data-mark-top-bar]) .toaster {
-  --notice-top: var(--agent-chat-header-height);
-}
-html[data-mark-chat-active][data-mark-chat-portrait]:not([data-mark-top-bar]) .toaster {
-  --notice-top: calc(
-    var(--one-header-body-height) + var(--one-header-subtitle-height) + var(--agent-chat-header-safe-top)
-  );
-}
+/* Web notices anchor at true top-center (safe-area + 8px on mobile matching
+ * NativeFeedbackPresentation.swift, safe-area + 12px on desktop) via
+ * components/ui/sonner.tsx so transient toasts never drop 130-206px down
+ * over page headings, maps, or content cards. */
 
 /* Save errors must stay visible above sheets and dialogs. */
 [data-sonner-toaster] {

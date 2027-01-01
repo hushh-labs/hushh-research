@@ -2290,7 +2290,7 @@ export function OneLocationAgentPageContent({
   } = useContactDiscoverabilityConsent({
     userId: contactSyncUserId,
     getIdToken: auth.user ? resolveContactPrivacyIdToken : null,
-    actionLabel: "Find contacts",
+    actionLabel: "Sync contacts",
   });
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
   const vaultUnlockGeneration = useVaultUnlockGeneration();
@@ -7321,8 +7321,18 @@ export function OneLocationAgentPageContent({
       return;
     }
 
+    let cancelled = false;
+    const isGrantActiveNow = (grantId: string) => {
+      if (cancelled || !automaticPrivatePublishingAllowedRef.current) return false;
+      if (hasQueuedLocationStop(auth.userId, grantId)) return false;
+      if (!auth.userId) return true;
+      const snapshot = OneLocationStateResource.readPresentation(auth.userId);
+      const current = snapshot?.ownerGrants?.find((row) => row.id === grantId);
+      return !current || current.status === "active";
+    };
+
     const publishActiveGrants = async () => {
-      if (livePublishInFlightRef.current) return;
+      if (cancelled || livePublishInFlightRef.current) return;
       if (!automaticPrivatePublishingAllowedRef.current) return;
       if (
         typeof document !== "undefined" &&
@@ -7344,7 +7354,7 @@ export function OneLocationAgentPageContent({
         // Nothing measured this session. The watch will deliver; a recipient
         // watching a live dot must never be shown a remembered coordinate,
         // and there is nothing here to tell the owner.
-        if (!point) return;
+        if (cancelled || !point) return;
         if (!automaticPrivatePublishingAllowedRef.current) return;
         // Every grant is published independently. Sharing this loop's failure
         // between recipients is what made "share with several people" look
@@ -7355,7 +7365,7 @@ export function OneLocationAgentPageContent({
         // else ever updated again.
         await Promise.all(
           continuousOwnerGrants.map(async (grant) => {
-            if (!automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) return;
+            if (!isGrantActiveNow(grant.id)) return;
             const recipient = recipientForGrant(grant);
             if (!recipient?.keyId || !recipient.publicKeyJwk) {
               // The grant is frozen against one recipient key and the backend
@@ -7374,8 +7384,11 @@ export function OneLocationAgentPageContent({
                 recipient,
                 "foreground_interval",
                 point,
+                () => !isGrantActiveNow(grant.id),
+                () => isGrantActiveNow(grant.id),
               );
             } catch (error) {
+              if (!isGrantActiveNow(grant.id)) return;
               console.warn(
                 "[OneLocationAgent] Live update failed for one recipient:",
                 error,
@@ -7411,7 +7424,10 @@ export function OneLocationAgentPageContent({
       LIVE_LOCATION_UPDATE_INTERVAL_MS,
     );
     void publishActiveGrants();
-    return () => window.clearInterval(interval);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
   }, [
     continuousOwnerGrants,
     auth.userId,
@@ -7599,19 +7615,32 @@ export function OneLocationAgentPageContent({
         // made the movement gate re-fire the same failing publish forever.
         await Promise.all(
           continuousOwnerGrants.map(async (grant) => {
-            if (!automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) return;
+            const isGrantActiveNow = () => {
+              if (cancelled || !automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) {
+                return false;
+              }
+              if (!auth.userId) return true;
+              const snapshot = OneLocationStateResource.readPresentation(auth.userId);
+              const current = snapshot?.ownerGrants?.find((row) => row.id === grant.id);
+              return !current || current.status === "active";
+            };
+            if (!isGrantActiveNow()) return;
             const recipient = recipientForGrant(grant);
             if (!recipient?.keyId || !recipient.publicKeyJwk) return;
             try {
               const driven = await drivePointForGrant(grant, point);
               const pointForGrant = pickupPointForGrant(grant, driven);
+              if (!isGrantActiveNow()) return;
               await publishEnvelopeWithRetry(
                 grant,
                 recipient,
                 "foreground_interval",
                 pointForGrant,
+                () => !isGrantActiveNow(),
+                isGrantActiveNow,
               );
             } catch (error) {
+              if (!isGrantActiveNow()) return;
               console.warn(
                 "[OneLocationAgent] Live movement update failed for one recipient:",
                 error,

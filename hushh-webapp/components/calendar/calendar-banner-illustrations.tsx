@@ -63,33 +63,86 @@ export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustrati
   );
 });
 
-// Special delivery
-export const InvitationsBannerIllustration = memo(function InvitationsBannerIllustration() {
+export type InvitationBadge = "clock" | "overlap" | "check";
+
+// Your invitation
+export const InvitationsBannerIllustration = memo(function InvitationsBannerIllustration({ badge }: { badge: InvitationBadge }) {
   const id = useId();
   return (
-    <BannerDrawing id={id}>
-      <path d="M8 159c44-2 42-32 24-28-22 5 21 53 67 5" />
-      <path d="M22 179c27 8 56-1 70-24M73 64l-18-7m26-12L69 30m27 6-2-12" />
-      <path d="M120 122C144 45 96 49 117 26c27-24 98 13 101 75" fill="#ffc3e8" />
-      <path d="M115 126 53 101l11 21-9 8 17 10-6 14 47-5Z" fill="#ffda0b" />
-      <path d="m69 130 29 4m-26 6 29-1" />
-      <path d="M242 68l25 5-24 10Z" fill="#fffa72" />
-      <path d="M87 133c28-4 66-42 91-65 38-35 71-23 72 5 0 25-27 33-49 55-31 32-72 43-114 5Z" fill="var(--banner-paper)" />
-      <circle cx="232" cy="66" r="3.4" fill="currentColor" stroke="none" />
-      <ellipse cx="225" cy="80" rx="8.5" ry="4.1" fill="#ffc3e8" stroke="none" />
-      <path d="M140 126C116 119 93 121 87 103c-2-7 4-11 12-11C75 81 78 63 92 66 63 45 83 37 100 43 137 55 185 68 188 97c2 18-23 35-48 29Z" fill={`url(#${id})`} />
-      <path d="m92 66 30 11m-23 15 21 3" />
-      <path d="M258 77q14-1 22 32" />
-      <g transform="rotate(13 275 139)">
-        <rect x="219" y="108" width="110" height="68" rx="6" fill="var(--banner-paper)" />
-        <path d="m220 172 54-38 54 38-4 4H224Z" fill="#ffc3e8" />
-        <path d="M220 111q1-3 6-3h96q5 0 6 3l-47 35q-7 5-14 0Z" fill="var(--banner-paper)" />
-        <circle cx="274" cy="145" r="7" fill="#ffda0b" />
-      </g>
-      <path d="M270 48c12-25 35-31 40-23 5 10-9 16-15 9" />
-      <path d="m314 77 14-7m-8 21 23 2" />
-      <path d="M126 181h67m-36-10h50" />
-    </BannerDrawing>
+    <div className={styles.art} aria-hidden="true">
+      <svg data-calendar-art="your-invitation" focusable="false" viewBox="0 0 250 148">
+        <defs>
+          <linearGradient id={`${id}-tab`} x2="1" y2=".08">
+            <stop stopColor="#ffb2d9"/>
+            <stop offset=".48" stopColor="#ffd4dc"/>
+            <stop offset="1" stopColor="#ffed8a"/>
+          </linearGradient>
+          <linearGradient id={`${id}-fold`} x1=".1" y1=".4" x2=".92" y2=".6">
+            <stop stopColor="#fff0d4"/>
+            <stop offset=".56" stopColor="#ffcfdb"/>
+            <stop offset="1" stopColor="#ffabd3"/>
+          </linearGradient>
+          <linearGradient id={`${id}-gold`} x1=".17" y1=".09" x2=".86" y2=".91">
+            <stop stopColor="#ffda04"/>
+            <stop offset=".55" stopColor="#ffea73"/>
+            <stop offset="1" stopColor="#ffb38c"/>
+          </linearGradient>
+        </defs>
+        <g fill="none" stroke="#232728" strokeWidth="1.85" strokeLinejoin="round" strokeLinecap="round">
+          <path d="M10 132h228M25 54l-10-4m19-6-8-10m21 5-2-12" stroke="currentColor"/>
+          <path d="M34 64 108 21q6-4 13 0l74 43v59q0 9-9 9H43q-9 0-9-9Z" fill="#ff97bc"/>
+          <path d="m34 64 80 51 81-51" fill="#dc7997" stroke="none"/>
+          <g transform="rotate(-7 111 68)">
+            <rect x="57" y="26" width="118" height="88" rx="9" fill="#ffca76"/>
+            <rect x="53" y="23" width="118" height="88" rx="9" fill="#fffefa"/>
+            <path d="M53 44V32q0-9 9-9h100q9 0 9 9v12Z" fill={`url(#${id}-tab)`}/>
+            <g fill="#232728" stroke="none">
+              <circle cx="73" cy="33" r="5"/>
+              <circle cx="112" cy="33" r="5"/>
+              <circle cx="151" cy="33" r="5"/>
+            </g>
+            <g fill="#fffefa">
+              <rect x="69.5" y="12" width="7" height="23" rx="3.5"/>
+              <rect x="108.5" y="12" width="7" height="23" rx="3.5"/>
+              <rect x="147.5" y="12" width="7" height="23" rx="3.5"/>
+            </g>
+            <circle cx="126" cy="61" r="8.2" fill="#ffb2d9"/>
+            <path d="M111 83c0-18 29-18 30 0Z" fill="#ffb2d9"/>
+            <circle cx="102" cy="59" r="9.3" fill="#ffdf41"/>
+            <path d="M85 83c1-19 33-19 34 0Z" fill="#ffdf41"/>
+          </g>
+          <path d="M34 64l80 48 81-48v59q0 9-9 9H43q-9 0-9-9Z" fill="#ffb4d6"/>
+          <path d="m40 74 52 31-52 22Z" fill="#fff2df" opacity=".38" stroke="none"/>
+          <path d="m40 129 65-36q9-5 18 0l67 36" stroke="#df819e" strokeWidth="5"/>
+          <path d="m35 127 70-31q9-4 18 0l70 31q-2 5-8 5H44q-7 0-9-5Z" fill={`url(#${id}-fold)`}/>
+          <path d="m62 120 38-17" stroke="#fff8eb" strokeWidth="2.5"/>
+          {badge === "check" ? (
+            <g transform="translate(191 100)" data-invitation-art="check">
+              <circle cx="3" cy="1" r="30" fill="#6cad95" />
+              <circle r="30" fill="#93e3c3" />
+              <circle r="23" fill="#fffef9" />
+              <path d="M-11 0l8 8L12-9" strokeWidth="5" stroke="#236958" />
+            </g>
+          ) : (
+            <g data-invitation-art={badge} transform="translate(191 100) rotate(13)">
+              <circle cx="3" cy="1" r="30" fill="#ef997d"/>
+              <circle r="30" fill={`url(#${id}-gold)`}/>
+              <circle r="23" fill="#fffef9"/>
+              <path d="M0-19v2m19 17h-2M0 19v-2m-19-17h2"/>
+              <path d="m-11-4 11 4 6-13" strokeWidth="2.6"/>
+              <circle r="2.8" fill="#ffda04"/>
+            </g>
+          )}
+          {badge === "overlap" && (
+            <g transform="translate(218 82)">
+              <circle r="13" fill="#ff966d" />
+              <path d="M0-6v7m0 5v.1" strokeWidth="3.4" />
+            </g>
+          )}
+          <path d="m208 61 7-11m4 20 11-5" stroke="currentColor"/>
+        </g>
+      </svg>
+    </div>
   );
 });
 

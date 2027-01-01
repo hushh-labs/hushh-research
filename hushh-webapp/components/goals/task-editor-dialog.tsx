@@ -8,7 +8,7 @@ import { Button as ActionButton } from "@/components/ui/button";
 import { HelperText } from "@/components/app-ui/typography";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
-import { Bell, Calendar, ChevronRight, Clock, Trash2 } from "@/components/icons";
+import { Bell, Calendar, ChevronRight, Clock, Target, Trash2 } from "@/components/icons";
 import type { Goal } from "@/lib/goals/goal-model";
 import { addDaysIso, formatGoalDayMonth } from "@/lib/goals/goal-presentation";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
@@ -257,7 +257,10 @@ export function TaskEditorDialog({
               </div>
 
               <div className="flex min-h-[48px] items-center justify-between gap-3 py-1.5">
-                <span className="text-sm font-medium text-foreground">Link goal</span>
+                <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                  <Target className="size-4 shrink-0 text-[color:var(--app-secondary-label)]" aria-hidden="true" />
+                  Link goal
+                </span>
                 <MorphyCombobox
                   value={linkedGoalId}
                   onValueChange={setLinkedGoalId}

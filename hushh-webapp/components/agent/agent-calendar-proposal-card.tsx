@@ -1,5 +1,6 @@
 "use client";
 
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import {
   AlertTriangle,
   CalendarClock,
@@ -198,8 +199,8 @@ export function AgentCalendarProposalCard({
       data-review-pulse={reviewPulse ? "true" : undefined}
       className={
         isCancel
-          ? `${calendarPresentation.chatCard} w-full rounded-[var(--app-card-radius-standard)] border border-destructive/25 bg-destructive/5 p-4 sm:p-5`
-          : `${calendarPresentation.chatCard} w-full rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-compact))] p-4 sm:p-5`
+          ? `${calendarPresentation.chatCard} w-full min-w-0 max-w-[32rem] overflow-hidden rounded-[6px_18px_18px_18px] border border-[color:color-mix(in_oklab,var(--destructive)_20%,var(--border))] bg-[color:color-mix(in_oklab,var(--destructive)_5%,var(--background))] p-4`
+          : `${calendarPresentation.chatCard} ${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4`
       }
     >
       <div className="flex items-start gap-3">
