@@ -224,7 +224,7 @@ export function LocalServerSetup({
         {error && <p role="alert">{error}</p>}
         <Button type="submit" disabled={pending}>Use this server</Button>
         {current && (
-          <Button type="button" variant="outline" disabled={pending} onClick={() => void choose(true)}>
+          <Button type="button" variant="muted" disabled={pending} onClick={() => void choose(true)}>
             Disconnect
           </Button>
         )}
