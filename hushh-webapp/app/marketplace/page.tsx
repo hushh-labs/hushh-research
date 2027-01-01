@@ -63,6 +63,21 @@ import {
   type ConsentCenterEntry,
 } from "@/lib/services/consent-center-service";
 import { ConnectionsService } from "@/lib/services/connections-service";
+import { HushhContacts } from "@/lib/capacitor";
+import { isNative } from "@/lib/capacitor/platform";
+import {
+  resolveContactSourceProbeFailure,
+  shouldUseGoogleContactsFallbackBeforeProbe,
+} from "@/lib/contacts/contact-source-availability";
+import {
+  isGoogleContactsConsentCancelled,
+  preloadGoogleContactsAuth,
+  requestGoogleContactsToken,
+} from "@/lib/contacts/google-contacts-token";
+import {
+  googleContactsAvailability,
+  googlePeopleContactSource,
+} from "@/lib/contacts/google-people-source";
 import { buildMarketplaceContactLookups } from "@/lib/marketplace/contact-matching";
 import { createContactSyncAccountPhoneResolver } from "@/lib/contacts/contact-sync-identity";
 import {
@@ -266,6 +281,47 @@ export default function MarketplacePage() {
   const [contactMatchLoading, setContactMatchLoading] = useState(false);
   const [contactMatchError, setContactMatchError] = useState<string | null>(null);
   const [contactScanSummary, setContactScanSummary] = useState<string | null>(null);
+  const [googleContactsFallback, setGoogleContactsFallback] = useState(false);
+  const contactSourceProbeSettledRef = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    let preloaded = false;
+    const googleConfigured = googleContactsAvailability() === "connectable";
+    const preloadGoogleFallback = () => {
+      if (!googleConfigured || preloaded) return;
+      preloaded = true;
+      void preloadGoogleContactsAuth().catch(() => undefined);
+    };
+    if (
+      shouldUseGoogleContactsFallbackBeforeProbe({
+        native: isNative(),
+        googleConfigured,
+      })
+    ) {
+      preloadGoogleFallback();
+    }
+    void HushhContacts.getPermissionState()
+      .then((state) => {
+        if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
+        const useGoogle = state?.state === "unavailable" && googleConfigured;
+        setGoogleContactsFallback(useGoogle);
+        if (useGoogle) preloadGoogleFallback();
+      })
+      .catch(() => {
+        if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
+        const fallback = resolveContactSourceProbeFailure({
+          native: isNative(),
+          googleConfigured,
+        });
+        setGoogleContactsFallback(fallback.googleFallback);
+        if (fallback.googleFallback) preloadGoogleFallback();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const contactResultOwnerUserIdRef = useRef(ownerId);
   useLayoutEffect(() => {
     const nextUserId = ownerId;
@@ -915,11 +971,30 @@ export default function MarketplacePage() {
         getCurrentIdentity: () => contactSyncIdentityRef.current,
         hydrateAccountPhoneNumber: resolveVerifiedPhoneNumber,
       });
+    const useGoogleContacts =
+      googleContactsFallback ||
+      (!contactSourceProbeSettledRef.current &&
+        shouldUseGoogleContactsFallbackBeforeProbe({
+          native: isNative(),
+          googleConfigured: googleContactsAvailability() === "connectable",
+        }));
     try {
+      const promptAccountPicker =
+        contactScanSummary === "No phone numbers found in contacts.";
+      const pendingGoogleToken = useGoogleContacts
+        ? requestGoogleContactsToken(
+            undefined,
+            promptAccountPicker ? { forceAccountPicker: true } : undefined,
+          )
+        : null;
       setContactMatchLoading(true);
       setContactMatchError(null);
+      const googleToken = pendingGoogleToken ? await pendingGoogleToken : null;
       const lookupResult = await buildMarketplaceContactLookups({
         limit: 500,
+        ...(googleToken
+          ? { source: googlePeopleContactSource(googleToken) }
+          : {}),
         // Resolves which region bare national contact numbers belong to.
         resolveAccountPhoneNumber: resolveLatestAccountPhoneNumber,
       });
@@ -944,13 +1019,16 @@ export default function MarketplacePage() {
         toast.info("No Hussh contacts found. Search is still available across public profiles.");
       }
     } catch (error) {
+      if (useGoogleContacts && isGoogleContactsConsentCancelled(error)) {
+        return;
+      }
       const message = error instanceof Error ? error.message : "Could not match contacts.";
       setContactMatchError(message);
       toast.error(message);
     } finally {
       setContactMatchLoading(false);
     }
-  }, [ownerId, resolveVerifiedPhoneNumber, user]);
+  }, [contactScanSummary, googleContactsFallback, ownerId, resolveVerifiedPhoneNumber, user]);
 
   const openTestInvestorWorkspace = useCallback(
     (userId: string) => {
