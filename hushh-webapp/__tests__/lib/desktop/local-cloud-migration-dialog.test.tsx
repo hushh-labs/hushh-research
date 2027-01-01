@@ -326,7 +326,7 @@ describe("LocalCloudMigrationDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start migration" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Check verification" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Check verification" })).toBeEnabled();
     });
 
     savedReceipt = savedReceipt
