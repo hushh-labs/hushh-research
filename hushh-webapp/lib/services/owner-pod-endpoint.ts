@@ -840,6 +840,7 @@ export function decodePodSessionClaims(session: string): Record<string, unknown>
 const ENDPOINT_UNREADY_BACKOFF_MS = [10_000, 20_000, 40_000, 60_000] as const;
 const BACKOFF_ENDPOINT_CODES = new Set<string>([
   "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY",
+  "ENDPOINT_UNAVAILABLE:PERSONAL_AGENT_DISABLED",
   "ENDPOINT_UNAVAILABLE:404",
 ]);
 
