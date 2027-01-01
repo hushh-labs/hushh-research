@@ -188,3 +188,24 @@ it("gets every try again after each drop, however often the phone loses its conn
   })).resolves.toMatchObject({ model: "local" });
   expect(onToken).toHaveBeenCalledTimes(drops + 1);
 });
+
+it.each([
+  ["restarts", [503, 404]],
+  ["is older and can't rejoin", [405]],
+])("ends a half reply as failed, and never asks again, when the agent %s", async (_why, statuses) => {
+  const first = heldStream();
+  const open = vi.fn(async (_signal: AbortSignal, dispatch: () => void) => {
+    dispatch();
+    return first.response;
+  });
+  const answers = [...statuses];
+  const rejoin = vi.fn(async () => new Response(null, { status: answers.shift() }));
+  const onToken = vi.fn();
+  const pending = consumePuppyPodStream({ open, rejoin, onToken });
+  first.push(frame("token", { text: "Half a" }));
+  first.end();
+  await expect(pending).rejects.toThrow("PUPPY_STREAM_INTERRUPTED");
+  expect(open).toHaveBeenCalledOnce();
+  expect(rejoin).toHaveBeenCalledTimes(statuses.length);
+  expect(onToken.mock.calls).toEqual([["Half a"]]);
+});
