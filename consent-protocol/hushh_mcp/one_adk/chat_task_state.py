@@ -24,6 +24,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
 from hushh_mcp.one_adk.contacts_tool import contact_guest_is_held, mailbox_hint
+from hushh_mcp.one_adk.held_task import record_task, routing_hint
 from hushh_mcp.one_adk.person_history import (
     mailbox_hints,
     shown_rows,
@@ -139,6 +140,7 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
         if state.get("temp:one_execution_surface") != "typed_chat":
             return
         name = str(getattr(tool, "name", "") or "")
+        record_task(context, name, response)
         if name == ACCOUNT_CONTEXT_TOOL:
             # The device read reports success itself: its receipt looks the same either way.
             if not (state.get(STATE_CHAT_TRACE) or {}).get("account.read"):
@@ -258,8 +260,9 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         if view["guests"] or view.get("named_not_placed") or view["left_out_by_owner"]
     ]
     withdrawn = state_getter(STATE_REVIEW_WITHDRAWN)
+    hint = routing_hint(state_getter, has_people=held is not None)
     if held is None and not calendar and not withdrawn:
-        return ""
+        return hint
     in_review = {normalize_spoken_name(g["name"]) for view in calendar for g in view["guests"]}
     facts: dict[str, Any] = {}
     if withdrawn:
@@ -288,6 +291,7 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         "past_addresses, call the tool with that person's name: it fills in the full address, so "
         "never ask for it. Statuses "
         "can change, so call the tool again before acting. Say these facts in everyday words."
+        + hint
     )
 
 

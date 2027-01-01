@@ -316,3 +316,68 @@ def test_a_gemini_switch_keeps_the_history_estimate_with_a_wider_margin():
     assert ratio("gemini-helium") == pytest.approx(0.345)
     assert ratio("gemini-4-hydrogen") == pytest.approx(0.345 * 1.25)
     assert ratio("another-provider-model") == 1.0
+
+
+@pytest.mark.parametrize("model", ["gemini-4-hydrogen", "gemini-helium"])
+def test_held_mail_targets_survive_reopen_only_for_the_current_owner_and_offer(model):
+    """A private list informs routing without disclosing IDs or becoming authority."""
+    from google.adk.sessions import Session
+
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.held_task import held_task
+    from hushh_mcp.services.email_delegated_read import make_mail_read_offer
+
+    state = _state()
+    state["hussh:mail_read_offer"] = make_mail_read_offer(
+        {
+            "account": "default",
+            "mailbox": "inbox",
+            "message_ids": ["ma", "mb"],
+            "thread_ids": ["private_a", "private_b"],
+            "ordinal_accounts": ["default", "work"],
+        },
+        owner_id="owner",
+        conversation_id="conversation-1",
+    )
+    _record(state, name="ask_email_agent", status="ok")
+    saved = durable_external_read_projection(
+        Session(app_name="one", user_id="owner", id="conversation-1", state=state)
+    )
+    restored = json.loads(json.dumps(saved.state))
+    restored["temp:one_execution_surface"] = "typed_chat"
+    task = held_task(restored.get)
+    assert task["shown_entity_ids"][1] == {
+        "ordinal": 2,
+        "message_id": "mb",
+        "thread_id": "private_b",
+        "account_id": "work",
+    }
+    blocks = build_one_instruction_blocks(
+        SimpleNamespace(state=restored),
+        base_text_identity="root",
+        base_voice_identity="voice",
+        model_name=model,
+    )
+    assert "mail_brief" in blocks.volatile and "mail_brief" not in blocks.stable
+    assert "private_b" not in blocks.volatile + json.dumps(_public_state(restored))
+    from google.genai import types
+
+    from hushh_mcp.one_adk import agent_tree
+
+    restored["temp:hussh:split_dynamic_context"] = True
+    request = SimpleNamespace(
+        contents=[types.Content(role="user", parts=[types.Part(text="Which can wait?")])],
+        model=model,
+    )
+    agent_tree.inject_dynamic_turn_context_before_model(SimpleNamespace(state=restored), request)
+    assert "mail_brief" in request.contents[-1].parts[-1].text
+    assert "private_b" not in request.contents[-1].parts[-1].text
+    for change in (
+        {"hussh:conversation_id": "other"},
+        {"hussh:user_id": "other"},
+        {"hussh:mail_read_offer": None},
+    ):
+        assert held_task({**restored, **change}.get) is None
+    _record(restored, name="read_my_day", status="ok")
+    assert held_task(restored.get)["active_domain"] == "day_brief"
+    assert held_task(restored.get)["shown_entity_ids"] == []
