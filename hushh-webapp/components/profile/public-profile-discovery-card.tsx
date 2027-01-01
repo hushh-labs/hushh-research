@@ -8,11 +8,16 @@ import { Input } from "@/components/ui/input";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { ROUTES } from "@/lib/navigation/routes";
+import { PROFILE_CLAIM_ENTRY_SHOWN } from "@/lib/profile/profile-claim-entry";
 import {
   PROFILE_DISCOVERY_DECLINED_ID,
   PreVaultUserStateService,
 } from "@/lib/services/pre-vault-user-state-service";
-import { PublicProfileDiscoveryService, type PublicProfileDiscoveryJob } from "@/lib/services/public-profile-discovery-service";
+import {
+  profileDiscoveryErrorCopy,
+  PublicProfileDiscoveryService,
+  type PublicProfileDiscoveryJob,
+} from "@/lib/services/public-profile-discovery-service";
 import { Button } from "@hushh/morphy/ui/button";
 import { AdaptiveDetailSurface, SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 
@@ -199,7 +204,7 @@ export function usePublicProfileDiscoveryEntry(
   options?: PublicProfileDiscoveryEntryOptions,
 ) {
   const ignoreDismissed = options?.ignoreDismissed === true;
-  const enabled = options?.enabled !== false;
+  const enabled = PROFILE_CLAIM_ENTRY_SHOWN && options?.enabled !== false;
   const { user, userId: ownerId } = useAuth();
   const [open, setOpen] = useState(false);
   const [, setDismissTick] = useState(0);
@@ -449,7 +454,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
       });
       setJob(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "We couldn’t start the search. Please try again.");
+      setError(profileDiscoveryErrorCopy(cause));
     } finally {
       setStarting(false);
     }
@@ -500,7 +505,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
                     ...(city.trim() ? { city: city.trim() } : {}),
                   }));
                 } catch (cause) {
-                  setError(cause instanceof Error ? cause.message : "We couldn’t resume the search. Please try again.");
+                  setError(profileDiscoveryErrorCopy(cause));
                 } finally {
                   setStarting(false);
                 }

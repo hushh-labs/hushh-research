@@ -99,7 +99,7 @@ it("paints the last day after a restart without free time or actions, and forget
   expect((await screen.findAllByRole("button", { name: /^Planning review/ })).length).toBeGreaterThan(0);
   expect(screen.queryByLabelText("Checking all connected calendars")).toBeNull();
   expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Keep Planning review" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Keep only this: Planning review" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Find free time/ }));
   expect(freeTime().getByText("Checking free time")).toBeInTheDocument();
   expect(document.querySelector("[data-opening]")).toBeNull();
@@ -118,7 +118,7 @@ it("paints the last day after a restart without free time or actions, and forget
   await act(async () => { answerDay(); });
   await waitFor(() => expect(document.querySelector("[data-opening]")).not.toBeNull());
   expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Keep Planning review" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Keep only this: Planning review" })).toBeEnabled();
   await flush();
   expect(calendarKeys().length).toBeGreaterThan(1);
 

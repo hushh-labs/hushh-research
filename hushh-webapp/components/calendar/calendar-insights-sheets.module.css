@@ -123,7 +123,8 @@
 .rowMeta { font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
 .open { color: var(--ins-open-action); font-weight: 600; }
 .play { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 999px; background: var(--ins-blue); color: var(--ins-on-blue); }
-.empty { margin: 0; padding: 12px 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
+.empty { display: grid; justify-items: start; gap: 12px; margin: 0; padding: 12px 0; font-size: 14px; line-height: 20px; color: var(--ins-muted); }
+.empty p { margin: 0; }
 
 /* Follow-ups */
 .emailRow {

@@ -135,7 +135,7 @@ export function DirectMessageSharedContent({
       <SharedCardErrorBoundary key={`answer:${answerRequest}`} fallbackLabel="This request card">
         <div
           data-testid={`dm-answer-request-card-${answerRequest}`}
-          className="min-w-[240px] max-w-[360px]"
+          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
         >
           <AnswerRequestCard
             requestId={answerRequest}

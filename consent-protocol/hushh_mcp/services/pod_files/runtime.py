@@ -15,7 +15,19 @@ from hushh_mcp.services.pod_workspace import (
     WorkspaceCheckpointLibrary,
     WorkspaceCliRuntime,
 )
-from hushh_mcp.services.wiki_memory import WikiLibrary
+from hushh_mcp.services.wiki_memory import (
+    WIKI_KEYRING_EAGER_MIGRATE_ENV as WIKI_KEYRING_EAGER_MIGRATE_ENV,
+)
+from hushh_mcp.services.wiki_memory import (
+    WIKI_KEYRING_WRITE_V2_ENV as WIKI_KEYRING_WRITE_V2_ENV,
+)
+from hushh_mcp.services.wiki_memory import (
+    WikiLibrary,
+    wiki_keyring_eager_migrate_enabled,
+)
+from hushh_mcp.services.wiki_memory import (
+    wiki_keyring_write_v2_enabled as wiki_keyring_write_v2_enabled,
+)
 
 _library: FilesLibrary | None = None
 _wiki_library: WikiLibrary | None = None
@@ -23,6 +35,7 @@ _workspace_runtime: WorkspaceCliRuntime | None = None
 _condition = asyncio.Condition()
 _mutation = asyncio.Lock()
 _building = asyncio.Lock()
+_wake_keyring_migration = asyncio.Lock()
 _T = TypeVar("_T")
 _active = 0
 _draining = False
@@ -214,8 +227,74 @@ async def workspace_operation(*, mutation: bool = False):
                 _condition.notify_all()
 
 
+async def ensure_wiki_keyring_migrated_on_wake(
+    wiki: WikiLibrary,
+    *,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Eagerly, idempotently re-wrap legacy v1 deterministic-key Wiki pages on first pod wake.
+
+    3-step zero-downtime rollback safety:
+    - Step 1 (default, both ``HUSSH_WIKI_KEYRING_WRITE_V2`` and
+      ``HUSSH_WIKI_KEYRING_EAGER_MIGRATE`` unset / ``"0"``): deploys the dual v1+v2 reader
+      everywhere while new/batch/rotated v1 pages still write rollback-safe v1 heads carrying
+      ``content_key_b64``.
+    - Step 2 (``HUSSH_WIKI_KEYRING_WRITE_V2=1``): switches new/batch/rotated pages to HWK2 v2
+      random-salt keyring heads (zero ``content_key_b64`` in head, irreversible shredding).
+    - Step 3 (``HUSSH_WIKI_KEYRING_EAGER_MIGRATE=1``): implies HWK2 v2 writes and runs
+      one-time crash-safe wake re-encryption converting legacy v1 pages (including trashed
+      pages, isolating damaged pages) into HWK2 unless ``force=True`` is explicitly passed.
+
+    Crash-safe: if interrupted mid-migration, the next wake resumes from the last committed
+    head/checkpoint without losing data. Once complete (or when no legacy v1 pages exist),
+    subsequent operations on this pod wake short-circuit in O(1).
+    """
+    if not force and not wiki_keyring_eager_migrate_enabled():
+        return {"status": "disabled", "migrated_count": 0}
+    if not force and getattr(wiki, "_wake_keyring_migration_done", False):
+        cached_damaged = list(getattr(wiki, "_wake_keyring_migration_damaged_ids", ()))
+        if cached_damaged:
+            return {
+                "status": "partial",
+                "migrated_count": 0,
+                "skipped_damaged_page_ids": cached_damaged,
+            }
+        return {"status": "already_completed", "migrated_count": 0}
+    async with _wake_keyring_migration:
+        if not force and getattr(wiki, "_wake_keyring_migration_done", False):
+            cached_damaged = list(getattr(wiki, "_wake_keyring_migration_damaged_ids", ()))
+            if cached_damaged:
+                return {
+                    "status": "partial",
+                    "migrated_count": 0,
+                    "skipped_damaged_page_ids": cached_damaged,
+                }
+            return {"status": "already_completed", "migrated_count": 0}
+        result = dict(await wiki.migrate_legacy_v1_pages_to_keyring(delete_retired_blobs=True))
+        status = result.get("status")
+        damaged = list(result.get("skipped_damaged_page_ids") or ())
+        if status in {"completed", "already_completed", "noop"}:
+            wiki._wake_keyring_migration_done = True
+            wiki._wake_keyring_migration_damaged_ids = []
+        elif status == "partial" and not result.get("skipped_pending_batches") and damaged:
+            # Avoid O(N) head scans on every read in this wake when only damaged pages remain;
+            # the durable checkpoint stays uncompleted so repair/cold-boot can finish cleanly.
+            wiki._wake_keyring_migration_done = True
+            wiki._wake_keyring_migration_damaged_ids = damaged
+        return result
+
+
+async def wake_migrate_pod_wiki_keyring(*, force: bool = False) -> dict[str, Any]:
+    """Explicit pod-wake hook to run eager one-time legacy v1 -> sealed keyring migration."""
+    if not force and not wiki_keyring_eager_migrate_enabled():
+        return {"status": "disabled", "migrated_count": 0}
+    async with wiki_operation(mutation=False, _skip_wake_migration=True) as wiki:
+        async with _mutation:
+            return await ensure_wiki_keyring_migrated_on_wake(wiki, force=force)
+
+
 @asynccontextmanager
-async def wiki_operation(*, mutation: bool = False):
+async def wiki_operation(*, mutation: bool = False, _skip_wake_migration: bool = False):
     """Admit a Pod Personal Wiki read or mutation under single-worker fencing."""
     global _active
     from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
@@ -233,8 +312,17 @@ async def wiki_operation(*, mutation: bool = False):
         if mutation:
             async with _mutation:
                 await require_files_access(manage=True)
+                if not _skip_wake_migration and wiki_keyring_eager_migrate_enabled():
+                    await ensure_wiki_keyring_migrated_on_wake(wiki)
                 yield wiki
         else:
+            if (
+                not _skip_wake_migration
+                and wiki_keyring_eager_migrate_enabled()
+                and not getattr(wiki, "_wake_keyring_migration_done", False)
+            ):
+                async with _mutation:
+                    await ensure_wiki_keyring_migrated_on_wake(wiki)
             yield wiki
     finally:
         try:

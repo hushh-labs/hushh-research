@@ -45,7 +45,8 @@ def _assert_unit_job(workflow: str) -> None:
     assert "unit_matrix: ${{ steps.unit-plan.outputs.matrix }}" in planner
     assert "affected-tests.mjs unit-matrix" in planner
     assert 'CI_ACCOUNT_DELETION_CLIENT_OWNED: "1"' in planner
-    assert "- &ci_impact" in planner
+    assert "- id: ci-impact" in planner
+    assert "- &ci_impact" in _job_block(workflow, "repo-governance")
     assert "--unshallow" in planner
 
 

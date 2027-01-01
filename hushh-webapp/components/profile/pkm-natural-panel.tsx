@@ -484,9 +484,9 @@ export function PkmNaturalPanelBody({
       <MemoryFilesHome
         ownerId={ownerId}
         sharing={
-      <div className="space-y-5 pb-1 pr-px" data-pkm-saved-panel="true" data-pkm-memory-sharing="true">
+      <div className="space-y-3 pb-1 pr-px" data-pkm-saved-panel="true" data-pkm-memory-sharing="true">
         {preview?.length ? (
-          <SettingsGroup title="Categories" separatorInset>
+          <SettingsGroup title="Categories" separatorInset className="[&>[data-settings-group-header]]:mt-0">
             {preview.slice(0, rows.count).map(({ title, detail }, index) => (
               <SettingsRow key={index} title={title} description={detail} />
             ))}
@@ -523,6 +523,7 @@ export function PkmNaturalPanelBody({
                 title="Categories"
                 separatorInset
                 testId="memory-categories"
+                className="[&>[data-settings-group-header]]:mt-0"
               >
                 {sharingCategories.slice(0, rows.count).map(renderCategoryRow)}
               </SettingsGroup>

@@ -1,5 +1,6 @@
 """Schedule and Free time for a private Google custody: owner HTTP, the agent's own Google login."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -297,6 +298,40 @@ def test_range_read_carries_identity_without_provider_ids_or_guest_addresses(own
     assert event["can_decline"] is True
     for private in ["series-1", "occurrence-1", "private@example.com", "me@example.com"]:
         assert private not in response.text
+
+
+def test_shared_calendar_uses_the_invited_accounts_reply_on_schedule_and_detail(owner_app):
+    login = replace(
+        h.credential("calendar", (*h.SCOPES["calendar"], LIST_SCOPE)), account_email=OWNER_CALENDAR
+    )
+    h.store.set_active_connector_credentials({"calendar": login})
+    google = owner_app.google
+    google.on(
+        "GET",
+        f"{h.CALENDAR}/users/me/calendarList",
+        {"items": [{"id": "shared", "accessRole": "reader", "timeZone": "UTC"}]},
+    )
+    source = {"email": "teammate@example.com", "self": True, "responseStatus": "declined"}
+    owner = {"email": OWNER_CALENDAR.upper(), "responseStatus": "accepted"}
+    invited = {**_event("invited"), "attendees": [source, owner]}
+    other = {**_event("other", 11), "attendees": [source]}
+    events = f"{h.CALENDAR}/calendars/shared/events"
+    google.on("GET", events, {"items": [invited, other], "timeZone": "UTC"})
+    google.on("GET", f"{events}/invited", invited)
+
+    window = {"date": DAY, "time_zone": "UTC"}
+    day = _post(owner_app, TODAY, window)
+    assert day.status_code == 200, day.text
+    mine, unrelated = day.json()["events"]
+    assert mine["self_response"] == "accepted"
+    assert "self_response" not in unrelated
+    assert source["email"] not in day.text and owner["email"] not in day.text
+
+    detail = _post(owner_app, EVENT, {**window, "id": mine["id"]})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["event"]["self_response"] == "accepted"
+    guests = detail.json()["detail"]["attendees"]
+    assert [guest["email"] for guest in guests if guest.get("self")] == [owner["email"]]
 
 
 @pytest.mark.parametrize("span", [-1, 42])

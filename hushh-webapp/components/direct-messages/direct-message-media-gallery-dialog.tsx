@@ -21,8 +21,15 @@ import { formatMessageTime } from "@/lib/direct-messages/message-timestamps";
 import {
   extractThreadMediaLinksDocs,
   formatAttachmentBytes,
+  type ThreadMediaLinksDocs,
 } from "@/lib/direct-messages/media-links-docs";
 import { directMessagePlainText } from "./direct-message-shared-content";
+
+const EMPTY_MEDIA_LINKS_DOCS: ThreadMediaLinksDocs = {
+  media: [],
+  links: [],
+  docs: [],
+};
 
 export type DirectMessageGalleryTab = "media" | "links" | "docs" | "starred";
 
@@ -93,8 +100,8 @@ export function DirectMessageMediaGalleryDialog({
   }, [open]);
 
   const { media, links, docs } = useMemo(
-    () => extractThreadMediaLinksDocs(messages),
-    [messages],
+    () => (open ? extractThreadMediaLinksDocs(messages) : EMPTY_MEDIA_LINKS_DOCS),
+    [open, messages],
   );
 
   const starredSet = useMemo(() => new Set(starredMessageIds), [starredMessageIds]);

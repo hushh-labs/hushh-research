@@ -157,6 +157,80 @@ class VerifyPasskeyDomainAssociationsTests(unittest.TestCase):
                         expected_fingerprints={"AA:BB"}, require_app_links=False,
                     )
 
+    def test_explicit_public_associations_skip_secret_manager(self) -> None:
+        aasa_bytes = MODULE.json.dumps(
+            _aasa(paths=list(MODULE.UNIVERSAL_LINK_PATHS))
+        ).encode("utf-8")
+        dal_bytes = MODULE.json.dumps(
+            _asset_links(
+                relations=[
+                    "delegate_permission/common.get_login_creds",
+                    "delegate_permission/common.handle_all_urls",
+                ]
+            )
+        ).encode("utf-8")
+
+        def fake_fetch(url: str, _timeout: int) -> MODULE._HttpResponse:
+            body = aasa_bytes if url.endswith("apple-app-site-association") else dal_bytes
+            return MODULE._HttpResponse(200, "application/json", body)
+
+        with (
+            patch.object(
+                MODULE,
+                "_secret",
+                side_effect=AssertionError("explicit public flags must not call Secret Manager"),
+            ),
+            patch.object(MODULE, "_fetch", side_effect=fake_fetch),
+        ):
+            rc = MODULE.main(
+                [
+                    "--origin",
+                    "https://uat.one.hussh.ai",
+                    "--ios-app-id",
+                    "TEAM.com.hushh.app",
+                    "--android-package",
+                    "com.hushh.app",
+                    "--android-cert-fingerprints",
+                    "aa:bb",
+                ]
+            )
+        self.assertEqual(rc, 0)
+
+    def test_explicit_public_associations_fail_closed_on_partial_or_mixed_args(self) -> None:
+        for argv in (
+            ["--origin", "https://uat.one.hussh.ai"],
+            ["--origin", "https://uat.one.hussh.ai", "--ios-app-id", "TEAM.com.hushh.app"],
+            [
+                "--origin",
+                "https://uat.one.hussh.ai",
+                "--project",
+                "hushh-pda-uat",
+                "--ios-app-id",
+                "TEAM.com.hushh.app",
+                "--android-package",
+                "com.hushh.app",
+                "--android-cert-fingerprints",
+                "AA:BB",
+            ],
+            [
+                "--origin",
+                "https://uat.one.hussh.ai",
+                "--ios-app-id",
+                "MISSINGDOT",
+                "--android-package",
+                "com.hushh.app",
+                "--android-cert-fingerprints",
+                "AA:BB",
+            ],
+        ):
+            with self.subTest(argv=argv):
+                with patch.object(
+                    MODULE,
+                    "_secret",
+                    side_effect=AssertionError("invalid args must fail before Secret Manager"),
+                ):
+                    self.assertEqual(MODULE.main(argv), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

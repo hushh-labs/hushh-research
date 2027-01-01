@@ -1,7 +1,22 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { renderSosEmail } from "@/app/api/one/location/sos-email/route";
+const mailMocks = vi.hoisted(() => ({
+  sendMail: vi.fn(),
+  isMailConfigured: vi.fn(() => true),
+}));
+
+vi.mock("@/lib/mail/mail-client", () => ({
+  isMailConfigured: mailMocks.isMailConfigured,
+  sendMail: mailMocks.sendMail,
+}));
+
+import {
+  POST,
+  renderSosEmail,
+  resolveOpenInOneUrl,
+} from "@/app/api/one/location/sos-email/route";
 
 const base = {
   recipientDisplayName: "Parth Kumar",
@@ -101,16 +116,29 @@ describe("Save my Soul email", () => {
     ).toContain("is shared with you now");
   });
 
-  it("always uses SMS (Save My Soul) branding and never emits standalone SOS", () => {
+  it("always uses SMS (Save My Soul) branding and never emits SOS in any casing", () => {
     const withFix = renderSosEmail(base);
     const withoutFix = renderSosEmail({ ...base, latitude: null, longitude: null });
     for (const rendered of [withFix, withoutFix]) {
       expect(rendered.html).toContain("SMS (Save My Soul) Alert");
-      expect(rendered.html).not.toMatch(/\bSOS\b/);
-      expect(rendered.text).not.toMatch(/\bSOS\b/);
-      expect(rendered.subject).not.toMatch(/\bSOS\b/);
+      expect(rendered.html).toContain("SMS (Save My Soul) alert");
+      expect(rendered.html).not.toMatch(/\bsos\b/i);
+      expect(rendered.text).not.toMatch(/\bsos\b/i);
+      expect(rendered.subject).not.toMatch(/\bsos\b/i);
     }
     expect(withoutFix.text).toContain("SMS (Save My Soul) alert");
+  });
+
+  it("renders a unified single-body dark-mode-ready canvas with lowercase hussh footer", () => {
+    const { html } = renderSosEmail(base);
+    expect(html).toContain('class="one-shell"');
+    expect(html).toContain('class="one-footer one-gutter"');
+    expect(html).toContain('<meta name="color-scheme" content="light dark" />');
+    expect(html).toContain("@media (prefers-color-scheme: dark)");
+    expect(html).toContain("[data-ogsc]");
+    expect(html).toContain('hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span>');
+    expect(html).not.toContain("Hussh");
+    expect(html).not.toContain("one-card-outer");
   });
 });
 
@@ -120,13 +148,26 @@ describe("Save my Soul email and the age of the position", () => {
   // dangerous one if the person reading it is not told how old it is. An
   // unstamped twenty-minute-old coordinate presented as "now" sends help
   // confidently to the wrong place.
-  it("stamps a position that was not measured just now", () => {
+  it("stamps a position that was not measured just now and keeps the preheader and opening consistent", () => {
     const capturedAt = new Date(Date.now() - 20 * 60_000).toISOString();
     const { text, html } = renderSosEmail({ ...base, capturedAt });
 
     for (const body of [text, html]) {
       expect(body).toContain("measured 20 min ago");
+      expect(body).toContain("last known location");
     }
+
+    const preheaderMatch = html.match(
+      /<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">([\s\S]*?)<\/div>/,
+    );
+    expect(preheaderMatch).not.toBeNull();
+    const preheader = preheaderMatch![1];
+    expect(preheader).toContain("last known location");
+    expect(preheader).toContain("measured 20 min ago");
+    expect(preheader).not.toContain("live location");
+
+    expect(html).not.toContain("shared their live location with you");
+    expect(text).not.toContain("shared their live location with you");
   });
 
   it("says nothing extra when the position is current", () => {
@@ -138,6 +179,25 @@ describe("Save my Soul email and the age of the position", () => {
     for (const body of [text, html]) {
       expect(body).not.toContain("measured");
     }
+    const preheaderMatch = html.match(
+      /<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">([\s\S]*?)<\/div>/,
+    );
+    expect(preheaderMatch?.[1]).toContain("shared their live location");
+  });
+
+  it("constrains table layout and wraps 300-character unbroken notes and long names", () => {
+    const longNote = "X".repeat(300);
+    const longOwner = "VeryLongUnbrokenEmergencySenderName".repeat(3);
+    const { html } = renderSosEmail({
+      ...base,
+      ownerDisplayName: longOwner,
+      note: longNote,
+    });
+    expect(html).toContain("table-layout:fixed;");
+    expect(html).toContain("overflow-wrap:anywhere;");
+    expect(html).toContain("word-break:break-word;");
+    expect(html).toContain(longNote);
+    expect(html).toContain(longOwner);
   });
 
   it("says nothing extra when there is no timestamp at all", () => {
@@ -158,5 +218,162 @@ describe("Save my Soul email and the age of the position", () => {
 
     expect(text).toContain("12.935200, 77.624500");
     expect(text).toContain("measured 45 min ago");
+  });
+});
+
+describe("Save my Soul email trusted lane-specific origin enforcement", () => {
+  const originalAppOrigin = process.env.APP_FRONTEND_ORIGIN;
+  const originalPublicUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    mailMocks.sendMail.mockReset();
+    mailMocks.isMailConfigured.mockReturnValue(true);
+    if (originalAppOrigin === undefined) {
+      delete process.env.APP_FRONTEND_ORIGIN;
+    } else {
+      process.env.APP_FRONTEND_ORIGIN = originalAppOrigin;
+    }
+    if (originalPublicUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    } else {
+      process.env.NEXT_PUBLIC_APP_URL = originalPublicUrl;
+    }
+  });
+
+  it("pins relative and cross-lane backend URLs strictly to the configured UAT/Dev lane origin", () => {
+    process.env.APP_FRONTEND_ORIGIN =
+      "https://uat.one.hussh.ai,https://extra.uat.one.hussh.ai";
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    expect(resolveOpenInOneUrl("/one/location?section=shared")).toBe(
+      "https://uat.one.hussh.ai/one/location?section=shared",
+    );
+    // Explicit default HTTPS :443 normalizes cleanly to the configured lane origin.
+    process.env.APP_FRONTEND_ORIGIN = "https://uat.one.hussh.ai:443";
+    expect(resolveOpenInOneUrl("/one/location?section=shared")).toBe(
+      "https://uat.one.hussh.ai/one/location?section=shared",
+    );
+    process.env.APP_FRONTEND_ORIGIN =
+      "https://uat.one.hussh.ai,https://extra.uat.one.hussh.ai";
+    // Reject cross-lane (Dev/Prod) and untrusted/path-injected backend URLs when lane origin is configured.
+    expect(
+      resolveOpenInOneUrl("https://dev.one.hussh.ai/one/location?section=shared"),
+    ).toBe("https://uat.one.hussh.ai/one/location?section=shared");
+    expect(
+      resolveOpenInOneUrl("https://evil.example/phish?next=1"),
+    ).toBe("https://uat.one.hussh.ai/one/location?section=shared");
+    expect(
+      resolveOpenInOneUrl("https://uat.one.hussh.ai/evil/path?redirect=https://evil.example"),
+    ).toBe("https://uat.one.hussh.ai/one/location?section=shared");
+
+    const { html, text } = renderSosEmail({
+      ...base,
+      openInOneUrl: "https://evil.example/phish",
+    });
+    expect(html).toContain(
+      'href="https://uat.one.hussh.ai/one/location?section=shared"',
+    );
+    expect(html).toContain('href="https://uat.one.hussh.ai/privacy"');
+    expect(html).not.toContain("evil.example");
+    expect(html).not.toContain('href="/one/location');
+    expect(html).not.toContain("http:///");
+    expect(text).toContain(
+      "https://uat.one.hussh.ai/one/location?section=shared",
+    );
+  });
+
+  it("canonicalizes Production .ai/.si aliases onto https://one.hussh.si and falls back to .si when unconfigured", () => {
+    process.env.APP_FRONTEND_ORIGIN = "https://one.hussh.ai";
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    const prodRendered = renderSosEmail({
+      ...base,
+      openInOneUrl: "/one/location?section=shared",
+    });
+    expect(prodRendered.html).toContain(
+      'href="https://one.hussh.si/one/location?section=shared"',
+    );
+    expect(prodRendered.html).toContain('href="https://one.hussh.si/privacy"');
+    expect(prodRendered.text).toContain(
+      "https://one.hussh.si/one/location?section=shared",
+    );
+
+    delete process.env.APP_FRONTEND_ORIGIN;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    expect(resolveOpenInOneUrl("/one/location?section=shared")).toBe(
+      "https://one.hussh.si/one/location?section=shared",
+    );
+    expect(resolveOpenInOneUrl("")).toBe(
+      "https://one.hussh.si/one/location?section=shared",
+    );
+    expect(resolveOpenInOneUrl("https://evil.example/one/location?section=shared")).toBe(
+      "https://one.hussh.si/one/location?section=shared",
+    );
+    expect(resolveOpenInOneUrl("http://uat.one.hussh.ai/one/location?section=shared")).toBe(
+      "https://one.hussh.si/one/location?section=shared",
+    );
+  });
+
+  it("never derives email CTA or Privacy links from forged Host / X-Forwarded-Host headers in POST", async () => {
+    delete process.env.APP_FRONTEND_ORIGIN;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ownerDisplayName: "Ankit",
+          openInOneUrl: "https://evil.example/steal",
+          recipients: [
+            {
+              grantId: "g-1",
+              recipientUserId: "u-1",
+              email: "contact@example.com",
+              displayName: "Parth Kumar",
+              expiresAt: null,
+            },
+          ],
+          withoutEmail: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    mailMocks.sendMail.mockResolvedValueOnce({ status: "sent" });
+
+    const req = new NextRequest("https://attacker.example/api/one/location/sos-email", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer vault-token",
+        "content-type": "application/json",
+        host: "attacker.example",
+        "x-forwarded-host": "phish.example",
+        "x-forwarded-proto": "https",
+      },
+      body: JSON.stringify({
+        grantIds: ["g-1"],
+        latitude: 12.9352,
+        longitude: 77.6245,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(mailMocks.sendMail).toHaveBeenCalledTimes(1);
+    const sent = mailMocks.sendMail.mock.calls[0][0] as {
+      html: string;
+      text: string;
+    };
+    expect(sent.html).toContain(
+      'href="https://one.hussh.si/one/location?section=shared"',
+    );
+    expect(sent.html).toContain('href="https://one.hussh.si/privacy"');
+    expect(sent.text).toContain(
+      "https://one.hussh.si/one/location?section=shared",
+    );
+    expect(sent.html).not.toContain("attacker.example");
+    expect(sent.html).not.toContain("phish.example");
+    expect(sent.html).not.toContain("evil.example");
+    expect(sent.text).not.toContain("evil.example");
   });
 });

@@ -383,8 +383,16 @@ class _Segment:
         grounding_parts: list[str] = []
         if single_memory and self._document.markdown:
             from hushh_mcp.one_adk.memory_page_tools import memory_for_turn
+            from hushh_mcp.one_adk.state_keys import STATE_PAGE_SENSITIVITY
 
-            grounding_parts.append(memory_for_turn(self._document.markdown, only_memory=True))
+            delta[STATE_PAGE_SENSITIVITY] = self._document.page_sensitivity
+            grounding_parts.append(
+                memory_for_turn(
+                    self._document.markdown,
+                    only_memory=True,
+                    page_sensitivity=self._document.page_sensitivity,
+                )
+            )
         if not is_wiki_serving_primary(migration_state):
             try:
                 pkm_text = await local_grounding(self.owner.owner, log=self.lease.journal.log)

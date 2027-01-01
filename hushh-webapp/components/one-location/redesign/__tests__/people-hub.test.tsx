@@ -414,9 +414,11 @@ describe("PeopleHub requests sent manage surface", () => {
     const secondaryActions = screen.getByTestId(
       "one-location-people-secondary-actions",
     );
-    expect(
-      within(secondaryActions).getByRole("button", { name: "Find contacts" }),
-    ).toBeTruthy();
+    const syncContactsButton = within(secondaryActions).getByRole("button", {
+      name: "Sync contacts",
+    });
+    expect(syncContactsButton).toBeTruthy();
+    expect(syncContactsButton.querySelector('svg[viewBox="0 0 16 16"]')).toBeTruthy();
     expect(
       within(secondaryActions).getByRole("button", {
         name: "Manage connections",
@@ -478,5 +480,36 @@ describe("PeopleHub requests sent manage surface", () => {
     });
 
     expect(screen.queryByTestId("one-location-people-paused-banner")).toBeNull();
+  });
+
+  it("renders Stop as plain red text matching Share and Ask without a tinted box", () => {
+    renderPeopleHub({
+      viewModel: vm({
+        activeOwnerGrants: [
+          {
+            ...activeGrant,
+            id: "grant_outgoing_live",
+            ownerUserId: "viewer_jhumma",
+            recipientUserId: "owner_roopmann",
+          },
+        ],
+      }),
+    });
+
+    const stopBtn = screen.getByRole("button", {
+      name: "Stop sharing your location with Roopmann V",
+    });
+    const label = stopBtn.querySelector("[data-location-action-surface]");
+    expect(label).not.toBeNull();
+    expect(label?.textContent).toBe("Stop");
+    expect(label?.className).toContain("!text-[color:var(--app-destructive)]");
+    expect(label?.className).not.toContain("!bg-[color:var(--app-destructive)]");
+    expect(label?.className).not.toContain("!border-[color:var(--app-destructive)]");
+
+    fireEvent.click(stopBtn);
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText("Stop sharing with Roopmann V?")).toBeTruthy();
+    expect(dialog.textContent).not.toContain("will immediately stop seeing your live location");
+    expect(dialog.textContent).not.toContain("Scheduled to end");
   });
 });

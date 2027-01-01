@@ -465,7 +465,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
       </>} />
       {connectionNotice}
       <NativeCalendarReactOnly>
-        <TopBarRouteExtension width="agent">
+        <TopBarRouteExtension width="agent" className="pb-0">
           <div data-top-chrome-collapse-consumer="">
             <TopShellTabs disabled={submitting || busy} tabSet={{ id: "calendar", label: "Calendar", queryParam: null, activeValue: tab, tabs: MAIN_TABS }} onValueChange={setTab} />
           </div>

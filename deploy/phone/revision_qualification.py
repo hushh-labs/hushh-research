@@ -177,8 +177,44 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _qualify_maintenance_notice(notice_name: str, notice_image: str) -> None:
+    match = re.fullmatch(r"consent-protocol-notice-([0-9]{1,56})", notice_name)
+    if not match or not re.fullmatch(
+        r"gcr\.io/hushh-pda/maintenance-responder@sha256:[0-9a-f]{64}", notice_image
+    ):
+        raise ValueError("phone_rollback_maintenance_notice_identity_invalid")
+    notice = cloud_document("revisions", notice_name)
+    metadata, spec, status = (
+        notice.get(key) or {} for key in ("metadata", "spec", "status")
+    )
+    labels = metadata.get("labels") or {}
+    containers = spec.get("containers") or []
+    ready = any(
+        row.get("type") == "Ready" and str(row.get("status")).lower() == "true"
+        for row in (status.get("conditions") or [])
+    )
+    if (
+        metadata.get("name") != notice_name
+        or labels.get("serving.knative.dev/service") != SERVICE
+        or labels.get("maintenance-notice") != match[1]
+        or spec.get("serviceAccountName")
+        != f"maintenance-notice-prod@{PROJECT}.iam.gserviceaccount.com"
+        or len(containers) != 1
+        or containers[0].get("image") != notice_image
+        or status.get("imageDigest") != notice_image
+        or not ready
+    ):
+        raise ValueError("phone_rollback_maintenance_notice_unqualified")
+
+
 def inspect_existing(
-    *, revision_name: str, sha: str, image: str, run_id: str, source: str
+    *,
+    revision_name: str,
+    sha: str,
+    image: str,
+    run_id: str,
+    source: str,
+    maintenance_notice: tuple[str, str] | None = None,
 ) -> dict:
     """Check a serving revision against independently accepted release identity."""
     if (
@@ -195,6 +231,7 @@ def inspect_existing(
     latest = status.get("latestReadyRevisionName")
     traffic = status.get("traffic") or []
     positive = [row for row in traffic if int(row.get("percent") or 0) > 0]
+    expected_serving = maintenance_notice[0] if maintenance_notice else revision_name
     if (
         (service.get("metadata") or {}).get("name") != SERVICE
         or any(not 0 <= int(row.get("percent") or 0) <= 100 for row in traffic)
@@ -204,9 +241,11 @@ def inspect_existing(
             positive[0].get("revisionName")
             or (latest if positive[0].get("latestRevision") else None)
         )
-        != revision_name
+        != expected_serving
     ):
         raise ValueError("phone_rollback_existing_must_solely_serve_traffic")
+    if maintenance_notice is not None:
+        _qualify_maintenance_notice(maintenance_notice[0], maintenance_notice[1])
     address = urlparse(str(status.get("url") or ""))
     if (
         address.scheme != "https"
@@ -232,6 +271,14 @@ def inspect_existing(
     )
     if receipt["revision"] != revision_name:
         raise ValueError("phone_rollback_existing_revision_mismatch")
+    if maintenance_notice is not None:
+        return {
+            **receipt,
+            "deploy_source": source,
+            "health": "maintenance_closed",
+            "traffic_percent": 0,
+            "maintenance_notice": maintenance_notice[0],
+        }
     with build_opener(_NoRedirect).open(
         status["url"] + "/health", timeout=10
     ) as response:

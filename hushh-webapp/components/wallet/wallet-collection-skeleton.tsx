@@ -5,7 +5,7 @@ import styles from "./wallet-card-browser.module.css";
 export function WalletCollectionSkeleton({ owned = false }: { owned?: boolean }) {
   if (owned) return <div role="status" aria-label="Opening your wallet" data-testid="wallet-collection-skeleton" className={styles.browser}>
     <span className="sr-only">Opening your wallet…</span>
-    <div className="mx-auto w-full max-w-[420px] space-y-4" aria-hidden="true">
+    <div className="mx-auto w-full space-y-4" aria-hidden="true">
       <Skeleton className="aspect-[85.6/53.98] w-full rounded-2xl" />
       <Skeleton className="mx-auto h-11 w-32 rounded-full" />
     </div>

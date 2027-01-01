@@ -590,6 +590,112 @@ async def test_push_worker_keeps_blocking_sdk_work_off_loop(monkeypatch):
     assert observed[0][1:] == ("synthetic-owner", {"action": "REQUESTED"})
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [("stage_dark", "live"), ("live", "stage_dark")])
+async def test_only_live_listener_claims_and_delivers_consent_request(monkeypatch, order, caplog):
+    caplog.set_level("INFO")
+    from unittest.mock import AsyncMock
+
+    from api import consent_listener as listener
+
+    event = {
+        "user_id": "owner",
+        "audit_id": "audit",
+        "request_id": "request",
+        "action": "REQUESTED",
+    }
+    claims, pushes, records = [], [], []
+    keys = set()
+
+    async def fetchval(_sql, key):
+        claims.append(posture)
+        if key in keys:
+            return None
+        keys.add(key)
+        return key
+
+    async def send(_user_id, _payload):
+        pushes.append(posture)
+
+    async def record(_payload, *, action_name):
+        records.append((posture, action_name))
+
+    monkeypatch.setattr("hushh_mcp.services.push_serving.awaiting_traffic", lambda: False)
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    pool = SimpleNamespace(fetchval=fetchval)
+    monkeypatch.setattr("db.connection.get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(listener, "_enrich_notify_payload", AsyncMock(return_value=event))
+    monkeypatch.setattr(listener, "_send_fcm_for_user", send)
+    monkeypatch.setattr(listener, "_record_notification_event", record)
+    for posture in order:
+        monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", posture)
+        queue = asyncio.Queue()
+        monkeypatch.setattr(listener, "_consent_notify_queues", {"owner": {queue}})
+        await listener._handle_notify(json.dumps(event))
+        assert queue.get_nowait()["request_id"] == "request"
+        assert queue.empty()
+
+    assert pushes == ["live"]
+    assert records == [("live", "NOTIFICATION_SENT")]
+    assert claims == ["live", "live"]
+    assert caplog.text.count("consent.delivery_claim_won kind=") == 2
+    assert caplog.text.count("consent.push_skipped reason=background_push_disabled") == 1
+
+
+@pytest.mark.asyncio
+async def test_consent_timeout_job_follows_posture_not_push_switch(monkeypatch):
+    import os
+
+    from api import consent_listener as listener
+
+    emitted = []
+    pruned = []
+
+    class FakeConsentDB:
+        async def emit_timeout_events(self):
+            emitted.append(os.getenv("HUSHH_TRAFFIC_POSTURE"))
+            return 1
+
+    async def fake_prune():
+        pruned.append(os.getenv("HUSHH_TRAFFIC_POSTURE"))
+
+    sleep_calls = 0
+
+    async def one_tick(_seconds):
+        nonlocal sleep_calls
+        sleep_calls += 1
+        if sleep_calls > 1:
+            raise asyncio.CancelledError
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ONE_BACKGROUND_PUSH_DISABLED", "true")
+    monkeypatch.setattr("hushh_mcp.services.push_serving.awaiting_traffic", lambda: True)
+    monkeypatch.setattr("hushh_mcp.services.consent_db.ConsentDBService", FakeConsentDB)
+    monkeypatch.setattr(listener, "prune_delivery_claims", fake_prune)
+    monkeypatch.setattr(listener.asyncio, "sleep", one_tick)
+
+    # Live posture with push disabled (and awaiting_traffic=True) still emits TIMEOUT.
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "live")
+    sleep_calls = 0
+    await listener._timeout_job_loop()
+    assert emitted == ["live"]
+    assert pruned == ["live"]
+    assert listener._timeout_job_allowed() is True
+
+    # Non-live Production posture (stage_dark) emits zero TIMEOUT events.
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    sleep_calls = 0
+    await listener._timeout_job_loop()
+    assert emitted == ["live"]
+    assert pruned == ["live"]
+    assert listener._timeout_job_allowed() is False
+
+    # Unset/unknown Production posture also fails closed.
+    monkeypatch.delenv("HUSHH_TRAFFIC_POSTURE", raising=False)
+    assert listener._timeout_job_allowed() is False
+
+
 async def test_answer_doorbell_claim_is_global_and_participant_bound(monkeypatch):
     from api import consent_listener
 

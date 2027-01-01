@@ -1203,7 +1203,8 @@ export function ConnectCirclesTab({
               type="button"
               variant="blue"
               size="compact"
-              className="h-11 min-h-11 w-full rounded-full text-[14px] font-semibold text-white"
+              data-connect-role="action"
+              className="h-11 min-h-11 w-full rounded-full text-white"
               showRipple
               onClick={() => go({ action: "create-circle" })}
               data-testid="connect-circle-create"
@@ -1215,7 +1216,8 @@ export function ConnectCirclesTab({
               type="button"
               variant="none"
               size="compact"
-              className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+              data-connect-role="action"
+              className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
               showRipple={false}
               onClick={() => go({ action: "join-circle" })}
               data-testid="connect-circle-join"
@@ -1264,7 +1266,7 @@ export function ConnectCirclesTab({
               {ownedGroups.map(group => (
                 <section key={group.label.toLocaleLowerCase()} aria-label={`${group.label} circles`}>
                   <div className={styles.circleSectionLabel}>
-                    <h3>{group.label}</h3>
+                    <h3 data-connect-role="section">{group.label}</h3>
                     {group.custom && customTypesSupported ? (
                       <Button type="button" variant="plain" size="icon-touch"
                         aria-label={`Delete ${group.label} type`} disabled={busy}
@@ -1281,14 +1283,15 @@ export function ConnectCirclesTab({
             </section>
           ) : noSearchMatches ? (
             <div className="mt-6 py-6 text-center" data-testid="connect-circle-no-match">
-              <h3 className="text-[15px] font-medium text-foreground">
+              <h3 data-connect-role="section" className="text-foreground">
                 No circles match
               </h3>
               <Button
                 type="button"
                 variant="none"
                 size="compact"
-                className="mt-3 h-11 min-h-11 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+                data-connect-role="action"
+                className="mt-3 h-11 min-h-11 rounded-full border border-[#D1D1D6] bg-white px-5 text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
                 onClick={() => setCircleQuery("")}
                 data-testid="connect-circle-clear-search"
               >
@@ -1297,12 +1300,12 @@ export function ConnectCirclesTab({
             </div>
           ) : (
             <div className="mt-6 py-5 text-center">
-              <h3 className="text-[14px] font-semibold">
+              <h3 data-connect-role="section" className="text-foreground">
                 {joined.length
                   ? "No circles created yet."
                   : "Make a circle"}
               </h3>
-              <p className="mt-1 text-[12px] text-muted-foreground">
+              <p data-connect-role="description" className="mt-1 text-muted-foreground">
                 Bring together people you choose.
               </p>
             </div>
@@ -1310,7 +1313,7 @@ export function ConnectCirclesTab({
           {joined.length && !noSearchMatches ? (
             <section data-testid="connect-circle-group-joined">
               <div className={styles.circleSectionLabel}>
-                <h3>Joined</h3>
+                <h3 data-connect-role="section">Joined</h3>
               </div>
               <div
                 className={`${CONNECT_CIRCLE_GRID_CLASSNAME} ${styles.circleGroup}`}

@@ -20,6 +20,9 @@ class _FakeSQLResult:
     def fetchall(self):
         return self._rows
 
+    def scalar(self):
+        return next(iter(self._rows[0].values())) if self._rows else None
+
 
 class _FakeSQLConnection:
     def __init__(self, db):
@@ -225,6 +228,9 @@ class _FakeSQLConnection:
                 )
             return _FakeSQLResult(rows=[{"method": incoming["method"]}], rowcount=1)
 
+        if "from internal_access_events" in sql:
+            return _FakeSQLResult(rows=[], rowcount=0)  # This account was never reset.
+
         raise RuntimeError(f"Unsupported SQL in fake engine: {sql}")
 
 
@@ -384,6 +390,9 @@ class _FakeDb:
 
     def table(self, name):
         return _FakeQuery(self.db, name)
+
+    def execute_raw(self, _sql, _params):
+        return _FakeResponse([])  # This account was never reset.
 
 
 @pytest.mark.asyncio

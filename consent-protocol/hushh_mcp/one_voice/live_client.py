@@ -37,6 +37,7 @@ class LiveEvent:
     go_away_seconds: int | None = None
     activity_source: str | None = None  # voice_activity | vad_signal
     same_message_input_transcript: bool = False
+    usage: dict[str, int] | None = None
 
 
 class LiveSessionPort(Protocol):
@@ -267,9 +268,75 @@ def translate_message(message: Any) -> list[LiveEvent]:
                 else None
             )
         events.append(LiveEvent(kind="go_away", go_away_seconds=seconds))
+    usage_meta = getattr(message, "usage_metadata", None)
+    if usage_meta is not None:
+        extracted = _extract_live_usage_metadata(usage_meta)
+        if extracted:
+            events.append(LiveEvent(kind="usage", usage=extracted))
     if not events:
         events.append(LiveEvent(kind="other"))
     return events
+
+
+def _extract_live_usage_metadata(usage: Any) -> dict[str, int]:
+    """Extract input/output audio and text token counts from Gemini Live usage_metadata."""
+    audio_in = 0
+    audio_out = 0
+    text_in = 0
+    text_out = 0
+
+    def _collect(details: Any, *, is_output: bool) -> bool:
+        nonlocal audio_in, audio_out, text_in, text_out
+        found = False
+        for item in details or ():
+            modality = str(
+                getattr(getattr(item, "modality", None), "value", getattr(item, "modality", ""))
+                or ""
+            ).upper()
+            count = getattr(item, "token_count", None)
+            if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+                continue
+            found = True
+            if "AUDIO" in modality:
+                if is_output:
+                    audio_out += count
+                else:
+                    audio_in += count
+            else:
+                if is_output:
+                    text_out += count
+                else:
+                    text_in += count
+        return found
+
+    prompt_detailed = _collect(getattr(usage, "prompt_tokens_details", None), is_output=False)
+    response_detailed = _collect(
+        getattr(usage, "response_tokens_details", None)
+        or getattr(usage, "candidates_tokens_details", None),
+        is_output=True,
+    )
+    if not prompt_detailed:
+        prompt_total = getattr(usage, "prompt_token_count", None)
+        if (
+            isinstance(prompt_total, int)
+            and not isinstance(prompt_total, bool)
+            and prompt_total > 0
+        ):
+            text_in += prompt_total
+    if not response_detailed:
+        resp_total = getattr(usage, "response_token_count", None) or getattr(
+            usage, "candidates_token_count", None
+        )
+        if isinstance(resp_total, int) and not isinstance(resp_total, bool) and resp_total > 0:
+            text_out += resp_total
+    if audio_in or audio_out or text_in or text_out:
+        return {
+            "audio_in_tokens": audio_in,
+            "audio_out_tokens": audio_out,
+            "text_in_tokens": text_in,
+            "text_out_tokens": text_out,
+        }
+    return {}
 
 
 @asynccontextmanager

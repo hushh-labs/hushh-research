@@ -68,11 +68,11 @@ describe("FeedRow", () => {
     const { container } = render(<FeedRow item={feedItem()} onOpen={() => {}} />);
 
     expect(
-      screen.getAllByText(/^\d{2}:\d{2}\s?[AP]M$/i).length,
+      screen.getAllByText(/^\d{1,2}:\d{2}\s?[AP]M$/i).length,
     ).toBeGreaterThan(0);
     expect(screen.getByText("A routine location share.")).toBeInTheDocument();
     expect(container.querySelector('[data-slot="feed-event-time"]')?.parentElement)
-      .toHaveClass("items-center");
+      .toHaveAttribute("data-slot", "feed-row-trailing");
     expect(screen.getByTestId("feed-row").querySelector("[data-person-row-action]")?.parentElement)
       .toHaveClass("min-h-[64px]");
   });
@@ -124,18 +124,28 @@ describe("FeedRow", () => {
     );
     expect(container.querySelector('[data-slot="avatar"]')).toHaveAttribute(
       "data-avatar-size",
-      "compact",
+      "comfortable",
     );
     expect(screen.getByText("MG")).toHaveAttribute("aria-hidden", "true");
   });
 
-  it("keeps Location's source icon and label when a person has a photo", () => {
+  it("shows the person on a Location row, with the source as a badge and a label", () => {
     const { container } = render(<FeedRow item={feedItem({ metadata: {
       person: { displayName: "Ankit", photoUrl: "https://example.test/ankit.png" },
     } })} onOpen={() => {}} />);
     expect(screen.getByText("Location")).toBeInTheDocument();
-    expect(container.querySelector('[data-slot="feed-domain-icon"] svg')).not.toBeNull();
-    expect(container.querySelector('[data-slot="avatar"]')).toBeNull();
+    expect(container.querySelector('[data-slot="avatar"]')).toHaveAttribute("data-photo-url", "https://example.test/ankit.png");
+    expect(container.querySelector('[data-slot="feed-source-badge"] svg')).not.toBeNull();
+  });
+
+  it("leads with the time inside a repeated row and still opens its own item", () => {
+    const onOpen = vi.fn();
+    const item = feedItem();
+    const { container } = render(<FeedRow item={item} nested openable onOpen={onOpen} />);
+    expect(container.querySelector('[data-slot="settings-row-title"]')).toHaveTextContent(/\d{1,2}:\d{2}\s?[AP]M$/i);
+    expect(screen.queryByText("A routine location share.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open Someone shared location, \d/ }));
+    expect(onOpen).toHaveBeenCalledWith(item);
   });
 
   it("shows the unread dot when the item is unread", () => {

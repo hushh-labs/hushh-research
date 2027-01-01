@@ -19,6 +19,8 @@ const STRUCTURED_REVIEW_TOOLS = new Set([
   "propose_drive_share",
   "propose_drive_bulk_share",
 ]);
+// The secure login cards show under One's reply while it answers, under the id history restores them with.
+const VAULT_LOGIN_CARD_TOOLS = new Set(["show_save_login_card", "show_share_login_card"]);
 const MAIL_DRAFT_TOOLS = new Set([
   "open_gmail_email_draft",
   "open_gmail_reply_draft",
@@ -212,6 +214,19 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
             ...existing,
             { id: entryId, callId, toolName, response: payload },
           ];
+        }
+      }
+      continue;
+    }
+    if (output.sessionId && typeof response?.name === "string" && VAULT_LOGIN_CARD_TOOLS.has(response.name)) {
+      const payload = object(response.response);
+      if (payload) {
+        const callId = typeof response.id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(response.id)
+          ? response.id : null;
+        const entryId = callId ? `${rawEventId}:${callId}` : `${rawEventId}:${response.name}:${partIdx}`;
+        const existing = structuredToolResponses ?? [];
+        if (!existing.some((item) => item.id === entryId)) {
+          structuredToolResponses = [...existing, { id: entryId, toolName: response.name, response: payload }];
         }
       }
       continue;

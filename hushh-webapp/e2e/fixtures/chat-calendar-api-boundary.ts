@@ -4,10 +4,10 @@ export * from "./mail-workspace-boundaries";
 export class ApiService {
   static async apiFetch(_path: string, init: RequestInit) {
     const { items } = JSON.parse(String(init.body)) as { items: { ref: string; response: string; scope: string; attempt: number }[] };
+    if (items.some((item) => item.response === "needsAction")) return new Response(null, { status: 422 });
     return Response.json({
       results: items.map((item) => ({
         ref: item.ref, scope: item.scope, response: item.response, status: item.response, attempt: item.attempt,
-        ...(item.response === "needsAction" ? { undoes: "accepted" } : { undo_until: Math.floor(Date.now() / 1000) + 600 }),
       })),
     });
   }

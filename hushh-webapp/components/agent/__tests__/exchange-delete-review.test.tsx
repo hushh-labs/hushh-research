@@ -30,21 +30,31 @@ function openReview(overrides: Partial<Options> = {}) {
 }
 
 describe("One exchange deletion review", () => {
-  it("explains history, future context and durable memory before deleting the selected exchange", () => {
+  it("keeps the prompt simple and reveals history and memory details under Learn more", () => {
     const { dialog, onDelete } = openReview();
-    expect(dialog).toHaveAccessibleName("Delete this exchange?");
-    expect(dialog).toHaveAccessibleDescription(/chat history.*context One uses for future replies.*Saved memories stay in Memory.*Completed actions won’t be undone/);
+    expect(dialog).toHaveAccessibleName("Delete this message?");
+    expect(dialog).toHaveAccessibleDescription(/Removes your message and One’s reply.*This can’t be undone/);
+    expect(within(dialog).queryByTestId("exchange-delete-details")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Learn more" }));
+    expect(within(dialog).getByTestId("exchange-delete-details")).toHaveTextContent(
+      /chat history and future context.*Saved memories stay in Memory.*Completed actions won’t be undone/,
+    );
     expect(onDelete).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete exchange" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledExactlyOnceWith("reply-a");
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("does not promise remote deletion for a chat without a conversation ID", () => {
     const { dialog, onDelete } = openReview({ conversationId: null });
-    expect(dialog).toHaveAccessibleDescription(/only removes the exchange from this screen.*may still appear in chat history/);
-    expect(within(dialog).queryByRole("button", { name: "Delete exchange" })).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from view" }));
+    expect(dialog).toHaveAccessibleName("Remove from this screen?");
+    expect(dialog).toHaveAccessibleDescription(/Hides this message from this screen only/);
+    expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Learn more" }));
+    expect(within(dialog).getByTestId("exchange-delete-details")).toHaveTextContent(
+      /still appear in chat history/,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     expect(onDelete).toHaveBeenCalledExactlyOnceWith("reply-a");
   });
 
@@ -77,7 +87,7 @@ describe("One exchange deletion review", () => {
     const { dialog, onDelete } = openReview({ isCurrent: () => current });
     if (change === "vault") advanceVaultSessionEpoch();
     else current = false;
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete exchange" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(onDelete).not.toHaveBeenCalled();
   });
 });

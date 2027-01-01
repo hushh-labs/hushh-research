@@ -23,11 +23,12 @@ export function PortfolioReportAction({ model, source, period, disabled, busy, o
   sharingSource?: FinanceSource; presentation?: FinancePortfolioPresentation;
   className?: string;
 }) {
-  const [localOpen, setLocalOpen] = useState(false);
   const [localSharing, setLocalSharing] = useState(false);
-  const open = presentation ? presentation.view === "report" : localOpen;
+  const open = presentation?.view === "report";
   const sharing = presentation ? presentation.view === "share" : localSharing;
-  const setOpen = (value: boolean) => presentation ? presentation.change(value ? "report" : null) : setLocalOpen(value);
+  const setOpen = (value: boolean) => {
+    presentation?.change(value ? "report" : null);
+  };
   const setSharing = (value: boolean) => presentation ? presentation.change(value ? "share" : null) : setLocalSharing(value);
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/");
   const params = useSearchParams();
@@ -42,11 +43,11 @@ export function PortfolioReportAction({ model, source, period, disabled, busy, o
       <ShellActionSurface
         variant="icon"
         className={className}
-        aria-label="Share portfolio PDF"
-        title="Share portfolio PDF"
+        aria-label="Export portfolio PDF"
+        title="Export portfolio PDF"
         data-voice-control-id="share_portfolio_pdf"
         disabled={disabled || busy}
-        onClick={() => setOpen(true)}
+        onClick={onExport}
       >
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
       </ShellActionSurface>

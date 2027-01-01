@@ -114,7 +114,7 @@ class _Calendar:
                         "organizer": True,
                         "responseStatus": "accepted",
                     },
-                    {"email": "owner@example.com", "self": True, "responseStatus": "accepted"},
+                    {"email": "owner@example.com", "self": True, "responseStatus": "needsAction"},
                 ],
             }
         }
@@ -249,7 +249,7 @@ def test_a_hold_that_cannot_be_placed_stops_everything_before_any_decline_or_mai
     assert "nothing was declined or sent" in result["calendar_error"]
     assert result["hold"]["state"] == "failed"
     assert flow.calendar.order() == ["POST"] and not flow.mail.sends
-    assert flow.calendar.events["event/id"]["attendees"][1]["responseStatus"] == "accepted"
+    assert flow.calendar.events["event/id"]["attendees"][1]["responseStatus"] == "needsAction"
 
 
 def test_a_decline_that_definitely_did_not_happen_gives_the_time_back(flow):
@@ -311,14 +311,17 @@ def test_a_hold_switched_off_after_review_stops_before_any_decline_or_mail(flow,
     assert result["calendar"] == "failed" and result["email"] == "not_sent"
     assert "nothing was declined or sent" in result["calendar_error"]
     assert not flow.calendar.order() and not flow.mail.sends and not flow.db.holds()
-    assert flow.calendar.events["event/id"]["attendees"][1]["responseStatus"] == "accepted"
+    assert flow.calendar.events["event/id"]["attendees"][1]["responseStatus"] == "needsAction"
 
 
 def test_switching_holds_off_never_stops_cleanup_of_holds_already_placed(flow, monkeypatch):
     from datetime import timedelta
 
+    other = copy.deepcopy(flow.calendar.events["event/id"])
+    other["id"] = "another"
+    flow.calendar.events["another"] = other
     placed = _confirm(flow, _review(flow))["hold"]
-    second = _confirm(flow, _review(flow, date="2030-10-16"))["hold"]
+    second = _confirm(flow, _review(flow, event_id="another", date="2030-10-16"))["hold"]
     assert {placed["state"], second["state"]} == {"active"}
     monkeypatch.setenv("CALENDAR_HOLDS_ENABLED", "false")
 

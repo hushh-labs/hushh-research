@@ -1,5 +1,5 @@
 "use client";
-import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
+import { OwnerPodEnrollmentError, userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { MemoryShareReview } from "@/components/agent/memory-share-review";
 import { isMemoryShare, memoryShareProposal, reviewedShare, stillSaved, type ShareSelection } from "@/lib/agent/memory-share";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
@@ -86,7 +86,7 @@ import {
   type PkmSaveReceipt,
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
-import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { composeAgentPkmContextWithBoundary } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
@@ -406,6 +406,8 @@ import { SecureCardAddForm } from "@/components/wallet/secure-card-add-form";
 import { SecureCardReveal } from "@/components/wallet/secure-card-reveal";
 import walletPresentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import { SecretCaptureCard } from "@/components/secrets/secret-capture-card";
+import { VaultLoginSaveCard } from "@/components/secrets/login-cards/vault-login-save-card";
+import { forgetLoginCardPrefills, loginOfferFromTypedText, stageLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { isTranscriptLayoutShift, type ScrollSample } from "@/lib/agent/transcript-layout-shift";
@@ -941,7 +943,7 @@ import {
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
 import { ChatOpeningPlaceholder } from "@/components/agent/chat-opening-placeholder";
-import { CHAT_JUMP_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
+import { CHAT_JUMP_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, ONE_CHAT_MUSE_CARD_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
 import {
   ChatAuxiliarySectionErrorBoundary,
   StructuredExperienceErrorBoundary,
@@ -1856,10 +1858,13 @@ export function settleCalendarProposalSurfacesInMessages(
     if (options.messageId && message.id !== options.messageId && !hasValidProposalId) {
       return message;
     }
+    const scoped = options.messageId && message.id !== options.messageId
+      ? { ...options, surfaceId: undefined }
+      : options;
     let messageChanged = false;
     let nextNativeSurfaces = message.nativeSurfaces;
     if (message.nativeSurfaces?.size) {
-      const settledMap = settleCalendarProposalSurfacesInMap(message.nativeSurfaces, options);
+      const settledMap = settleCalendarProposalSurfacesInMap(message.nativeSurfaces, scoped);
       if (settledMap.changed) {
         nextNativeSurfaces = settledMap.surfaces;
         matchedSurface ??= settledMap.matchedSurface;
@@ -1874,7 +1879,7 @@ export function settleCalendarProposalSurfacesInMessages(
         const settled = settleSingleA2uiSurface(
           entry.experience.surfaceId,
           entry.experience.surface,
-          options,
+          scoped,
         );
         if (!settled) return entry;
         expChanged = true;
@@ -1892,10 +1897,22 @@ export function settleCalendarProposalSurfacesInMessages(
         messageChanged = true;
       }
     }
+    let structuredExperience = message.structuredExperience;
+    if (structuredExperience?.type === "one.a2ui_surface.v1") {
+      const settled = settleSingleA2uiSurface(
+        structuredExperience.surfaceId, structuredExperience.surface, scoped,
+      );
+      if (settled) {
+        matchedSurface ??= structuredExperience.surface;
+        structuredExperience = { ...structuredExperience, surface: settled };
+        messageChanged = true;
+      }
+    }
     if (!messageChanged) return message;
     changed = true;
     return {
       ...message,
+      structuredExperience,
       nativeSurfaces: nextNativeSurfaces,
       structuredExperiences: nextStructuredExperiences,
     };
@@ -2409,6 +2426,8 @@ export function AgentChatWorkspace({
     setQueuedDeliveryUnconfirmed(false);
     // Another chat, a new chat, another owner or a lock: no card crosses over.
     dropPendingAppActions();
+    // Nor does a password typed for a login card in the chat that just closed.
+    forgetLoginCardPrefills();
   }));
   const pendingChatKeyRetryRef = useRef<{
     text: string;
@@ -2692,8 +2711,14 @@ export function AgentChatWorkspace({
   const [refreshingHistoryList, setRefreshingHistoryList] = useState(false);
   const [historyReadyForSlot, setHistoryReadyForSlot] = useState(() => historyListOwner.current !== null);
   const historyReadyForSlotRef = useRef(historyListOwner.current !== null);
-  const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
+  const [slotHistoryFailure, setSlotHistoryFailure] = useState<{ enrollmentMessage: string | null } | null>(null);
+  const slotHistoryFailed = slotHistoryFailure !== null;
+  const slotHistoryEnrollmentMessage = slotHistoryFailure?.enrollmentMessage ?? null;
   const slotHistoryFailedRef = useRef(false);
+  const setSlotHistoryFailed = useCallback((failed: boolean, enrollmentMessage: string | null = null) => {
+    slotHistoryFailedRef.current = failed;
+    setSlotHistoryFailure(failed ? { enrollmentMessage } : null);
+  }, []);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
   const lastSlotHistoryRetryRef = useRef(0);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
@@ -5056,7 +5081,6 @@ export function AgentChatWorkspace({
       historyReadyForSlotRef.current = nextHistoryReady;
       setHistoryReadyForSlot(nextHistoryReady);
       if (!transcriptPending) {
-        slotHistoryFailedRef.current = false;
         setSlotHistoryFailed(false);
       }
       if (!alreadyReadyForOwner && !slotHistoryFailedRef.current) {
@@ -5064,7 +5088,7 @@ export function AgentChatWorkspace({
       }
       return true;
     },
-    [restoreHistoryConversation],
+    [restoreHistoryConversation, setSlotHistoryFailed],
   );
 
   const lastWorkspaceIdentityRef = useRef<{
@@ -5199,7 +5223,6 @@ export function AgentChatWorkspace({
     setHistoryReadyForSlot(false);
     setRefreshingHistoryList(false);
     setRestoringHistoryList(false);
-    slotHistoryFailedRef.current = false;
     setSlotHistoryFailed(false);
     historyRestoreEpochRef.current += 1;
     const shouldSkipInitialHistoryLoad = skipInitialHistoryLoadRef.current;
@@ -5223,6 +5246,7 @@ export function AgentChatWorkspace({
     updateRunningAppCards,
     abortAgentTurnWork,
     applyCachedHistorySnapshot,
+    setSlotHistoryFailed,
     clearTranscriptProgrammaticScroll,
     isVaultUnlocked,
     updateConversationId,
@@ -5284,7 +5308,6 @@ export function AgentChatWorkspace({
     setIsOneStreamDraft(keepOneStreamDraft);
     updateConversationId(preservedConversationId);
     setMessages([createGreetingMessage()]);
-    slotHistoryFailedRef.current = false;
     setSlotHistoryFailed(false);
     setIsChatLoading(false);
     setIsStreaming(false);
@@ -5332,6 +5355,7 @@ export function AgentChatWorkspace({
     setInput,
     setLongPromptAttachment,
     setComposerExpanded,
+    setSlotHistoryFailed,
   ]);
 
   const updateWorkspaceMessage = (
@@ -5375,7 +5399,7 @@ export function AgentChatWorkspace({
       setVisualTurn((current) => {
         if (!current?.nativeVisual?.surfaces.size) return current;
         const settledMap = settleCalendarProposalSurfacesInMap(current.nativeVisual.surfaces, {
-          surfaceId: input.surfaceId,
+          surfaceId: current.nativeVisual.assistantMessageId === input.messageId ? input.surfaceId : undefined,
           proposalId: input.proposalId,
           status: input.status,
           confirmationMessage: input.message,
@@ -7313,7 +7337,6 @@ export function AgentChatWorkspace({
       setRestoringHistoryList(false);
       historyReadyForSlotRef.current = true;
       setHistoryReadyForSlot(true);
-      slotHistoryFailedRef.current = false;
       setSlotHistoryFailed(false);
       return;
     }
@@ -7473,13 +7496,13 @@ export function AgentChatWorkspace({
       }
     };
 
+    let settled = false;
     const loadRecentConversation = async () => {
       if (skipInitialHistoryLoadRef.current) {
         skipInitialHistoryLoadRef.current = false;
         historyLoadKeyRef.current = loadKey;
         historyReadyForSlotRef.current = true;
         setHistoryReadyForSlot(true);
-        slotHistoryFailedRef.current = false;
         setSlotHistoryFailed(false);
         return;
       }
@@ -7487,7 +7510,6 @@ export function AgentChatWorkspace({
       if (!restoreCurrent()) return;
       if (!silentFailedRetry) {
         if (!cached && !historyReadyForSlotRef.current) setIsLoadingHistory(true);
-        slotHistoryFailedRef.current = false;
         setSlotHistoryFailed(false);
       }
       let retainedCache = false;
@@ -7517,7 +7539,6 @@ export function AgentChatWorkspace({
             retainedCache = true;
             historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
-            slotHistoryFailedRef.current = false;
             setSlotHistoryFailed(false);
             setIsLoadingHistory(false);
             // A fresh settled thread needs no network request. Watched turns
@@ -7542,18 +7563,20 @@ export function AgentChatWorkspace({
             if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) throw new AgentChatHistoryInvalidatedError();
             historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
-            slotHistoryFailedRef.current = false;
             setSlotHistoryFailed(false);
             break;
           } catch (error) {
             if (!(error instanceof AgentChatHistoryInvalidatedError) || attempt === 3 || !restoreCurrent()) throw error;
           }
         }
-      } catch {
+      } catch (error) {
         if (restoreCurrent() && !retainedCache && !historyReadyForSlotRef.current) {
-          historyLoadKeyRef.current = null;
-          slotHistoryFailedRef.current = true;
-          setSlotHistoryFailed(true);
+          const enrollmentMessage = error instanceof ChatEnrollmentRefusal
+            ? error.message
+            : error instanceof OwnerPodEnrollmentError ? new ChatEnrollmentRefusal(error).message : null;
+          historyLoadKeyRef.current = enrollmentMessage ? loadKey : null;
+          settled = true;
+          setSlotHistoryFailed(true, enrollmentMessage);
         }
       } finally {
         // A user turn can supersede the snapshot without cancelling this read.
@@ -7567,7 +7590,6 @@ export function AgentChatWorkspace({
     setRestoringHistoryList(true);
     // The history service coalesces the vault warmup and encrypted read.
     // Start in this effect, without a timer or an unrelated OAuth round trip.
-    let settled = false;
     void loadRecentConversation().finally(() => {
       settled = true;
       if (!cancelled) setRestoringHistoryList(false);
@@ -7579,7 +7601,7 @@ export function AgentChatWorkspace({
       }
       setRestoringHistoryList(false);
     };
-  }, [hasChatAccess, recoveryInspectionPending, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
+  }, [hasChatAccess, recoveryInspectionPending, restoreHistoryConversation, restorePendingMcpReviews, setSlotHistoryFailed, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
 
   // A restored connector step carries only its opaque id. Label it with the
   // owner's own connector name from the vault, as the live row did; the
@@ -12826,6 +12848,24 @@ export function AgentChatWorkspace({
       const toldEmailDraft = options.calendarMeeting ? null : pendingEmailDraftContext(Boolean(
         pendingAppActionsRef.current.length || pendingSpecialistDirectiveRef.current || openAsks().length));
       const openReply = onlyOpenReply(toldEmailDraft);
+      const rawMemoryText = agentPkmContext.text || "";
+      // Strictly bind the policy paired at capture time (explicit {} fail-closed if absent; never read a later cache).
+      const turnPageSensitivity = agentPkmContext.pageSensitivity ?? {};
+      const liveMirrorBlock = agentPkmContext.liveMirrorText ?? "";
+      const memoryWithoutMirror =
+        liveMirrorBlock && rawMemoryText.endsWith(liveMirrorBlock)
+          ? rawMemoryText.slice(0, rawMemoryText.length - liveMirrorBlock.length).trimEnd()
+          : rawMemoryText;
+      const composedPkm = composeAgentPkmContextWithBoundary({
+        receipt: [latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
+          memoryRemovalForAgent(turnConversationId)].filter(Boolean).join("\n\n"),
+        memory: memoryWithoutMirror, liveMirror: liveMirrorBlock, events: peekLiveActivity(userId), now: Date.now(),
+        // v2 owners: raw unsaved turns from other chats are not injected; the
+        // single memory.md is the only long-term memory a fresh chat reads.
+        pendingTurns: isMemoryV2Markdown(peekMarkdownMemory(userId)?.markdown)
+          ? []
+          : chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
+      });
       const streamResult = await streamAgentChat({
         userId,
         message: text,
@@ -12839,16 +12879,9 @@ export function AgentChatWorkspace({
         vaultKey: vaultKeyRef.current ?? "",
         loadConnectorConfigurations,
         // Receipt, Soul.md (or the memory-unavailable status), today's activity, then the Live Mirror block, last.
-        pkmContext: composeAgentPkmContext({
-          receipt: [latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
-            memoryRemovalForAgent(turnConversationId)].filter(Boolean).join("\n\n"),
-          memory: agentPkmContext.text || "", events: peekLiveActivity(userId), now: Date.now(),
-          // v2 owners: raw unsaved turns from other chats are not injected; the
-          // single memory.md is the only long-term memory a fresh chat reads.
-          pendingTurns: isMemoryV2Markdown(peekMarkdownMemory(userId)?.markdown)
-            ? []
-            : chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
-        }),
+        pkmContext: composedPkm.text,
+        ...(composedPkm.memoryEnd !== undefined ? { pkmMemoryEnd: composedPkm.memoryEnd } : {}),
+        ...(turnPageSensitivity ? { pkmPageSensitivity: turnPageSensitivity } : {}),
         emailMemoryProjection: projectEmailMemoryMdFromRam(userId, () =>
           chatSessionRef.current.isCurrent(chatEpoch) && !streamAbortController.signal.aborted),
         // Settings style choices ride beside the packet, never inside it.
@@ -16185,6 +16218,27 @@ export function AgentChatWorkspace({
     onRefused?: (reason?: GuardedTurnRefusalReason) => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
+    // A password typed into the message box stays on this device: no turn to One, no memory
+    // capture. One answers here and offers the secure save card, filled from what was typed.
+    const typedLogin = ownWords && !fromPaste && !attachments.length && !mediaAttachments.length && applicationOwnerId
+      ? loginOfferFromTypedText(typedText)
+      : null;
+    if (typedLogin && applicationOwnerId) {
+      const offerId = `chat-login:${crypto.randomUUID()}`;
+      stageLoginCardPrefill(offerId, { ownerUserId: applicationOwnerId, username: typedLogin.username, password: typedLogin.password });
+      echoTypedReply(typedLogin.shownText, "login-kept");
+      const answerId = `msg-${Date.now()}-login-card-${crypto.randomUUID()}`;
+      appendMessage({
+        id: answerId,
+        role: "assistant",
+        text: "Please don't type passwords in chat. I kept this one off the chat and out of memory. Check it below and tap Save to Vault.",
+        ...stampNow(),
+        status: "done",
+        renderAsPlainAssistantMessage: true,
+      });
+      setWalletWidgets((current) => [...current, { id: offerId, anchorMessageId: answerId, kind: "login_save", offerId, website: typedLogin.website }]);
+      return true;
+    }
     const screened = keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
     // Keep the cancellation boundary for a reply that may decide a pending card.
     const reviewing = pendingAppActionsRef.current.length || pendingMcpReviewsRef.current.length ||
@@ -17648,9 +17702,7 @@ export function AgentChatWorkspace({
               <div
                 data-testid="open-ended-timeline-item"
                 data-open-ended-closed={closed ? "true" : undefined}
-                className={closed
-                  ? "overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/50 bg-card/75 dark:bg-white/[0.03]"
-                  : undefined}
+                className={closed ? ONE_CHAT_MUSE_CARD_CLASSNAME : undefined}
               >
                 {card}
               </div>
@@ -18139,7 +18191,7 @@ export function AgentChatWorkspace({
   });
 
   useEffect(() => {
-    if (!hasChatAccess || isPuppySurface || !applicationOwnerId || !vaultOwnerToken) {
+    if (!hasChatAccess || isPuppySurface || !applicationOwnerId || !vaultOwnerToken || slotHistoryEnrollmentMessage) {
       activeMirrorRef.current?.controller.abort();
       activeMirrorRef.current = null;
       activeRemoteRunsRef.current.clear();
@@ -18168,7 +18220,7 @@ export function AgentChatWorkspace({
       activeMirrorRef.current = null;
       activeRemoteRunsRef.current.clear();
     };
-  }, [applicationOwnerId, authSessionGeneration, hasChatAccess, isPuppySurface, vaultOwnerToken, vaultSessionEpoch]);
+  }, [applicationOwnerId, authSessionGeneration, hasChatAccess, isPuppySurface, slotHistoryEnrollmentMessage, vaultOwnerToken, vaultSessionEpoch]);
 
   useEffect(() => {
     if (
@@ -19174,6 +19226,8 @@ export function AgentChatWorkspace({
           </ul>
         ) : null}
       </div>
+    ) : widget.kind === "login_save" ? (
+      <VaultLoginSaveCard key={widget.id} offerId={widget.offerId} website={widget.website} live />
     ) : widget.kind === "add" ? (
       <SecureCardAddForm
         artworkEnabled={false}
@@ -20358,7 +20412,7 @@ export function AgentChatWorkspace({
                         key={`rolled-open-ended-${rolledReq.requestId}`}
                         role="note"
                         data-testid="open-ended-rolled-receipt"
-                        className="my-1.5 flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/45 bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
+                        className={`my-1.5 flex min-h-[42px] items-center justify-between gap-2 px-4 py-2 text-xs text-muted-foreground ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
                       >
                         <span className="min-w-0 break-words font-medium text-foreground/85">
                           {rolledReq.requesterDisplayName?.trim()
@@ -21092,10 +21146,13 @@ export function AgentChatWorkspace({
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
               >
               {slotHistoryFailed && !isPuppySurface && (!conversationOnScreen || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
-                <p>{calendarRestorePending
-                  ? "Your conversation could not be restored. Your Calendar selection is retained."
-                  : "Your conversation could not be restored."}</p>
-                <Button variant="secondary" disabled={isLoadingHistory} onClick={() => setSlotHistoryRetry(value => value + 1)}>Retry conversation</Button>
+                <p>
+                  {slotHistoryEnrollmentMessage ?? "Your conversation could not be restored."}
+                  {calendarRestorePending ? " Your Calendar selection is retained." : null}
+                </p>
+                {!slotHistoryEnrollmentMessage ? (
+                  <Button variant="secondary" disabled={isLoadingHistory} onClick={() => setSlotHistoryRetry(value => value + 1)}>Retry conversation</Button>
+                ) : null}
               </div> : null}
 
               {walletWidgets
@@ -21112,7 +21169,7 @@ export function AgentChatWorkspace({
                 : null}
 
               {requestChoice && requestChoice.isCurrent() ? (
-                <section aria-label="Choose a request" className="grid gap-2 rounded-2xl bg-card p-3">
+                <section aria-label="Choose a request" className={`grid gap-2 p-3 ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}>
                   {requestChoice.choices.map((choice, index) => (
                     <Button key={index} type="button" variant="subdued" className="min-h-11"
                       onClick={async () => {
@@ -22019,7 +22076,7 @@ export function AgentChatWorkspace({
                 <div
                   role="status"
                   data-testid="agent-inline-delivery-unconfirmed"
-                  className="my-2 flex min-h-[42px] items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.03] px-3.5 py-2 text-xs text-muted-foreground"
+                  className={`my-2 flex min-h-[42px] items-center justify-between gap-3 px-4 py-2 text-xs text-muted-foreground ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
                 >
                   <span>Delivery is unconfirmed. New messages are held until checked.</span>
                   <Button
@@ -22038,7 +22095,7 @@ export function AgentChatWorkspace({
                   data-testid="agent-web-update-inline"
                   role="status"
                   aria-live="polite"
-                  className="my-2 flex min-h-[42px] items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.025] px-3.5 py-2 text-xs text-foreground"
+                  className={`my-2 flex min-h-[42px] items-center justify-between gap-3 px-4 py-2 text-xs text-foreground ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
                 >
                   <span className="min-w-0 break-words font-medium text-muted-foreground">
                     New version of One ready

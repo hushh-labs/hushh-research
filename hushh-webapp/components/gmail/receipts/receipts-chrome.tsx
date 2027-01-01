@@ -72,7 +72,11 @@ export function ReceiptsHeader({
   );
 
   return (
-    <div className="space-y-4" data-testid="receipts-header">
+    <div
+      className="space-y-3"
+      data-testid="receipts-header"
+      data-top-extension-tight={dockTabsInTopBar ? "true" : undefined}
+    >
       <ReceiptBanner key={snapshot?.account_binding} snapshot={snapshot} />
       <div className={dockTabsInTopBar ? "flex items-center justify-between gap-3" : styles.viewBar}>
         <h2 id={headingId} className={dockTabsInTopBar ? cn(styles.pageTitle, "text-foreground") : "sr-only"}>
@@ -95,7 +99,7 @@ export function ReceiptsHeader({
         ) : null}
       </div>
       {dockTabsInTopBar ? (
-        <TopBarRouteExtension width="agent">
+        <TopBarRouteExtension width="agent" className="pb-0">
           <div data-top-chrome-collapse-consumer="">
             {tabs}
           </div>

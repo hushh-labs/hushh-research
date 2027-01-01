@@ -16,7 +16,7 @@ const UID = "uid-owner";
 
 const step = (operation: "reset" | "delete", user_id = UID) => ({
   kind: "account_lifecycle",
-  payload: { operation, user_id, issued_at_ms: 1, timeout_s: 180 },
+  payload: { operation, user_id, operation_id: "op", issued_at_ms: 1, timeout_s: 180 },
 });
 
 function deps(overrides: Partial<LifecycleStepDeps> = {}): LifecycleStepDeps & {
@@ -50,7 +50,9 @@ function deps(overrides: Partial<LifecycleStepDeps> = {}): LifecycleStepDeps & {
 
 describe("parseLifecycleStep", () => {
   it("accepts only the account_lifecycle kind with a known operation and an owner", () => {
-    expect(parseLifecycleStep(step("reset"))).toEqual({ operation: "reset", userId: UID });
+    expect(parseLifecycleStep(step("reset"))).toEqual({ operation: "reset", userId: UID, operationId: "op" });
+    // Without its operation, nobody can say which vault the person confirmed.
+    expect(parseLifecycleStep({ kind: "account_lifecycle", payload: { operation: "reset", user_id: UID } })).toBeNull();
     expect(parseLifecycleStep({ kind: "publish_location_envelopes", payload: {} })).toBeNull();
     expect(parseLifecycleStep({ kind: "account_lifecycle", payload: { operation: "wipe", user_id: UID } })).toBeNull();
     expect(parseLifecycleStep({ kind: "account_lifecycle", payload: { operation: "reset", user_id: " " } })).toBeNull();
@@ -105,6 +107,7 @@ describe("runAccountLifecycleStep — reset", () => {
     const out = await runAccountLifecycleStep(step("reset"), d);
     expect(out).toEqual({ status: "ok", payload: { outcome: "reset", operation: "reset" } });
     expect(d.calls).toEqual(["resolveAuth", "resetAccount", "afterReset"]);
+    expect(d.resetAccount).toHaveBeenCalledWith({ token: "HCT:held", operationId: "op", hasVault: true });
   });
 
   it("a 200 without the reset flag is unknown, and no cleanup runs", async () => {
@@ -119,6 +122,20 @@ describe("runAccountLifecycleStep — reset", () => {
     const out = await runAccountLifecycleStep(step("reset"), d);
     expect(out.payload.outcome).toBe("not_reset");
     expect(d.afterReset).not.toHaveBeenCalled();
+  });
+
+  it("a refusal before anything was erased is never reported as unknown", async () => {
+    const refuse = (code: string) =>
+      deps({ resetAccount: vi.fn(async () => { throw new ApiError("no", 409, { detail: { code } }); }) });
+    const busy = await runAccountLifecycleStep(step("reset"), refuse("ACCOUNT_RESET_BUSY"));
+    expect(busy.payload.outcome).toBe("not_reset");
+    const cloud = await runAccountLifecycleStep(
+      step("reset"),
+      refuse(ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING_CODE),
+    );
+    expect(cloud.payload.outcome).toBe("blocked_external");
+    const unexplained = await runAccountLifecycleStep(step("reset"), refuse("SOMETHING_ELSE"));
+    expect(unexplained.payload.outcome).toBe("unknown");
   });
 
   it("a lost response is unknown, never not_reset — the server decides", async () => {

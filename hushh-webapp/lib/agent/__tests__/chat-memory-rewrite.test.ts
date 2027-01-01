@@ -37,3 +37,45 @@ it("keeps the working path to one request", async () => {
   await expect(rewriteChatMemory(session, input)).resolves.toEqual({ markdown: "Saved" });
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it("accepts a real Python RewritePagedMemoryResponse pending_conflicts wire payload through Replace", async () => {
+  const { applyPendingMemoryConflictResolution, emptyMemoryV2 } = await import("@/lib/pkm/memory-v2");
+  const carDoc = `${emptyMemoryV2()}\n<!-- PAGE: about | folder: notes | updated: 2026-12-31 -->\n# About\n\n- Drives a Honda Civic\n- Speaks Hindi\n`;
+  // Exact snake_case JSON serialized by Python apply_v2_page_deltas + RewritePagedMemoryResponse.model_dump()
+  request.mockResolvedValue(
+    Response.json({
+      markdown: carDoc,
+      owner_requests: [
+        { page: "about", action: "correct", quote: "I sold my car yesterday", targets: ["Drives a Honda Civic"] },
+      ],
+      pending_conflicts: [
+        {
+          id: "about:347e4e699606:8643aaa4",
+          page: "about",
+          existing: "- Drives a Honda Civic",
+          proposed: "- Sold their car",
+          base_revision_hash: "s1:347e4e6996062e07",
+          base_updated: "2026-12-31",
+          question: 'Replace "Drives a Honda Civic" with "Sold their car" on about?',
+        },
+      ],
+    }),
+  );
+  const wire = await rewriteChatMemory(session, {
+    ...input,
+    currentMarkdown: carDoc,
+    messages: [{ id: "m-car", conversationId: "c", content: "I sold my car yesterday", role: "user" }],
+  });
+  expect(wire.pendingConflicts).toHaveLength(1);
+  const resolved = applyPendingMemoryConflictResolution({
+    currentMarkdown: carDoc,
+    conflict: wire.pendingConflicts![0]!,
+    decision: "replace",
+    now: new Date("2026-12-31T00:00:00Z"),
+  });
+  expect(resolved.ok).toBe(true);
+  if (resolved.ok) {
+    expect(resolved.markdown).toContain("- Sold their car");
+    expect(resolved.markdown).not.toContain("Drives a Honda Civic");
+  }
+});

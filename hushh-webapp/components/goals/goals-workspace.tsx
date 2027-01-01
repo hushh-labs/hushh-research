@@ -29,7 +29,7 @@ import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
 import { planningDisplay, accessEnded, onSavedCopy } from "@/lib/goals/planning-display";
 import { useAuth } from "@/hooks/use-auth";
-import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
+import { localTodayIso, type Goal, type GoalEntryKind, type GoalStatus, type GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import { propagateGoalTitleEdit } from "@/lib/goals/goal-edit-sync";
 import {
@@ -114,7 +114,7 @@ function GoalsTopTabBar({
   onTabChange: (next: "goals" | "tasks") => void;
 }) {
   return (
-    <TopBarRouteExtension width="agent">
+    <TopBarRouteExtension width="agent" className="pb-0">
       <div data-top-chrome-collapse-consumer="">
         <TopShellTabs
           tabSet={{
@@ -153,10 +153,10 @@ function GoalsSwipeFrame({
       heightMode="active"
       holdHeightDuringTransition={false}
     >
-      <div data-testid="goals-panel-tasks" className="space-y-4">
+      <div data-testid="goals-panel-tasks" className="space-y-3">
         {tasksPanel}
       </div>
-      <div data-testid="goals-panel-goals" className="space-y-4">
+      <div data-testid="goals-panel-goals" className="space-y-3">
         {goalsPanel}
       </div>
     </SwipeViews>
@@ -184,6 +184,7 @@ function GoalsShell({
     <AppPageShell
       ref={frame}
       width="agent"
+      headerContentSpacing="compact"
       fitContent
       data-one-type-scale="16-14-12"
       nativeTest={{
@@ -195,7 +196,9 @@ function GoalsShell({
     >
       {showTitleHeader ? (
         <AppPageHeaderRegion>
-          <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
+          <div className="min-w-0 [&_h1]:min-w-0 [&_h1]:break-words [&_h1]:[overflow-wrap:anywhere]">
+            <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
+          </div>
         </AppPageHeaderRegion>
       ) : (
         <>
@@ -203,7 +206,12 @@ function GoalsShell({
           {headerContent}
         </>
       )}
-      <AppPageContentRegion className="space-y-4 pb-36">{children}</AppPageContentRegion>
+      <AppPageContentRegion
+        data-top-extension-tight={!showTitleHeader ? "true" : undefined}
+        className="space-y-3 pb-36"
+      >
+        {children}
+      </AppPageContentRegion>
     </AppPageShell>
   );
 }
@@ -1229,6 +1237,13 @@ function OwnerGoalsWorkspace({
                                     >
                                       {formatShortGoalDate(goal.targetDate)}
                                     </time>
+                                  ) : goal.createdAt && Number.isFinite(Date.parse(goal.createdAt)) ? (
+                                    <time
+                                      className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
+                                      dateTime={goal.createdAt}
+                                    >
+                                      Added {formatShortGoalDate(localTodayIso(new Date(goal.createdAt)))}
+                                    </time>
                                   ) : null}
                                 </div>
                               </div>
@@ -1383,15 +1398,20 @@ function OwnerGoalsWorkspace({
                       >
                         <GoalTypeIconBadge type={visualType} size="sm" />
                         <div className="min-w-0 flex-[1_1_8rem] break-words">
-                          <span className="block break-words text-[15px] font-semibold text-foreground">
-                            {goal.title}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="min-w-0 break-words [overflow-wrap:anywhere] text-[15px] font-semibold text-foreground/85">
+                              {goal.title}
+                            </span>
+                            <span className="inline-flex items-center rounded-full bg-[color:var(--app-success-tint)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
+                              Completed
+                            </span>
+                          </div>
                           <span className="block text-xs text-[color:var(--app-secondary-label)]">
                             {metrics.metricLabel}
                           </span>
                         </div>
                         <span className="ml-auto shrink-0 text-sm font-semibold tabular-nums text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
-                          100%
+                          ✓ 100%
                         </span>
                       </button>
                     );
@@ -1475,7 +1495,11 @@ function OwnerGoalsWorkspace({
                       >
                         Completed
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="mt-1 inline-flex items-center rounded-full bg-[color:var(--app-neutral-fill)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--app-secondary-label)]">
+                        {selectedMetrics.isNumeric ? "Progress by target" : "Progress by steps"}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <span
@@ -1540,7 +1564,7 @@ function OwnerGoalsWorkspace({
                     }}
                     className="flex-1 justify-center"
                   >
-                    Update progress
+                    {selectedMetrics.isNumeric ? "Update progress" : "Log update"}
                   </ActionButton>
                 ) : (
                   <ActionButton
@@ -1555,11 +1579,11 @@ function OwnerGoalsWorkspace({
                 )}
                 <ActionButton
                   type="button"
-                  variant="secondary"
-                  size="standard"
+                  variant="outline"
+                  size="prominent"
                   disabled={saving || !confirmed || loadError || readbackPending}
                   onClick={() => openEditor(selected)}
-                  className="shrink-0 bg-[color:var(--app-accent-tint)] px-5 text-[color:var(--app-accent-deep)] hover:bg-[color:var(--app-accent-tint)]/80 dark:text-[color:var(--app-accent)]"
+                  className="shrink-0 rounded-full border-border bg-background px-5 text-foreground hover:bg-muted/60"
                 >
                   Edit goal
                 </ActionButton>
@@ -1730,6 +1754,7 @@ function OwnerGoalsWorkspace({
             key={draftSheet.shown.id}
             initial={draftSheet.shown.initial}
             isEditing={Boolean(draftSheet.shown.goal)}
+            goalStatus={draftSheet.shown.goal?.status ?? "active"}
             linkedTasks={draftSheet.shown.goal ? linkedTasksForSelected : undefined}
             saving={saving || readbackPending}
             error={readbackPending ? null : error}

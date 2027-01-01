@@ -1,7 +1,8 @@
 import argparse
 import importlib.util
 import json
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -54,6 +55,20 @@ async def _finalize_recorded_cleanup(service, monkeypatch, user_id, *, requested
 
 def _legacy_table_exists(_conn, table):
     return table not in {"shared_files_storage", "account_phone_transfers"}
+
+
+def _without_private_agent(monkeypatch, service):
+    """These doubles own no agent; its refusal and erasure have PostgreSQL tests."""
+    monkeypatch.setattr(service, "_delete_personal_agent_state", lambda *_a, **_k: [])
+    # The proof and its receipt also have PostgreSQL tests.
+    from hushh_mcp.services import account_reset_proof as proof
+
+    monkeypatch.setattr(proof, "read_reset_receipt", lambda *_a: None)
+    monkeypatch.setattr(proof, "require_reset_proof", lambda *_a: None)
+    monkeypatch.setattr(proof, "read_recent_receipts", lambda *_a: [])
+
+
+RESET_OPERATION = "00000000-0000-4000-8000-000000000001"
 
 
 def _assert_wallet_grants_erased_before_sources(conn):
@@ -173,6 +188,53 @@ async def test_persona_only_delete_does_not_run_full_account_delete(monkeypatch)
     assert result["account_deleted"] is False
 
 
+def _assert_exchange_erased(conn, user_id):
+    """Replay the actual account transaction's exchange statements against both roles."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE information_exchange_secret_shares (
+                share_id TEXT PRIMARY KEY, owner_user_id TEXT, recipient_user_id TEXT
+            );
+            CREATE TABLE information_exchange_secret_share_audit (
+                share_id TEXT REFERENCES information_exchange_secret_shares ON DELETE CASCADE,
+                actor_user_id TEXT
+            );
+            CREATE TABLE information_exchange_envelopes (owner_user_id TEXT, recipient_user_id TEXT);
+        """)
+        db.executemany(
+            "INSERT INTO information_exchange_secret_shares VALUES (?, ?, ?)",
+            [
+                ("sent", user_id, "peer"),
+                ("received", "peer", user_id),
+                ("link", user_id, None),
+                ("other", "peer", None),
+            ],
+        )
+        db.executemany(
+            "INSERT INTO information_exchange_secret_share_audit VALUES (?, ?)",
+            [("sent", "peer"), ("received", user_id), ("link", "peer"), ("other", "viewer")],
+        )
+        db.executemany(
+            "INSERT INTO information_exchange_envelopes VALUES (?, ?)",
+            [(user_id, "peer"), ("peer", user_id), ("peer", "other")],
+        )
+        for call in conn.execute.call_args_list:
+            sql = str(call.args[0])
+            if sql.startswith("DELETE FROM information_exchange_"):
+                db.execute(sql, call.args[1])
+
+        assert db.execute("SELECT * FROM information_exchange_secret_shares").fetchall() == [
+            ("other", "peer", None)
+        ]
+        assert db.execute("SELECT * FROM information_exchange_secret_share_audit").fetchall() == [
+            ("other", "viewer")
+        ]
+        assert db.execute("SELECT * FROM information_exchange_envelopes").fetchall() == [
+            ("peer", "other")
+        ]
+
+
 @pytest.mark.asyncio
 async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
     service = AccountService()
@@ -231,6 +293,7 @@ async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
         )
 
     assert result["success"] is True
+    _assert_exchange_erased(conn, user_id)
     assert result["account_deleted"] is True
     assert notifications == [{"connected-peer", "circle-peer", "pending-peer"}]
     assert result["details"]["external_connectors"] is True
@@ -962,11 +1025,13 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
     user_id = "user_reset_123"
 
     monkeypatch.setattr(service, "_table_exists", _legacy_table_exists)
+    _without_private_agent(monkeypatch, service)
 
     with patch("hushh_mcp.services.account_service.get_db_connection", return_value=_db(conn)):
-        result = await service.reset_account(user_id)
+        result = await service.reset_account(user_id, RESET_OPERATION)
 
     assert result["success"] is True
+    _assert_exchange_erased(conn, user_id)
     assert result["account_deleted"] is False
     assert result["account_reset"] is True
     assert result["details"]["external_connectors"] is True
@@ -991,9 +1056,10 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
 
     _assert_wallet_grants_erased_before_sources(conn)
 
-    first_sql = str(conn.execute.call_args_list[0].args[0])
-    assert "pg_advisory_xact_lock" in first_sql
-    assert conn.execute.call_args_list[0].args[1] == {"lock_key": "fabric_receipts:user_reset_123"}
+    # The erasure time limits come first, then the receipt lock before any delete.
+    lock_call = conn.execute.call_args_list[1]
+    assert "pg_advisory_xact_lock" in str(lock_call.args[0])
+    assert lock_call.args[1] == {"lock_key": "fabric_receipts:user_reset_123"}
 
     executed_sql = "\n".join(str(call.args[0]) for call in conn.execute.call_args_list)
 
@@ -1041,6 +1107,9 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
         "DELETE FROM connections",
         "DELETE FROM one_wallet_cards",
         "DELETE FROM feed_events",
+        # The old vault cannot be opened again: its unlock methods go with it.
+        "DELETE FROM vault_key_wrappers",
+        "DELETE FROM webauthn_credentials",
     ]
     for fragment in cleared_fragments:
         assert fragment in executed_sql
@@ -1051,15 +1120,13 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
     )
     assert "WHERE user_id = :user_id" in str(service._delete_by_user_queries["feed_events"])
 
-    # The account spine survives a reset: no DELETE touches identity or vault.
+    # The sign-in survives a reset. Deleting either spine row would retire the uid.
     spine_fragments = [
         "DELETE FROM pod_migration_jobs",
-        "DELETE FROM webauthn_credentials",
         "DELETE FROM actor_profiles",
         "DELETE FROM actor_identity_cache",
         "DELETE FROM actor_verified_email_aliases",
         "DELETE FROM runtime_persona_state",
-        "DELETE FROM vault_key_wrappers",
         "DELETE FROM vault_keys",
         # The account and the agreement it accepted survive a reset.
         "DELETE FROM account_legal_acceptances",
@@ -1201,14 +1268,15 @@ def test_owned_circle_cleanup_preserves_relationship_order(monkeypatch):
 async def test_reset_account_returns_failure_on_error(monkeypatch):
     service = AccountService()
 
-    def _boom(_conn, _user_id, _results):
+    def _boom(_conn, _user_id, _results, **_options):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(service, "_clear_user_data_tables", _boom)
+    _without_private_agent(monkeypatch, service)
 
     conn = MagicMock()
     with patch("hushh_mcp.services.account_service.get_db_connection", return_value=_db(conn)):
-        result = await service.reset_account("user_reset_err")
+        result = await service.reset_account("user_reset_err", RESET_OPERATION)
 
     assert result["success"] is False
     assert result["account_reset"] is False
@@ -1436,6 +1504,7 @@ async def test_reset_account_demotes_system_circle_before_deleting_it(monkeypatc
     service = AccountService()
     monkeypatch.setattr(service, "_table_exists", _legacy_table_exists)
     monkeypatch.setattr(service, "_column_exists", lambda _conn, _table, _column: True)
+    _without_private_agent(monkeypatch, service)
 
     conn = _owned_circle_conn(
         monkeypatch,
@@ -1444,7 +1513,7 @@ async def test_reset_account_demotes_system_circle_before_deleting_it(monkeypatc
     )
 
     with patch("hushh_mcp.services.account_service.get_db_connection", return_value=_db(conn)):
-        result = await service.reset_account("user_with_system_circle")
+        result = await service.reset_account("user_with_system_circle", RESET_OPERATION)
 
     assert result["success"] is True
     assert result["account_reset"] is True
@@ -1459,13 +1528,11 @@ async def test_reset_account_demotes_system_circle_before_deleting_it(monkeypatc
         index for index, sql in enumerate(executed_sql) if "DELETE FROM one_location_circles" in sql
     )
     assert demote_index < delete_index
-    # Reset keeps sign-in: the identity/vault spine is never deleted.
+    # Reset keeps sign-in: neither spine row is ever deleted.
     spine_fragments = [
         "DELETE FROM pod_migration_jobs",
-        "DELETE FROM webauthn_credentials",
         "DELETE FROM actor_profiles",
         "DELETE FROM vault_keys",
-        "DELETE FROM vault_key_wrappers",
         "DELETE FROM one_marketing_preferences",
     ]
     for fragment in spine_fragments:

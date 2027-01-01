@@ -39,12 +39,14 @@ function matchesSite(label: string, origins: readonly string[], site: string): b
  * person. The owner confirms the person, the login and the timer; the login is
  * sealed on this device for that person's device key only.
  */
-export function VaultLoginShareCard({ offerId, person, website, minutes: suggestedMinutes, live }: {
+export function VaultLoginShareCard({ offerId, person, website, minutes: suggestedMinutes, live, loginId: chosenLoginId }: {
   offerId: string;
   person: string;
   website: string;
   minutes: number;
   live: boolean;
+  /** Set when sharing from a login in Vault: that login is already chosen. */
+  loginId?: string;
 }) {
   const { context, user } = useLoginShareContext();
   const logins = useWebsiteLogins();
@@ -57,7 +59,7 @@ export function VaultLoginShareCard({ offerId, person, website, minutes: suggest
   const [waiting, setWaiting] = useState<LoginShareRecipient[]>([]);
   const [peopleLoaded, setPeopleLoaded] = useState(false);
   const [personId, setPersonId] = useState<string | null>(null);
-  const [loginId, setLoginId] = useState<string | null>(null);
+  const [loginId, setLoginId] = useState<string | null>(chosenLoginId ?? null);
   const [minutes, setMinutes] = useState(suggestedMinutes);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

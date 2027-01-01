@@ -3333,7 +3333,7 @@
     },
     {
       "circle_args": [],
-      "description": "Reset the person's own Hussh account after they tap Confirm: keeps their sign-in and vault, clears personal setup and data, and restarts onboarding. Use only for a clear request to reset or start the account over -- not for 'start over' about a draft or this conversation, and never as a substitute for deleting. A spoken yes cannot arm it. It returns reset_step_issued, which means the device is running the reset; the server then verifies it (report_account_lifecycle). Never say 'reset' from this result.",
+      "description": "Reset the person's own Hussh account after they tap Confirm: keeps their sign-in and phone, erases the vault and everything else, restarts onboarding. Use only for a clear request to reset or start the account over -- not for 'start over' about a draft or this conversation, and never as a substitute for deleting. A spoken yes cannot arm it. It returns reset_step_issued, which means the device is running the reset; the server then verifies it (report_account_lifecycle). Never say 'reset' from this result.",
       "firebase_plane": true,
       "gateway_action_id": "profile.reset_account",
       "name": "reset_account",

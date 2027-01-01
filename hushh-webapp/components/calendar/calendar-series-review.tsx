@@ -8,16 +8,16 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import {
   answerOf,
-  canUndo,
+  canReviewInvitation,
   labels,
   submitInvitations,
-  undoReply,
   type Choice,
   type Decision,
   type ReviewSession,
   type Result,
   type Selection,
 } from "@/lib/calendar/invitation-review";
+import { canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
 import { repeatLabel } from "@/lib/calendar/invitation-series";
 import {
@@ -29,11 +29,12 @@ import {
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarInvitationDetail, invitationPersonName } from "./calendar-invitation-detail";
 import { calendarDate } from "./calendar-schedule-presentation";
+import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-series-review.module.css";
 
 const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
 const scopes = { series: "Whole series", instance: "This one" };
-// What became of an Undo. A refused one leaves the reply standing, so its button stays too.
+// Read-only outcomes from cards that previously supported Undo.
 const undoOutcome: Partial<Record<Result["status"], string>> = {
   needsAction: "Undone. This invitation is waiting for your reply again.",
   failed: "Google Calendar didn’t take the Undo. Your reply still stands.",
@@ -66,7 +67,12 @@ function guestLine(event: CalendarInvitation) {
     .filter(Boolean)
     .join(" · ");
 }
-export function CalendarSeriesReview({
+export function CalendarSeriesReview(props: Props) {
+  // Keep edits and completed replies attached to the card that signed them.
+  return <SignedReview key={props.session.review.card} {...props} />;
+}
+
+function SignedReview({
   session,
   events,
   complete,
@@ -111,7 +117,7 @@ export function CalendarSeriesReview({
   const rows = listed.flatMap((row) => {
     const resolved = results[row.ref];
     const answer = answerOf(resolved);
-    const settled = Boolean(answer || resolved?.undoes);
+    const settled = Boolean(answer || resolved?.undoes || resolved?.response === "needsAction");
     const event =
       settled
         ? initial.get(row.ref)
@@ -123,10 +129,9 @@ export function CalendarSeriesReview({
       scope: event.series_available && row.scope !== "instance" ? "series" : "instance",
       note: row.note ?? "",
     };
-    const valid =
-      event.can_respond && event.review_revision === row.revision && event.response_status === "needsAction";
     if (!settled && event.review_revision !== row.revision && result?.status !== "unknown") return [];
-    const canAct = valid && (!result || result.status === "failed");
+    const canAct = !settled && canReviewInvitation(event, row) && (!result || result.status === "failed");
+    const chosen = Boolean(row.decision || edits[row.ref]) && canReplyToInvitation(event.response_status, choice.response);
     const status = answer ?? "needsAction";
     const shown: CalendarInvitation = settled
       ? {
@@ -136,7 +141,7 @@ export function CalendarSeriesReview({
         }
       : event;
     return [
-      { ...row, event, choice, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
+      { ...row, event, choice, chosen, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
     ];
   });
   const selected = rows.find((row) => row.ref === focus);
@@ -145,7 +150,7 @@ export function CalendarSeriesReview({
     complete &&
     pending.length > 1 &&
     rows.length === (asked?.length ?? review.total) &&
-    pending.every((r) => r.canAct && !r.result && (r.decision || edits[r.ref]));
+    pending.every((r) => r.canAct && !r.result && r.chosen);
   const revise = (ref: string, choice: Choice) => setEdits((prev) => ({ ...prev, [ref]: choice }));
   function remember(updates: Result[]) {
     setResults((prev) => ({ ...prev, ...Object.fromEntries(updates.map((r) => [r.ref, r])) }));
@@ -175,34 +180,6 @@ export function CalendarSeriesReview({
             })),
           );
       }
-    } finally {
-      locked.current = false;
-      if (live.current) {
-        setBusy(false);
-        onBusyChange(false);
-      }
-    }
-  }
-  async function undo(result: Result) {
-    if (locked.current || !current()) return;
-    locked.current = true;
-    setBusy(true);
-    onBusyChange(true);
-    setError("");
-    try {
-      const undone = await undoReply({ ...session, current }, result);
-      if (current()) remember([undone]);
-    } catch (reason) {
-      const message = reason instanceof Error ? reason.message : "";
-      if (!current()) return;
-      if (message === "Limited") setError("Too many replies. Try again in a minute.");
-      else if (message === "Over")
-        setError("This reply can’t be undone here any more. Ask One to change it instead.");
-      else
-        remember([{
-          ref: result.ref, scope: result.scope, response: "needsAction", status: "unknown",
-          attempt: result.attempt + 1, undoes: answerOf(result) ?? undefined,
-        }]);
     } finally {
       locked.current = false;
       if (live.current) {
@@ -249,8 +226,8 @@ export function CalendarSeriesReview({
       )}
       {pending.some((r) => r.canAct) && (
         <p className={styles.info}>
-          {!busy && !rows.some((r) => r.result) && <strong>Nothing RSVPed yet. </strong>}
-          Tap a title to adjust your reply. Calendar notifies the organiser and may email other guests.
+          {!busy && rows.every((r) => !r.result && r.event.response_status === "needsAction") && <strong>Nothing RSVPed yet. </strong>}
+          Tap a title to adjust your reply. Google will tell the organiser and may email other guests.
           Any note goes with your reply.
         </p>
       )}
@@ -285,10 +262,10 @@ export function CalendarSeriesReview({
               r.canAct && (
                 <>
                   <span className={styles.advice}>
-                    {r.decision || edits[r.ref] ? labels[r.choice.response] + " · " : ""}
+                    {r.chosen ? labels[r.choice.response] + " · " : ""}
                     {scopes[r.choice.scope]}
                   </span>
-                  {r.reason && r.choice.response === r.decision && <span>{r.reason}</span>}
+                  {r.chosen && r.reason && r.choice.response === r.decision && <span>{r.reason}</span>}
                   {r.choice.note && <span>Note included</span>}
                 </>
               )
@@ -297,23 +274,11 @@ export function CalendarSeriesReview({
           {r.result?.undoes && undoOutcome[r.result.status] && (
             <p role={r.result.status === "needsAction" ? "status" : "alert"}>{undoOutcome[r.result.status]}</p>
           )}
-          {canUndo(r.result) && (
-            <div className={styles.undo}>
-              <Button
-                variant="outline"
-                disabled={busy}
-                aria-label={"Undo your reply to " + r.event.title}
-                onClick={() => void undo(r.result!)}
-              >
-                Undo
-              </Button>
-              <span className={styles.info}>The organiser gets an update.</span>
-            </div>
-          )}
           {r.canAct && r.result?.status !== "failed" && buttons(r)}
-          {r.result?.status === "failed" && !r.result.undoes && (
+          {r.canAct && r.result?.status === "failed" && r.result.response !== "needsAction" &&
+            canReplyToInvitation(r.event.response_status, r.result.response) && (
             <Button
-              disabled={busy || !r.canAct}
+              disabled={busy || (!complete && r.result.response === "accepted")}
               variant="outline"
               onClick={() =>
                 void act([
@@ -321,7 +286,7 @@ export function CalendarSeriesReview({
                 ])
               }
             >
-              Retry {labels[r.result.response as Decision].toLowerCase()} · {scopes[r.result.scope]}
+              Retry {labels[r.result.response].toLowerCase()} · {scopes[r.result.scope]}
             </Button>
           )}
           {r.result?.status === "unknown" && !r.result.undoes && (
@@ -360,7 +325,7 @@ export function CalendarSeriesReview({
         }}
       >
         <DialogContent
-          className={styles.dialog}
+          className={`${styles.dialog} ${presentationStyles.layer}`}
           srDescription="Check the guests and time, then choose your reply."
         >
           <DialogTitle>Invitation details</DialogTitle>
@@ -402,58 +367,64 @@ export function CalendarSeriesReview({
                   {pending.length > 1 && (
                     <fieldset className={styles.pair}>
                       <legend>Change batch choice</legend>
-                      {(["accepted", "declined", "tentative"] as const).map((response) => (
-                        <Button
-                          disabled={busy}
-                          key={response}
-                          variant="outline"
-                          aria-pressed={selected.choice.response === response}
-                          onClick={() => revise(selected.ref, { ...selected.choice, response })}
-                        >
-                          {labels[response]}
-                        </Button>
-                      ))}
+                      {(["accepted", "declined", "tentative"] as const)
+                        .filter((response) => canReplyToInvitation(selected.event.response_status, response))
+                        .map((response) => (
+                          <Button
+                            disabled={busy}
+                            key={response}
+                            variant="outline"
+                            aria-pressed={selected.choice.response === response}
+                            onClick={() => revise(selected.ref, { ...selected.choice, response })}
+                          >
+                            {labels[response]}
+                          </Button>
+                        ))}
                     </fieldset>
                   )}
                   <p className={styles.info}>
                     Reply now · {scopes[selected.choice.scope]} · The organiser receives your reply and any note.
                   </p>
                   {buttons(selected)}
-                  <Button variant="ghost" disabled={busy} onClick={() => apply(selected, "tentative")}>
-                    Tentative
-                  </Button>
-                  <Offer
-                    key={selected.ref}
-                    context={{
-                      event: selected.event,
-                      accountId: session.account,
-                      custody: session.custody ?? "private",
-                      startAt: session.start,
-                      endAt: session.end,
-                      zone,
-                      getIdToken,
-                      expectedAccountEmail: accountEmail,
-                      isEffectCurrent: current,
-                    }}
-                    disabled={busy}
-                    note={selected.choice.note}
-                    onBusy={(v) => {
-                      locked.current = v;
-                      setBusy(v);
-                      onBusyChange(v);
-                    }}
-                    onDone={() =>
-                      remember([
-                        {
-                          ref: selected.ref,
-                          status: "declined",
-                          scope: "instance",
-                          response: "declined",
-                          attempt: 0,
-                        },
-                      ])
-                    }
-                  />
+                  {selected.event.response_status === "needsAction" && (
+                    <>
+                      <Button variant="ghost" disabled={busy} onClick={() => apply(selected, "tentative")}>
+                        Tentative
+                      </Button>
+                      <Offer
+                        key={selected.ref}
+                        context={{
+                          event: selected.event,
+                          accountId: session.account,
+                          custody: session.custody ?? "private",
+                          startAt: session.start,
+                          endAt: session.end,
+                          zone,
+                          getIdToken,
+                          expectedAccountEmail: accountEmail,
+                          isEffectCurrent: current,
+                        }}
+                        disabled={busy}
+                        note={selected.choice.note}
+                        onBusy={(v) => {
+                          locked.current = v;
+                          setBusy(v);
+                          onBusyChange(v);
+                        }}
+                        onDone={() =>
+                          remember([
+                            {
+                              ref: selected.ref,
+                              status: "declined",
+                              scope: "instance",
+                              response: "declined",
+                              attempt: 0,
+                            },
+                          ])
+                        }
+                      />
+                    </>
+                  )}
                 </>
               )}
             </>

@@ -32,7 +32,7 @@ export type MailRowHandlers = {
   /** Asks until when. Absent where a snooze cannot be saved. */
   onSnooze?: (item: InboxItem) => void;
   /** Answers the invitation in an email, or takes the answer back. */
-  onInvitation?: (item: InboxItem, wants: InvitationAnswer | "undo") => void;
+  onInvitation?: (item: InboxItem, wants: InvitationAnswer) => void;
 };
 
 /** Why each row is in the results of a search. */
@@ -131,7 +131,7 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
       >
         {open}
         {on?.onInvitation && item.invitation && kind === "mail"
-          ? <MailInvitation invitation={invitation} subject={subject} inert={selected !== null} onAct={(wants) => on?.onInvitation?.(item, wants)} /> : null}
+          ? <MailInvitation compact invitation={invitation} subject={subject} inert={selected !== null} onAct={(wants) => on?.onInvitation?.(item, wants)} /> : null}
         {selected === null ? (
             <div className={styles.actions} role="group" aria-label={`Actions for ${subject}`}>
               {kind === "mail" || kind === "sent" ? <button disabled={!on} type="button" aria-label="Reply" title="Reply" onClick={() => on?.onReply(item)}><ArrowBendUpLeft aria-hidden="true" /><span>Reply</span></button> : null}

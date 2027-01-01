@@ -670,7 +670,11 @@ describe("SosPanel", () => {
     ).toBeNull();
     const emptyGuide = screen.getByTestId("sms-empty-setup-guide");
     expect(emptyGuide).toHaveClass("items-center", "justify-center", "text-center");
-    expect(emptyGuide.querySelector("svg")).not.toBeNull();
+    const smsIcon = emptyGuide.querySelector("[data-one-sms-text-icon]");
+    expect(smsIcon).not.toBeNull();
+    expect(smsIcon?.textContent).toBe("SMS");
+    expect(smsIcon?.className).toContain("rounded-full");
+    expect(smsIcon?.className).toContain("bg-[color:var(--app-destructive)]");
     const addContactsButton = screen.getByRole("button", { name: "Add emergency contacts" });
     expect(addContactsButton).toBeInTheDocument();
     expect(addContactsButton).toHaveClass("h-9", "min-h-9", "w-auto");
@@ -776,7 +780,7 @@ describe("SosPanel", () => {
       <SosPanel {...baseProps} active={false} onStopSos={onStopSos} />,
     );
     expect(screen.queryByTestId("sos-cancel-alert")).toBeNull();
-    expect(getHoldButton()).toHaveTextContent("Save My Soul");
+    expect(getHoldButton()).toHaveTextContent("SMS");
     expect(screen.queryByText("Save My Soul alert sent", { exact: true })).toBeNull();
 
     rerender(<SosPanel {...baseProps} active onStopSos={onStopSos} />);
@@ -835,7 +839,7 @@ describe("SosPanel", () => {
     const { rerender } = render(<SosPanel {...baseProps} active />);
     expect(screen.getByText("Alert active", { exact: true })).toBeInTheDocument();
     rerender(<SosPanel {...baseProps} active={false} />);
-    expect(getHoldButton()).toHaveTextContent("Save My Soul");
+    expect(getHoldButton()).toHaveTextContent("SMS");
     expect(screen.getByTestId("sos-status-label")).toHaveTextContent(
       "Hold 2 seconds",
     );

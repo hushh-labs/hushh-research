@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 1,
+  "envelopeVersion": 1,
+  "hkdfInfo": "hussh/puppy-envelope/aes256gcm/v1",
+  "context": {
+    "hushhId": "ha1_vector_owner",
+    "deviceId": "tdv_desktop_win_1",
+    "sessionId": "pss_vector_session_01",
+    "epoch": 7
+  },
+  "vectorInputs": {
+    "podSeedOctets": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32
+    ],
+    "podPublicRawB64": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=",
+    "deviceSeedOctets": [
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      111,
+      112,
+      113,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      120,
+      121,
+      122,
+      123,
+      124,
+      125,
+      126,
+      127,
+      128,
+      129,
+      130,
+      131,
+      132
+    ],
+    "devicePublicRawB64": "VxR2nRFr92Q2rnS8eT0sMK0ZA8WaxSc4BcfiaYtBDDY=",
+    "expectedFrameOctets": [
+      75,
+      174,
+      145,
+      90,
+      13,
+      214,
+      40,
+      81,
+      140,
+      127,
+      29,
+      19,
+      26,
+      220,
+      103,
+      135,
+      251,
+      176,
+      174,
+      104,
+      3,
+      103,
+      245,
+      170,
+      173,
+      97,
+      186,
+      40,
+      95,
+      149,
+      150,
+      122
+    ]
+  },
+  "frames": [
+    {
+      "name": "p2d_inference_request_unicode_seq1",
+      "direction": "p2d",
+      "seq": 1,
+      "inner": {
+        "type": "inference.request",
+        "requestId": "req_vec_001",
+        "messages": [
+          {
+            "role": "user",
+            "text": "Summarize café notes for hussh One"
+          }
+        ]
+      },
+      "aadUtf8": "{\"deviceId\":\"tdv_desktop_win_1\",\"dir\":\"p2d\",\"epoch\":7,\"hushhId\":\"ha1_vector_owner\",\"innerType\":\"inference.request\",\"seq\":1,\"sessionId\":\"pss_vector_session_01\",\"v\":1}",
+      "nonceHex": "000000000000000000000001",
+      "sealed": {
+        "type": "sealed",
+        "v": 1,
+        "dir": "p2d",
+        "seq": 1,
+        "innerType": "inference.request",
+        "ciphertext": "WxWOBwNnK3vP8ER26bP6bHiWROX9ZymtP1i+zSw8rT88EksVjg2BxfRqDGIHxi8eD2mcctopqEaDgFCIOKGVaokjct68CaNXfCGxjmiKfm8+/sZbuz4ZJoiM3DEEcwg4LW3HAfCJDffe7m8IfhOKMeSGNVxCD1bDtyTw8mVk3z3U45SXo5FgWiNk/uKCXEJl"
+      }
+    },
+    {
+      "name": "d2p_inference_delta_seq1",
+      "direction": "d2p",
+      "seq": 1,
+      "inner": {
+        "type": "inference.delta",
+        "requestId": "req_vec_001",
+        "text": "Summary ready."
+      },
+      "aadUtf8": "{\"deviceId\":\"tdv_desktop_win_1\",\"dir\":\"d2p\",\"epoch\":7,\"hushhId\":\"ha1_vector_owner\",\"innerType\":\"inference.delta\",\"seq\":1,\"sessionId\":\"pss_vector_session_01\",\"v\":1}",
+      "nonceHex": "010000000000000000000001",
+      "sealed": {
+        "type": "sealed",
+        "v": 1,
+        "dir": "d2p",
+        "seq": 1,
+        "innerType": "inference.delta",
+        "ciphertext": "RyA54PRo9pNzVU4VHcj1M0b4IbQmBAmhM4OexXWpdMIf2V+jkHgZYJ+0HQGc2vtX0YgmeGoeKpBIeeXIUKNyS8Dq4XzDT14Kc+NhRNPXmFPzpmvF4ph3/cNn3d0="
+      }
+    },
+    {
+      "name": "p2d_high_uint64_seq_over_2pow32",
+      "direction": "p2d",
+      "seq": 4294967297,
+      "inner": {
+        "type": "inference.cancel",
+        "requestId": "req_vec_001"
+      },
+      "aadUtf8": "{\"deviceId\":\"tdv_desktop_win_1\",\"dir\":\"p2d\",\"epoch\":7,\"hushhId\":\"ha1_vector_owner\",\"innerType\":\"inference.cancel\",\"seq\":4294967297,\"sessionId\":\"pss_vector_session_01\",\"v\":1}",
+      "nonceHex": "000000000000000100000001",
+      "sealed": {
+        "type": "sealed",
+        "v": 1,
+        "dir": "p2d",
+        "seq": 4294967297,
+        "innerType": "inference.cancel",
+        "ciphertext": "pKGBtczEY2KO1e35pN7HEMysnb8VGoqE3jYjI+23ytDnwZJTCV5IAQGvP298iscNs7LWSUajHCxK7Pi3ykiOZEHqJ9Dq"
+      }
+    }
+  ]
+}

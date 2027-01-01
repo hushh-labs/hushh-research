@@ -23,6 +23,7 @@ import { VaultContext } from "@/lib/vault/vault-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import type { ConnectionSummaryEntry } from "@/lib/services/connections-service";
 import { publishPendingAuthSessionIdentity, publishValidatedAuthSessionOwner, snapshotAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { registerDirectMessageVideoCases, registerDirectMessagePhotoPreviewCase, registerDirectMessageReplyCases, registerDirectMessageVoiceCases } from "./direct-message-media-cases";
 
 const mocks = vi.hoisted(() => {
@@ -171,11 +172,15 @@ vi.mock("@/components/connections/connection-person-avatar", () => ({
   ConnectionPersonAvatar: ({ label }: { label: string }) => <span>{label}</span>,
 }));
 
-vi.mock("@/components/agent/chat-message-styles", () => ({
-  OneChatBubble: ({ children, tone: _tone, ...props }: { children: React.ReactNode; tone?: string } & React.HTMLAttributes<HTMLDivElement>) => (
-    <div {...props}>{children}</div>
-  ),
-}));
+vi.mock("@/components/agent/chat-message-styles", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/agent/chat-message-styles")>();
+  return {
+    ...actual,
+    OneChatBubble: ({ children, tone: _tone, ...props }: { children: React.ReactNode; tone?: string } & React.HTMLAttributes<HTMLDivElement>) => (
+      <div {...props}>{children}</div>
+    ),
+  };
+});
 
 vi.mock("@/lib/direct-messages/direct-message-events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/direct-messages/direct-message-events")>();
@@ -305,7 +310,10 @@ describe("DirectMessagesPage", () => {
     CacheService.getInstance().clear();
     for (const item of toast.getToasts()) toast.dismiss(item.id);
     mocks.user = { uid: "viewer-1", getIdToken: vi.fn().mockResolvedValue("test-token") };
-    act(() => publishValidatedAuthSessionOwner("viewer-1"));
+    act(() => {
+      advanceVaultSessionEpoch();
+      publishValidatedAuthSessionOwner("viewer-1");
+    });
     mocks.search = "person=person-1";
     mocks.signedIn = true;
     mocks.commandActive = false;
@@ -342,7 +350,7 @@ describe("DirectMessagesPage", () => {
     mocks.setChatMuted.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: true });
     mocks.setChatFavorite.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false, favorite: true });
     mocks.getConversationMessages.mockResolvedValue({
-      conversation: mocks.conversation,
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
       items: [],
       canSend: true,
       disconnectedNotice: null,
@@ -4037,6 +4045,721 @@ describe("DirectMessagesPage", () => {
     expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Vikram Sen chat" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "1 selected" })).toBeVisible();
+  });
+
+  it("keeps Favorite enabled in Contact info when a preceding Mute save fails and omits duplicate Search", async () => {
+    let rejectMute!: (reason?: unknown) => void;
+    mocks.setChatMuted.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectMute = reject; }),
+    );
+    mocks.setChatFavorite.mockResolvedValueOnce({ muted: false, favorite: true });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    expect(within(drawer).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Mute" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Favorite" }));
+
+    await waitFor(() => expect(mocks.setChatMuted).toHaveBeenCalledOnce());
+    expect(mocks.setChatFavorite).not.toHaveBeenCalled();
+
+    await act(async () => {
+      rejectMute(new Error("Mute failed"));
+    });
+
+    await waitFor(() => expect(mocks.setChatFavorite).toHaveBeenCalledOnce());
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Mute" })).not.toHaveAttribute("data-active");
+      expect(within(drawer).getByRole("button", { name: "Favorited" })).toHaveAttribute("data-active", "true");
+    });
+  });
+
+  it("shows Muted, Favorited, and Pinned in Contact info from the inbox row and unmutes in one tap", async () => {
+    mocks.listConversations.mockResolvedValue({
+      items: [{ ...mocks.conversation, muted: true, favorite: true, pinnedAt: "2026-10-06T09:00:00Z" }],
+      unreadCount: 0,
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, muted: false, favorite: false, pinnedAt: null },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.setChatMuted.mockResolvedValueOnce({ conversationId: mocks.conversation.id, muted: false });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+    await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+
+    expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
+    expect(within(drawer).getByRole("button", { name: "Favorited" })).toHaveAttribute("data-active", "true");
+    expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Muted" }));
+    await waitFor(() => {
+      expect(mocks.setChatMuted).toHaveBeenCalledWith(expect.objectContaining({
+        conversationId: mocks.conversation.id,
+        muted: false,
+      }));
+    });
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Mute" })).not.toHaveAttribute("data-active");
+    });
+  });
+
+  it("refreshes the Contact info rollback baseline after cross-device inbox sync and resets Media view on close", async () => {
+    mocks.listConversations
+      .mockResolvedValueOnce({
+        items: [{ ...mocks.conversation, muted: false, favorite: false, pinnedAt: null }],
+        unreadCount: 0,
+      })
+      .mockResolvedValueOnce({
+        items: [{ ...mocks.conversation, muted: true, favorite: false, pinnedAt: null }],
+        unreadCount: 0,
+      });
+    mocks.setChatMuted.mockRejectedValueOnce(new Error("Offline"));
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+    await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+
+    const infoButton = screen.getByRole("button", { name: "Contact info" });
+    fireEvent.click(infoButton);
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    expect(within(drawer).getByRole("button", { name: "Mute" })).not.toHaveAttribute("data-active");
+
+    // Simulate cross-device inbox refresh while queue is idle: chat becomes muted=true on server.
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
+    });
+
+    // A subsequent failed unmute must roll back to the refreshed muted=true baseline, not stale false.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Muted" }));
+    await waitFor(() => {
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Offline");
+    });
+    expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
+
+    // Open Media, links and docs, close Contact info via header toggle, reopen -> must reset to main view.
+    fireEvent.click(within(drawer).getByRole("button", { name: /Media, links and docs/ }));
+    expect(within(drawer).getByRole("heading", { name: "Media, links and docs" })).toBeVisible();
+    fireEvent.click(infoButton);
+    await waitFor(() => {
+      expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument();
+    });
+    fireEvent.click(infoButton);
+    const reopened = await screen.findByRole("complementary", { name: "Contact info" });
+    expect(within(reopened).getByRole("heading", { name: "Contact info" })).toBeVisible();
+  });
+
+  it("paginates Contact info Media, links and docs with useLongList and unwinds Back step by step", async () => {
+    const docMessages = Array.from({ length: 25 }, (_, idx) => ({
+      ...visibleMessage,
+      id: `doc-msg-${idx + 1}`,
+      content: "",
+      createdAt: `2026-10-06T10:${String(idx).padStart(2, "0")}:00.000Z`,
+      attachment: {
+        kind: "document" as const,
+        name: `Statement-${idx + 1}.pdf`,
+        mimeType: "application/pdf",
+        size: 1024,
+      },
+    }));
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: mocks.conversation,
+      items: docMessages,
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: /Media, links and docs/ }));
+    expect(within(drawer).getByRole("heading", { name: "Media, links and docs" })).toBeVisible();
+
+    fireEvent.click(within(drawer).getByRole("tab", { name: "Docs" }));
+    // First page shows 20 newest items; oldest Statement-1.pdf appears after clicking Show more.
+    expect(within(drawer).getByText("Statement-25.pdf")).toBeVisible();
+    expect(within(drawer).queryByText("Statement-1.pdf")).not.toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Show more" }));
+    expect(await within(drawer).findByText("Statement-1.pdf")).toBeVisible();
+
+    // First Back unwinds Media, links and docs -> main Contact info; second Back closes drawer.
+    act(() => {
+      expect(unwindBackLayer("/one/messages")).toBe(true);
+    });
+    expect(await within(drawer).findByRole("heading", { name: "Contact info" })).toBeVisible();
+    act(() => {
+      expect(unwindBackLayer("/one/messages")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument();
+    });
+
+    // Reopening the same chat must reset expanded count back to 20.
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const reopened = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(reopened).getByRole("button", { name: /Media, links and docs/ }));
+    fireEvent.click(within(reopened).getByRole("tab", { name: "Docs" }));
+    expect(within(reopened).getByText("Statement-25.pdf")).toBeVisible();
+    expect(within(reopened).queryByText("Statement-1.pdf")).not.toBeInTheDocument();
+  }, 15_000);
+
+  it("pairs Contact info SegmentedTabs aria-controls with SwipeViews panel ids", async () => {
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+
+    const starredTab = within(drawer).getByRole("tab", { name: "Starred" });
+    const starredPanelId = starredTab.getAttribute("aria-controls");
+    expect(starredPanelId).toBe("top-shell-contact-info-shared-panel-starred");
+    expect(drawer.querySelector(`#${CSS.escape(starredPanelId!)}`)).not.toBeNull();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: /Media, links and docs/ }));
+    const docsTab = await within(drawer).findByRole("tab", { name: "Docs" });
+    const docsPanelId = docsTab.getAttribute("aria-controls");
+    expect(docsPanelId).toBe("top-shell-contact-info-media-panel-docs");
+    expect(drawer.querySelector(`#${CSS.escape(docsPanelId!)}`)).not.toBeNull();
+  });
+
+  it("hydrates pinnedAt and archivedAt from preferences GET for a direct thread missing from the inbox list", async () => {
+    mocks.listConversations.mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.getChatPreferences.mockResolvedValue({
+      conversationId: mocks.conversation.id,
+      muted: true,
+      favorite: true,
+      pinnedAt: "2026-10-06T09:00:00Z",
+      archivedAt: "2026-10-06T09:05:00Z",
+      updatedAt: "2026-10-06T09:05:00Z",
+    });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+      expect(within(drawer).getByRole("button", { name: "Favorited" })).toHaveAttribute("data-active", "true");
+      expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
+    });
+
+    // Trigger a focus history refresh with normalized null/false defaults -> Pinned must persist and one tap sends Unpin.
+    mocks.updateConversationPreferences.mockResolvedValueOnce({
+      conversationId: mocks.conversation.id,
+      pinnedAt: null,
+      archivedAt: "2026-10-06T09:05:00Z",
+    });
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenCalledTimes(2));
+    expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pinned" }));
+    await waitFor(() =>
+      expect(mocks.updateConversationPreferences).toHaveBeenCalledWith(
+        expect.objectContaining({ conversationId: mocks.conversation.id, pinned: false }),
+      ),
+    );
+  });
+
+  it("honors an explicit pinnedAt null clear from preferences GET when reopening Contact info outside inbox lists", async () => {
+    mocks.listConversations.mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.getChatPreferences
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: false,
+        pinnedAt: "2026-10-06T09:00:00Z",
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: false,
+        pinnedAt: null,
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:10:00Z",
+      });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true"));
+
+    // Close and reopen after another device unpinned the chat -> GET returns pinnedAt: null and must clear it.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close contact info" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const reopened = await screen.findByRole("complementary", { name: "Contact info" });
+    await waitFor(() => expect(within(reopened).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active"));
+  });
+
+  it("keeps an accepted list-menu Unmute alive when the menu closes behind an in-flight Contact info Mute", async () => {
+    let resolveMute!: (value: { conversationId: string; muted: boolean; favorite: boolean; updatedAt: string }) => void;
+    let resolveUnmute!: (value: { conversationId: string; muted: boolean; favorite: boolean; updatedAt: string }) => void;
+    mocks.listConversations.mockResolvedValue({
+      items: [{ ...mocks.conversation, muted: false, favorite: false, pinnedAt: null, archivedAt: null }],
+      unreadCount: 0,
+      nextCursor: null,
+    });
+    mocks.getChatPreferences.mockResolvedValue({
+      conversationId: mocks.conversation.id,
+      muted: false,
+      favorite: false,
+      pinnedAt: null,
+      archivedAt: null,
+      updatedAt: "2026-10-06T09:00:00Z",
+    });
+    mocks.setChatMuted
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveMute = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveUnmute = resolve; }));
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    // Start Mute from Contact info.
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Mute" }));
+    await waitFor(() => expect(mocks.setChatMuted).toHaveBeenCalledTimes(1));
+
+    // Open row menu, tap Unmute chat, which dismisses the menu immediately -> write must still queue and run.
+    const rowGroup = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+    fireEvent.keyDown(within(rowGroup).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Unmute chat" }));
+    expect(mocks.setChatMuted).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveMute({ conversationId: mocks.conversation.id, muted: true, favorite: false, updatedAt: "2026-10-06T09:01:00Z" });
+    });
+    await waitFor(() => expect(mocks.setChatMuted).toHaveBeenCalledTimes(2));
+    expect(mocks.setChatMuted).toHaveBeenNthCalledWith(1, expect.objectContaining({ muted: true }));
+    expect(mocks.setChatMuted).toHaveBeenNthCalledWith(2, expect.objectContaining({ muted: false }));
+
+    await act(async () => {
+      resolveUnmute({ conversationId: mocks.conversation.id, muted: false, favorite: false, updatedAt: "2026-10-06T09:02:00Z" });
+    });
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Mute" })).not.toHaveAttribute("data-active");
+    });
+  });
+
+  it("rejects a stale inbox refresh even after a newer Pin write has already drained", async () => {
+    let resolveStaleRefresh!: (value: { items: Array<typeof mocks.conversation>; unreadCount: number; nextCursor: null }) => void;
+    mocks.listConversations
+      .mockResolvedValueOnce({ items: [{ ...mocks.conversation, pinnedAt: null, archivedAt: null }], unreadCount: 0, nextCursor: null })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveStaleRefresh = resolve; }));
+    mocks.updateConversationPreferences.mockResolvedValueOnce({
+      conversationId: mocks.conversation.id,
+      pinnedAt: "2026-10-06T09:30:00Z",
+      archivedAt: null,
+    });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    // Start refresh before Pin completes.
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+
+    // Pin settles and queue drains before the stale refresh resolves.
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pin" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true"));
+
+    await act(async () => {
+      resolveStaleRefresh({
+        items: [{ ...mocks.conversation, pinnedAt: null, archivedAt: null }],
+        unreadCount: 0,
+        nextCursor: null,
+      });
+    });
+    expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+  });
+
+  it("keeps an in-flight Favorites fetch alive during Pin and aborts it on vault epoch retirement", async () => {
+    let rejectPin!: (reason?: unknown) => void;
+    const favChat = { ...mocks.conversation, favorite: true, pinnedAt: null, archivedAt: null };
+    let favoritesSignal: AbortSignal | undefined;
+
+    mocks.listConversations.mockImplementation(async (params: { filter?: string; signal?: AbortSignal }) => {
+      if (params?.filter === "favorites") {
+        favoritesSignal = params.signal;
+        return new Promise(() => undefined);
+      }
+      return { items: [favChat], unreadCount: 0, nextCursor: null };
+    });
+    mocks.updateConversationPreferences.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectPin = reject; }),
+    );
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "Favorites", exact: true }),
+    );
+    await waitFor(() => expect(favoritesSignal).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pin" }));
+    expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+    expect(favoritesSignal?.aborted).toBe(false);
+
+    // Wait until the first deferred write is actually in flight before rotating vault epoch.
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1));
+
+    // Queue a second toggle then rotate vault epoch -> fetch aborts, second write and error toast drop.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pinned" }));
+    act(() => {
+      advanceVaultSessionEpoch();
+    });
+    expect(favoritesSignal?.aborted).toBe(true);
+    await act(async () => {
+      rejectPin(new Error("Late pin failure"));
+    });
+
+    expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1);
+    expect(mocks.morphyToast.error).not.toHaveBeenCalled();
+  });
+
+  it("keeps confirmed Unpin visible in Favorites when follow-up refresh fails", async () => {
+    let favoritesCalls = 0;
+    const pinnedFav = { ...mocks.conversation, favorite: true, pinnedAt: "2026-10-06T09:00:00Z", archivedAt: null };
+    mocks.listConversations.mockImplementation(async (params: { filter?: string }) => {
+      if (params?.filter === "favorites") {
+        favoritesCalls += 1;
+        if (favoritesCalls === 1) {
+          return { items: [pinnedFav], unreadCount: 0, nextCursor: null };
+        }
+        throw new Error("Favorites refresh failed");
+      }
+      return { items: [pinnedFav], unreadCount: 0, nextCursor: null };
+    });
+    mocks.updateConversationPreferences.mockResolvedValueOnce({
+      conversationId: mocks.conversation.id,
+      pinnedAt: null,
+      archivedAt: null,
+    });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "Favorites", exact: true }),
+    );
+    await waitFor(() => expect(favoritesCalls).toBe(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pinned" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(favoritesCalls).toBeGreaterThanOrEqual(2));
+
+    expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
+  });
+
+  it("keeps confirmed Unpin on a Favorites-only row across delayed Load more pagination and filter round-trip", async () => {
+    let resolvePageTwo!: (value: { items: Array<typeof mocks.conversation>; unreadCount: number; nextCursor: null }) => void;
+    let resolveUnpin!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    let favoritesCalls = 0;
+    const pinnedFav = { ...mocks.conversation, favorite: true, pinnedAt: "2026-10-06T09:00:00Z", archivedAt: null };
+    const secondFav = {
+      ...mocks.conversation,
+      id: "conversation-2",
+      peerPersonRef: "person-2",
+      peerDisplayName: "Second Favorite",
+      favorite: true,
+      pinnedAt: null,
+      archivedAt: null,
+    };
+
+    mocks.listConversations.mockImplementation(async (params: { filter?: string; cursor?: string }) => {
+      if (params?.filter === "favorites") {
+        if (params.cursor === "fav-cursor-1") {
+          return new Promise((resolve) => { resolvePageTwo = resolve; });
+        }
+        favoritesCalls += 1;
+        if (favoritesCalls === 1) {
+          return { items: [pinnedFav], unreadCount: 0, nextCursor: "fav-cursor-1" };
+        }
+        throw new Error("Favorites refresh failed");
+      }
+      return { items: [], unreadCount: 0, nextCursor: null };
+    });
+    mocks.getChatPreferences.mockResolvedValue({
+      conversationId: mocks.conversation.id,
+      muted: false,
+      favorite: true,
+      pinnedAt: "2026-10-06T09:00:00Z",
+      archivedAt: null,
+      updatedAt: "2026-10-06T09:00:00Z",
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.updateConversationPreferences.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveUnpin = resolve; }),
+    );
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    const filterGroup = screen.getByRole("group", { name: "Filter People chats" });
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
+    await waitFor(() => expect(favoritesCalls).toBe(1));
+
+    // Start Load more page 2, then open Contact info and start Unpin.
+    fireEvent.click(await screen.findByRole("button", { name: "Load more chats" }));
+    await waitFor(() => expect(resolvePageTwo).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pinned" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1));
+
+    // Resolve Unpin while page 2 is still in flight -> page-2 merge must keep confirmed Unpin on page 1.
+    await act(async () => {
+      resolveUnpin({ conversationId: mocks.conversation.id, pinnedAt: null, archivedAt: null });
+    });
+    await act(async () => {
+      resolvePageTwo({ items: [secondFav], unreadCount: 0, nextCursor: null });
+    });
+
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
+    });
+    expect(await screen.findByRole("button", { name: /Second Favorite/ })).toBeVisible();
+    const firstFavRowAfterUnpin = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(firstFavRowAfterUnpin).queryByLabelText("Pinned chat")).toBeNull();
+
+    // Also verify Favorites -> All -> Favorites round-trip while a subsequent Pin save is in flight.
+    let resolvePinAgain!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    mocks.updateConversationPreferences.mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePinAgain = resolve; }),
+    );
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pin" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "All", exact: true }));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
+    await act(async () => {
+      resolvePinAgain({ conversationId: mocks.conversation.id, pinnedAt: "2026-10-06T09:40:00Z", archivedAt: null });
+    });
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+    });
+    expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByLabelText("Pinned chat")).toBeVisible();
+
+    // Warm revisit back to Favorites must still preserve the confirmed Pinned chat marker.
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "All", exact: true }));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
+    await waitFor(() => {
+      expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByLabelText("Pinned chat")).toBeVisible();
+    });
+  });
+
+  it("syncs authoritative preference GET clears (pinnedAt null and favorite false) to visible Favorites rows", async () => {
+    const pinnedFav = { ...mocks.conversation, favorite: true, pinnedAt: "2026-10-06T09:00:00Z", archivedAt: null };
+    mocks.listConversations.mockImplementation(async (params: { filter?: string }) => {
+      if (params?.filter === "favorites") {
+        return { items: [pinnedFav], unreadCount: 0, nextCursor: null };
+      }
+      return { items: [], unreadCount: 0, nextCursor: null };
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.getChatPreferences
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: true,
+        pinnedAt: null,
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:10:00Z",
+      })
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: false,
+        pinnedAt: null,
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:15:00Z",
+      });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "Favorites", exact: true }));
+    const favRow = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(favRow).getByLabelText("Pinned chat")).toBeVisible();
+
+    // First Contact info open receives pinnedAt: null -> removes Pinned chat marker from visible Favorites row.
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
+      expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).queryByLabelText("Pinned chat")).toBeNull();
+    });
+
+    // Reopen receives favorite: false -> removes the row from Favorites immediately.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close contact info" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Ankit Kumar Singh chat" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("does not replay an earlier bulk unarchive clear over a later re-archive of row A when row B finishes last", async () => {
+    mocks.search = "person=person-a";
+    let resolveUnarchiveA!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    let resolveUnarchiveB!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    const chatA = {
+      ...mocks.conversation,
+      id: "chat-a",
+      peerPersonRef: "person-a",
+      peerDisplayName: "Asha Rao",
+      archivedAt: "2026-10-06T08:00:00Z",
+      pinnedAt: null,
+    };
+    const chatB = {
+      ...mocks.conversation,
+      id: "chat-b",
+      peerPersonRef: "person-b",
+      peerDisplayName: "Vikram Sen",
+      archivedAt: "2026-10-06T08:05:00Z",
+      pinnedAt: null,
+    };
+    mocks.listConversations.mockResolvedValue({ items: [chatA, chatB], unreadCount: 0, nextCursor: null });
+    mocks.getConversationWithPerson.mockResolvedValue({
+      conversation: chatA,
+      peerPersonRef: "person-a",
+      peerDisplayName: "Asha Rao",
+      peerPhotoUrl: null,
+      canSend: true,
+      disconnectedNotice: null,
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: chatA,
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.updateConversationPreferences.mockImplementation(async (params: { conversationId: string; archived?: boolean }) => {
+      if (params.conversationId === "chat-a" && params.archived === false) {
+        return new Promise((resolve) => { resolveUnarchiveA = resolve; });
+      }
+      if (params.conversationId === "chat-b" && params.archived === false) {
+        return new Promise((resolve) => { resolveUnarchiveB = resolve; });
+      }
+      return {
+        conversationId: params.conversationId,
+        pinnedAt: null,
+        archivedAt: "2026-10-06T12:00:00Z",
+      };
+    });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Asha Rao" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    // Open Archived view from the sidebar More options menu.
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Archived/ }));
+    await screen.findByRole("group", { name: "Asha Rao chat" });
+    await screen.findByRole("group", { name: "Vikram Sen chat" });
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Select messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Asha Rao" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vikram Sen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unarchive selected" }));
+
+    await waitFor(() => {
+      expect(resolveUnarchiveA).toBeDefined();
+      expect(resolveUnarchiveB).toBeDefined();
+    });
+
+    // Row A finishes unarchiving first while row B is still in flight.
+    await act(async () => {
+      resolveUnarchiveA({ conversationId: "chat-a", pinnedAt: null, archivedAt: null });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
+    });
+
+    // In desktop split view, re-archive open row A via the thread header menu before row B finishes.
+    const threadHeader = screen.getByRole("button", { name: "Back to messages" }).closest("header")!;
+    fireEvent.keyDown(within(threadHeader).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive chat" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(3));
+
+    // Row B finishes last -> row A MUST remain archived (not replayed back into active All).
+    await act(async () => {
+      resolveUnarchiveB({ conversationId: "chat-b", pinnedAt: null, archivedAt: null });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Back to chats" }));
+    expect(await screen.findByRole("group", { name: "Vikram Sen chat" })).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
   });
 
 });

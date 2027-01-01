@@ -86,12 +86,49 @@ def validate_dispatch(
 ) -> str:
     """Fail closed before credentials; preserve deploy as the legacy default."""
     operation = inputs.get("operation") or "deploy"
-    if operation not in {"deploy", "verify_current", "reconcile_fence_49081022416"}:
+    if operation not in {
+        "maintenance_261219",
+        "maintenance_preflight",
+        "maintenance_continue",
+        "maintenance_abort",
+        "maintenance_resume",
+        "maintenance_open",
+        "maintenance_restored",
+        "maintenance_refence",
+        "deploy",
+        "verify_current",
+        "reconcile_fence_49081022416",
+    }:
         raise VerificationError("dispatch_operation_invalid")
     if event_name != "workflow_dispatch":
         raise VerificationError("dispatch_event_invalid")
     if ref != "refs/heads/main" or repository != REPOSITORY:
         raise VerificationError("dispatch_source_untrusted")
+    if operation in {"maintenance_abort", "maintenance_resume", "maintenance_open", "maintenance_restored", "maintenance_refence", "maintenance_preflight"}:
+        if (os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
+                or not SHA_PATTERN.fullmatch(inputs.get("sha", ""))
+                or any(inputs.get(k) != v for k, v in VERIFY_DEFAULTS.items())):
+            raise VerificationError("maintenance_control_invalid")
+        return operation
+    if operation in {"maintenance_261219", "maintenance_continue"}:
+        required = {
+            **VERIFY_DEFAULTS,
+            "scope": "all",
+            "run_predeploy_backup_job": "true",
+            "traffic_posture": "live",
+            "promote_dark_train": "true",
+            "drive_live_mode": "disable",
+        }
+        for field in ("phone_rollback_sha", "main_approval_sha"):
+            if inputs.get(field) and SHA_PATTERN.fullmatch(inputs[field]):
+                required[field] = inputs[field]
+        if inputs.get("phone_rollback_qualification") == "main":
+            required["phone_rollback_qualification"] = "main"
+        if os.environ.get("GITHUB_RUN_ATTEMPT") != "1" or any(
+            inputs.get(key) != value for key, value in required.items()
+        ):
+            raise VerificationError("maintenance_dispatch_invalid")
+        operation = "deploy"
     if operation == "deploy":
         if not SHA_PATTERN.fullmatch(inputs.get("sha", "")):
             raise VerificationError("deployment_sha_invalid")

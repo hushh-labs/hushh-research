@@ -44,6 +44,11 @@ from hushh_mcp.services.account_personal_agent_erasure import (
 )
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.compute_backend import resolve_compute_backend
+from hushh_mcp.services.one_usage_allowance_service import (
+    PhoneVerificationRequiredError,
+    UsageConfig,
+    require_verified_unique_phone,
+)
 from hushh_mcp.services.personal_agent_hosting import resolve_observed_hosting_mode
 from hushh_mcp.services.personal_agent_provisioning_service import (
     UPGRADE_ATTEMPTS_PER_IMAGE,
@@ -856,16 +861,29 @@ async def provision_personal_agent(
     _require_enabled()
     user_id = token_data["user_id"]
 
-    identity = (await ActorIdentityService().get_many([user_id])).get(user_id)
-    if not identity or identity.get("phone_verified") is not True:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "PHONE_NOT_VERIFIED",
-                "message": "A verified phone is required to provision the agent.",
-            },
-        )
-    phone = str(identity.get("phone_number") or "").strip()
+    identity_svc = ActorIdentityService()
+    if UsageConfig.from_environment().phone_gate_enabled:
+        try:
+            verdict = await require_verified_unique_phone(user_id, identity_service=identity_svc)
+        except PhoneVerificationRequiredError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from None
+        phone = str(verdict.phone_e164 or "").strip()
+        if not phone and verdict.bypass_reason and verdict.bypass_reason != "phone_gate_disabled":
+            phone = str(os.getenv("REVIEWER_SYNTHETIC_PHONE") or "+14255550199").strip()
+    else:
+        identity = (await identity_svc.get_many([user_id])).get(user_id)
+        if not identity or identity.get("phone_verified") is not True:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "PHONE_NOT_VERIFIED",
+                    "message": "A verified phone is required to provision the agent.",
+                },
+            )
+        phone = str(identity.get("phone_number") or "").strip()
     if not phone:
         raise HTTPException(
             status_code=409,

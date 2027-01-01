@@ -1,0 +1,86 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+export const DESKTOP_BRIDGE_VERSION = 1 as const;
+
+export type DesktopPlatform = "macos" | "windows" | "linux";
+export type DesktopExecutionTarget = "local" | "cloud" | "hybrid";
+
+export interface DesktopLocalPrincipalState {
+  mode: "local_only" | "cloud_linked";
+  localProfileId: string | null;
+  vaultUnlocked: boolean;
+  cloudPlacement: "unknown" | "none" | "private_sandbox" | "owner_byoc";
+}
+
+export interface DesktopKeyringStatus {
+  backend: string;
+  secureAvailable: boolean;
+  ephemeralSessionOnly: boolean;
+}
+
+export interface DesktopBridge {
+  readonly bridgeVersion: typeof DESKTOP_BRIDGE_VERSION;
+  readonly platform: DesktopPlatform;
+  readonly appVersion: string;
+  readonly marketplaceMultiDeviceReady?: boolean;
+  getExecutionTarget(): Promise<DesktopExecutionTarget>;
+  setExecutionTarget(target: DesktopExecutionTarget): Promise<DesktopExecutionTarget>;
+  getLocalPrincipalState(): Promise<DesktopLocalPrincipalState>;
+  getKeyringStatus(): Promise<DesktopKeyringStatus>;
+  openExternalAuth(authorizeUrl: string): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    __HUSHH_DESKTOP__?: Partial<DesktopBridge>;
+  }
+}
+
+const VALID_DESKTOP_PLATFORMS = new Set<DesktopPlatform>(["macos", "windows", "linux"]);
+
+export function getDesktopBridge(): DesktopBridge | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const candidate = window.__HUSHH_DESKTOP__;
+  if (!candidate || typeof candidate !== "object") {
+    return null;
+  }
+  if (candidate.bridgeVersion !== DESKTOP_BRIDGE_VERSION) {
+    return null;
+  }
+  if (!candidate.platform || !VALID_DESKTOP_PLATFORMS.has(candidate.platform)) {
+    return null;
+  }
+  if (
+    typeof candidate.getExecutionTarget !== "function" ||
+    typeof candidate.setExecutionTarget !== "function" ||
+    typeof candidate.getLocalPrincipalState !== "function" ||
+    typeof candidate.getKeyringStatus !== "function" ||
+    typeof candidate.openExternalAuth !== "function"
+  ) {
+    return null;
+  }
+  return candidate as DesktopBridge;
+}
+
+export function isDesktopRuntime(): boolean {
+  if (getDesktopBridge() !== null) {
+    return true;
+  }
+  if (typeof window !== "undefined" && window.__HUSHH_DESKTOP__ !== undefined) {
+    return true;
+  }
+  return process.env.NEXT_PUBLIC_DESKTOP_BUILD === "true";
+}
+
+/**
+ * Desktop blocks automatic Information Marketplace recipient-key registration
+ * until multi-device recipient-key sync and rewrap lands in Phase 2.
+ * Without this guard, unlocking on a new computer rotates the active P-256
+ * recipient key and breaks decryption on existing phones and browsers.
+ */
+export function isDesktopMarketplaceMultiDeviceEnabled(): boolean {
+  return getDesktopBridge()?.marketplaceMultiDeviceReady === true;
+}
