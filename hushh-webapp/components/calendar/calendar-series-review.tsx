@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -15,11 +15,12 @@ import {
   type Decision,
   type ReviewSession,
   type Result,
+  type Scope,
   type Selection,
 } from "@/lib/calendar/invitation-review";
 import { canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
-import { repeatLabel } from "@/lib/calendar/invitation-series";
+import { repeatLabel, SCOPES, seriesOutcome, seriesRefusal } from "@/lib/calendar/invitation-series";
 import {
   draftEmail,
   sendEmailReply,
@@ -30,10 +31,16 @@ import type { CalendarInvitation } from "@/lib/services/google-calendar-service"
 import { CalendarInvitationDetail, invitationPersonName } from "./calendar-invitation-detail";
 import { calendarDate } from "./calendar-schedule-presentation";
 import presentationStyles from "./calendar-presentation.module.css";
+import { SCOPE_HINTS } from "./calendar-series-scope";
 import styles from "./calendar-series-review.module.css";
 
 const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
-const scopes = { series: "Whole series", instance: "This one" };
+const scopes = Object.fromEntries(SCOPES.map((scope) => [scope.value, scope.label])) as Record<Scope, string>;
+/** How many dates a longer reply reached, and up to when. */
+const outcomeOf = (answer: Decision, dates: unknown, zone: string) => {
+  const said = seriesOutcome(answer, dates, zone);
+  return said ? ` · ${said.text}` : "";
+};
 // Read-only outcomes from cards that previously supported Undo.
 const undoOutcome: Partial<Record<Result["status"], string>> = {
   needsAction: "Undone. This invitation is waiting for your reply again.",
@@ -124,11 +131,15 @@ function SignedReview({
         : events.find((e) => e.review_ref === row.ref);
     if (!event) return [];
     const result = resolved;
-    const choice: Choice = edits[row.ref] ?? {
+    // Nothing was saved for all events, so the dates that are still open come next.
+    const refusal = result?.status === "failed" ? seriesRefusal(result.dates) : null;
+    const picked: Choice = edits[row.ref] ?? {
       response: row.decision ?? "tentative",
       scope: event.series_available && row.scope !== "instance" ? "series" : "instance",
       note: row.note ?? "",
     };
+    const choice: Choice = refusal && picked.scope === "series"
+      ? { ...picked, scope: event.following_available && refusal.includes("following") ? "following" : "instance" } : picked;
     if (!settled && event.review_revision !== row.revision && result?.status !== "unknown") return [];
     const canAct = !settled && canReviewInvitation(event, row) && (!result || result.status === "failed");
     const chosen = Boolean(row.decision || edits[row.ref]) && canReplyToInvitation(event.response_status, choice.response);
@@ -141,10 +152,12 @@ function SignedReview({
         }
       : event;
     return [
-      { ...row, event, choice, chosen, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
+      { ...row, event, choice, refusal, chosen, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
     ];
   });
   const selected = rows.find((row) => row.ref === focus);
+  const hintId = useId();
+  const hint = selected?.event.recurring_event_id ? SCOPE_HINTS[selected.choice.scope] : "";
   const pending = rows.filter((row) => !row.settled);
   const batch =
     complete &&
@@ -220,6 +233,7 @@ function SignedReview({
           {settled.map((r) => (
             <p key={r.ref}>
               {past[r.answer!]} · {r.event.title} · {scopes[r.result!.scope]}
+              {outcomeOf(r.answer!, r.result!.dates, zone)}
             </p>
           ))}
         </div>
@@ -274,8 +288,9 @@ function SignedReview({
           {r.result?.undoes && undoOutcome[r.result.status] && (
             <p role={r.result.status === "needsAction" ? "status" : "alert"}>{undoOutcome[r.result.status]}</p>
           )}
-          {r.canAct && r.result?.status !== "failed" && buttons(r)}
-          {r.canAct && r.result?.status === "failed" && r.result.response !== "needsAction" &&
+          {r.refusal && <p role="alert">{r.refusal}</p>}
+          {r.canAct && (r.refusal || r.result?.status !== "failed") && buttons(r)}
+          {r.canAct && !r.refusal && r.result?.status === "failed" && r.result.response !== "needsAction" &&
             canReplyToInvitation(r.event.response_status, r.result.response) && (
             <Button
               disabled={busy || (!complete && r.result.response === "accepted")}
@@ -339,11 +354,13 @@ function SignedReview({
               {selected.canAct && (
                 <>
                   {selected.event.recurring_event_id && (
-                    <fieldset className={styles.pair}>
+                    <fieldset className={styles.pair} aria-describedby={hint ? hintId : undefined}>
                       <legend>Reply to</legend>
-                      {(["series", "instance"] as const).map((scope) => (
+                      {SCOPES.map((option) => option.value)
+                        .filter((scope) => scope !== "following" || selected.event.following_available)
+                        .map((scope) => (
                         <Button
-                          disabled={busy || (scope === "series" && !selected.event.series_available)}
+                          disabled={busy || (scope === "series" && (!selected.event.series_available || Boolean(selected.refusal)))}
                           key={scope}
                           variant="outline"
                           aria-pressed={selected.choice.scope === scope}
@@ -354,6 +371,7 @@ function SignedReview({
                       ))}
                     </fieldset>
                   )}
+                  {hint && <p id={hintId} className={styles.info}>{hint}</p>}
                   <label>
                     Note to organiser (optional)
                     <input

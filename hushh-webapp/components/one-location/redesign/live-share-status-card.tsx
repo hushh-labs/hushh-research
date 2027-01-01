@@ -241,7 +241,6 @@ export function LiveShareStatusCard({
   status,
   paused = false,
   pausedUntil = null,
-  precisionLabel = null,
   onResume,
   onManage,
   onStop,
@@ -343,7 +342,6 @@ export function LiveShareStatusCard({
   const allGrantsAreSms = Boolean(
     status.singleGrantIsSms || (smsCount > 0 && locationCount === 0),
   );
-  const hasMixedSmsAndLocation = smsCount > 0 && locationCount > 0;
   /*
    * Only render the channel breakdown when an SMS alert is active alongside or
    * instead of ordinary shares. Showing "3 Location shares" directly under
@@ -357,20 +355,6 @@ export function LiveShareStatusCard({
         ? "Until you stop"
         : endsAtMs !== null ? `Ends ${formatShareEndsAt(endsAtMs, nowMs)}` : null);
   const showClock = singleGrant;
-  const visiblePrecision =
-    status.precisionSummary !== undefined
-      ? (status.precisionSummary ?? undefined)
-      : status.audience === null && !status.singleGrantIsSms
-        ? undefined
-        : allGrantsAreSms
-          ? "Exact spot"
-          : hasMixedSmsAndLocation
-            ? precisionLabel
-              ? precisionLabel === "Exact spot"
-                ? "Exact spot"
-                : `${precisionLabel} (SMS: exact spot)`
-              : undefined
-            : precisionLabel;
 
   const runChildAction =
     (action?: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -529,7 +513,7 @@ export function LiveShareStatusCard({
             </p>
           ) : null}
 
-          {showClock || footer || visiblePrecision ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
+          {showClock || footer ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
             {showClock ? (
               <>
                 <span
@@ -571,52 +555,28 @@ export function LiveShareStatusCard({
                 </span>
               </>
             ) : null}
-            {visiblePrecision ? (
-              <>
-                {showClock || footer ? (
-                  <span
-                    aria-hidden="true"
-                    className="text-[color:var(--app-tertiary-label)]"
-                  >
-                    ·
-                  </span>
-                ) : null}
-                <span
-                  data-testid="one-location-live-share-precision"
-                  className="shrink-0 text-[color:var(--app-secondary-label)]"
-                >
-                  {visiblePrecision}
-                </span>
-              </>
-            ) : null}
             {showClock ? <span className="sr-only">{spoken}</span> : null}
           </p> : null}
-        </div>
-      </div>
-
-      {hasSmsAudience && status.audience ? (
-        <div className="mt-2" data-testid="one-location-live-share-audience">
-          <div className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "flex flex-wrap items-center gap-x-4 gap-y-1")} aria-label="Sharing methods">
-            {status.audience.locationCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5" data-testid="one-location-location-count">
-                <MapPin aria-hidden="true" className="h-4 w-4 shrink-0 text-[color:var(--app-accent)]" />
-                {status.audience.locationCount} Location {status.audience.locationCount === 1 ? "share" : "shares"}
-              </span>
-            ) : null}
-            {status.audience.smsCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5 text-[color:var(--app-destructive)]" data-testid="one-location-sms-count">
-                <SmsTextIcon size="xs" />
-                {status.audience.smsCount} Save My Soul {status.audience.smsCount === 1 ? "alert" : "alerts"}
-              </span>
-            ) : null}
-          </div>
-          {status.audience.bothCount > 0 ? (
-            <p className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "mt-1 text-[color:var(--app-secondary-label)]")} data-testid="one-location-overlap-count">
-              {status.audience.bothCount} {status.audience.bothCount === 1 ? "person receives" : "people receive"} both
-            </p>
+          {hasSmsAudience && status.audience ? (
+            <div className="mt-1.5" data-testid="one-location-live-share-audience">
+              <div className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "flex flex-wrap items-center gap-x-4 gap-y-1")} aria-label="Sharing methods">
+                {status.audience.locationCount > 0 ? (
+                  <span className="inline-flex items-center gap-1.5" data-testid="one-location-location-count">
+                    <MapPin aria-hidden="true" className="h-4 w-4 shrink-0 text-[color:var(--app-accent)]" />
+                    {status.audience.locationCount} Location {status.audience.locationCount === 1 ? "share" : "shares"}
+                  </span>
+                ) : null}
+                {status.audience.smsCount > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 text-[color:var(--app-destructive)]" data-testid="one-location-sms-count">
+                    <SmsTextIcon size="xs" />
+                    {status.audience.smsCount} Save My Soul {status.audience.smsCount === 1 ? "alert" : "alerts"}
+                  </span>
+                ) : null}
+              </div>
+            </div>
           ) : null}
         </div>
-      ) : null}
+      </div>
 
       {singleGrant && progress !== null ? (
         <div aria-hidden="true" className={LIVE_SHARE_PROGRESS_TRACK_CLASSNAME}>

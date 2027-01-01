@@ -27,7 +27,6 @@ for (const viewport of [
     const placeFrame = await readFrame(page.getByTestId("save-location-modal"));
     const placeScreen = page.getByTestId("one-location-onboarding-place-screen");
     const placeBackground = await placeScreen.evaluate(node => getComputedStyle(node).backgroundColor);
-    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await page.getByRole("button", { name: "Save & continue" }).click();
 
@@ -70,10 +69,8 @@ for (const viewport of [
       const expectedInnerRadius = Math.max(6, sheetRadius - horizontalInset);
       const mapRadius = await map.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
       const inviteRadius = await inviteCard.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
-      const actionsRadius = await circleFrame.getByTestId("onboarding-ready-actions-card").evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
       expect(Math.abs(mapRadius - expectedInnerRadius)).toBeLessThanOrEqual(1);
       expect(Math.abs(inviteRadius - expectedInnerRadius)).toBeLessThanOrEqual(1);
-      expect(Math.abs(actionsRadius - expectedInnerRadius)).toBeLessThanOrEqual(1);
     }
     const complete = page.getByRole("button", { name: "Open One Location", exact: true });
     await expect(complete).toBeInViewport({ ratio: 1 });
@@ -91,7 +88,7 @@ for (const viewport of [
       overflow: getComputedStyle(node).textOverflow,
       size: parseFloat(getComputedStyle(node).fontSize),
     }))).toMatchObject({ x: false, overflow: "clip" });
-    for (const name of ["Copy", "Share", "Join a circle with a code", "Find contacts", "Open One Location"]) {
+    for (const name of ["Copy", "Share", "Join a circle with a code", "Sync contacts", "Open One Location"]) {
       const action = page.getByRole("button", { name, exact: true });
       await action.scrollIntoViewIfNeeded();
       await expect(action).toBeInViewport({ ratio: 0.99 });

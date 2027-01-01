@@ -55,6 +55,29 @@ export type PodChatMirrorHandlers = {
   onError?: (code?: string) => void;
 };
 
+/** Keeps every update back until `released`, then passes them on in order, or drops them on `false`. */
+export function holdMirrorUpdates(
+  handlers: PodChatMirrorHandlers,
+  released: Promise<boolean>,
+  onStart: () => void,
+): PodChatMirrorHandlers {
+  let held: Array<() => void> | null = [];
+  void released.then((wanted) => {
+    const updates = wanted && held ? held : [];
+    held = null;
+    for (const update of updates) update();
+  });
+  return Object.fromEntries(Object.entries(handlers).map(([name, handler]) => [
+    name,
+    (...values: unknown[]) => {
+      if (name === "onStart") onStart();
+      const update = () => Reflect.apply(handler, undefined, values);
+      if (held) held.push(update);
+      else update();
+    },
+  ])) as PodChatMirrorHandlers;
+}
+
 const BACKOFF_MS = [1_500, 3_000, 6_000, 15_000] as const;
 /** Two missed keepalives from the pod, plus a margin. */
 export const POD_EVENTS_SILENT_MS = 60_000;

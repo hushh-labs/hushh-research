@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { NextAction } from "../agent/follow-up-suggestions";
+import type { LocalEngineTiming } from "./local-inference-engine";
 
 /** One Morphy-One A2UI v1.0 message, for applyA2uiMessage in lib/a2ui/surface-store.ts. */
 export type LocalSurfaceMessage = Record<string, unknown>;
@@ -48,6 +49,8 @@ export interface LocalChatMessage {
   errorCode?: string;
   /** The model that answered, as the engine reported it. */
   model?: string;
+  /** How fast the model was, over all its steps. Missing until the first step is over. */
+  timing?: LocalReplyTiming;
   cards: LocalCard[];
   attachments?: LocalAttachment[];
   /** What the model thought before it answered, as it wrote it. */
@@ -58,6 +61,12 @@ export interface LocalChatMessage {
   followUps?: NextAction[];
   /** The person's like or dislike. It stays on this computer. */
   rating?: LocalRating;
+}
+
+export interface LocalReplyTiming extends LocalEngineTiming {
+  /** From the start of the answer to the model's first token, which is mostly a thought nobody sees. */
+  firstTokenMs: number;
+  steps: number;
 }
 
 /** The newest message of a chat that has the words, or only the chat when its title has them. */

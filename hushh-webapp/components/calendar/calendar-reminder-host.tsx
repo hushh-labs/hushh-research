@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Bell, CalendarClock, Clock, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
+import { clearConfirmedChanges } from "@/lib/calendar/calendar-confirmed-changes";
 import { forgetSentNotes } from "@/lib/calendar/calendar-meeting-reply";
 import {
   dismissReminder,
@@ -60,8 +61,10 @@ export function CalendarReminderHost() {
     setDue(null);
     if (!owner) return;
     // Locked, signed out or switched: what this session held goes with it.
-    return () => { forgetReminders(); forgetSentNotes(); };
+    return () => { forgetReminders(); forgetSentNotes(); clearConfirmedChanges(); };
   }, [owner]);
+  // A private agent's owner can change Calendar with the vault locked, so signing out clears these too.
+  useEffect(() => clearConfirmedChanges, [userId]);
   useEffect(() => {
     const check = () => {
       setWatching(hasReminders());

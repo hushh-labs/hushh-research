@@ -145,7 +145,6 @@ import {
 } from "@/lib/consent/drive-query-consent";
 import { consentSelectionId } from "@/lib/consent/consent-selection-id";
 import {
-  humanizeConsentScope,
   resolveConsentSupportingCopy,
 } from "@/lib/consent/consent-display";
 import {
@@ -167,12 +166,15 @@ import {
 import { isConnectionRequestEntry } from "@/components/consent/connection-request-entry";
 import {
   consentEntryInformationLabel,
+  consentInformationLabel,
   consentListEmptyMessage,
   countItems,
   formatConsentDuration,
   formatDecideBy,
   formatRequestedAt,
   joinInformationLabels,
+  plainEnglishConsentAccessExplanation,
+  plainEnglishConsentTrailLabel,
   requesterShortName,
 } from "@/lib/consent/consent-owner-copy";
 import {
@@ -1233,10 +1235,10 @@ function ConsentHistoryLifecycleDetails({
         const status = trail.status || trail.action || "history";
         const latestDate = formatDate(trail.issued_at || trail.expires_at);
         const scopeLabel =
-          trail.scope_description ||
-          (trail.scope
-            ? humanizeConsentScope(trail.scope)
-            : "Shared information");
+          plainEnglishConsentTrailLabel({
+            scope: trail.scope,
+            label: trail.scope_description,
+          }) || "Shared information";
         const canRevoke =
           Boolean(trail.scope) && isRevocableConsentStatus(trail.status);
         // latest_request_id falls back to a row id; only a real request id
@@ -1787,6 +1789,22 @@ function ConsentEntryDetail({
       : isConnectionDecision
         ? entry.scope_description || "Trusted connection"
         : joinInformationLabels(decisionLabels, decisionLabels.length);
+  const accessExplanation =
+    !isBundleDecision &&
+    !isConnectionDecision &&
+    entry.kind !== "connection"
+      ? plainEnglishConsentAccessExplanation(entry)
+      : null;
+  const resolvedRequestPriceCoins =
+    isBundleDecision && typeof entry.metadata?.bundle_price_coins === "number"
+      ? entry.metadata.bundle_price_coins
+      : typeof entry.metadata?.request_price_coins === "number"
+        ? entry.metadata.request_price_coins
+        : 0;
+  const showRequestValue =
+    entry.metadata?.upfront_price_reviewed === true &&
+    Number.isSafeInteger(resolvedRequestPriceCoins) &&
+    resolvedRequestPriceCoins > 0;
   const detailItems = [
     [
       "Contact",
@@ -1844,24 +1862,13 @@ function ConsentEntryDetail({
     entry.is_scope_upgrade && entry.additional_access_summary
       ? ["What changes", entry.additional_access_summary]
       : null,
-    entry.metadata?.upfront_price_reviewed === true &&
-    typeof entry.metadata?.request_price_coins === "number" &&
-    Number.isSafeInteger(entry.metadata.request_price_coins) &&
-    entry.metadata.request_price_coins >= 0
+    showRequestValue
       ? [
           isBundleDecision ? "Request total" : "Request value",
-          formatCommerceMoney(
-            isBundleDecision && typeof entry.metadata.bundle_price_coins === "number"
-              ? entry.metadata.bundle_price_coins
-              : entry.metadata.request_price_coins,
-          ),
+          formatCommerceMoney(resolvedRequestPriceCoins),
         ]
       : null,
     entry.reason ? ["Reason", entry.reason] : null,
-    // The exact record, for anyone who needs to quote it.
-    entry.request_id && !isBundleDecision
-      ? ["Request ID", entry.request_id]
-      : null,
   ].filter((item): item is [string, string] => Boolean(item));
 
   const activePaidMembers = isPendingDecision
@@ -1901,6 +1908,14 @@ function ConsentEntryDetail({
                 </dt>
                 <dd data-consent-role="fact-value" className="text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
                   {value}
+                  {label === "Access" && accessExplanation ? (
+                    <p
+                      data-testid="consent-access-plain-explanation"
+                      className="mt-1 text-xs leading-5 text-muted-foreground"
+                    >
+                      {accessExplanation}
+                    </p>
+                  ) : null}
                 </dd>
               </div>
               {index === 0 && canChooseItems ? (
@@ -2228,10 +2243,40 @@ function ConsentEntryDetail({
         >
           <div className="px-[var(--settings-row-px)] py-[var(--settings-row-py)]">
             <ConsentHistoryEventTrail
-              events={buildConsentTrailEventItems(ownGrantEvents, entry.id)}
+              events={buildConsentTrailEventItems(ownGrantEvents, entry.id, {
+                omitScopeLabel: true,
+              })}
             />
           </div>
         </SettingsGroup>
+      ) : null}
+
+      {!hasGroupedHistory && entry.request_id && !isBundleDecision ? (
+        <details
+          className="px-1 pt-1 text-xs text-muted-foreground"
+          data-testid="consent-entry-details-disclosure"
+        >
+          <summary className="cursor-pointer select-none font-medium text-muted-foreground transition-colors hover:text-foreground">
+            Details
+          </summary>
+          <dl className="mt-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)]/60 bg-foreground/[0.025] px-3 py-2.5 dark:bg-white/[0.035]">
+            <div className="min-w-0 space-y-0.5">
+              <dt
+                data-consent-role="fact-label"
+                data-one-type-role="caption"
+                className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground"
+              >
+                Request ID
+              </dt>
+              <dd
+                data-consent-role="fact-value"
+                className="font-mono text-xs leading-5 text-foreground/85 break-all"
+              >
+                {entry.request_id}
+              </dd>
+            </div>
+          </dl>
+        </details>
       ) : null}
 
       {/* Consent handshake timeline (Issue #122). Active Access entries cover
@@ -4982,7 +5027,7 @@ export function ConsentCenterPage() {
                 setPendingStopDialog({
                   source: "detail",
                   counterpartLabel: counterpart,
-                  informationLabel: humanizeConsentScope(scope),
+                  informationLabel: consentInformationLabel({ scope }),
                   isPaid,
                   isPaidCalendar,
                   onConfirm: () => {
@@ -4992,7 +5037,7 @@ export function ConsentCenterPage() {
                     stopSharing([{
                       ...selectedEntry,
                       scope,
-                      scope_description: humanizeConsentScope(scope),
+                      scope_description: consentInformationLabel({ scope }),
                       request_id: requestId ?? historyTrailRequestId(selectedEntry, scope),
                     }]);
                   },

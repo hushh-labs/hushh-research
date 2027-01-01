@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -247,6 +248,41 @@ def main() -> int:
                     "Serving backend revision changed during preflight"
                 )
             runtime = _read_runtime(args.project, _serving_runtime_secret(revision))
+            if os.environ.get("MAINTENANCE") == "true":
+                entries = revision["spec"]["containers"][0]["env"]
+                refs = {
+                    item["name"]: item.get("valueFrom", {}).get("secretKeyRef", {})
+                    for item in entries
+                }
+                if (
+                    refs.get("APP_FRONTEND_ORIGIN")
+                    != {"name": "APP_FRONTEND_ORIGIN", "key": "latest"}
+                    or refs["BACKEND_RUNTIME_CONFIG_JSON"].get("key") != "latest"
+                    or "CORS_ALLOWED_ORIGINS" in refs
+                ):
+                    raise DriveReleaseStateError("Unreviewed serving origin bindings")
+                origin = subprocess.check_output(
+                    [
+                        "gcloud",
+                        "secrets",
+                        "versions",
+                        "access",
+                        "latest",
+                        "--secret=APP_FRONTEND_ORIGIN",
+                        f"--project={args.project}",
+                    ],
+                    text=True,
+                    timeout=30,
+                ).strip()
+                cors = {value.strip() for value in runtime["cors_allowed_origins"].split(",")}
+                if origin != "https://one.hussh.ai" or cors != {
+                    "https://one.hussh.ai",
+                    "https://one.hussh.si",
+                    "https://one.hushh.ai",
+                }:
+                    raise DriveReleaseStateError(
+                        "Serving origins differ from the reviewed responder"
+                    )
         previous, active = resolve_mode(
             requested_mode=args.mode,
             backend_deploy=args.backend_deploy == "true",

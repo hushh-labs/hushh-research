@@ -30,6 +30,30 @@ ERASURE_ADOPTION_FILES = {
     "consent-protocol/db/private_agent_adoption.py",
     "consent-protocol/db/mixed_writer_erasure_adoption.py",
 }
+ERASURE_RUNTIME_FILES = {
+    "consent-protocol/hushh_mcp/services/account_cleanup_runtime.py",
+    "consent-protocol/hushh_mcp/services/account_connection_sharing_erasure.py",
+    "consent-protocol/hushh_mcp/services/account_erasure_policy.py",
+    "consent-protocol/hushh_mcp/services/account_external_connector_erasure.py",
+    "consent-protocol/hushh_mcp/services/account_personal_agent_erasure.py",
+    "consent-protocol/hushh_mcp/services/information_exchange/envelope_escrow.py",
+    "consent-protocol/hushh_mcp/services/information_exchange/secret_share_authority.py",
+    "consent-protocol/hushh_mcp/services/information_exchange/secret_share_connections.py",
+    "consent-protocol/hushh_mcp/services/one_location_circle_service.py",
+    "consent-protocol/hushh_mcp/services/phone_holder_release.py",
+    "consent-protocol/hushh_mcp/services/phone_linked_deletion.py",
+    "consent-protocol/hushh_mcp/services/pod_crypto_erase.py",
+    "consent-protocol/hushh_mcp/services/pooled_sandbox_cutover.py",
+    "consent-protocol/hushh_mcp/services/shared_files/erasure.py",
+    "consent-protocol/hushh_mcp/services/shared_files/registry.py",
+    "consent-protocol/hushh_mcp/services/vault_keys_service.py",
+}
+REHEARSED_DELETION_TOOLS = {
+    "deploy/account-deletion/activate_release.py",
+    "deploy/account-deletion/activation_retirement.py",
+    "deploy/account-deletion/release_target.py",
+    "deploy/account-deletion/setup_cleanup_scheduler.sh",
+}
 LIFECYCLE_FILES = {
     "consent-protocol/config/account-deletion-authority.json",
     "consent-protocol/api/routes/account.py",
@@ -63,7 +87,9 @@ DARK_STAGE_508_BASE = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
 # --print-dark-stage-508-digest <full-main-sha> and review both
 # this pin and the classifier hash in review_dark_lifecycle.py.
 # No runtime input may set this pin. Empty keeps the exception disabled.
-REVIEWED_DARK_STAGE_508_SHA256 = "8c237017f48ac4f721d71ab0223c42e5b6a47548645ed35c9e077b3af40c2282"
+REVIEWED_DARK_STAGE_508_SHA256 = (
+    "cae767f8984a976eedc060790c350a67d82c39848fecbc152a4c04559e473617"
+)
 DARK_STAGE_508_MIGRATIONS = (
     "495_gmail_mailbox_portrait",
     "496_calendar_booking_short_links",
@@ -81,11 +107,16 @@ DARK_STAGE_508_MIGRATIONS = (
     "508_mixed_writer_erasure_hooks",
 )
 DARK_STAGE_508_FILES = {
-    # Both new cleanup paths are lifecycle changes. Include the entire blob in the pin.
+    "consent-protocol/hushh_mcp/services/account_reset_cleanup.py",
+    "consent-protocol/hushh_mcp/services/account_reset_erasure.py",
+    "consent-protocol/hushh_mcp/services/account_reset_files.py",
+    "consent-protocol/hushh_mcp/services/account_reset_proof.py",
     "consent-protocol/hushh_mcp/services/account_service.py",
     MIGRATION_MANIFEST,
     "consent-protocol/db/migration_authority.py",
     *ERASURE_ADOPTION_FILES,
+    *ERASURE_RUNTIME_FILES,
+    *REHEARSED_DELETION_TOOLS,
     "consent-protocol/db/contracts/dev_minimum_schema.json",
     "consent-protocol/db/contracts/prod_core_schema.json",
     "consent-protocol/db/contracts/uat_integrated_schema.json",
@@ -98,12 +129,9 @@ DARK_STAGE_508_FILES = {
         for name in DARK_STAGE_508_MIGRATIONS
     ),
 }
-# 26.12.12 wrapped two Puppy grant arguments in type labels. 26.12.17 lets a proven
-# number leave a fully deleted account; it deletes nothing and changes no sign-in.
-# Only this exact file may ride along; any other edit is refused.
 REVIEWED_ACCOUNT_ROUTE = "consent-protocol/api/routes/account.py"
 REVIEWED_ACCOUNT_ROUTE_SHA256 = (
-    "f0f152d2960c89204b973be86c386369be45f2147efe866b5ed31c6ec749b428"
+    "5e717edfd0145505edfa15ff70b3eff312ed9484aa4eb8fc3245f52f5d44d983"
 )
 
 
@@ -127,6 +155,14 @@ def revision_contracts_are_v201(revisions: object) -> bool:
 
 def changes_lifecycle_boundary(path: str) -> bool:
     return path in LIFECYCLE_FILES or path.startswith(LIFECYCLE_PREFIXES)
+
+
+def changes_erasure_boundary(path: str) -> bool:
+    return (
+        changes_lifecycle_boundary(path)
+        or path in ERASURE_ADOPTION_FILES
+        or path in ERASURE_RUNTIME_FILES
+    )
 
 
 def git_file(sha: str, path: str) -> bytes | None:
@@ -209,11 +245,10 @@ def dark_stage_508_digest(base_sha: str, target_sha: str) -> str | None:
     selected = {
         path
         for path in paths
-        if changes_lifecycle_boundary(path)
-        or path in ERASURE_ADOPTION_FILES
+        if changes_erasure_boundary(path)
         or path.startswith("consent-protocol/db/contracts/")
     }
-    if selected - {REVIEWED_ACCOUNT_ROUTE} != DARK_STAGE_508_FILES:
+    if selected != DARK_STAGE_508_FILES | {REVIEWED_ACCOUNT_ROUTE}:
         return None
     tree = subprocess.run(  # noqa: S603 - validated SHA and exact path allowlist
         ["git", "ls-tree", "-z", target_sha, "--", *sorted(selected)],
@@ -229,14 +264,13 @@ def dark_stage_508_digest(base_sha: str, target_sha: str) -> str | None:
     }
     if blobs != selected:
         return None
-    if REVIEWED_ACCOUNT_ROUTE in selected:
-        route = git_file(target_sha, REVIEWED_ACCOUNT_ROUTE)
-        if (
-            route is None
-            or hashlib.sha256(route).hexdigest() != REVIEWED_ACCOUNT_ROUTE_SHA256
-        ):
-            return None
-        selected.remove(REVIEWED_ACCOUNT_ROUTE)
+    route = git_file(target_sha, REVIEWED_ACCOUNT_ROUTE)
+    if (
+        route is None
+        or hashlib.sha256(route).hexdigest() != REVIEWED_ACCOUNT_ROUTE_SHA256
+    ):
+        return None
+    selected.remove(REVIEWED_ACCOUNT_ROUTE)
     digest = hashlib.sha256()
     for path in sorted(selected):
         contents = git_file(target_sha, path)
@@ -306,7 +340,7 @@ def eligible_for_unfenced_release(revisions: object, paths: list[str] | None) ->
     return (
         revision_contracts_are_v201(revisions)
         and paths is not None
-        and not any(changes_lifecycle_boundary(path) for path in paths)
+        and not any(changes_erasure_boundary(path) for path in paths)
     )
 
 

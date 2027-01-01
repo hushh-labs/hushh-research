@@ -119,6 +119,7 @@ import {
 import { BLOCKED_CTA } from "@/components/one-location/redesign/circles/blocked-cta";
 import { CirclePersonSelectionRow } from "./circle-person-selection-row";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
+import { connectAvatarFallbackClassName } from "@/lib/connections/avatar-tone";
 import connectStyles from "@/components/connect/connect-workspace.module.css";
 import { LivingCirclePanel } from "@/components/connect/circles/living-circle-panel";
 import { CirclePhotoEditor } from "@/components/connect/circles/circle-photo-editor";
@@ -1532,9 +1533,10 @@ function CircleMemberRow({
         label={memberName}
         photoUrl={member.photoUrl}
         fromContacts={member.connectedFromContacts}
-        size="list"
+        size="compact"
         verified={Boolean(member.isRia)}
-        className={CIRCLE_MEMBER_AVATAR_CLASSNAME}
+        className={cn(CIRCLE_MEMBER_AVATAR_CLASSNAME, "!size-9 max-[350px]:!size-8")}
+        fallbackClassName={connectAvatarFallbackClassName(member.userId)}
       />
       <div
         className={cn(
@@ -3487,7 +3489,9 @@ export function CircleDetailFlow({
                                     connectPersonName({ displayName: invite.inviteeDisplayName }, "One connection")
                                   }
                                   photoUrl={invite.inviteePhotoUrl}
-                                  size="list"
+                                  size="compact"
+                                  className="!size-9 max-[350px]:!size-8"
+                                  fallbackClassName={connectAvatarFallbackClassName(invite.inviteeUserId)}
                                 />
                               }
                               title={

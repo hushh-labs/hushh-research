@@ -1293,19 +1293,14 @@ export function getOneStreamEventPayload(
   const eventKind = typeof rawItem.eventKind === "string" ? rawItem.eventKind : "";
   if (
     !id ||
-    (eventKind !== "incoming_connection" &&
-      eventKind !== "shared_access_unlocked" &&
+    (eventKind !== "shared_access_unlocked" &&
       eventKind !== "commerce_settlement")
   ) {
     return null;
   }
   const statusRaw = typeof rawItem.status === "string" ? rawItem.status : "pending";
   const status: OneStreamEventStatus =
-    statusRaw === "accepted" ||
-    statusRaw === "declined" ||
-    statusRaw === "acknowledged"
-      ? statusRaw
-      : "pending";
+    statusRaw === "acknowledged" ? statusRaw : "pending";
   return {
     kind: "one_stream_event",
     item: {
@@ -1321,7 +1316,6 @@ export function getOneStreamEventPayload(
         typeof rawItem.headline === "string" ? rawItem.headline : "Update",
       detail: typeof rawItem.detail === "string" ? rawItem.detail : null,
       href: typeof rawItem.href === "string" ? rawItem.href : null,
-      requiresScopeReview: rawItem.requiresScopeReview === true,
       status,
     },
   };

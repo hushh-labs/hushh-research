@@ -5,6 +5,7 @@ import { Check } from "@/components/icons";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import type { OneLocationCircleEligibleConnection } from "@/lib/one-location/types";
+import { connectAvatarFallbackClassName } from "@/lib/connections/avatar-tone";
 import { connectPersonName, connectPersonSelectionDetail } from "@/lib/connections/person-label";
 import { cn } from "@/lib/utils";
 
@@ -51,8 +52,9 @@ export function CirclePersonSelectionRow({
       leading={
         <ConnectionPersonAvatar
           userId={person.userId}
-          size="list"
-          className="!size-9"
+          size="compact"
+          className="!size-9 max-[350px]:!size-8"
+          fallbackClassName={connectAvatarFallbackClassName(person.userId)}
           photoUrl={person.photoUrl}
           label={name}
           verified={Boolean(person.isRia)}

@@ -173,6 +173,8 @@ def _event(item: dict[str, Any], owner: str, account: str) -> dict[str, Any]:
         shaped["recurring_event_id"] = _key(
             owner, account, f"series:{item['calendar_id']}:{series}"
         )
+        # Tells the app this pod can answer more than one date. An older pod says nothing.
+        shaped["series_reply"] = True
     uid = item.get("ical_uid")
     if isinstance(uid, str) and uid:
         from hushh_mcp.services.calendar_invitations import occurrence_key
