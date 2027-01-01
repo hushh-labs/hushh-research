@@ -8685,6 +8685,78 @@ describe("OneLocationAgentPage", () => {
     ).toBeEnabled();
   });
 
+  it("forces the Google account picker when choosing another account from the contact sync sheet", async () => {
+    mockGoogleAvailability = () => "connectable";
+    const cancelled = new Error("Google contact access was cancelled.");
+    cancelled.name = "AbortError";
+    mockRequestGoogleContactsToken
+      .mockRejectedValueOnce(cancelled)
+      .mockResolvedValueOnce("google-token-2");
+    mockSyncOneLocationContactSignals.mockResolvedValueOnce(
+      contactSyncOutcomeFixture({ sourcePlatform: "google" }),
+    );
+
+    window.localStorage.setItem("one_location_onboarding_v2:user_a", "1");
+    render(<OneLocationAgentPage />);
+    expect(await screen.findByRole("heading", { name: "Location" })).toBeTruthy();
+    await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Sync contacts$/i }),
+    );
+
+    const cancelledDialog = await screen.findByRole("dialog", {
+      name: "Contact sync cancelled",
+    });
+    fireEvent.click(
+      within(cancelledDialog).getByRole("button", {
+        name: "Choose Google account",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mockRequestGoogleContactsToken).toHaveBeenNthCalledWith(
+        2,
+        expect.any(AbortSignal),
+        {
+          forceAccountPicker: true,
+        },
+      ),
+    );
+    await waitFor(() =>
+      expect(mockSyncOneLocationContactSignals).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("routes web Sync contacts to Google Contacts even before the contact permission probe settles", async () => {
+    mockGoogleAvailability = () => "connectable";
+    mockContactsPermissionState.mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    mockRequestGoogleContactsToken.mockResolvedValueOnce("google-token");
+    mockSyncOneLocationContactSignals.mockResolvedValueOnce(
+      contactSyncOutcomeFixture({ sourcePlatform: "google" }),
+    );
+
+    window.localStorage.setItem("one_location_onboarding_v2:user_a", "1");
+    render(<OneLocationAgentPage />);
+    expect(await screen.findByRole("heading", { name: "Location" })).toBeTruthy();
+    await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Sync contacts$/i }),
+    );
+
+    await waitFor(() =>
+      expect(mockRequestGoogleContactsToken).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() =>
+      expect(mockSyncOneLocationContactSignals).toHaveBeenCalledTimes(1),
+    );
+  });
+
   it("waits for verified phone hydration before syncing Google People", async () => {
     mockGoogleAvailability = () => "connectable";
     let finishPhoneHydration: ((phone: string) => void) | null = null;
