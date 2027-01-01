@@ -12,6 +12,11 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
 import { isDesktopRuntime } from "@/lib/desktop/runtime";
+import { setLocalWorkspaceActive } from "@/lib/desktop/local-principal";
+import { useAccountPlacement } from "@/lib/desktop/use-account-placement";
+import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
+import { useLocalWorkspaceActive } from "@/lib/desktop/use-local-workspace";
+import { LocalAccountPlacementBanner } from "@/components/local-one/local-account-placement";
 import { IntroStep } from "@/components/onboarding/IntroStep";
 import { INVITE_TO_ONE_PATH, normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { buildLoginHrefWithAttribution } from "@/lib/referral/attribution-handoff";
@@ -69,6 +74,17 @@ function HomeContent() {
   const hydrating = useSessionHydration();
   const loading = hydrating || authLoading;
   const { isVaultUnlocked } = useVault();
+  const isDesktop = isDesktopRuntime();
+  const localPrincipal = useLocalPrincipal();
+  const localWorkspaceActive = useLocalWorkspaceActive();
+  const hasLocalProfile = isDesktop && localPrincipal.status === "local";
+  const inSignedInLocalWorkspace = Boolean(
+    isDesktop && user && localWorkspaceActive,
+  );
+  const placement = useAccountPlacement({
+    enabled: Boolean(isDesktop && user && !loading && !sessionVerificationRequired && !localWorkspaceActive),
+    ownerId,
+  });
   const [routingError, setRoutingError] = useState(false);
   const [routingAttempt, setRoutingAttempt] = useState(0);
   const [authenticatedRootReady, setAuthenticatedRootReady] = useState(false);
@@ -138,7 +154,13 @@ function HomeContent() {
   }, [router]);
 
   useEffect(() => {
-    if (loading || sessionVerificationRequired || !ownerId) {
+    if (!user && localWorkspaceActive) {
+      setLocalWorkspaceActive(false);
+    }
+  }, [localWorkspaceActive, user]);
+
+  useEffect(() => {
+    if (loading || sessionVerificationRequired || !ownerId || inSignedInLocalWorkspace) {
       if (!ownerId) activeResolutionRef.current = null;
       return;
     }
@@ -198,6 +220,7 @@ function HomeContent() {
       }
     };
   }, [
+    inSignedInLocalWorkspace,
     isServedAtLogin,
     loading,
     phoneNumber,
@@ -208,9 +231,23 @@ function HomeContent() {
     ownerId,
   ]);
 
-  if (!user && !sessionVerificationRequired && isDesktopRuntime()) {
+  if (!user && !sessionVerificationRequired && isDesktop) {
     if (loading) return <HushhLoader stage="session" label="Opening One" />;
     return <LocalEntry />;
+  }
+
+  if (inSignedInLocalWorkspace) {
+    return (
+      <LocalEntry
+        signedIn
+        placement={placement}
+        onOpenCloud={() => setLocalWorkspaceActive(false)}
+        onSetupCloud={() => {
+          setLocalWorkspaceActive(false);
+          router.push(ROUTES.ONE_SETUP);
+        }}
+      />
+    );
   }
 
   if (loading) {
@@ -257,7 +294,13 @@ function HomeContent() {
         <HushhLoader stage="vault" label="Checking vault" />
       );
     }
-    return (
+    const showDesktopPlacementBanner =
+      isDesktop &&
+      (hasLocalProfile ||
+        (placement.status === "resolved" &&
+          placement.kind !== "hussh_pods" &&
+          placement.kind !== "byoc"));
+    const signedInWorkspace = (
       <>
         <NativeTestBeacon
           routeId="/"
@@ -280,6 +323,20 @@ function HomeContent() {
           </PhoneMandateGuard>
         </VaultLockGuard>
       </>
+    );
+    if (!showDesktopPlacementBanner) {
+      return signedInWorkspace;
+    }
+    return (
+      <div className="flex h-dvh min-h-0 flex-col">
+        <LocalAccountPlacementBanner
+          mode="cloud"
+          placement={placement}
+          onOpenLocal={hasLocalProfile ? () => setLocalWorkspaceActive(true) : undefined}
+          onSetupCloud={() => router.push(ROUTES.ONE_SETUP)}
+        />
+        <div className="min-h-0 flex-1">{signedInWorkspace}</div>
+      </div>
     );
   }
 

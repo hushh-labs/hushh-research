@@ -8,6 +8,7 @@ import {
   CheckIcon as Check,
   DownloadAppIcon,
   Laptop,
+  Lock,
   MessageSquareIcon as MessageSquare,
   DotsThreeIcon as MoreHorizontal,
   Loader2Icon as Loader2,
@@ -46,7 +47,15 @@ import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
+import {
+  filterVisibleUnifiedConversations,
+  getChatOriginMeta,
+  isChatOrigin,
+  resolveChatOrigin,
+  type ChatOrigin,
+} from "@/lib/agent/chat-origin-labels";
 import { parseChatTimestamp } from "@/lib/agent/chat-time-separators";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { cn } from "@/lib/utils";
 
 type AgentHistorySidebarProps = {
@@ -81,6 +90,14 @@ type AgentHistorySidebarProps = {
    * conversation.
    */
   surface?: "one" | "puppy";
+  /** Origin owned by this sidebar's write handlers. Cross-origin rows stay select-only. */
+  ownedOrigin?: ChatOrigin;
+  /** Always show execution and storage labels even when rows omit `chat_origin`. */
+  showOriginLabels?: boolean;
+  /** Shown on desktop when the local profile exists but its local vault is locked. */
+  localChatsLocked?: boolean;
+  onUnlockLocalChats?: () => void;
+  onSelectConversationOrigin?: (conversationId: string, origin: ChatOrigin) => void;
   onClose?: () => void;
   onToggleCollapsed?: () => void;
   onOpenConnectors?: (trigger: HTMLButtonElement) => void;
@@ -298,6 +315,11 @@ export function AgentHistorySidebar({
   hideCloseButton = false,
   closeControl,
   surface = "one",
+  ownedOrigin: requestedOwnedOrigin,
+  showOriginLabels = false,
+  localChatsLocked = false,
+  onUnlockLocalChats,
+  onSelectConversationOrigin,
   onClose,
   onToggleCollapsed,
   onOpenConnectors,
@@ -317,22 +339,43 @@ export function AgentHistorySidebar({
 }: AgentHistorySidebarProps) {
   const shortcutInteraction = useShortcutIconMotion();
   const isMobileMode = mode === "mobile";
+  const ownedOrigin: ChatOrigin =
+    requestedOwnedOrigin ?? (surface === "puppy" ? "puppy" : "cloud");
+  const visibleConversations = useMemo(
+    () =>
+      filterVisibleUnifiedConversations(conversations, {
+        isDesktop: isDesktopRuntime() || ownedOrigin === "local",
+        fallbackSurface: surface,
+      }),
+    [conversations, ownedOrigin, surface],
+  );
   const showPinnedOneStream = surface === "one" && Boolean(onSelectOneStream);
   const showPinnedPuppyStream = surface === "puppy";
   const pinConflict = useMemo(
-    () => showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId),
-    [conversations, pinnedOneConversationId, showPinnedOneStream],
+    () => showPinnedOneStream && historyPinConflict(visibleConversations, pinnedOneConversationId),
+    [visibleConversations, pinnedOneConversationId, showPinnedOneStream],
   );
   const oneStreamActive = requestedOneStreamActive && !pinConflict;
-  // Neutral on the default path, owned when the other agent is on screen.
-  const listTitle = surface === "puppy" ? "Puppy chats" : "Chats";
+  const showUnifiedList =
+    showOriginLabels ||
+    Boolean(onSelectConversationOrigin) ||
+    visibleConversations.some((row) => isChatOrigin(row.chat_origin));
+  // Neutral on the unified list because each row carries its own labels.
+  const listTitle = surface === "puppy" && !showUnifiedList ? "Puppy chats" : "Chats";
   const handleSelectPinnedPuppy = () => {
+    const puppyRows = visibleConversations.filter(
+      (row) => resolveChatOrigin(row, surface) === "puppy",
+    );
     const targetId =
-      activeConversationId && conversations.some((row) => row.id === activeConversationId)
+      activeConversationId && puppyRows.some((row) => row.id === activeConversationId)
         ? activeConversationId
-        : conversations[0]?.id ?? null;
+        : puppyRows[0]?.id ?? null;
     if (targetId) {
-      onSelectConversation(targetId);
+      if (onSelectConversationOrigin) {
+        onSelectConversationOrigin(targetId, "puppy");
+      } else {
+        onSelectConversation(targetId);
+      }
     } else if (!createNewDisabled) {
       onCreateNew();
     }
@@ -375,8 +418,8 @@ export function AgentHistorySidebar({
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
   const chatConversations = useMemo(
-    () => focusedHistory(conversations, pinnedOneConversationId, showPinnedOneStream && !pinConflict),
-    [conversations, pinnedOneConversationId, showPinnedOneStream, pinConflict],
+    () => focusedHistory(visibleConversations, pinnedOneConversationId, showPinnedOneStream && !pinConflict),
+    [visibleConversations, pinnedOneConversationId, showPinnedOneStream, pinConflict],
   );
 
   const filteredConversations = useMemo(() => {
@@ -409,9 +452,16 @@ export function AgentHistorySidebar({
   }, [filteredConversations]);
 
   const canEdit = useCallback(
-    (row: AgentChatConversation) => !readOnly && (surface === "puppy" ||
-      (row.is_main_chat === false && row.id !== pinnedOneConversationId)),
-    [readOnly, surface, pinnedOneConversationId],
+    (row: AgentChatConversation) => {
+      if (readOnly) return false;
+      const rowOrigin = resolveChatOrigin(row, surface);
+      if (rowOrigin !== ownedOrigin) return false;
+      return (
+        ownedOrigin !== "cloud" ||
+        (row.is_main_chat === false && row.id !== pinnedOneConversationId)
+      );
+    },
+    [ownedOrigin, readOnly, surface, pinnedOneConversationId],
   );
   const stillEditable = (id: string) => !disabled && chatConversations.some(row => row.id === id && canEdit(row));
   const deleteAllowed = !!deleteTarget && stillEditable(deleteTarget.id);
@@ -560,22 +610,35 @@ export function AgentHistorySidebar({
 
   // Opening replaces the workspace callbacks. Keep the painted list and dispatch
   // its events through the latest committed handlers.
-  const rowActions = useRef({ onSelectConversation, submitRename });
+  const rowActions = useRef({ onSelectConversation, onSelectConversationOrigin, submitRename });
   useLayoutEffect(() => {
-    rowActions.current = { onSelectConversation, submitRename };
+    rowActions.current = { onSelectConversation, onSelectConversationOrigin, submitRename };
   });
 
   const renderConversationItem = useCallback((conversation: AgentChatConversation) => {
     const title = displayConversationLabel(conversation);
-    const active = conversation.id === activeConversationId;
-    const pending = actionPendingId === conversation.id;
-    const isRenaming = renameAllowed && renamingId === conversation.id;
+    const rowOrigin = resolveChatOrigin(conversation, surface);
+    const rowKey = conversation.chat_origin ? `${rowOrigin}:${conversation.id}` : conversation.id;
+    const originMeta =
+      showOriginLabels || conversation.chat_origin ? getChatOriginMeta(rowOrigin) : null;
+    const active =
+      conversation.id === activeConversationId &&
+      (!conversation.chat_origin || rowOrigin === ownedOrigin);
+    const pending = actionPendingId === conversation.id && rowOrigin === ownedOrigin;
+    const isRenaming = renameAllowed && renamingId === conversation.id && rowOrigin === ownedOrigin;
     const timestamp = conversationTimestamp(conversation);
+    const selectRow = () => {
+      if (rowActions.current.onSelectConversationOrigin) {
+        rowActions.current.onSelectConversationOrigin(conversation.id, rowOrigin);
+        return;
+      }
+      rowActions.current.onSelectConversation(conversation.id);
+    };
 
     if (collapsed && !isMobileMode) {
       return (
         <div
-          key={conversation.id}
+          key={rowKey}
           role="listitem"
           className="relative flex justify-center py-0.5"
         >
@@ -587,7 +650,7 @@ export function AgentHistorySidebar({
                 ? "bg-[color:var(--app-accent)] text-white shadow-sm"
                 : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
             )}
-            onClick={() => rowActions.current.onSelectConversation(conversation.id)}
+            onClick={selectRow}
             disabled={disabled || pending}
             aria-current={active ? "page" : undefined}
             title={title}
@@ -600,8 +663,9 @@ export function AgentHistorySidebar({
 
     return (
       <div
-        key={conversation.id}
+        key={rowKey}
         data-agent-history-row
+        data-chat-origin={originMeta ? rowOrigin : undefined}
         data-state={active ? "active" : undefined}
         role="listitem"
         className={cn(
@@ -666,7 +730,7 @@ export function AgentHistorySidebar({
                 isMobileMode ? "min-h-11 py-2" : "min-h-9 py-2",
                 active ? "font-medium text-foreground" : "font-normal text-foreground/85 group-hover:text-foreground"
               )}
-              onClick={() => rowActions.current.onSelectConversation(conversation.id)}
+              onClick={selectRow}
               disabled={disabled || pending}
               aria-current={active ? "page" : undefined}
               title={title}
@@ -687,6 +751,15 @@ export function AgentHistorySidebar({
                 >
                   <HistoryTime timestamp={timestamp} subscribe={subscribeTime} />
                 </time>
+              ) : null}
+              {originMeta ? (
+                <span
+                  data-agent-history-row-origin={originMeta.origin}
+                  className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-one-caption font-normal text-[color:var(--one-chat-meta)]"
+                >
+                  <span>{originMeta.executionLabel}</span>
+                  <span>{originMeta.storageLabel}</span>
+                </span>
               ) : null}
               {isMobileMode ? <MaterialRipple variant="none" effect="fade" disabled={disabled || pending} disableHover className="z-10" /> : null}
             </button>
@@ -781,6 +854,7 @@ export function AgentHistorySidebar({
   }, [
     activeConversationId, actionPendingId, renameAllowed, renamingId, renameValue, renameChanged,
     collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId, subscribeTime,
+    ownedOrigin, showOriginLabels, surface,
   ]);
 
   const railMode = collapsed && !isMobileMode;
@@ -1004,12 +1078,14 @@ export function AgentHistorySidebar({
                     <MaterialRipple variant="none" effect="glass" disableHover />
                   </button>
                 </div>
-                <p
-                  data-testid="agent-history-puppy-subtitle"
-                  className="mt-2 px-0.5 text-one-caption text-muted-foreground"
-                >
-                  Chats stay on your device.
-                </p>
+                {!showUnifiedList ? (
+                  <p
+                    data-testid="agent-history-puppy-subtitle"
+                    className="mt-2 px-0.5 text-one-caption text-muted-foreground"
+                  >
+                    Chats stay on your device.
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
@@ -1165,17 +1241,19 @@ export function AgentHistorySidebar({
                     <MaterialRipple variant="none" effect="glass" disableHover />
                   </button>
                 </div>
-                <p
-                  data-testid="agent-history-puppy-subtitle"
-                  className="mt-2 px-1 text-one-caption text-muted-foreground"
-                >
-                  Chats stay on your device.
-                </p>
+                {!showUnifiedList ? (
+                  <p
+                    data-testid="agent-history-puppy-subtitle"
+                    className="mt-2 px-1 text-one-caption text-muted-foreground"
+                  >
+                    Chats stay on your device.
+                  </p>
+                ) : null}
                 <div
                   data-agent-history-chats-label
                   className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-one-heading font-semibold text-[color:var(--one-chat-meta)]"
                 >
-                  Puppy chats
+                  {listTitle}
                 </div>
               </div>
             ) : null}
@@ -1192,6 +1270,32 @@ export function AgentHistorySidebar({
           {railMode ? <div className="h-2" aria-hidden="true" /> : null}
 
           {!railMode && surface === "one" ? driveActivity : null}
+
+          {!railMode && !searchingMessages && localChatsLocked ? (
+            <div
+              data-testid="agent-history-local-locked"
+              className="mb-2 flex items-center justify-between gap-2 rounded-[12px] border border-[color:var(--one-chat-divider)] bg-[color:var(--one-chat-field)] px-3 py-2"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <Lock className="size-3.5 shrink-0 text-[color:var(--one-chat-meta)]" aria-hidden="true" />
+                <span className="min-w-0 whitespace-normal break-words text-one-caption text-foreground/85">
+                  Local chats locked
+                </span>
+              </div>
+              {onUnlockLocalChats ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="agent-history-unlock-local"
+                  className="h-7 shrink-0 rounded-[8px] px-2.5 text-one-caption font-medium text-[color:var(--app-accent)] hover:bg-[color:var(--one-chat-row-hover)]"
+                  onClick={onUnlockLocalChats}
+                >
+                  Unlock
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
 
           {loading && !searchingMessages && chatConversations.length === 0 ? (
             <div className="space-y-2 py-2" aria-label="Loading chats" role="status">
