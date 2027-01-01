@@ -21,6 +21,7 @@ loaded into this runtime.
 from __future__ import annotations
 
 import contextvars
+import inspect
 import json
 import logging
 import os
@@ -2120,6 +2121,9 @@ async def open_gmail_email_draft(
     another_email: bool | None = None,
     people_scope: PeopleScope = "inherit",
     draft_only: bool | None = None,
+    allow_send: bool | None = None,
+    offer_revision: int | str | None = None,
+    draft_revision: int | str | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -2197,12 +2201,12 @@ async def open_gmail_email_draft(
             }
         resolved_to = own_address = owner_addr
 
-    is_draft_only = draft_only is True
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
+    effective_draft_only = draft_only is True or allow_send is False
     cleaned_schedule = str(scheduled_send_at or "").strip()
-    if draft_only is None:
+    if draft_only is None and allow_send is not True:
         from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
             is_revising_draft_only_compose_card,
         )
@@ -2212,17 +2216,17 @@ async def open_gmail_email_draft(
             to=resolved_to,
             another_email=another_email,
         ):
-            is_draft_only = True
-    if is_draft_only and cleaned_schedule:
+            effective_draft_only = True
+    if effective_draft_only and cleaned_schedule:
         return {
             "status": "clarification_required",
             "code": "draft_only_schedule_conflict",
             "message": (
                 "Clarify whether you want an unsent draft only or a scheduled send "
-                "before I open the email."
+                "before opening the email card."
             ),
         }
-    if is_draft_only:
+    if effective_draft_only:
         action_mode = "save_draft"
     scheduled_iso = ""
     scheduled_display = ""
@@ -2256,9 +2260,14 @@ async def open_gmail_email_draft(
         payload["drive_file_id"] = file_id
     if action_mode != "send":
         payload["primary_action"] = action_mode
-    if is_draft_only:
+    if effective_draft_only:
         payload["draft_only"] = True
         payload["allow_send"] = False
+    else:
+        if isinstance(draft_only, bool):
+            payload["draft_only"] = draft_only
+        if isinstance(allow_send, bool):
+            payload["allow_send"] = allow_send
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -2266,12 +2275,10 @@ async def open_gmail_email_draft(
         "kind": "prompt",
         "payload": payload,
     }
-    result = await draft_opened_result(
-        user_id,
-        envelope,
-        prefilled=bool(body.strip()),
-        draft_only=is_draft_only,
-    )
+    draft_result_kwargs: dict[str, Any] = {"prefilled": bool(body.strip())}
+    if "draft_only" in inspect.signature(draft_opened_result).parameters:
+        draft_result_kwargs["draft_only"] = effective_draft_only
+    result = await draft_opened_result(user_id, envelope, **draft_result_kwargs)
     # Transient live-only draft fields for the native SSE editable card;
     # external_read_projection replaces the entire tool response with a
     # redaction marker before durable session persistence.
@@ -2288,7 +2295,7 @@ async def open_gmail_email_draft(
     }
     if action_mode != "send":
         result["primary_action"] = action_mode
-        if action_mode == "save_draft" and not is_draft_only:
+        if action_mode == "save_draft" and not effective_draft_only:
             result["message"] = (
                 "An editable draft is open. It is saved only when the person reviews it "
                 "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
@@ -2303,7 +2310,7 @@ async def open_gmail_email_draft(
         )
     if (
         not file_id
-        and not is_draft_only
+        and not effective_draft_only
         and action_mode in {"send", "save_draft"}
         and not scheduled_iso
         and result.get("gmail_send") in {"ready", "unknown"}
@@ -2341,7 +2348,7 @@ async def open_gmail_email_draft(
                     "An editable draft is open. The person can tap Send on the card, or "
                     "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
                 )
-    elif is_draft_only:
+    elif effective_draft_only:
         from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
             _safe_envelope_digest,
             record_draft_only_restriction,
@@ -2370,6 +2377,30 @@ async def open_gmail_email_draft(
             "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
             "empty To or Subject on the card."
         )
+    if effective_draft_only:
+        result["draft_only"] = True
+        result["allow_send"] = False
+    else:
+        if isinstance(draft_only, bool):
+            result["draft_only"] = draft_only
+        if isinstance(allow_send, bool):
+            result["allow_send"] = allow_send
+    if (
+        isinstance(offer_revision, int)
+        and not isinstance(offer_revision, bool)
+        and offer_revision >= 0
+    ):
+        result["offer_revision"] = offer_revision
+    elif isinstance(offer_revision, str) and offer_revision.strip():
+        result["offer_revision"] = offer_revision.strip()[:128]
+    if (
+        isinstance(draft_revision, int)
+        and not isinstance(draft_revision, bool)
+        and draft_revision >= 0
+    ):
+        result["draft_revision"] = draft_revision
+    elif isinstance(draft_revision, str) and draft_revision.strip():
+        result["draft_revision"] = draft_revision.strip()[:128]
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
@@ -3553,7 +3584,7 @@ def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any
 
     if getattr(tool, "name", None) == "get_cached_stock_verdict":
         _reconcile_cached_verdict_with_owner_analysis(tool_context, tool_response)
-    record_chat_task_facts(tool, tool_context, tool_response)
+    record_chat_task_facts(tool, tool_context, tool_response, args=args)
     if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
         note_direct_mail_read(tool_context, tool_response)
     return after_external_read_tool(tool, args, tool_context, tool_response)
@@ -3612,6 +3643,11 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     # Presentation metadata reads nothing; consent/feed blocks still apply.
     if blocked or follow_ups or reaction:
         return blocked
+    from hushh_mcp.one_adk.chat_task_state import check_prerequisite_gate
+
+    prereq_guard = check_prerequisite_gate(tool, args, tool_context)
+    if prereq_guard:
+        return prereq_guard
     boundary = before_external_read_tool(tool, args, tool_context)
     if boundary:
         return boundary

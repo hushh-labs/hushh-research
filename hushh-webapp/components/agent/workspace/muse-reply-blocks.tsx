@@ -743,7 +743,7 @@ export function MuseReplyBlocks({
   onDeleteMessage,
   onTouchHold,
   footer,
-  oneBubble = false,
+  oneBubble = true,
 }: {
   text: string;
   /** Keeps the whole reply in one bubble instead of one for each part. */

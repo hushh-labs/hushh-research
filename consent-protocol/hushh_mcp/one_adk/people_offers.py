@@ -413,10 +413,153 @@ async def offer_connection(
     )
 
 
+def _short_chip(text: str, limit: int = 60) -> str:
+    clean = " ".join(text.split()).strip()
+    return clean if len(clean) <= limit else clean[: limit - 1].rstrip()
+
+
+def connection_next_steps(
+    context: Any,
+    result: dict[str, Any],
+    *,
+    address_review_emitted: bool = False,
+    request_connection: bool = False,
+) -> dict[str, Any]:
+    """Attach concrete tappable next steps anchored to any active HeldTask when needed.
+
+    Never claims a Review address button unless ``address_review_emitted`` is True,
+    never leaks raw email addresses, and preserves verified Connect cards and
+    multi-match directory disambiguation instructions.
+    """
+    from hushh_mcp.one_adk.chat_task_state import get_held_task
+
+    state = getattr(context, "state", None)
+    if state is None or state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return result
+
+    people = list(result.get("people") or ())
+    if not people:
+        return result
+
+    has_profile_card = bool(result.get("profile_card"))
+    has_numbered_directory = any(
+        len(matches) > 1 and matches[0].get("number")
+        for person in people
+        if (matches := person.get("directory_matches"))
+    )
+    active_task = get_held_task(state.get)
+    waiting_connector = active_task.connector if active_task is not None else ""
+    waiting_event_title = (
+        str(active_task.event.get("title") or "").strip() if active_task is not None else ""
+    )
+
+    unresolved = [
+        p
+        for p in people
+        if p.get("status") not in {"matched_unique"} and str(p.get("name") or "").strip()
+    ]
+    if not unresolved:
+        return result
+
+    primary_name = str(unresolved[0].get("name") or "").strip()
+    has_history = any(p.get("status") == "address_from_history" for p in unresolved)
+    updated = {**result, "address_review_emitted": bool(address_review_emitted)}
+
+    if active_task is not None and waiting_connector in {
+        "calendar",
+        "gmail",
+        "connections",
+        "location",
+    }:
+        updated["active_task_bridge"] = {
+            "connector": waiting_connector,
+            "goal": active_task.goal,
+            **({"title": waiting_event_title} if waiting_event_title else {}),
+            **({"missing_field": active_task.missing_field} if active_task.missing_field else {}),
+        }
+
+    # Verified Review address card emitted: keep the verified prompt and bridge into active task.
+    if address_review_emitted and has_history:
+        bridge_note = ""
+        if waiting_connector == "calendar":
+            bridge_note = (
+                f" After reviewing, the owner can use {primary_name}'s past-meeting address "
+                "for the waiting meeting or type another email."
+            )
+            updated["next_steps"] = [
+                _short_chip(f"Use {primary_name}'s past-meeting email for the meeting"),
+                _short_chip(f"Enter {primary_name}'s email instead"),
+            ]
+        elif waiting_connector == "gmail":
+            bridge_note = (
+                f" After reviewing, the owner can use {primary_name}'s address for the waiting "
+                "email draft or type another email."
+            )
+            updated["next_steps"] = [
+                _short_chip(f"Use {primary_name}'s email for the draft"),
+                _short_chip(f"Enter {primary_name}'s email instead"),
+            ]
+        updated["next_step"] = (
+            "Use one short line: I found NAME in SOURCE. Tap Review address. "
+            "Review only reveals the address. Never offer or imply sending." + bridge_note
+        )
+        return updated
+
+    # Profile card or multi-person disambiguation already owns the next interaction.
+    if has_profile_card or has_numbered_directory:
+        return updated
+
+    # No card emitted (e.g., Review address grant unavailable, not_found, or request_connection
+    # with no directory match): emit concrete tappable follow-up options anchored to HeldTask.
+    if waiting_connector == "calendar":
+        steps = [
+            _short_chip(f"Use an email address for {primary_name}"),
+            _short_chip(f"Skip {primary_name} and prepare the meeting"),
+        ]
+        if has_history:
+            steps[0] = _short_chip(f"Use {primary_name}'s past-meeting email")
+        task_phrase = (
+            f'your "{waiting_event_title}" meeting' if waiting_event_title else "the meeting"
+        )
+        guidance = (
+            f"Do not mention a Review address button or card because none was shown. "
+            f"Offer to add {primary_name} to {task_phrase} using their past-meeting address or an "
+            f"email the owner types, or continue without {primary_name}."
+        )
+    elif waiting_connector == "gmail":
+        steps = [
+            _short_chip(f"Enter {primary_name}'s email for the draft"),
+            _short_chip(f"Search my mail for {primary_name}"),
+        ]
+        if has_history:
+            steps[0] = _short_chip(f"Use {primary_name}'s past address for the draft")
+        guidance = (
+            "Do not mention a Review address button or card because none was shown. "
+            f"Offer to use an email the owner provides for {primary_name} or search mail."
+        )
+    elif request_connection or has_history:
+        steps = [
+            _short_chip(f"Search my contacts for {primary_name}"),
+            _short_chip(f"Enter {primary_name}'s email to invite them"),
+        ]
+        guidance = (
+            "Do not mention a Review address or Send request button because no card was shown. "
+            f"Give one clear next step for reaching or inviting {primary_name}."
+        )
+    else:
+        return updated
+
+    updated["next_steps"] = steps
+    existing_next = str(updated.get("next_step") or "").strip()
+    updated["next_step"] = f"{guidance} {existing_next}".strip()
+    return updated
+
+
 __all__ = [
     "ACTION_ID",
     "CONNECT_DIRECTIVE",
     "asked_as",
+    "connection_next_steps",
     "is_card",
     "note_declined",
     "note_people",

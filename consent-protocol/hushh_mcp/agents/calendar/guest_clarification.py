@@ -110,8 +110,54 @@ class PendingGuests(BaseModel):
         }
 
 
+_MAX_SKIPPED_ERROR_TURNS = 3
+
+
+def _turn_completed_without_error(events: list[Any], inv_id: str) -> bool:
+    """True only when ``inv_id`` produced a completed non-error assistant reply.
+
+    A prior turn that crashed before replying, errored, or returned a guest-review
+    recovery response does not invalidate an active guest clarification inside the
+    same (owner_id, conversation_id) and fixed expiry window.
+    """
+    has_assistant_answer = False
+    for event in events:
+        if getattr(event, "invocation_id", None) != inv_id:
+            continue
+        if getattr(event, "error_code", None) or getattr(event, "error_message", None):
+            return False
+        content = getattr(event, "content", None)
+        parts = getattr(content, "parts", None) or []
+        for part in parts:
+            resp = getattr(part, "function_response", None)
+            if resp is not None and isinstance(getattr(resp, "response", None), dict):
+                raw_resp = resp.response
+                status = str(raw_resp.get("status") or "").strip().lower()
+                reason = str(raw_resp.get("reason_code") or "").strip().lower()
+                if status in {"error", "failed"} or reason == "calendar_guest_review_recovered":
+                    return False
+        if (
+            getattr(event, "author", None) != "user"
+            and getattr(content, "role", None) == "model"
+            and getattr(event, "partial", None) is not True
+            and any(
+                isinstance(getattr(p, "text", None), str)
+                and p.text.strip()
+                and not getattr(p, "thought", False)
+                for p in parts
+            )
+        ):
+            has_assistant_answer = True
+    return has_assistant_answer
+
+
 def admitted_pending(context: Any) -> PendingGuests | None:
-    """Follow the existing document-period immediate-predecessor admission rule."""
+    """Follow the existing document-period immediate-predecessor admission rule.
+
+    Tolerates bounded errored or retried turns in the same (owner_id, conversation_id)
+    that never completed a normal non-error assistant reply, while still rejecting
+    normal intervening turns on another topic.
+    """
     raw = context.state.get(STATE_GUEST_CLARIFICATION)
     if not isinstance(raw, dict):
         return None
@@ -125,16 +171,30 @@ def admitted_pending(context: Any) -> PendingGuests | None:
             raise ValueError("Guest clarification binding changed")
         if pending.invocation_id == invocation:
             return None  # Issuing turn, not a reply; retain its fixed lifetime.
-        prior = next(
-            (
-                e.invocation_id
-                for e in reversed(session.events)
-                if e.author == "user"
-                and getattr(e.content, "role", None) == "user"
-                and e.invocation_id != invocation
-            ),
-            None,
-        )
+        prior = None
+        skipped = 0
+        seen_invs: set[str] = set()
+        for e in reversed(session.events):
+            if (
+                e.author != "user"
+                or getattr(e.content, "role", None) != "user"
+                or e.invocation_id == invocation
+            ):
+                continue
+            cand_inv = e.invocation_id
+            if cand_inv in seen_invs:
+                continue
+            seen_invs.add(cand_inv)
+            if cand_inv == pending.invocation_id:
+                prior = cand_inv
+                break
+            if skipped < _MAX_SKIPPED_ERROR_TURNS and not _turn_completed_without_error(
+                session.events, cand_inv
+            ):
+                skipped += 1
+                continue
+            prior = cand_inv
+            break
         if pending.invocation_id != prior:
             raise ValueError("Guest clarification is no longer current")
         source = [

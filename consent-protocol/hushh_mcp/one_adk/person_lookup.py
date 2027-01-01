@@ -664,7 +664,12 @@ def search_scope(context: Any) -> SearchScope:
     return _intersect_scopes(stored, floor)
 
 
-def apply_people_scope(context: Any, people_scope: PeopleScope) -> None:
+def apply_people_scope(
+    context: Any,
+    people_scope: PeopleScope,
+    *,
+    request_connection: bool = False,
+) -> None:
     """Narrow on any surface before lookup. Only a later untainted typed owner turn may lift."""
     if context is None:
         return
@@ -673,6 +678,15 @@ def apply_people_scope(context: Any, people_scope: PeopleScope) -> None:
     floor, floor_turn = _word_floor(context)
     turn = getattr(context, "invocation_id", None)
     effective = _intersect_scopes(stored, floor)
+    if (
+        people_scope == "inherit"
+        and request_connection
+        and effective == "connections"
+        and held.get("turn") != turn
+        and floor_turn != turn
+    ):
+        # A later request to connect may lift an older limit, under every guard below.
+        people_scope = "anywhere"
     if people_scope == "inherit":
         if effective != stored:
             _store_narrow_scope(context, effective, floor_turn or turn)

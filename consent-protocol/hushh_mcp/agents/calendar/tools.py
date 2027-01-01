@@ -2607,35 +2607,116 @@ def _one_new_meeting_at_a_time(propose: _Propose) -> _Propose:
     return cast(_Propose, queued)
 
 
-async def _forget_settled_review(context: Any, review: dict[str, Any]) -> str:
+async def _forget_settled_review(
+    context: Any,
+    review: dict[str, Any],
+    *,
+    now: float | None = None,
+) -> str:
     """Close the guest list of a review that ended elsewhere, such as on the card itself.
 
     The app cancels and confirms through routes that hold no chat state, so its answer is
-    read from the proposal. ``pending`` means the review still waits for the owner.
+    read from the proposal. ``pending`` and ``executing`` mean the review still waits for
+    the owner or provider.
     """
     from hushh_mcp.agents.calendar.guest_review import close_review, forget_open_review
+    from hushh_mcp.one_adk.chat_task_state import (
+        find_stored_prerequisite,
+        parse_prerequisite_expires_at,
+        settle_held_task_prerequisite,
+    )
     from hushh_mcp.services.google_calendar_proposals import PROPOSAL_TTL
 
+    current_time = time.time() if now is None else float(now)
     service = _calendar_service(str(review.get("account_id") or "default"))
-    supersede = getattr(getattr(service, "proposals", None), "supersede", None)
+    proposals = getattr(service, "proposals", None)
+    supersede = getattr(proposals, "supersede", None)
     if not callable(supersede):
         return "unknown"
     proposal_id = str(review.get("proposal_id") or "")
+    user_id = str(context.state.get("hussh:user_id") or "")
     status = await supersede(
-        user_id=str(context.state.get("hussh:user_id") or ""),
+        user_id=user_id,
         proposal_id=proposal_id,
         expire=False,
     )
-    if status not in {"executed", "executing", "expired", None}:
+    # Executing means the owner tapped Confirm, but Google has not answered yet.
+    # Keep waiting until it settles as executed/confirmed, failed, uncertain, or expired.
+    if status == "executing":
+        return "executing"
+
+    stored_prereq = find_stored_prerequisite(context.state.get, proposal_id, now=current_time)
+    expires_candidates = [
+        ts
+        for ts in (
+            parse_prerequisite_expires_at(review.get("expires_at")),
+            parse_prerequisite_expires_at(review.get("expiresAt")),
+            parse_prerequisite_expires_at(
+                stored_prereq.get("expires_at") if isinstance(stored_prereq, dict) else None
+            ),
+        )
+        if ts is not None
+    ]
+    prepared_at = float(review.get("prepared_at") or 0)
+    expired_by_clock = False
+    if status == "pending":
+        if expires_candidates:
+            expired_by_clock = current_time >= min(expires_candidates)
+        elif prepared_at > 0:
+            expired_by_clock = (current_time - prepared_at) >= PROPOSAL_TTL.total_seconds()
+        if expired_by_clock:
+            status = "expired"
+
+    if status not in {
+        "executed",
+        "confirmed",
+        "expired",
+        "cancelled",
+        "canceled",
+        "failed",
+        "uncertain",
+        None,
+    }:
         return str(status)
+    receipt_confirmed = False
+    if status is None:
+        receipt_lookup = getattr(proposals, "executed_receipt", None)
+        if callable(receipt_lookup):
+            try:
+                receipt_confirmed = isinstance(
+                    await receipt_lookup(user_id=user_id, proposal_id=proposal_id), dict
+                )
+            except Exception:  # noqa: BLE001
+                receipt_confirmed = False
     # Over before its time ran out, the review was answered. After that it may only have
     # timed out, and the store does not say which.
-    age = time.time() - float(review.get("prepared_at") or 0)
-    late = age >= PROPOSAL_TTL.total_seconds()
-    close_review(context, proposal_id, timed_out=late and status in {"expired", None})
+    age = current_time - prepared_at
+    late = expired_by_clock or (age >= PROPOSAL_TTL.total_seconds())
+    close_review(
+        context,
+        proposal_id,
+        timed_out=late and not receipt_confirmed and status in {"expired", None},
+    )
     forget_open_review(context, proposal_id)
     _drop_pending_card(context, proposal_id)
-    return str(status or "gone")
+    if receipt_confirmed or status in {"executed", "confirmed"}:
+        outcome = "confirmed"
+    elif status in {"cancelled", "canceled"}:
+        outcome = "cancelled"
+    elif status == "uncertain":
+        outcome = "uncertain"
+    elif status == "failed":
+        outcome = "failed"
+    else:
+        outcome = "expired"
+    settle_held_task_prerequisite(
+        context.state,
+        proposal_id=proposal_id,
+        outcome=outcome,
+        invocation_id=str(getattr(context, "invocation_id", "") or ""),
+        now=current_time,
+    )
+    return "executed" if receipt_confirmed else str(status or "gone")
 
 
 def _waiting_cards(state: Any) -> list[dict[str, Any]]:
@@ -2683,15 +2764,27 @@ async def _retire_earlier_review(
     status = await _forget_settled_review(tool_context, review)
     if status != "pending" or new_meeting:
         return
+    from hushh_mcp.one_adk.chat_task_state import settle_held_task_prerequisite
+
     service = _calendar_service(str(review.get("account_id") or "default"))
     await service.proposals.supersede(
         user_id=_user_id(tool_context), proposal_id=review["proposal_id"]
     )
     forget_open_review(tool_context, review["proposal_id"])
     _drop_pending_card(tool_context, review["proposal_id"])
+    settle_held_task_prerequisite(
+        tool_context.state,
+        proposal_id=str(review["proposal_id"]),
+        outcome="cancelled",
+        invocation_id=str(getattr(tool_context, "invocation_id", "") or ""),
+    )
 
 
-async def withdraw_rejected_review(callback_context: Any) -> None:
+async def withdraw_rejected_review(
+    callback_context: Any,
+    *,
+    now: float | None = None,
+) -> None:
     """Before One runs, settle what the owner's message or the app did to the last card.
 
     A message that only calls the card off expires it, so no confirm route can use it
@@ -2711,13 +2804,37 @@ async def withdraw_rejected_review(callback_context: Any) -> None:
         open_review_by_id,
     )
     from hushh_mcp.agents.calendar.request_scope import current_user_messages
-    from hushh_mcp.one_adk.chat_task_state import STATE_REVIEW_WITHDRAWN
+    from hushh_mcp.one_adk.chat_task_state import (
+        STATE_REVIEW_WITHDRAWN,
+        settle_held_task_prerequisite,
+        stored_calendar_prerequisites,
+    )
     from hushh_mcp.one_adk.choice_answer import owner_answer
 
     state = callback_context.state
     if not enforced(callback_context):
         return
     cards = _waiting_cards(state)
+    card_ids = {str(card.get("proposal_id") or "") for card in cards}
+    for prereq in stored_calendar_prerequisites(state.get, now=now):
+        held_prereq_pid = str(prereq.get("proposal_id") or "").strip()
+        if held_prereq_pid and held_prereq_pid not in card_ids:
+            try:
+                review = open_review_by_id(callback_context, held_prereq_pid)
+                await _forget_settled_review(
+                    callback_context,
+                    {
+                        "proposal_id": held_prereq_pid,
+                        "account_id": str(prereq.get("account_id") or "default"),
+                        **(
+                            {"expires_at": prereq["expires_at"]} if prereq.get("expires_at") else {}
+                        ),
+                        **(review or {}),
+                    },
+                    now=now,
+                )
+            except Exception as exc:  # noqa: BLE001 - keep waiting if the store is temporarily unread
+                logger.warning("calendar.prereq_settle outcome=unread error=%s", type(exc).__name__)
     message = "\n".join(current_user_messages(callback_context)).strip()
     could_call_off = 0 < len(message) <= _MAX_CALLED_OFF_CHARS
     if not cards:
@@ -2732,7 +2849,9 @@ async def withdraw_rejected_review(callback_context: Any) -> None:
     async def still_waits(card: dict[str, Any]) -> bool:
         try:
             review = open_review_by_id(callback_context, str(card["proposal_id"]))
-            status = await _forget_settled_review(callback_context, {**card, **(review or {})})
+            status = await _forget_settled_review(
+                callback_context, {**card, **(review or {})}, now=now
+            )
         except Exception as exc:  # noqa: BLE001 - the card may still be live, so keep it
             logger.warning("calendar.review_withdraw outcome=unread error=%s", type(exc).__name__)
             status = "unknown"
@@ -2763,6 +2882,13 @@ async def withdraw_rejected_review(callback_context: Any) -> None:
         _drop_pending_card(callback_context, str(card["proposal_id"]))
         close_review(callback_context, str(card["proposal_id"]))
         forget_open_review(callback_context, str(card["proposal_id"]))
+        settle_held_task_prerequisite(
+            state,
+            proposal_id=str(card["proposal_id"]),
+            outcome="cancelled" if status == "expired" else str(status or "expired"),
+            invocation_id=str(getattr(callback_context, "invocation_id", "") or ""),
+            now=now,
+        )
     if any(isinstance(status, BaseException) for status in ended):
         # Say it is still live, and never claim that it was withdrawn.
         state[STATE_REVIEW_WITHDRAWN] = "failed"
@@ -3993,6 +4119,7 @@ async def _propose(
         "review_contract": 1 if plan.get("review_contract") in {1, 2} else None,
         "conversation_id": _conversation_id(tool_context),
         "invocation_id": getattr(tool_context, "invocation_id", None),
+        "expires_at": expires_at,
     }
     from hushh_mcp.one_adk.scheduled_action_approval import (
         is_scheduled_action_surface,
@@ -4044,6 +4171,7 @@ async def _propose(
         return {
             "status": "confirmation_required",
             "proposal_id": proposal_id,
+            "expires_at": expires_at,
             "linked_review": True,
             "confirm_label": confirm_label,
             "message": (
@@ -4245,7 +4373,15 @@ async def confirm_prepared_calendar_proposal(
             return directive
         if exc.status_code in {409, 422}:
             if exc.status_code == 409:
+                from hushh_mcp.one_adk.chat_task_state import settle_held_task_prerequisite
+
                 _drop_pending_card(tool_context, resolved_id)
+                settle_held_task_prerequisite(
+                    tool_context.state,
+                    proposal_id=resolved_id,
+                    outcome="expired",
+                    invocation_id=str(getattr(tool_context, "invocation_id", "") or ""),
+                )
             return {
                 "status": "conflict" if exc.status_code == 409 else "input_required",
                 "reason_code": exc.reason_code or "calendar_proposal_unavailable",
@@ -4262,8 +4398,15 @@ async def confirm_prepared_calendar_proposal(
 
     _drop_pending_card(tool_context, resolved_id)
     from hushh_mcp.agents.calendar.guest_review import close_review
+    from hushh_mcp.one_adk.chat_task_state import settle_held_task_prerequisite
 
     close_review(tool_context, resolved_id)
+    settle_held_task_prerequisite(
+        tool_context.state,
+        proposal_id=resolved_id,
+        outcome="confirmed",
+        invocation_id=str(getattr(tool_context, "invocation_id", "") or ""),
+    )
 
     action = str(result.get("action") or pending.get("action") or "create")
     event_raw = result.get("event") if isinstance(result.get("event"), dict) else {}

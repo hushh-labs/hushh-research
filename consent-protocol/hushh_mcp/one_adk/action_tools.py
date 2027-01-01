@@ -3159,10 +3159,11 @@ def _filter_connections_with_near_matches(
     return payload
 
 
-async def _connection_query_people(
+async def _connection_query_people_with_review(
     tool_context: ToolContext, user_id: str, connections: list[dict[str, Any]], query: str
-) -> list[dict[str, Any]]:
-    """The shared per-person status for each queried name, every permitted source included."""
+) -> tuple[list[dict[str, Any]], bool]:
+    """The shared per-person status for each queried name plus whether Review address was emitted."""
+    from hushh_mcp.one_adk.address_review import offer
     from hushh_mcp.one_adk.email_recipient_offer import without_addresses
     from hushh_mcp.one_adk.people_context import reach
     from hushh_mcp.one_adk.people_offers import asked_as, note_people
@@ -3176,12 +3177,19 @@ async def _connection_query_people(
     people = await lookup_people(
         user_id, names, rows=connections, **reach(tool_context, user_id, names, relationship=True)
     )
-    from hushh_mcp.one_adk.address_review import offer
-
     note_people(tool_context, user_id, people)
-    await offer(tool_context, user_id, people)
+    address_review_emitted = await offer(tool_context, user_id, people)
     # A past address is shown as a hint until the owner takes it for an email or a meeting.
-    return [without_addresses(p) if p.history else p.public() for p in people]
+    views = [without_addresses(p) if p.history else p.public() for p in people]
+    return views, address_review_emitted
+
+
+async def _connection_query_people(
+    tool_context: ToolContext, user_id: str, connections: list[dict[str, Any]], query: str
+) -> list[dict[str, Any]]:
+    """The shared per-person status for each queried name, every permitted source included."""
+    views, _ = await _connection_query_people_with_review(tool_context, user_id, connections, query)
+    return views
 
 
 @tool_capability(
@@ -3202,7 +3210,7 @@ async def list_my_connections(
     or the app sends if allowed. Never set for lookups, meetings or unclear choices.
     Cancel, accept or decline a pending connection via run_app_action. Never guess.
     """
-    apply_people_scope(tool_context, people_scope)
+    apply_people_scope(tool_context, people_scope, request_connection=request_connection is True)
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -3236,10 +3244,10 @@ async def list_my_connections(
         if clean_query:
             filtered = _filter_connections_with_near_matches(all_connections, clean_query)
             result.update(filtered)
-            result["people"] = await _connection_query_people(
+            result["people"], address_review_emitted = await _connection_query_people_with_review(
                 tool_context, user_id, all_connections, clean_query
             )
-            from hushh_mcp.one_adk.people_offers import offer_cards
+            from hushh_mcp.one_adk.people_offers import connection_next_steps, offer_cards
             from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY
 
             result = await offer_cards(
@@ -3251,15 +3259,13 @@ async def list_my_connections(
                 result["next_step"] = (
                     "Answer in one short line. Give names only unless asked for details."
                 )
-            from hushh_mcp.one_adk.address_review import DIRECTIVE
-
-            if tool_context.state.get(DIRECTIVE) and any(
-                p.get("status") == "address_from_history" for p in result["people"]
-            ):
-                result["next_step"] = (
-                    "Use one short line: I found NAME in SOURCE. Tap Review address. "
-                    "Review only reveals the address. Never offer or imply sending."
-                )
+            # Check the return value of offer() — never raw stale state.get(DIRECTIVE).
+            result = connection_next_steps(
+                tool_context,
+                result,
+                address_review_emitted=address_review_emitted,
+                request_connection=request_connection is True,
+            )
             if any(
                 len(matches) > 1 and matches[0].get("number")
                 for person in result["people"]

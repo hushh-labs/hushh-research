@@ -586,8 +586,12 @@ class PodActionProposalStore:
             proposal = held["proposal"]
             if proposal.get("ownerId") != owner_id or proposal.get("kind") != kind:
                 return None
-            if held["status"] != STATUS_PENDING or not expire:
+            if held["status"] != STATUS_PENDING:
                 return str(held["status"])
+            if not expire:
+                if int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000):
+                    return STATUS_EXPIRED
+                return STATUS_PENDING
             try:
                 await log.append(
                     SETTLED_KIND,

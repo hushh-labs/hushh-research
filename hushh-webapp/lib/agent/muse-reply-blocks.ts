@@ -50,7 +50,7 @@ function isWideBlock(block: string): boolean {
 export function wholeAssistantReplyBlock(markdown: string): MuseReplyBlock[] {
   const text = markdown.replace(/\r\n?/g, "\n").trim();
   return text
-    ? [{ id: "reply", label: "this answer", markdown: text, plainText: stripMarkdownForClipboard(text), wide: false }]
+    ? [{ id: "reply", label: "this answer", markdown: text, plainText: stripMarkdownForClipboard(text), wide: isWideBlock(text) }]
     : [];
 }
 
