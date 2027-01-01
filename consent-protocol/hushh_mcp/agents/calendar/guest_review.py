@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import time
 from collections.abc import Collection
@@ -104,6 +105,8 @@ from hushh_mcp.one_adk.person_lookup import (
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.phonetic_person_matcher import is_definite_name_match
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name, split_spoken_names
+
+logger = logging.getLogger(__name__)
 
 _ROSTERS = "calendar_guest_rosters"
 _LAST_REVIEW = "calendar_last_review_turn"
@@ -397,6 +400,17 @@ def just_unfinished(context: Any) -> GuestRoster | None:
 def drop_unfinished(context: Any, roster: GuestRoster) -> None:
     """Forget the list the owner was just being asked about, when they call it off."""
     _close(context, roster)
+    from hushh_mcp.one_adk.chat_task_state import clear_held_task, get_held_task
+
+    state = getattr(context, "state", None)
+    if state is not None:
+        existing = get_held_task(state.get)
+        if (
+            existing is not None
+            and existing.connector == "calendar"
+            and not existing.pending_prerequisite
+        ):
+            clear_held_task(state)
 
 
 def note_review(
@@ -420,6 +434,9 @@ def note_review(
         roster.proposal_id = proposal_id
         roster.revision += 1
         save_roster(context, roster)
+        from hushh_mcp.one_adk.chat_task_state import sync_calendar_held_task
+
+        sync_calendar_held_task(context, roster)
 
 
 def _open_reviews(context: Any) -> dict[str, dict[str, Any]]:
@@ -1230,7 +1247,7 @@ class Review(NamedTuple):
     separate: tuple[str, ...] = ()
 
 
-async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision, kept together
+async def review_guests(
     context: Any,
     *,
     user_id: str,
@@ -1251,8 +1268,68 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     """Check one call against the owner's request. ``capture_only`` accepts an empty list.
 
     ``already_invited`` holds an existing event's own guests, whom a call
-    may repeat without the owner naming each one again.
+    may repeat without the owner naming each one again. Unexpected edge failures
+    recover cleanly into a state-preserving ``input_required`` response so
+    already-settled guests are never lost.
     """
+    try:
+        return await _review_guests_inner(
+            context,
+            user_id=user_id,
+            action=action,
+            target=target,
+            title=title,
+            attendees=attendees,
+            attendee_names=attendee_names,
+            removed_guests=removed_guests,
+            new_meeting=new_meeting,
+            contacts=contacts,
+            selected=selected,
+            replaces_list=replaces_list,
+            already_invited=already_invited,
+            capture_only=capture_only,
+            draft_time=draft_time,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - preserve guest state instead of aborting the turn
+        logger.warning("one.calendar.guest_review outcome=recovered error=%s", type(exc).__name__)
+        existing = load_roster(context, action, target)
+        if existing is not None:
+            from hushh_mcp.one_adk.chat_task_state import sync_calendar_held_task
+
+            sync_calendar_held_task(context, existing)
+        waiting = list(existing.pending_resolution) if existing is not None else []
+        return Review(
+            [],
+            _correction(
+                "calendar_guest_review_recovered",
+                "Something interrupted checking the guest list, so your settled guests were kept.",
+                "Keep all already-settled guests. Ask one short question for whoever is still "
+                "open, or offer to try again.",
+                **({"waiting": waiting} if waiting else {}),
+            ),
+        )
+
+
+async def _review_guests_inner(  # noqa: C901, PLR0912, PLR0915 - one ordered decision, kept together
+    context: Any,
+    *,
+    user_id: str,
+    action: Action,
+    target: str = "",
+    title: str = "",
+    attendees: list[str] | None = None,
+    attendee_names: list[str] | None = None,
+    removed_guests: list[str] | None = None,
+    new_meeting: bool = False,
+    contacts: ContactSelection | None = None,
+    selected: list[str] | None = None,
+    replaces_list: bool = False,
+    already_invited: Collection[str] = (),
+    capture_only: bool = False,
+    draft_time: dict[str, str] | None = None,
+) -> Review:
     contact_picks = [
         (mailbox_hint(pick.email) if "@" in pick.searched else pick.searched, pick)
         for pick in (contacts.picks if contacts else ())
@@ -1490,6 +1567,9 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             or action == "create"
         ):
             save_roster(context, roster)
+            from hushh_mcp.one_adk.chat_task_state import sync_calendar_held_task
+
+            sync_calendar_held_task(context, roster)
         return Review([], question)
 
     def ask(kind: Any, subjects: list[str], question: dict[str, Any], *, about: str = "") -> Review:
@@ -1712,10 +1792,27 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             or is_definite_name_match(name, guest.matched_name)
         )
         if not kept:
-            _resolve(guest, lookups[normalize_spoken_name(name)])
-            if normalize_spoken_name(name) in chosen_names or is_definite_name_match(
-                guest.name, name
-            ):
+            norm_key = normalize_spoken_name(name)
+            person = lookups.get(norm_key)
+            if person is None and norm_key:
+                fallback = await looked_up(
+                    [name], may_search | (set() if limited else chosen_names)
+                )
+                person = fallback.get(norm_key)
+                if person is not None:
+                    lookups[norm_key] = person
+            if person is None:
+                if rows is not None:
+                    person = match_connection(rows, name)
+                else:
+                    person = lookups.get(normalize_spoken_name(guest.name)) or PersonLookup(
+                        name,
+                        "search_unavailable_or_timeout",
+                        searched=(),
+                        unavailable=("connections",),
+                    )
+            _resolve(guest, person)
+            if norm_key in chosen_names or is_definite_name_match(guest.name, name):
                 guest.name = name
     for name, pick in contact_picks:
         guest = claim(forms[name][0])

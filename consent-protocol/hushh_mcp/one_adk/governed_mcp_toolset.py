@@ -37,6 +37,10 @@ from referencing.exceptions import Unresolvable
 
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
 from hushh_mcp.consent.audit_logger import get_audit_logger
+from hushh_mcp.one_adk.capability_contract import (
+    FAIL_CLOSED_CAPABILITY,
+    attach_tool_capability,
+)
 from hushh_mcp.one_adk.mcp_curated_credentials import current_curated_credential
 from hushh_mcp.one_adk.mcp_registered_credentials import registered_credential_headers
 from hushh_mcp.one_adk.mcp_result_projection import (
@@ -856,6 +860,9 @@ class _GovernedMcpTool(McpTool):
         # Opaque, stable ADK-safe names avoid collisions and provider name
         # interpolation. Native MCPTool retains the original wire tool name.
         self.name = mcp_tool_name(toolset.binding.connector_id, descriptor["name"])
+        # Custom and third-party MCP tools fail closed on capability metadata
+        # directly at registration without polluting process-global maps.
+        attach_tool_capability(self, FAIL_CLOSED_CAPABILITY, register_name=False)
 
     async def _create_session(self, *, headers):
         # ADK's decorated implementation logs raw exception text before a

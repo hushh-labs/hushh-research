@@ -23,6 +23,28 @@ async def accept_checkout(service, state, *, requester, request_id, acceptance):
     return await service.payment_state(requester_user_id=requester, request_id=request_id)
 
 
+def require_drive_delivery_available_locked(store, connection, *, request_id: str) -> None:
+    from .intake import require_drive_delivery_available
+    from .state import has_contract
+
+    if not has_contract(connection, request_id):
+        return
+    contract = store._row(
+        connection,
+        """SELECT owner_user_id, recipient_user_id, receive_through
+           FROM document_delivery_contracts
+           WHERE request_id=:request""",
+        {"request": request_id},
+    )
+    if contract is None:
+        return
+    require_drive_delivery_available(
+        owner=contract["owner_user_id"],
+        recipient=contract["recipient_user_id"],
+        receive_through=contract["receive_through"],
+    )
+
+
 def require_payout(state):
     from hushh_mcp.services.drive_request_checkout_refusals import checkout_refusal
     from hushh_mcp.services.drive_request_owner_payout_service import payout_enabled

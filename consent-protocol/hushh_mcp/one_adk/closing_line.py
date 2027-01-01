@@ -21,6 +21,13 @@ from google.genai import types
 from hushh_mcp.one_adk.account_status import missing_accounts
 from hushh_mcp.one_adk.drive_offer import may_offer, show_steps_beside
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.follow_up_suggestions import normalize_next_steps, shown_next_steps
+from hushh_mcp.one_adk.reply_card_reconciler import (
+    collect_turn_emitted_actions,
+    extract_follow_up_labels,
+    has_blocking_review_card_in_turn,
+    reconcile_reply_text,
+)
 
 _NEXT_CALL = "suggest_follow_ups"
 _CONNECT_CALL = "manage_connector"
@@ -83,7 +90,7 @@ def _take_lines(content: Any) -> dict[str, list[str]]:
 
 
 def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
-    """Take the closing line out of a model response and make its call instead."""
+    """Take the closing line out of a model response and reconcile reply text against cards."""
     content = getattr(llm_response, "content", None)
     invocation = str(getattr(callback_context, "invocation_id", "") or "")
     if getattr(llm_response, "partial", False):
@@ -95,44 +102,87 @@ def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
         return
     asked = _take_lines(content)
     made = {part.function_call.name for part in content.parts or [] if part.function_call}
-    if (
-        not asked
-        or not made <= _BESIDE
-        or callback_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
-    ):
+    if not made <= _BESIDE or callback_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return
-    calls: list[types.FunctionCall] = []
-    # Only an account this turn checked and found missing. The card still needs the owner's tap.
-    missing = missing_accounts(callback_context.state)
-    wanted = {name.lower() for name in asked.get("connect", [])}
-    # An email read this turn settles whether its answer may bring up a Drive card.
-    offer = may_offer(callback_context) if "drive" in wanted else None
-    if offer is False:
-        wanted.discard("drive")
-    if _CONNECT_CALL not in made:
-        calls = [
-            types.FunctionCall(name=_CONNECT_CALL, args={"provider": name})
-            for name in missing
-            if name in wanted
+
+    blocking_card = has_blocking_review_card_in_turn(callback_context)
+    emitted_actions = collect_turn_emitted_actions(callback_context)
+
+    if blocking_card and _NEXT_CALL in made:
+        # Suppress competing follow-up chips when a blocking approval/review card owns the turn.
+        content.parts = [
+            part
+            for part in content.parts or []
+            if not (part.function_call and part.function_call.name == _NEXT_CALL)
         ]
-    # A Connect card is the next step, so nothing competes with it. An offer to open a file an
-    # email linked to is only one of the choices: the email is answered, so its steps stay.
-    beside = offer is True and [call.args for call in calls] == [{"provider": "drive"}]
-    if (
-        (beside or not calls)
-        and _CONNECT_CALL not in made
-        and _NEXT_CALL not in made
-        and asked.get("next")
-    ):
-        if beside:
-            show_steps_beside(callback_context)
-        calls.append(types.FunctionCall(name=_NEXT_CALL, args={"suggestions": asked["next"]}))
-    # The app wrote these calls, so they carry no signature of the model's. When the card cannot
-    # be shown One is asked again in this turn, and that request is refused without the marker.
-    content.parts.extend(
-        types.Part(function_call=call, thought_signature=SKIP_THOUGHT_SIGNATURE_VALIDATOR)
-        for call in calls
-    )
+        made.discard(_NEXT_CALL)
+
+    calls: list[types.FunctionCall] = []
+    if asked:
+        # Only an account this turn checked and found missing. The card still needs the owner's tap.
+        missing = missing_accounts(callback_context.state)
+        wanted = {name.lower() for name in asked.get("connect", [])}
+        # An email read this turn settles whether its answer may bring up a Drive card.
+        offer = may_offer(callback_context) if "drive" in wanted else None
+        if offer is False:
+            wanted.discard("drive")
+        if _CONNECT_CALL not in made:
+            calls = [
+                types.FunctionCall(name=_CONNECT_CALL, args={"provider": name})
+                for name in missing
+                if name in wanted
+            ]
+        # A Connect card is the next step, so nothing competes with it. An offer to open a file an
+        # email linked to is only one of the choices: the email is answered, so its steps stay.
+        beside = offer is True and [call.args for call in calls] == [{"provider": "drive"}]
+        if (
+            not blocking_card
+            and (beside or not calls)
+            and _CONNECT_CALL not in made
+            and _NEXT_CALL not in made
+            and asked.get("next")
+        ):
+            if beside:
+                show_steps_beside(callback_context)
+            calls.append(types.FunctionCall(name=_NEXT_CALL, args={"suggestions": asked["next"]}))
+
+    shown_follow_up_labels: tuple[str, ...] = ()
+    if not blocking_card:
+        raw_follow_up_args: Any = None
+        if _NEXT_CALL in made:
+            for part in content.parts or []:
+                if part.function_call and part.function_call.name == _NEXT_CALL:
+                    raw_follow_up_args = (part.function_call.args or {}).get("suggestions")
+                    break
+        else:
+            for call in calls:
+                if call.name == _NEXT_CALL:
+                    raw_follow_up_args = (call.args or {}).get("suggestions")
+                    break
+        if raw_follow_up_args is not None:
+            shown = shown_next_steps(
+                {"status": "shown", "nextActions": normalize_next_steps(raw_follow_up_args)}
+            )
+            if shown is not None:
+                shown_follow_up_labels = extract_follow_up_labels(shown)
+
+    for part in content.parts or []:
+        if part.thought or not isinstance(part.text, str) or not part.text:
+            continue
+        part.text = reconcile_reply_text(
+            part.text,
+            emitted_actions=emitted_actions,
+            has_follow_ups=bool(shown_follow_up_labels),
+            follow_up_labels=shown_follow_up_labels,
+        )
+
+    if calls:
+        # The app wrote these calls, so they carry no signature of the model's. When the card cannot
+        # be shown One is asked again in this turn, and that request is refused without the marker.
+        content.parts.extend(
+            types.Part(function_call=call, thought_signature=SKIP_THOUGHT_SIGNATURE_VALIDATOR)
+            for call in calls
+        )
 
 
 __all__ = ["closing_line_after_model"]

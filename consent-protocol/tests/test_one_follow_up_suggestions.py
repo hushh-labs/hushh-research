@@ -424,3 +424,38 @@ async def test_reaction_and_follow_ups_coexist_in_single_model_call():
     ]
     assert reaction_results == [{"status": "shown", "emoji": "👍"}]
     assert newest_turn_answered(session.events)
+
+
+@pytest.mark.asyncio
+async def test_follow_ups_dedupe_trailing_prose_next_steps_and_yield_to_approval_cards():
+    # 1. When follow-up chips emit, trailing prose Next Steps / - [ ] is stripped.
+    prose = (
+        f"{ANSWER}\n\n"
+        "### Next Steps\n"
+        "- [ ] Find a free hour after my 2pm\n"
+        "- [ ] Move standup to 9:30"
+    )
+    model, events, _ = await _run_turn([[types.Part(text=prose), _follow_ups()]])
+    assert model.calls == 1
+    assert _text(events) == ANSWER
+    assert _results(events) == [SHOWN]
+
+    # 2. When a blocking approval card owns the turn, follow-up chips are suppressed.
+    card_state = {
+        "hussh:pending_directive:calendar": {
+            "kind": "action",
+            "delegateAgentId": "agent_calendar",
+            "payload": {
+                "type": "calendar.execute_proposal",
+                "proposalId": "gcal_1",
+                "needsConfirmation": True,
+            },
+        }
+    }
+    model_card, events_card, _ = await _run_turn(
+        [[types.Part(text="I staged the move to 4 PM. Tap Confirm."), _follow_ups()]],
+        state=card_state,
+    )
+    assert model_card.calls == 1
+    assert _results(events_card) == []
+    assert "Tap Confirm." in _text(events_card)

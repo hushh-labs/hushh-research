@@ -19,7 +19,8 @@ import {
   validDocumentRequestTerms,
   validDriveQuery,
 } from "@/lib/services/drive-sharing-service";
-import { DriveRequestPaymentService } from "@/lib/services/drive-request-payment-service";
+import { DriveRequestPaymentService, drivePaymentErrorMessage } from "@/lib/services/drive-request-payment-service";
+import { fileRequestError } from "@/components/consent/file-request-errors";
 import {
   documentShareRequestId,
   documentShareSelectionId,
@@ -95,6 +96,18 @@ describe("requester document payment boundary", () => {
       fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { code } }), { status: 409 }));
       await expect(DriveRequestPaymentService.checkout("firebase", requestId)).rejects.toMatchObject({ code });
     }
+    const unavailableMessage =
+      "Google Drive delivery is currently unavailable. Choose One in-app delivery instead.";
+    fetcher.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ detail: { code: "drive_delivery_unavailable", message: unavailableMessage } }),
+        { status: 409 },
+      ),
+    );
+    const failure = await DriveRequestPaymentService.checkout("firebase", requestId).catch((cause) => cause);
+    expect(failure).toMatchObject({ code: "drive_delivery_unavailable", message: unavailableMessage });
+    expect(drivePaymentErrorMessage(failure)).toBe(unavailableMessage);
+    expect(fileRequestError("drive_delivery_unavailable")).toBe(unavailableMessage);
   });
 
   it("preserves an unset price while setup is pending without inventing an amount", async () => {

@@ -38,6 +38,7 @@ import {
 } from "@/components/agent/workspace/message-action-bar";
 import {
   splitAssistantReplyBlocks,
+  wholeAssistantReplyBlock,
   type MuseReplyBlock,
 } from "@/lib/agent/muse-reply-blocks";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -420,8 +421,10 @@ export function MuseReplyBlocks({
   onDeleteMessage,
   onTouchHold,
   footer,
+  oneBubble = true,
 }: {
   text: string;
+  oneBubble?: boolean;
   messageId: string;
   conversationId?: string | null;
   isStreaming: boolean;
@@ -437,7 +440,7 @@ export function MuseReplyBlocks({
   onTouchHold?: (text: string, trigger: HTMLElement) => void;
   footer?: ReactNode;
 }) {
-  const blocks = splitAssistantReplyBlocks(text);
+  const blocks = oneBubble ? wholeAssistantReplyBlock(text) : splitAssistantReplyBlocks(text);
   if (blocks.length === 0) {
     return footer ? (
       <div className={cn("one-muse-bubble w-fit max-w-full min-w-0", ONE_CHAT_MUSE_BUBBLE_CLASSNAME)}>

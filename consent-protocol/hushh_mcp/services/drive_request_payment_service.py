@@ -755,6 +755,10 @@ class DriveRequestPaymentService(DriveRequestPaymentStore):
                 requester_user_id=requester_user_id,
                 require_package_disclosure=True,
             )
+            if state.get("_document_delivery") is True:
+                payment_integration.require_drive_delivery_available_locked(
+                    self, connection, request_id=request_id
+                )
             if v1_only and not self.v1_approved_progressive_batch(connection, request):
                 raise checkout_refusal("v1_not_eligible")
             if checked_revision is not None and request["revision"] != checked_revision:
@@ -979,6 +983,10 @@ class DriveRequestPaymentService(DriveRequestPaymentStore):
                 requester_user_id=requester_user_id,
                 require_package_disclosure=True,
             )
+            if state.get("_document_delivery") is True:
+                payment_integration.require_drive_delivery_available_locked(
+                    self, connection, request_id=request_id
+                )
             if v1_only and not self.v1_approved_progressive_batch(connection, request):
                 raise checkout_refusal("v1_not_eligible")
             current = self._row(

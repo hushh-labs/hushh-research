@@ -633,6 +633,8 @@ export function getGmailEmailDraftPayload(
   initialDraft: EmailDraft | null;
   gmailSend: GmailSendReadiness | null;
   primaryAction?: EmailDraftPrimaryAction;
+  draftOnly?: boolean;
+  allowSend?: boolean;
   scheduledSendAt?: string | null;
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
@@ -666,6 +668,23 @@ export function getGmailEmailDraftPayload(
   ) {
     rawResultRecord = event.raw.result as Record<string, unknown>;
   }
+  const rawAffordances =
+    rawResultRecord?.affordances &&
+    typeof rawResultRecord.affordances === "object" &&
+    !Array.isArray(rawResultRecord.affordances)
+      ? (rawResultRecord.affordances as Record<string, unknown>)
+      : null;
+  const affordanceAllowSend =
+    typeof rawResultRecord?.allow_send === "boolean"
+      ? rawResultRecord.allow_send
+      : typeof rawAffordances?.allow_send === "boolean"
+        ? rawAffordances.allow_send
+        : undefined;
+  const draftOnly =
+    affordanceAllowSend === false ||
+    event.slots.draft_only === true ||
+    (rawResultRecord?.draft_only === true && affordanceAllowSend !== true);
+  const allowSend = draftOnly ? false : affordanceAllowSend;
   const rawDraftRecord =
     rawResultRecord?.draft &&
     typeof rawResultRecord.draft === "object" &&
@@ -691,7 +710,7 @@ export function getGmailEmailDraftPayload(
     return typeof value === "string" && value.trim().length <= limit ? value.trim() : "";
   };
   const body = draftField("body", 12_000);
-  const proposalId = mailProposalId(rawDraftRecord?.proposalId);
+  const proposalId = draftOnly ? null : mailProposalId(rawDraftRecord?.proposalId);
   const initialDraft = {
     to: draftField("to", 2_048),
     cc: draftField("cc", 2_048),
@@ -699,6 +718,9 @@ export function getGmailEmailDraftPayload(
     subject: draftField("subject", 512),
     body,
   };
+  const effectivePrimaryAction: EmailDraftPrimaryAction | undefined = draftOnly
+    ? "save_draft"
+    : result?.primaryAction ?? undefined;
   return instruction
     ? {
         instruction,
@@ -706,10 +728,12 @@ export function getGmailEmailDraftPayload(
         initialDraft: Object.values(initialDraft).some(Boolean)
           ? { ...initialDraft, ...(proposalId ? { proposalId } : {}) }
           : null,
-        gmailSend: result?.gmailSend ?? null,
-        ...(result?.primaryAction ? { primaryAction: result.primaryAction } : {}),
-        ...(result?.scheduledSendAt ? { scheduledSendAt: result.scheduledSendAt } : {}),
-        ...(result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
+        gmailSend: draftOnly ? null : (result?.gmailSend ?? null),
+        ...(effectivePrimaryAction ? { primaryAction: effectivePrimaryAction } : {}),
+        ...(draftOnly ? { draftOnly: true } : {}),
+        ...(typeof allowSend === "boolean" ? { allowSend } : {}),
+        ...(!draftOnly && result?.scheduledSendAt ? { scheduledSendAt: result.scheduledSendAt } : {}),
+        ...(!draftOnly && result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
         ...(result?.cleared ? { cleared: result.cleared } : {}),
         ...(typeof event.slots.another_email === "boolean" ? { another: event.slots.another_email } : {}),
@@ -1293,19 +1317,14 @@ export function getOneStreamEventPayload(
   const eventKind = typeof rawItem.eventKind === "string" ? rawItem.eventKind : "";
   if (
     !id ||
-    (eventKind !== "incoming_connection" &&
-      eventKind !== "shared_access_unlocked" &&
+    (eventKind !== "shared_access_unlocked" &&
       eventKind !== "commerce_settlement")
   ) {
     return null;
   }
   const statusRaw = typeof rawItem.status === "string" ? rawItem.status : "pending";
   const status: OneStreamEventStatus =
-    statusRaw === "accepted" ||
-    statusRaw === "declined" ||
-    statusRaw === "acknowledged"
-      ? statusRaw
-      : "pending";
+    statusRaw === "acknowledged" ? statusRaw : "pending";
   return {
     kind: "one_stream_event",
     item: {
@@ -1321,7 +1340,6 @@ export function getOneStreamEventPayload(
         typeof rawItem.headline === "string" ? rawItem.headline : "Update",
       detail: typeof rawItem.detail === "string" ? rawItem.detail : null,
       href: typeof rawItem.href === "string" ? rawItem.href : null,
-      requiresScopeReview: rawItem.requiresScopeReview === true,
       status,
     },
   };

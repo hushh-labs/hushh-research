@@ -28,6 +28,10 @@ from hushh_mcp.services.document_delivery.contracts import (
     StrictWire,
     Upload,
 )
+from hushh_mcp.services.document_delivery.intake import (
+    DRIVE_DELIVERY_UNAVAILABLE_CODE,
+    DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+)
 from hushh_mcp.services.document_delivery.service import DocumentDeliveryService
 from hushh_mcp.services.drive_telemetry import drive_logger, drive_stage
 from hushh_mcp.services.external_connector_google_oauth import DriveOAuthError
@@ -108,6 +112,16 @@ def _service():
     return DocumentDeliveryService()
 
 
+def _delivery_error_detail(
+    error: DeliveryError, *, default_message: str | None = None
+) -> dict[str, str]:
+    if error.code == DRIVE_DELIVERY_UNAVAILABLE_CODE:
+        return {"code": error.code, "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE}
+    if default_message is not None:
+        return {"code": error.code, "message": default_message}
+    return {"code": error.code}
+
+
 async def _call(method, *, owner, **kwargs):
     await owner.require_current()
     try:
@@ -129,7 +143,9 @@ async def _call(method, *, owner, **kwargs):
     except DeliveryError as error:
         raise HTTPException(
             error.status,
-            {"code": error.code, "message": "The document delivery could not be completed."},
+            _delivery_error_detail(
+                error, default_message="The document delivery could not be completed."
+            ),
         ) from None
     except (DriveReadError, DriveOAuthError) as error:
         raise _error(error) from None
@@ -169,7 +185,7 @@ async def create(
                 google_recipient=google_recipient,
             )
     except DeliveryError as error:
-        raise HTTPException(error.status, {"code": error.code}) from None
+        raise HTTPException(error.status, _delivery_error_detail(error)) from None
     except (DriveReadError, DriveOAuthError) as error:
         raise _error(error) from None
 

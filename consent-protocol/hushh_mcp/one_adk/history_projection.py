@@ -151,6 +151,8 @@ def _safe_workspace_connector_setup_descriptor(
             }
         if name not in _CONNECTOR_ACTIVITY_TOOLS:
             continue
+        if name == "manage_connector" and result.get("card_already_shown") is True:
+            continue
         status = result.get("status")
         if status in {"permission_required", "connect_required"}:
             setup_status = "connect_required"

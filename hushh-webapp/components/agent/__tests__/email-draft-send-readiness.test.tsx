@@ -157,4 +157,31 @@ describe("Email draft send readiness", () => {
     expect(onSendStarted).toHaveBeenCalledWith(expect.objectContaining({ to: '"Doe, Jane" <jane@example.com>' }));
     await waitFor(() => expect(EmailDeliveryService.prepare).toHaveBeenCalledTimes(1));
   });
+
+  it("omits Gmail send-setup readiness notices and Send controls on draft-only cards", () => {
+    gmail.status = { connected: false, send_permission_granted: false };
+    const onEnableGmailSend = vi.fn();
+
+    render(
+      <EmailDraftCard
+        initialInstruction="Draft without sending"
+        initialDraft={{ to: "pat@example.com", cc: "", bcc: "", subject: "Plan", body: "Hi Pat," }}
+        draftOnly
+        allowSend={false}
+        primaryAction="save_draft"
+        gmailSend="connect_required"
+        onEnableGmailSend={onEnableGmailSend}
+        getAuth={getAuth}
+        onRequireVault={vi.fn()}
+        onDismiss={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("one-email-draft-gmail-readiness")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("one-email-draft-send")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("one-email-draft-schedule-toggle")).not.toBeInTheDocument();
+    expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+    expect(onEnableGmailSend).not.toHaveBeenCalled();
+  });
 });

@@ -692,6 +692,7 @@ async def test_skipping_someone_and_booking_takes_one_message(chat):
 )
 async def test_a_narrow_search_never_reaches_the_directory(chat, directory, limit):
     context = chat.context(limit.format("Lani"))
+    person_lookup.apply_people_scope(context, "connections")
     assert person_lookup.connections_only(context)
     assert person_lookup.owner_said(context, ["Lani"]) == []
     [person] = await person_lookup.lookup_people("owner", ["Lani"], directory_names=[], rows=ROWS)
@@ -707,8 +708,12 @@ async def test_a_narrow_search_never_reaches_the_directory(chat, directory, limi
     ],
 )
 def test_an_explicit_wider_search_ends_the_limit(chat, text):
-    chat.context("Find Lani in my connections only")
-    assert not person_lookup.connections_only(chat.context(text))
+    first = chat.context("Find Lani in my connections only")
+    person_lookup.apply_people_scope(first, "connections")
+    assert person_lookup.connections_only(first)
+    later = chat.context(text)
+    person_lookup.apply_people_scope(later, "anywhere")
+    assert not person_lookup.connections_only(later)
 
 
 async def test_a_name_one_changed_does_not_inherit_the_owners_permission(chat, directory):

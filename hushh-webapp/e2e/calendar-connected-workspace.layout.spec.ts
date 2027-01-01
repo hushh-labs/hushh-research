@@ -503,9 +503,11 @@ for (const width of [320, 390, 1440]) {
 
     const long = await openFixture(page, width, false, "long");
     const longTitle = page.getByText(privateLongTitle, { exact: true });
-    await expect(longTitle).toHaveCSS("white-space", "nowrap");
-    await expect(longTitle).toHaveCSS("text-overflow", "ellipsis");
-    await expect(page.getByText(privateLongLocation, { exact: true })).toHaveCSS("text-overflow", "ellipsis");
+    // Other people's text wraps in full; nothing is cut or ends in dots.
+    for (const text of [longTitle, page.getByText(privateLongLocation, { exact: true })]) {
+      await expect(text).toHaveCSS("white-space", "normal");
+      expect(await text.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    }
     await expect(page.getByRole("button", { name: new RegExp(`^${privateLongTitle}`) })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("button", { name: new RegExp(`^${privateLongTitle}`) }).click();
@@ -595,7 +597,7 @@ for (const width of [320, 390, 1440]) {
     await expect(page.getByTestId("calendar-action")).toHaveText("cancelled-without-event");
     await confirm.click();
     await expect(page.getByTestId("agent-calendar-proposal-confirm")).toBeDisabled();
-    await expect(page.getByTestId("agent-calendar-proposal-confirm")).toHaveText("Working…");
+    await expect(page.getByTestId("agent-calendar-proposal-confirm")).toHaveText("Working");
     await expect(page.getByRole("button", { name: "Change time" })).toBeDisabled();
   });
 }
@@ -603,7 +605,10 @@ for (const width of [320, 390, 1440]) {
 
 for (const width of [320, 375, 390, 1440]) {
   test(`Invitations cards, compare times, clash confirmation and accept at ${width}px`, async ({ page }, testInfo) => {
-    const { errors, unexpectedRequests, calls } = await openFixture(page, width);
+    const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "standard", false, false, { beforeOpen: async () => {
+      // Mail is not connected here: the answer must still be one tap away.
+      await page.route("**/api/kai/gmail/status/*", route => route.fulfill({ json: { connected: false, google_email: null, send_permission_granted: false } }));
+    } });
     await expect(page.getByRole("button", { name: "Try Calendar Agent with One", exact: true })).toHaveCount(0);
     const cta = page.getByRole("button", { name: "Disconnect Google Calendar", exact: true });
     const scheduleBounds = (await cta.boundingBox())!;
@@ -663,11 +668,10 @@ for (const width of [320, 375, 390, 1440]) {
     await page.keyboard.press("Escape");
     await expect(offerDialog).toBeHidden();
     await card.getByRole("button", { name: "Accept", exact: true }).click();
-    const sheet = page.getByRole("dialog", { name: "Accept this invitation?" });
+    const sheet = page.getByRole("dialog", { name: "Accept invitation" });
     await expect(sheet.getByText("QA Existing meeting")).toBeVisible();
-    await expect(sheet.getByRole("button", { name: "Cancel", exact: true })).toHaveCSS("justify-content", "center");
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(0);
-    await sheet.getByRole("button", { name: "Accept anyway" }).click();
+    await sheet.getByRole("button", { name: "Reply without email" }).click();
     await expect(sheet).toBeHidden();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
     await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
@@ -1085,10 +1089,15 @@ test("quiet loading preserves same-context previews and exposes real failures", 
 });
 
 
-test("decline drafts the email from one line, sends it once and stays on the same Calendar page", async ({ page }) => {
-  const { calls, errors, unexpectedRequests } = await openFixture(page, 390);
+test("No writes the organizer an email, and one Send answers and sends it on the same Calendar page", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  const { calls, errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, false, { beforeOpen: async () => {
+    await page.route("**/api/kai/gmail/status/*", route => route.fulfill({ json: { connected: true, google_email: "qa-owner@example.com", send_permission_granted: true } }));
+    await page.route("**/api/one/email/prepare", route => route.fulfill({ json: { action_id: "selected", sender_token: "synthetic", sender_label: "qa-owner@example.com" } }));
+    await page.route("**/api/one/email/send", route => { sent.push(route.request().postDataJSON()); return route.fulfill({ json: { state: "sent", action_id: "selected" } }); });
+  } });
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-  // Screenshot 6 -> 7: Clicking invitation title opens Invitation Detail (Going? Yes/No/Maybe), and No opens Decline invitation.
+  // Screenshot 6 -> 7: Clicking invitation title opens Invitation Detail (Going? Yes/No/Maybe), and No opens its reply.
   // A tap while the tab is still sliding belongs to the swipe, so wait for the panel to settle.
   await expect.poll(() => page.getByRole("article", { name: "QA Product Sync" }).evaluate(element => {
     const panel = element.closest('[role="tabpanel"]')!;
@@ -1103,17 +1112,19 @@ test("decline drafts the email from one line, sends it once and stays on the sam
   const declineDialog = page.getByRole("dialog", { name: "Decline invitation" });
   await expect(declineDialog.getByRole("button", { name: "Another commitment", exact: true })).toBeVisible();
   await expect(declineDialog.getByRole("button", { name: "Travelling", exact: true })).toBeVisible();
-  await declineDialog.getByLabel(/One-line reason for/).fill("I have another commitment.");
+  await declineDialog.getByRole("button", { name: "Another commitment", exact: true }).click();
+  const message = declineDialog.getByLabel("Message", { exact: true });
+  await expect(message).toHaveValue(/Sorry, I can’t make “QA Product Sync” on .+ I have another commitment\./);
+  await expect(declineDialog.getByText("qa-organizer-0@example.test")).toBeVisible();
   await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "invitation-decline-390.png") });
-  await declineDialog.getByRole("button", { name: "Draft email", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "Mail draft" });
-  await expect(review.getByText("qa-organizer-0@example.test")).toBeVisible();
-  await expect(review.getByLabel("Message")).toHaveValue("I have another commitment.");
-  expect(calls.filter(call => call.path.endsWith("/attendance/workspace/confirm"))).toHaveLength(0);
-  await review.getByRole("button", { name: "Approve and send", exact: true }).click();
+  await message.fill("Sorry, not this week.");
+  expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(0);
+  expect(sent).toEqual([]);
+  await declineDialog.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(page.url()).toContain("/calendar-connected-fixture");
-  expect(calls.filter(call => call.path.endsWith("/attendance/workspace/confirm"))).toHaveLength(1);
+  expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
+  expect(sent).toEqual([expect.objectContaining({ to: "qa-organizer-0@example.test", subject: "Re: QA Product Sync", body: "Sorry, not this week." })]);
   expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
 });
 
@@ -1418,6 +1429,52 @@ for (const width of [390, 1280]) {
     expect(calls.filter(c => c.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(2);
     expect(calls.some(c => c.path.includes("/cancel") || c.path.endsWith("/attendance/workspace/confirm"))).toBe(false);
     await expect(page.locator("select")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`a repeating meeting asks which dates and saves only on Send at ${width}px ${theme}`, async ({ page }, testInfo) => {
+    const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "standard", false, true);
+    if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await page.getByRole("button", { name: /^QA Design Review,/ }).first().click();
+    const panel = page.getByRole("dialog");
+    const choice = (name: string) => panel.getByRole("radio", { name, exact: true });
+    const shot = (name: string) => panel.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `series-reply-${name}-${testInfo.project.name}-${width}-${theme}.png`) });
+    await expect(choice("All events")).toHaveCount(0);
+    await shot("start");
+    await choice("Yes").click();
+    // One date stays two taps: This event is already picked and Send is ready.
+    await expect(choice("This event")).toBeChecked();
+    await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await choice("This and following").click();
+    await shot("choice");
+    const bounds = (await panel.boundingBox())!;
+    const options = await panel.getByRole("radiogroup", { name: "Reply to" }).getByRole("radio").evaluateAll(nodes => nodes.map(node => {
+      const { x, y, width: wide, height } = node.getBoundingClientRect();
+      return { x, y, right: x + wide, height, cut: node.scrollWidth > node.clientWidth + 1 };
+    }));
+    expect(options).toHaveLength(3);
+    for (const option of options) {
+      expect(option.height).toBeGreaterThanOrEqual(44);
+      expect(option.y).toBeCloseTo(options[0]!.y, 0);
+      expect(option.cut).toBe(false);
+      expect(option.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(option.right).toBeLessThanOrEqual(bounds.x + bounds.width);
+    }
+    await panel.getByRole("button", { name: "Not now", exact: true }).click();
+    const writes = () => calls.filter(call => call.path.includes("/attendance/rsvp/"));
+    expect(writes()).toHaveLength(0);
+    await choice("Yes").click();
+    await choice("This and following").click();
+    await panel.getByLabel("Note to the organiser").fill("");
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(panel.getByText("Yes saved for 12 dates, up to Dec 30, 2026.", { exact: true })).toBeVisible();
+    await expect(panel.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await shot("saved");
+    expect(writes().map(call => call.path.split("/").at(-1))).toEqual(["review", "confirm"]);
+    expect(writes()[0]!.body).toMatchObject({ scope: "following", response_status: "accepted" });
     expect(errors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);
   });
