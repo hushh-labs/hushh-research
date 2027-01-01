@@ -820,4 +820,193 @@ describe("agent chat history memory cache", () => {
     });
     expect(peekAgentChatHistoryCache(userId)?.conversations[0]?.title).toBe("New chat");
   });
+
+  it("keeps a confirmed reset of A when B changes during a list read", async () => {
+    await deleteEncryptedOwnerUiRecords();
+    const realVaultKey = "e5".repeat(32);
+    const userId = "user-two-chat-title-merge";
+    const chatA = {
+      id: "chat-a",
+      is_main_chat: false,
+      title: "Old Title A",
+      title_revision: "rev-a1",
+      undoable: true,
+      status: "active",
+      message_count: 2,
+      created_at: "2026-12-28T00:00:00Z",
+      updated_at: "2026-12-28T00:00:00Z",
+      last_message_at: "2026-12-28T00:00:00Z",
+    };
+    const chatB = {
+      id: "chat-b",
+      is_main_chat: false,
+      title: "Old Title B",
+      title_revision: "rev-b1",
+      undoable: false,
+      status: "active",
+      message_count: 2,
+      created_at: "2026-12-28T00:01:00Z",
+      updated_at: "2026-12-28T00:01:00Z",
+      last_message_at: "2026-12-28T00:01:00Z",
+    };
+
+    mocks.list.mockResolvedValueOnce([chatA, chatB]);
+    await warmAgentChatHistoryCache({
+      userId,
+      vaultOwnerToken: "token",
+      vaultKey: realVaultKey,
+    });
+
+    // Start a forced list read while A and B are both cached.
+    let resolveInFlightList!: (rows: (typeof chatA)[]) => void;
+    mocks.list.mockImplementationOnce(
+      () => new Promise<(typeof chatA)[]>((resolve) => { resolveInFlightList = resolve; }),
+    );
+    const listRead = warmAgentChatHistoryCache({
+      userId,
+      vaultOwnerToken: "token",
+      vaultKey: realVaultKey,
+      force: true,
+    });
+
+    // Mutate only chat B while the list read is in flight.
+    patchAgentChatHistoryConversation({
+      userId,
+      conversation: {
+        ...chatB,
+        title: "Updated Title B",
+        title_revision: "rev-b2",
+        undoable: true,
+      },
+      vaultKey: realVaultKey,
+      allowPlaceholderTitle: true,
+    });
+
+    // Older list resolves with an authoritative reset to "New chat" for untouched A
+    // and B's pre-mutation non-placeholder label.
+    resolveInFlightList([
+      {
+        ...chatA,
+        title: "New chat",
+        title_revision: null,
+        undoable: false,
+      },
+      chatB,
+    ]);
+    const settled = await listRead;
+
+    const settledA = settled.conversations.find((row) => row.id === "chat-a");
+    const settledB = settled.conversations.find((row) => row.id === "chat-b");
+    expect(settledA).toMatchObject({
+      title: "New chat",
+      title_revision: null,
+      undoable: false,
+    });
+    expect(settledB).toMatchObject({
+      title: "Updated Title B",
+      title_revision: "rev-b2",
+      undoable: true,
+    });
+
+    // Verify both memory cache and hydrated encrypted cache preserve the exact reconciled tuples.
+    expect(peekAgentChatHistoryCache(userId)?.conversations.find((row) => row.id === "chat-a"))
+      .toMatchObject({ title: "New chat", title_revision: null, undoable: false });
+    expect(peekAgentChatHistoryCache(userId)?.conversations.find((row) => row.id === "chat-b"))
+      .toMatchObject({ title: "Updated Title B", title_revision: "rev-b2", undoable: true });
+
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(userId);
+    const reloaded = await hydrateAgentChatHistoryFromEncryptedCache({
+      userId,
+      vaultKey: realVaultKey,
+    });
+    expect(reloaded?.conversations.find((row) => row.id === "chat-a"))
+      .toMatchObject({ title: "New chat", title_revision: null, undoable: false });
+    expect(reloaded?.conversations.find((row) => row.id === "chat-b"))
+      .toMatchObject({ title: "Updated Title B", title_revision: "rev-b2", undoable: true });
+  });
+
+  it("preserves an in-flight placeholder Undo or manual New chat rename against a stale list response", async () => {
+    await deleteEncryptedOwnerUiRecords();
+    const realVaultKey = "f6".repeat(32);
+    const userId = "user-placeholder-undo-race";
+    const chatA = {
+      id: "chat-a",
+      is_main_chat: false,
+      title: "Old Title A",
+      title_revision: "rev-a1",
+      undoable: false,
+      status: "active",
+      message_count: 2,
+      created_at: "2026-12-28T00:00:00Z",
+      updated_at: "2026-12-28T00:00:00Z",
+      last_message_at: "2026-12-28T00:00:00Z",
+    };
+    const chatB = {
+      id: "chat-b",
+      is_main_chat: false,
+      title: "Custom Title B",
+      title_revision: "rev-b1",
+      undoable: true,
+      status: "active",
+      message_count: 2,
+      created_at: "2026-12-28T00:01:00Z",
+      updated_at: "2026-12-28T00:01:00Z",
+      last_message_at: "2026-12-28T00:01:00Z",
+    };
+
+    mocks.list.mockResolvedValueOnce([chatA, chatB]);
+    await warmAgentChatHistoryCache({
+      userId,
+      vaultOwnerToken: "token",
+      vaultKey: realVaultKey,
+    });
+
+    let resolveStaleList!: (rows: (typeof chatA)[]) => void;
+    mocks.list.mockImplementationOnce(
+      () => new Promise<(typeof chatA)[]>((resolve) => { resolveStaleList = resolve; }),
+    );
+    const listRead = warmAgentChatHistoryCache({
+      userId,
+      vaultOwnerToken: "token",
+      vaultKey: realVaultKey,
+      force: true,
+    });
+
+    // Owner explicitly renames or undoes B back to "New chat" while list read is in flight.
+    patchAgentChatHistoryConversation({
+      userId,
+      conversation: {
+        ...chatB,
+        title: "New chat",
+        title_revision: null,
+        undoable: false,
+      },
+      vaultKey: realVaultKey,
+      allowPlaceholderTitle: true,
+    });
+
+    // Stale list returns a newer server title for untouched A and pre-undo title for B.
+    resolveStaleList([
+      { ...chatA, title: "Server Title A", title_revision: "rev-a2", undoable: false },
+      chatB,
+    ]);
+    await listRead;
+
+    expect(peekAgentChatHistoryCache(userId)?.conversations.find((row) => row.id === "chat-a"))
+      .toMatchObject({ title: "Server Title A", title_revision: "rev-a2", undoable: false });
+    expect(peekAgentChatHistoryCache(userId)?.conversations.find((row) => row.id === "chat-b"))
+      .toMatchObject({ title: "New chat", title_revision: null, undoable: false });
+
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(userId);
+    const reloaded = await hydrateAgentChatHistoryFromEncryptedCache({
+      userId,
+      vaultKey: realVaultKey,
+    });
+    expect(reloaded?.conversations.find((row) => row.id === "chat-a"))
+      .toMatchObject({ title: "Server Title A", title_revision: "rev-a2", undoable: false });
+    expect(reloaded?.conversations.find((row) => row.id === "chat-b"))
+      .toMatchObject({ title: "New chat", title_revision: null, undoable: false });
+  });
 });

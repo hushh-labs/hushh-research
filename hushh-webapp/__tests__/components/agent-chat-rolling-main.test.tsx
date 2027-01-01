@@ -17,6 +17,7 @@ import { hasRetainedNewChat, useOneConversationSession } from "@/lib/agent/one-c
 import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import * as keptDraft from "@/lib/chat/kept-email-draft";
 import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import * as podLiveMirror from "@/lib/services/pod-chat-live-mirror";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import * as navigation from "next/navigation";
 
@@ -677,4 +678,183 @@ it("keeps the expanded header and reading position on a retained Chat return", a
   view.rerender(tree(true));
   expect(transcript.scrollTop).toBe(1104);
   expect(header.style.getPropertyValue("--one-header-compact")).toBe("0.0000");
+});
+
+it("cancels an in-flight switch to B when returning to A without re-selecting B", async () => {
+  let resolveSide!: (value: Response) => void;
+  const sideLoads: string[] = [];
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(({ conversationId }) => {
+    if (conversationId === "side") {
+      sideLoads.push(conversationId);
+      return new Promise<Response>((resolve) => {
+        resolveSide = resolve;
+      });
+    }
+    return Promise.resolve(transcript(conversationId));
+  });
+
+  render(workspace());
+  await screen.findByText("Saved answer from main");
+
+  // Start switching from A (Main) to B (Side chat) while B's history load stays pending.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Side chat/ }));
+  await waitFor(() => expect(sideLoads).toHaveLength(1));
+
+  // Cancel B by re-selecting still-displayed A before B resolves.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^One/ }));
+  expect(selectedInAppChat("owner")).not.toBe("side");
+
+  // Resolve the cancelled B fetch and confirm A remains active with no automatic re-select of B.
+  await act(async () => resolveSide(transcript("side")));
+  await screen.findByText("Saved answer from main");
+  expect(screen.queryByText("Saved answer from side")).toBeNull();
+  expect(selectedInAppChat("owner")).not.toBe("side");
+  expect(sideLoads).toHaveLength(1);
+});
+
+it("preserves a non-empty unsaved New chat draft across retained Activity hide/show and tab switches", async () => {
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  const tree = (active: boolean) => (
+    <Activity mode={active ? "visible" : "hidden"}>{workspace()}</Activity>
+  );
+  const view = render(tree(true));
+  await screen.findByText("Saved answer from main");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+  await waitFor(() => expect(hasRetainedNewChat("owner")).toBe(true));
+
+  const composer = await screen.findByRole("textbox", { name: "Message One" });
+  fireEvent.change(composer, { target: { value: "Unsent draft note" } });
+  expect(composer).toHaveValue("Unsent draft note");
+
+  // Hide and re-show through real React 19 Activity: non-empty unsaved New chat must survive.
+  view.rerender(tree(false));
+  view.rerender(tree(true));
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("Unsent draft note"),
+  );
+  expect(hasRetainedNewChat("owner")).toBe(true);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+
+  // Bottom-tab pathname round trip must also keep the non-empty unsaved draft intact.
+  path.mockReturnValue("/one/feed");
+  view.rerender(tree(true));
+  path.mockReturnValue("/");
+  view.rerender(tree(true));
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("Unsent draft note"),
+  );
+  expect(hasRetainedNewChat("owner")).toBe(true);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+});
+
+it("deduplicates title recheck on reconnect snapshot and keeps fallback when run_finished supersedes post-turn list", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  let emitRunEvent: ((event: podLiveMirror.PodChatRunEvent) => void) | undefined;
+  vi.spyOn(podLiveMirror, "subscribePodChatRunEvents").mockImplementation(async ({ onEvent }) => {
+    emitRunEvent = onEvent;
+  });
+  let createdId = "";
+  let createdTitle = "New chat";
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (route, init) => {
+    if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (route !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    createdId = threadId;
+    const answer = JSON.stringify({
+      id: "evt-side-fallback",
+      author: "one",
+      partial: false,
+      content: { parts: [{ text: "Here is your weekend outline." }] },
+    });
+    return new Response(
+      `event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\ndata: ${answer}\n\nevent: done\ndata: {}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  });
+  const listResolvers: Array<() => void> = [];
+  let holdNextList = false;
+  const listSpy = vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => {
+    const build = () =>
+      Response.json({
+        conversations: [
+          ...(createdId
+            ? [{
+                id: createdId,
+                is_main_chat: false,
+                title: createdTitle,
+                status: "active",
+                message_count: 2,
+              }]
+            : []),
+          side,
+          main,
+        ],
+      });
+    if (holdNextList) {
+      holdNextList = false;
+      await new Promise<void>((resolve) => {
+        listResolvers.push(resolve);
+      });
+    }
+    return build();
+  });
+
+  try {
+    render(workspace());
+    await screen.findByText("Saved answer from main");
+    await waitFor(() => expect(emitRunEvent).toBeDefined());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+    await waitFor(() => expect(hasRetainedNewChat("owner")).toBe(true));
+
+    // Hold the immediate post-turn list so a run_finished event supersedes it.
+    holdNextList = true;
+    const timerSpies: number[] = [];
+    const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+    const clearTimeoutSpy = vi.spyOn(window, "clearTimeout");
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), {
+      target: { value: "Plan my weekend" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Here is your weekend outline.");
+    await waitFor(() => expect(listResolvers).toHaveLength(1));
+
+    // Supersede the post-turn list via run_finished while title is still "New chat".
+    act(() => {
+      emitRunEvent?.({ type: "run_finished", conversationId: createdId });
+    });
+    await act(async () => {
+      listResolvers.shift()?.();
+    });
+
+    // The accepted run_finished list sees "New chat" and must arm the 3.5s fallback timer.
+    await waitFor(() => {
+      const armed = setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 3_500);
+      expect(armed.length).toBeGreaterThanOrEqual(1);
+    });
+    const armedIndex = setTimeoutSpy.mock.calls.findIndex(([, delay]) => delay === 3_500);
+    const armedTimerId = setTimeoutSpy.mock.results[armedIndex]?.value as number;
+    timerSpies.push(armedTimerId);
+
+    // Reconnect snapshot resolves the real title and MUST cancel the armed 3.5s timer.
+    createdTitle = "Weekend Outline";
+    const callsBeforeSnapshot = listSpy.mock.calls.length;
+    act(() => {
+      emitRunEvent?.({ type: "snapshot", active: [], resumed: true });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-chat-header-status")).toHaveTextContent("Weekend Outline"),
+    );
+    expect(listSpy.mock.calls.length).toBeGreaterThan(callsBeforeSnapshot);
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(timerSpies[0]);
+  } finally {
+    vi.unstubAllEnvs();
+    clearActiveAgentTurnSession("owner");
+  }
 });

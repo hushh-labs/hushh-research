@@ -586,9 +586,10 @@ async def test_owner_title_budget_survives_replicas_and_rejects_other_key(tmp_pa
     [
         "Email Summary",
         "Portfolio Review",
+        "Q1 Planning",
+        "Q3 budget review",
         "Q4 Tax Planning",
-        "2026 Budget Plan",
-        "Top 5 Priorities",
+        "401k Rollover Plan",
         "Travel & Dining",
     ],
 )
@@ -603,8 +604,15 @@ def test_accepts_two_word_alphanumeric_and_ampersand_titles(title):
         "Singleword",
         "& Leading Ampersand",
         "Trailing Ampersand &",
+        "A & & B",
+        "& &",
+        "New chat",
+        "new chat",
+        "NEW CHAT",
         " Leading Space",
         "Trailing Space ",
+        "-Leading word",
+        "Trailing- word",
         "Email sample@example.test",
     ],
 )
@@ -790,6 +798,11 @@ async def test_turn_one_title_commits_even_when_turn_two_starts_mid_generation(
 @pytest.mark.parametrize(
     "title",
     [
+        "Balance 450 USD",
+        "Pay 75 Dollars",
+        "Account 321",
+        "Door Code 2026",
+        "Balance 2026 USD",
         "OTP 482913 from HDFC",
         "Card ending 4242",
         "Door code 4821",
@@ -798,23 +811,160 @@ async def test_turn_one_title_commits_even_when_turn_two_starts_mid_generation(
         "Flight UA1234 update",
         "Code-2026 notes",
         "Archive 1999 records",
+        "R2-D2 toy",
+        "Top 5 Priorities",
+        "2026 Budget Plan",
+        "Tax Plan 2026",
+        "123 456",
+        "2026 2027",
     ],
 )
-def test_rejects_four_or_more_digit_runs_except_plain_years(title):
+def test_rejects_numeric_titles_outside_fixed_domain_allowlist(title):
     with pytest.raises(ValidationError):
         titles.ConversationTitle(ref="c0", title=title)
 
 
 @pytest.mark.parametrize(
-    "title",
+    "response_payload",
     [
-        "Tax Plan 2026",
-        "Q3 budget review",
-        "401k Rollover Plan",
-        "R2-D2 toy",
-        "Goals for 2099",
+        {"status": "error"},
+        {"status": "failed"},
+        {"status": "refused"},
+        {"status": "denied"},
+        {"status": "permission_denied"},
+        {"status": "connect_required"},
+        {"status": "blocked"},
+        {"status": "invalid_argument"},
+        {"status": "ok", "error": "upstream_timeout"},
+        {"status": "ok", "ok": False},
     ],
 )
-def test_allows_plain_years_and_short_numeric_labels(title):
-    parsed = titles.ConversationTitle(ref="c0", title=title)
-    assert parsed.title == title
+def test_failed_skip_summarization_tool_does_not_burn_turn_one_title_slot(response_payload):
+    from google.adk.events import EventActions
+
+    from hushh_mcp.one_adk.pod_chat_titles import title_context
+
+    opener = Event(
+        id="msg-user-1",
+        author="user",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        content=types.Content(
+            role="user", parts=[types.Part(text="Check my unread messages from work")]
+        ),
+    )
+    tool_call = Event(
+        id="msg-call-1",
+        author="one",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call-mail",
+                        name="ask_email_agent",
+                        args={"request": "unread work mail"},
+                    )
+                )
+            ],
+        ),
+    )
+    failed_response = Event(
+        id="msg-resp-1",
+        author="one",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        actions=EventActions(skip_summarization=True),
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-mail",
+                        name="ask_email_agent",
+                        response=response_payload,
+                    )
+                )
+            ],
+        ),
+    )
+    attempt = title_context(
+        session().model_copy(update={"events": [opener, tool_call, failed_response]}),
+        run_id="run-1",
+    )
+    assert attempt is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["legacy_one_sided_mark", "same_id_content_blanking"])
+async def test_same_id_content_blanking_aborts_turn_one_title_write(
+    pod_title_store, monkeypatch, mode
+):
+    from hushh_mcp.one_adk import pod_chat_titles, pod_chat_transport
+    from hushh_mcp.one_adk.chat_exchange_removal import REMOVED_NOTE
+    from hushh_mcp.services import pod_chat_message_delete
+
+    owner, reopen = pod_title_store
+    await _append_turn(owner.sessions, 1, "Plan my weekend in Austin", "Here is a weekend plan.")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    notified = Mock()
+    monkeypatch.setattr(pod_chat_transport, "notify_conversation_title_changed", notified)
+
+    real_readable = pod_chat_message_delete.readable_sessions
+    blanked = False
+
+    async def patched_readable(log, owner_id, sessions):
+        visible = await real_readable(log, owner_id, sessions)
+        if mode != "same_id_content_blanking" or not blanked:
+            return visible
+        redacted_sessions = []
+        for item in visible:
+            updated_events = [
+                event.model_copy(
+                    update={
+                        "content": types.Content(role="user", parts=[types.Part(text=REMOVED_NOTE)])
+                    }
+                )
+                if event.id == "message-1-user"
+                else event
+                for event in item.events
+            ]
+            redacted_sessions.append(item.model_copy(update={"events": updated_events}))
+        return redacted_sessions
+
+    monkeypatch.setattr(pod_chat_message_delete, "readable_sessions", patched_readable)
+
+    async def delayed_title(**_kwargs):
+        started.set()
+        await release.wait()
+        return _model_title("Austin Weekend Itinerary")
+
+    monkeypatch.setattr(pod_chat_titles, "generate_titles", AsyncMock(side_effect=delayed_title))
+    task = asyncio.create_task(
+        pod_chat_titles.evaluate_title(owner, "chat", run_id="run-1", model="owner-model")
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        if mode == "legacy_one_sided_mark":
+            # Legacy one-sided delete tombstones one message ID without dropping it from events.
+            await owner.log.append(
+                kind=pod_chat_message_delete.CHAT_MESSAGE_DELETED_KIND,
+                payload={
+                    "owner_id": "owner",
+                    "conversation_id": "chat",
+                    "message_id": "message-1-user",
+                },
+            )
+        else:
+            # Even if projected state retained the claim, blanked content on the same ID must abort.
+            blanked = True
+    finally:
+        release.set()
+        await task
+
+    reloaded = await _saved_chat(reopen())
+    assert titles.GENERATED_TITLE not in reloaded.state
+    notified.assert_not_called()

@@ -44,7 +44,22 @@ _OWNER_WINDOW_SECONDS = 60
 _OWNER_WINDOW_LIMIT = 12
 _TITLE_ACTIVITIES = READ_TOOLS.keys() | MESSAGE_READ_TOOLS | OUTSIDE_TEXT_TOOLS
 _PRESENTATION_ONLY = {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME}
+_SUCCESSFUL_SKIP_SUMMARIZATION_STATUSES = frozenset(
+    {
+        "ok",
+        "shown",
+        "proposal_ready",
+        "review_required",
+        "card_offered",
+        "draft_opened",
+        "completed",
+        "success",
+        "succeeded",
+    }
+)
 _jobs: set[asyncio.Task[None]] = set()
+
+_EventFingerprint = tuple[str, tuple[tuple[str, bool], ...]]
 
 
 @dataclass(frozen=True)
@@ -53,6 +68,32 @@ class TitleContext:
     turns: list[dict[str, str]]
     source_ids: tuple[str, ...]
     backfilled: bool
+    source_fingerprints: tuple[tuple[str, _EventFingerprint], ...] = ()
+
+
+def _skip_summarization_succeeded(event: Any) -> bool:
+    """True only when every skip_summarization function response reported success."""
+    responses = event.get_function_responses() if hasattr(event, "get_function_responses") else []
+    if not responses:
+        return False
+    for response in responses:
+        payload = getattr(response, "response", None)
+        if not isinstance(payload, dict) or not payload:
+            return False
+        if (
+            payload.get("error")
+            or payload.get("error_code")
+            or payload.get("ok") is False
+            or payload.get("success") is False
+        ):
+            return False
+        status = payload.get("status")
+        if (
+            not isinstance(status, str)
+            or status.strip().lower() not in _SUCCESSFUL_SKIP_SUMMARIZATION_STATUSES
+        ):
+            return False
+    return True
 
 
 def _turn_has_completed_reply(events: list[Any]) -> bool:
@@ -73,43 +114,78 @@ def _turn_has_completed_reply(events: list[Any]) -> bool:
         if getattr(event, "long_running_tool_ids", None):
             return True
         actions = getattr(event, "actions", None)
-        if getattr(actions, "skip_summarization", False) and (
-            hasattr(event, "get_function_responses") and event.get_function_responses()
-        ):
+        if getattr(actions, "skip_summarization", False) and _skip_summarization_succeeded(event):
             return True
     return False
 
 
-def _last_visible_assistant_event(events: list[Any]) -> tuple[Any, str] | None:
-    """Return the last visible model text event in a completed turn."""
+def _completed_answer_event(events: list[Any]) -> tuple[Any, str] | None:
+    """Return the visible model answer bound to this turn's successful completion."""
     for event in reversed(events):
+        if not successful_answer_completion(event, events):
+            continue
         if (
-            getattr(event, "author", None) == "user"
-            or getattr(event, "partial", False)
-            or getattr(event, "interrupted", False)
-            or getattr(event, "error_code", None)
+            getattr(event, "author", None) != "user"
+            and getattr(getattr(event, "content", None), "role", None) == "model"
         ):
+            text = public_text(event)
+            if text:
+                return event, text
+        invocation = getattr(event, "invocation_id", None)
+        if not invocation:
             continue
-        if getattr(getattr(event, "content", None), "role", None) != "model":
-            continue
-        text = public_text(event)
-        if text:
-            return event, text
+        event_ts = getattr(event, "timestamp", 0)
+        for prior in reversed(events):
+            if (
+                getattr(prior, "invocation_id", None) != invocation
+                or getattr(prior, "timestamp", 0) > event_ts
+                or getattr(prior, "author", None) == "user"
+                or getattr(prior, "partial", False)
+                or getattr(prior, "interrupted", False)
+                or getattr(prior, "error_code", None)
+                or getattr(prior, "long_running_tool_ids", None)
+                or getattr(getattr(prior, "content", None), "role", None) != "model"
+            ):
+                continue
+            text = public_text(prior)
+            if text:
+                return prior, text
     return None
 
 
+def _event_source_fingerprint(event: Any) -> _EventFingerprint:
+    """Capture visible text and non-deleted activity parts for a source event."""
+    text = public_text(event)
+    activities: list[tuple[str, bool]] = []
+    for part in event.get_function_calls():
+        if isinstance(part.name, str) and part.name in _TITLE_ACTIVITIES:
+            activities.append((f"call:{part.name}", False))
+    for part in event.get_function_responses():
+        if isinstance(part.name, str) and part.name in _TITLE_ACTIVITIES:
+            payload = getattr(part, "response", None)
+            is_deleted = isinstance(payload, dict) and payload.get("status") == "deleted"
+            activities.append((f"resp:{part.name}", is_deleted))
+    return (text, tuple(sorted(activities)))
+
+
 def _sources_still_valid(visible: Session, attempt: TitleContext) -> bool:
-    """Verify every event used to derive the title is still visible and unredacted."""
+    """Verify every event used to derive the title is still visible with unchanged content."""
     if not attempt.source_ids:
         return False
     tagged, _ = redaction_for_history(visible.state)
     hidden = hidden_continuation_invocations(visible.state)
-    live_ids = {
-        event.id
+    live_events = {
+        event.id: event
         for event in visible.events
         if event.id and event.invocation_id not in tagged and event.invocation_id not in hidden
     }
-    return all(source_id in live_ids for source_id in attempt.source_ids)
+    if not all(source_id in live_events for source_id in attempt.source_ids):
+        return False
+    for source_id, expected_fingerprint in attempt.source_fingerprints:
+        live_event = live_events.get(source_id)
+        if live_event is None or _event_source_fingerprint(live_event) != expected_fingerprint:
+            return False
+    return True
 
 
 def title_context(
@@ -141,6 +217,7 @@ def title_context(
         return None
     turns: list[dict[str, str]] = []
     source_ids: list[str] = []
+    source_fingerprints: dict[str, _EventFingerprint] = {}
     selected = ""
     backfilled = False
     allow_replies = True
@@ -177,6 +254,7 @@ def title_context(
             continue
         turn["owner"] = owner_text
         source_ids.append(users[0].id)
+        source_fingerprints[users[0].id] = _event_source_fingerprint(users[0])
         tools: set[str] = set()
         for event in events:
             names = {
@@ -184,8 +262,9 @@ def title_context(
                 for part in (*event.get_function_calls(), *event.get_function_responses())
                 if isinstance(part.name, str)
             }
-            if names & _TITLE_ACTIVITIES:
+            if names & _TITLE_ACTIVITIES and event.id:
                 source_ids.append(event.id)
+                source_fingerprints[event.id] = _event_source_fingerprint(event)
             tools.update(names)
         if activities := sorted(tools & _TITLE_ACTIVITIES)[:8]:
             turn["activities"] = ", ".join(activities)
@@ -193,7 +272,7 @@ def title_context(
         # turn has external context, use only owner text and catalog activities.
         allow_replies = allow_replies and not (tools - _PRESENTATION_ONLY)
         if allow_replies:
-            reply_hit = _last_visible_assistant_event(events)
+            reply_hit = _completed_answer_event(events)
             if reply_hit is not None:
                 reply_event, reply_text = reply_hit
                 cleaned_reply = clean_title_input(reply_text)[:420]
@@ -201,10 +280,17 @@ def title_context(
                     turn["assistant"] = cleaned_reply
                     if reply_event.id:
                         source_ids.append(reply_event.id)
+                        source_fingerprints[reply_event.id] = _event_source_fingerprint(reply_event)
         selected = invocation
     if not selected or (selected != newest and not backfilled):
         return None
-    return TitleContext(newest, [turn for turn in turns if turn], tuple(source_ids), backfilled)
+    return TitleContext(
+        newest,
+        [turn for turn in turns if turn],
+        tuple(source_ids),
+        backfilled,
+        tuple(source_fingerprints.items()),
+    )
 
 
 class _BudgetExhausted(Exception):
@@ -333,10 +419,19 @@ async def evaluate_title(owner: Any, thread_id: str, *, run_id: str | None, mode
         if latest is None or latest.state.get(TITLE_ATTEMPTS) != claim:
             return
         [visible_latest] = await readable_sessions(owner.log, owner.owner, [latest])
-        if not _sources_still_valid(visible_latest, attempt):
+        if (
+            visible_latest.state.get(TITLE_ATTEMPTS) != claim
+            or visible_latest.state.get(MANUAL_TITLE)
+            or not _sources_still_valid(visible_latest, attempt)
+        ):
             return
         fence = await current_deletion_fence(owner.owner, hushh_id=owner.hushh_id, log=owner.log)
-        if fence is not None and (fence.unreadable or fence.matches_text(title)):
+        if fence is not None and (
+            fence.unreadable
+            or fence.matches_text(title)
+            or any(fence.matches_text(value) for turn in attempt.turns for value in turn.values())
+            or (previous and fence.matches_text(previous))
+        ):
             return
         if await owner.sessions.write_automatic_title(
             latest,

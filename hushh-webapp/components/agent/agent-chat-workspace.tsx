@@ -550,6 +550,7 @@ import {
   peekAgentChatConversationHasMore,
   peekAgentChatConversationMessages,
   peekAgentChatHistoryCache,
+  pendingAgentChatHistoryWarmup,
   upsertAgentChatHistoryConversation,
   warmAgentChatHistoryCache,
   clearAgentChatHistoryCache,
@@ -5278,7 +5279,101 @@ export function AgentChatWorkspace({
     applicationOwnerId,
   ]);
 
+  const pendingTitleRecheckRef = useRef<{
+    conversationId: string;
+    timer: number | null;
+    attemptsRemaining: number;
+    isCurrent: () => boolean;
+  } | null>(null);
+  const loadConversationListRef = useRef<(force?: boolean) => Promise<AgentChatConversation[]>>(
+    async () => [],
+  );
+  const isPlaceholderConversationTitle = (title: string | null | undefined): boolean => {
+    const normalized = typeof title === "string" ? title.trim().toLowerCase() : "";
+    return !normalized || normalized === "new chat";
+  };
+  const clearPendingTitleRecheck = useCallback((targetConversationId?: string) => {
+    const active = pendingTitleRecheckRef.current;
+    if (!active) return;
+    if (targetConversationId && active.conversationId !== targetConversationId) return;
+    if (active.timer !== null) {
+      window.clearTimeout(active.timer);
+    }
+    pendingTitleRecheckRef.current = null;
+  }, []);
+  useEffect(() => {
+    return () => {
+      clearPendingTitleRecheck();
+    };
+  }, [applicationOwnerId, clearPendingTitleRecheck, vaultSessionEpoch]);
+  const reconcilePendingTitleRecheck = useCallback(
+    (rows: AgentChatConversation[]) => {
+      const pending = pendingTitleRecheckRef.current;
+      if (!pending) return;
+      if (!pending.isCurrent()) {
+        clearPendingTitleRecheck(pending.conversationId);
+        return;
+      }
+      const settledRow = rows.find((row) => row.id === pending.conversationId);
+      if (
+        !settledRow ||
+        !isPlaceholderConversationTitle(settledRow.title) ||
+        (settledRow.message_count ?? 0) > 6
+      ) {
+        clearPendingTitleRecheck(pending.conversationId);
+        return;
+      }
+      if (pending.timer !== null) return;
+      if (pending.attemptsRemaining <= 0) {
+        clearPendingTitleRecheck(pending.conversationId);
+        return;
+      }
+      const delayMs = pending.attemptsRemaining >= 2 ? 3_500 : 8_000;
+      pending.attemptsRemaining -= 1;
+      const timer = window.setTimeout(() => {
+        const current = pendingTitleRecheckRef.current;
+        if (!current || current.timer !== timer) return;
+        current.timer = null;
+        if (!current.isCurrent()) {
+          clearPendingTitleRecheck(current.conversationId);
+          return;
+        }
+        const owner = workspaceOwnerIdRef.current;
+        const cachedRow =
+          owner && typeof peekAgentChatHistoryCache === "function"
+            ? peekAgentChatHistoryCache(owner)?.conversations.find(
+                (row) => row.id === current.conversationId,
+              )
+            : undefined;
+        if (cachedRow && !isPlaceholderConversationTitle(cachedRow.title)) {
+          clearPendingTitleRecheck(current.conversationId);
+          return;
+        }
+        const inFlight =
+          owner && typeof pendingAgentChatHistoryWarmup === "function"
+            ? pendingAgentChatHistoryWarmup(owner)
+            : undefined;
+        if (inFlight) {
+          void inFlight
+            .then((snap) => {
+              reconcilePendingTitleRecheck(snap.conversations);
+            })
+            .catch(() => {
+              clearPendingTitleRecheck(current.conversationId);
+            });
+          return;
+        }
+        void loadConversationListRef.current(true).catch(() => {
+          clearPendingTitleRecheck(current.conversationId);
+        });
+      }, delayMs);
+      pending.timer = timer;
+    },
+    [clearPendingTitleRecheck],
+  );
+
   const handleCreateNewChat = useCallback((options?: { triggerMemory?: boolean; oneStreamDraft?: boolean; preserveConversationId?: string | null } | unknown) => {
+    clearPendingTitleRecheck();
     const shouldTriggerMemory = !(
       options &&
       typeof options === "object" &&
@@ -5374,6 +5469,7 @@ export function AgentChatWorkspace({
     isVaultUnlocked,
     chatMemory,
     clearMediaAttachments,
+    clearPendingTitleRecheck,
     abortAgentTurnWork,
     clearTranscriptProgrammaticScroll,
     updateConversationId,
@@ -7991,13 +8087,15 @@ export function AgentChatWorkspace({
         historyListOwner.current = { auth: owner, epoch };
         setConversations(next.conversations);
         setTotalFocusedConversationsCount(next.totalFocusedCount ?? null);
+        reconcilePendingTitleRecheck(next.conversations);
         return next.conversations;
       } finally {
         if (historyListRequest.current === request) setRefreshingHistoryList(false);
       }
     },
-    [getVaultOwnerToken, applicationOwnerId],
+    [getVaultOwnerToken, applicationOwnerId, reconcilePendingTitleRecheck],
   );
+  loadConversationListRef.current = loadConversationList;
 
   const handleSelectConversation = useCallback(
     async (
@@ -8012,10 +8110,22 @@ export function AgentChatWorkspace({
       if (nextConversationId === conversationId && !reloadCurrent) {
         // Back to the chat that never left: drop the one that was opening.
         if (!openingConversationId) return;
+        const cancelledId = openingConversationId;
+        clearPendingTitleRecheck();
         chatSessionRef.current.start();
         liveTurnQueueRef.current = new LiveTurnQueue(createQueuedInputPorts(() => vaultOwnerTokenGetterRef.current()));
         setOpeningChat(null);
         setIsLoadingHistory(false);
+        const stayingOnMain = nextConversationId === pinnedOneConversationId;
+        isOneStreamDraftRef.current = stayingOnMain;
+        setIsOneStreamDraft(stayingOnMain);
+        if (applicationOwnerId && selectedInAppChat(applicationOwnerId) === cancelledId) {
+          if (stayingOnMain) {
+            clearInAppChatSelection(applicationOwnerId);
+          } else {
+            rememberInAppChat(applicationOwnerId, nextConversationId);
+          }
+        }
         return;
       }
       if (reloadCurrent && (isStreaming || streamAbortControllerRef.current)) return;
@@ -8051,6 +8161,7 @@ export function AgentChatWorkspace({
         return;
       }
       if (source === "switch") void chatMemory.trigger("switch").catch(() => undefined);
+      clearPendingTitleRecheck();
       pendingChatKeyRetryRef.current = null;
       chatSessionRef.current.start();
       const chatEpoch = chatSessionRef.current.value;
@@ -8060,7 +8171,6 @@ export function AgentChatWorkspace({
       setIsLoadingHistory(true);
       if (applicationOwnerId) {
         setOpeningChat({ id: nextConversationId, ownerId: applicationOwnerId, chatEpoch });
-        if (source === "switch") rememberInAppChat(applicationOwnerId, nextConversationId);
       }
       try {
         await restoreConversationMessages(nextConversationId, token, () => true, false, source);
@@ -8077,6 +8187,11 @@ export function AgentChatWorkspace({
         ) {
           clearInAppChatSelection(applicationOwnerId);
         }
+        if (chatSessionRef.current.isCurrent(chatEpoch) && conversationIdRef.current !== null) {
+          const activeIsMain = conversationIdRef.current === pinnedOneConversationId;
+          isOneStreamDraftRef.current = activeIsMain;
+          setIsOneStreamDraft(activeIsMain);
+        }
         if (options?.reloadIfCurrent && isMissingChat(error)) return;
         if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
@@ -8089,12 +8204,14 @@ export function AgentChatWorkspace({
     [
       applicationOwnerId,
       chatMemory,
+      clearPendingTitleRecheck,
       conversationId,
       abortAgentTurnWork,
       getVaultOwnerToken,
       historyInteractionDisabled,
       isStreaming,
       openingConversationId,
+      pinnedOneConversationId,
       restoreConversationMessages,
     ],
   );
@@ -8104,24 +8221,37 @@ export function AgentChatWorkspace({
   // to Main. Only an empty unsent New chat draft returns to Main on tab return,
   // while an explicit selection delivered while away (e.g. a notification)
   // opens its target when Chat becomes active again.
-  const wasHome = useRef(isCanonicalChatActive);
+  const hasUnsavedDraftRef = useRef(false);
+  hasUnsavedDraftRef.current =
+    currentDraftRef.current.input.trim().length > 0 ||
+    currentDraftRef.current.attachment !== null ||
+    pendingMediaAttachments.length > 0 ||
+    Boolean(activeDriveSearchSelection || replyTarget);
+  const returningToChat = useRef(false);
   const returningToMain = useRef(false);
   const openingMainFor = useRef<string | null>(null);
   const attemptedSelectedOnReturn = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (wasHome.current && !isCanonicalChatActive && applicationOwnerId) {
+    if (!isCanonicalChatActive || !applicationOwnerId) return;
+    return () => {
+      if (workspaceOwnerIdRef.current !== applicationOwnerId) return;
+      returningToChat.current = true;
       returningToMain.current =
-        conversationIdRef.current === null && !isOneStreamDraftRef.current;
+        conversationIdRef.current === null &&
+        !isOneStreamDraftRef.current &&
+        !hasUnsavedDraftRef.current;
       openingMainFor.current = null;
       attemptedSelectedOnReturn.current = null;
-    }
-    wasHome.current = isCanonicalChatActive;
+    };
   }, [isCanonicalChatActive, applicationOwnerId]);
 
   useEffect(() => {
     if (!isCanonicalChatActive || !applicationOwnerId || !hasChatAccess || !historyReadyForSlot ||
         isLoadingHistory || historyInteractionDisabled || openingConversationId) return;
     const request = mainHandoff ? handoff?.id : feedTurn?.itemId;
+    const returnedToChat = returningToChat.current;
+    if (!request && !returnedToChat) return;
+    returningToChat.current = false;
     const selected = selectedInAppChat(applicationOwnerId);
     if (!request && selected && selected !== conversationIdRef.current) {
       returningToMain.current = false;
@@ -8452,6 +8582,7 @@ export function AgentChatWorkspace({
             setConversations(rows => rows.map(row => row.id === id ? restored : row));
             const owner = workspaceOwnerIdRef.current;
             if (owner) {
+              clearPendingTitleRecheck(id);
               if (typeof patchAgentChatHistoryConversation === "function") {
                 patchAgentChatHistoryConversation({
                   userId: owner,
@@ -8471,7 +8602,7 @@ export function AgentChatWorkspace({
         } },
       });
     },
-    [getVaultOwnerToken, loadConversationList],
+    [clearPendingTitleRecheck, getVaultOwnerToken, loadConversationList],
   );
 
   const handleRenameConversation = useCallback(
@@ -8504,11 +8635,13 @@ export function AgentChatWorkspace({
             conversation.id === targetConversationId ? renamed : conversation,
           ),
         );
+        clearPendingTitleRecheck(targetConversationId);
         if (typeof patchAgentChatHistoryConversation === "function") {
           patchAgentChatHistoryConversation({
             userId: owner.userId,
             conversation: renamed,
             vaultKey: vaultKeyRef.current ?? undefined,
+            allowPlaceholderTitle: true,
           });
         }
         dispatchAgentChatTitlesChanged(owner.userId);
@@ -8524,7 +8657,7 @@ export function AgentChatWorkspace({
         if (stillCurrent()) setHistoryActionPendingId(current => current === targetConversationId ? null : current);
       }
     },
-    [getVaultOwnerToken, loadConversationList, offerRenameUndo],
+    [clearPendingTitleRecheck, getVaultOwnerToken, loadConversationList, offerRenameUndo],
   );
 
   const handleCategorizeConversation = useCallback(
@@ -8637,6 +8770,7 @@ export function AgentChatWorkspace({
         if (!stillCurrent()) return;
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
+        clearPendingTitleRecheck(targetConversationId);
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
         if (
           typeof selectedInAppChat === "function" &&
@@ -8679,6 +8813,7 @@ export function AgentChatWorkspace({
     },
     [
       chatMemory,
+      clearPendingTitleRecheck,
       conversations,
       getVaultOwnerToken,
       handleCreateNewChat,
@@ -8725,6 +8860,7 @@ export function AgentChatWorkspace({
         useOneConversationSession
           .getState()
           .forgetComposerDraft(owner.userId, targetConversationId);
+        clearPendingTitleRecheck(targetConversationId);
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
         if (
           conversationIdRef.current === targetConversationId ||
@@ -8776,6 +8912,7 @@ export function AgentChatWorkspace({
       }
     },
     [
+      clearPendingTitleRecheck,
       conversations,
       getVaultOwnerToken,
       handleCreateNewChat,
@@ -13952,14 +14089,41 @@ export function AgentChatWorkspace({
             .catch(() => undefined)
         : null;
       if (renamedChats.size || (!savingTitle && (!isMainChatTurn || turnStartedInOneStreamDraft))) {
+        // Background pod title generation settles asynchronously after event: done.
+        // Register the pending watch before dispatching the list refresh so even a
+        // superseding run_finished refresh reconciles the settled row and arms a
+        // bounded recheck only if the title still reads "New chat".
+        if (!isMainChatTurn && !savingTitle && finalConversationId) {
+          clearPendingTitleRecheck();
+          pendingTitleRecheckRef.current = {
+            conversationId: finalConversationId,
+            timer: null,
+            attemptsRemaining: 2,
+            isCurrent: reviewIsCurrent,
+          };
+        }
         const reportUnverified = () => {
+          if (
+            finalConversationId &&
+            pendingTitleRecheckRef.current?.conversationId === finalConversationId &&
+            pendingTitleRecheckRef.current.timer === null &&
+            !(
+              typeof pendingAgentChatHistoryWarmup === "function" &&
+              pendingAgentChatHistoryWarmup(userId)
+            )
+          ) {
+            clearPendingTitleRecheck(finalConversationId);
+          }
           if (renamedChats.size && reviewIsCurrent()) toast.error("Could not verify the new title in Chat History.");
         };
         const history = savingTitle
           ? savingTitle.then(() => reviewIsCurrent() ? loadConversationList(true) : [])
           : loadConversationList(true);
         void history.then(rows => {
-          if (!reviewIsCurrent()) return;
+          if (!reviewIsCurrent()) {
+            if (finalConversationId) clearPendingTitleRecheck(finalConversationId);
+            return;
+          }
           for (const { id, title, revision } of renamedChats.values()) {
             const chat = rows.find(row => row.id === id && row.title === title);
             if (!chat || (revision && chat.title_revision !== revision)) {
@@ -13968,32 +14132,6 @@ export function AgentChatWorkspace({
             }
             dispatchAgentChatTitlesChanged(userId);
             if (revision && chat.is_main_chat === false) offerRenameUndo(id, revision, reviewIsCurrent);
-          }
-          // Background pod title generation settles asynchronously after event: done.
-          // If the immediate post-turn list still shows "New chat" on an early side
-          // chat turn, schedule one bounded recheck in case the SSE notification was
-          // missed during tab hide or reconnect.
-          if (!isMainChatTurn && !savingTitle && finalConversationId) {
-            const settledRow = rows.find((row) => row.id === finalConversationId);
-            const normalizedTitle = settledRow?.title?.trim().toLowerCase() ?? "";
-            if (
-              settledRow &&
-              (!normalizedTitle || normalizedTitle === "new chat") &&
-              (settledRow.message_count ?? 0) <= 6
-            ) {
-              if (pendingTitleRecheckRef.current) {
-                window.clearTimeout(pendingTitleRecheckRef.current.timer);
-                pendingTitleRecheckRef.current = null;
-              }
-              const timer = window.setTimeout(() => {
-                if (pendingTitleRecheckRef.current?.timer === timer) {
-                  pendingTitleRecheckRef.current = null;
-                }
-                if (!reviewIsCurrent()) return;
-                void loadConversationList(true).catch(() => undefined);
-              }, 3_500);
-              pendingTitleRecheckRef.current = { conversationId: finalConversationId, timer };
-            }
           }
         }).catch(reportUnverified);
       }
@@ -18287,16 +18425,6 @@ export function AgentChatWorkspace({
     ],
   );
 
-  const pendingTitleRecheckRef = useRef<{ conversationId: string; timer: number } | null>(null);
-  useEffect(() => {
-    return () => {
-      if (pendingTitleRecheckRef.current) {
-        window.clearTimeout(pendingTitleRecheckRef.current.timer);
-        pendingTitleRecheckRef.current = null;
-      }
-    };
-  }, [applicationOwnerId, vaultSessionEpoch]);
-
   const onOwnerChatEvent = useEffectEvent((
     event: PodChatRunEvent,
     ownerId: string,
@@ -18316,10 +18444,7 @@ export function AgentChatWorkspace({
       return;
     }
     if (event.type === "conversation_title_changed") {
-      if (pendingTitleRecheckRef.current?.conversationId === event.conversationId) {
-        window.clearTimeout(pendingTitleRecheckRef.current.timer);
-        pendingTitleRecheckRef.current = null;
-      }
+      clearPendingTitleRecheck(event.conversationId);
       dispatchAgentChatTitlesChanged(ownerId);
       void loadConversationList(true).catch(() => undefined);
       return;

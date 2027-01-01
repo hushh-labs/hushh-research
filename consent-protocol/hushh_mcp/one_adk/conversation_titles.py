@@ -29,18 +29,8 @@ _WORD_SEPARATORS = str.maketrans({"'": " ", "’": " ", "-": " "})
 _retry_after: OrderedDict[str, float] = OrderedDict()
 
 
-def _has_disallowed_number_run(word: str) -> bool:
-    if len(word) == 4 and word.isascii() and word.isdigit() and 2000 <= int(word) <= 2099:
-        return False
-    run = 0
-    for ch in word:
-        if "0" <= ch <= "9":
-            run += 1
-            if run >= 4:
-                return True
-        else:
-            run = 0
-    return False
+# Fixed non-private alphanumeric domain terms allowed in generated titles.
+_ALLOWED_ALPHANUMERIC_WORDS = frozenset({"q1", "q2", "q3", "q4", "401k"})
 
 
 class ConversationTitle(BaseModel):
@@ -55,19 +45,23 @@ class ConversationTitle(BaseModel):
             return None
         if value != value.strip():
             raise ValueError("Title must not have leading or trailing whitespace")
+        if value.casefold() == NEW_CHAT_TITLE.casefold():
+            raise ValueError("Title must not be the placeholder label")
         words = value.split(" ")
         if not 2 <= len(words) <= 6:
             raise ValueError("Title must be a plain phrase of two to six words")
         for index, word in enumerate(words):
             if word == "&":
-                if index == 0 or index == len(words) - 1:
+                if index == 0 or index == len(words) - 1 or words[index - 1] == "&":
                     raise ValueError("Title must be a plain phrase of two to six words")
                 continue
+            if word.casefold() in _ALLOWED_ALPHANUMERIC_WORDS:
+                continue
             parts = word.translate(_WORD_SEPARATORS).split(" ")
-            if not parts or not all(part.isascii() and part.isalnum() for part in parts):
+            if not parts or not all(part and part.isascii() and part.isalpha() for part in parts):
                 raise ValueError("Title must be a plain phrase of two to six words")
-            if _has_disallowed_number_run(word):
-                raise ValueError("Title must not contain numeric codes or identifiers")
+        if not any(ch.isascii() and ch.isalpha() for ch in value):
+            raise ValueError("Title must be a plain phrase of two to six words")
         if clean_title_input(value) != value:
             raise ValueError("Title must not contain private identifiers or secrets")
         return value
