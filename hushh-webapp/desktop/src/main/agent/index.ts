@@ -217,13 +217,9 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost) {
       if (contents === desktop.window?.webContents) void lock();
     }),
   );
-<<<<<<< HEAD
   desktop.onQuit(() => {
     abortAgentStreams();
-    running?.kill();
+    if (running) end(running);
   });
-=======
-  desktop.onQuit(() => running && end(running));
->>>>>>> origin/dev
   return vault;
 }
