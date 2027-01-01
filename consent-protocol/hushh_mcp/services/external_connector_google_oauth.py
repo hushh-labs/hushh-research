@@ -386,21 +386,32 @@ class ExternalConnectorGoogleOAuth:
         if not connector_feature_enabled("google_drive_connection", attempt["user_id"]):
             raise DriveOAuthError("connector_unavailable", status_code=403)
         credential = dict(credential)
-        # Never preserve a refresh token across a different account, client, or
-        # disconnect/reconnect generation. Both identities were verified by OIDC.
-        if (
-            not credential.get("refreshToken")
-            and current.get("credential_ciphertext")
-            and current.get("envelope_version") == 2
-        ):
+        # Both callback paths hold the lifecycle lock here. Even fresh offline
+        # consent must preserve the bound account until an explicit disconnect.
+        if current.get("credential_ciphertext") or current["status"] != "revoked":
+            if current.get("envelope_version") != 2 or not current.get("credential_ciphertext"):
+                raise DriveOAuthError("connection_changed", status_code=409)
             previous = self.credentials.open_credential(
                 user_id=attempt["user_id"], connector_id=CONNECTOR_ID, row=current
             )
+            if not previous.get("subject") or previous["subject"] != credential.get("subject"):
+                reason = (
+                    "account_mismatch"
+                    if credential.get("refreshToken")
+                    else "offline_consent_required"
+                )
+                raise DriveOAuthError(reason, status_code=409)
+            # Each profile's exact scopes were checked at exchange. Allow the
+            # explicit full Drive upgrade, never a fallback from live to Picker.
+            previous_profile = previous.get("profile", "selected")
+            profile = credential.get("profile", "selected")
+            if previous_profile not in ("selected", profile):
+                raise DriveOAuthError("insufficient_scope", status_code=409)
             if (
-                current["connection_generation"] == attempt["connection_generation"]
-                and previous.get("subject") == credential.get("subject")
+                not credential.get("refreshToken")
+                and current["connection_generation"] == attempt["connection_generation"]
                 and previous.get("oauthClientId") == credential.get("oauthClientId")
-                and previous.get("profile", "selected") == credential.get("profile", "selected")
+                and previous_profile == profile
             ):
                 credential["refreshToken"] = previous.get("refreshToken")
         if not credential.get("refreshToken"):
