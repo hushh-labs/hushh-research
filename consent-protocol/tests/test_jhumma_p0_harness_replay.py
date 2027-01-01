@@ -20,9 +20,11 @@ from unittest.mock import AsyncMock
 import pytest
 from google.adk.events import Event, EventActions
 from google.adk.models.llm_response import LlmResponse
+from google.adk.tools import FunctionTool
 from google.genai import types
 
 from hushh_mcp.agents.calendar import guest_clarification
+from hushh_mcp.agents.calendar import tools as calendar_tools
 from hushh_mcp.one_adk import (
     action_tools,
     address_review,
@@ -31,6 +33,7 @@ from hushh_mcp.one_adk import (
     closing_line,
     core_files_tools,
     native_chat_output,
+    pending_email_draft,
     person_history,
     person_lookup,
     prompt_kernel,
@@ -127,12 +130,34 @@ def test_claude_point_a_timed_out_dispatch_never_offers_send_or_undo() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_p0_2_compound_move_and_message_blocks_premature_announcement_draft() -> None:
-    """One never drafts a 'moved' email/message in the same turn as an unconfirmed reschedule."""
-    state = _typed_state()
-    ctx = SimpleNamespace(state=state, invocation_id="inv-move-1", user_id="owner-jhumma")
+@pytest.mark.asyncio
+async def test_p0_2_compound_move_and_message_blocks_premature_announcement_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Move + Message gate holds same-turn AND cross-turn for overlapping recipients, allows disjoint, and clears via real settlement."""
+    chat = Chat(
+        monkeypatch,
+        rows=[
+            {"displayName": "Maya Patel", "email": "maya@example.com", "publicPersonRef": "maya"},
+            {
+                "displayName": "Plumber Joe",
+                "email": "plumber@fixit.example",
+                "publicPersonRef": "p",
+            },
+        ],
+    )
+    state = chat.state
 
-    # Step 1: Calendar reschedule stages an unexecuted proposal -> _after_one_tool records prerequisite.
+    # Step 1: Real Calendar proposal staged on Turn 1 -> sets hussh:pending_calendar_proposal + HeldTask.pending_prerequisite.
+    turn1 = chat.context("Move Maya's sync to 4 PM and email Maya")
+    proposal_id = "gcal_move_3pm_to_4pm"
+    state[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+        "proposal_id": proposal_id,
+        "account_id": "default",
+        "action": "reschedule",
+        "conversation_id": state["hussh:conversation_id"],
+        "invocation_id": turn1.invocation_id,
+    }
     reschedule_tool = SimpleNamespace(name="propose_calendar_reschedule")
     reschedule_args = {
         "event_id": "evt-sync-3pm",
@@ -141,78 +166,352 @@ def test_p0_2_compound_move_and_message_blocks_premature_announcement_draft() ->
         "end_at": "2099-11-06T16:30:00Z",
         "attendee_names": ["Maya"],
     }
+    # Real _propose shape: confirmation_required, no synthetic executed field!
     reschedule_response = {
         "status": "confirmation_required",
-        "proposal_id": "gcal_move_3pm_to_4pm",
-        "executed": False,
-        "people": [{"name": "Maya", "status": "settled", "email": "maya@example.com"}],
+        "proposal_id": proposal_id,
+        "plan": {
+            "event_id": "evt-sync-3pm",
+            "title": "Sync with Maya",
+            "account_id": "default",
+            "current_event": {
+                "title": "Sync with Maya",
+                "attendees": [{"displayName": "Maya Patel", "email": "maya@example.com"}],
+            },
+        },
+        "directive": {
+            "kind": "action",
+            "delegateAgentId": "agent_calendar",
+            "payload": {
+                "type": "calendar.execute_proposal",
+                "proposalId": proposal_id,
+                "eventId": "evt-sync-3pm",
+                "title": "Sync with Maya",
+                "attendees": ["maya@example.com"],
+            },
+        },
     }
-    agent_tree._after_one_tool(reschedule_tool, reschedule_args, ctx, reschedule_response)
+    agent_tree._after_one_tool(reschedule_tool, reschedule_args, turn1, reschedule_response)
 
     task = chat_task_state.get_held_task(state.get)
     assert task is not None
     assert task.connector == "calendar"
     assert task.pending_prerequisite["tool"] == "propose_calendar_reschedule"
-    assert task.pending_prerequisite["proposal_id"] == "gcal_move_3pm_to_4pm"
+    assert task.pending_prerequisite["proposal_id"] == proposal_id
     assert task.pending_prerequisite["executed"] is False
+    assert "Maya" in task.pending_prerequisite["people"]
+    assert "maya@example.com" not in json.dumps(task.model_dump())
 
-    # Step 2: Same-turn read-only tools are still permitted.
-    assert agent_tree._before_one_tool(SimpleNamespace(name="calendar_events"), {}, ctx) is None
+    email_tool = FunctionTool(agent_tree.open_gmail_email_draft)
+    # Step 2: Same-turn disjoint-recipient emails (plumber!) are ALLOWED while Maya's move card waits.
+    plumber_draft_args = {
+        "request": "Email the plumber about the kitchen sink",
+        "recipient_names": "the plumber",
+        "to": "plumber@fixit.example",
+        "subject": "Kitchen sink leak",
+        "body": "Hi, can you come look at our kitchen sink Thursday?",
+    }
+    assert agent_tree._before_one_tool(email_tool, plumber_draft_args, turn1) is None
+    # Completing the unrelated plumber draft must NOT overwrite Maya's unsettled prerequisite.
+    agent_tree._after_one_tool(
+        email_tool,
+        plumber_draft_args,
+        turn1,
+        {"status": "draft_opened", "envelope": {"to": "plumber@fixit.example"}},
+    )
+    assert (
+        chat_task_state.get_held_task(state.get).pending_prerequisite["proposal_id"] == proposal_id
+    )
 
-    # Step 3: Same-turn dependent email draft announcing the move is BLOCKED!
-    email_draft_args = {
+    # Step 3: Same-turn email/DM to Maya (by name OR raw email) is BLOCKED!
+    email_maya_args = {
+        "request": "Email Maya that our sync moved to 4 PM",
         "recipient_names": "Maya",
         "subject": "Moved our sync to 4 PM",
         "body": "Hey Maya, I moved our 3 PM sync to 4 PM.",
     }
-    blocked_email = agent_tree._before_one_tool(
-        SimpleNamespace(name="open_gmail_email_draft"), email_draft_args, ctx
-    )
+    blocked_email = agent_tree._before_one_tool(email_tool, email_maya_args, turn1)
     assert blocked_email is not None
     assert blocked_email["status"] == "prerequisite_pending"
     assert blocked_email["reason_code"] == "prerequisite_confirmation_required"
-    assert blocked_email["pending_prerequisite"]["proposal_id"] == "gcal_move_3pm_to_4pm"
+    assert blocked_email["pending_prerequisite"]["proposal_id"] == proposal_id
     assert blocked_email["deferred_followup"]["tool"] == "open_gmail_email_draft"
     assert blocked_email["deferred_followup"]["connector"] == "gmail"
 
-    # Same-turn direct message announcement is also blocked.
+    blocked_by_email_addr = agent_tree._before_one_tool(
+        email_tool,
+        {"to": "maya@example.com", "subject": "Quick note", "body": "See you at 4."},
+        turn1,
+    )
+    assert blocked_by_email_addr is not None
+    assert blocked_by_email_addr["status"] == "prerequisite_pending"
+
     blocked_dm = agent_tree._before_one_tool(
         SimpleNamespace(name="propose_send_message"),
         {"recipient_names": "Maya", "text": "Moved to 4 PM"},
-        ctx,
+        turn1,
     )
     assert blocked_dm is not None
     assert blocked_dm["status"] == "prerequisite_pending"
 
-    # HeldTask preserves both pending_prerequisite and deferred_followup in CHAT TASK STATE.
+    # Same-turn read-only tools are still permitted by the prerequisite gate.
+    assert agent_tree._before_one_tool(SimpleNamespace(name="calendar_events"), {}, turn1) is None
+
     prompt_block = chat_task_state.chat_task_instruction(state.get)
     assert "active_task" in prompt_block
     assert "pending_prerequisite" in prompt_block
     assert "deferred_followup" in prompt_block
     assert "maya@example.com" not in prompt_block
+    assert "address_digests" not in prompt_block
 
-    # Step 4: After owner confirms reschedule (executed=True), prerequisite clears while
-    # deferred_followup remains active until the follow-up completes.
-    ctx_confirm = SimpleNamespace(state=state, invocation_id="inv-move-2", user_id="owner-jhumma")
+    # Step 4 (SHOULD FIX a): On Turn 2 while move proposal is STILL pending in the real store,
+    # pre-turn withdraw_rejected_review keeps pending_prerequisite active AND gate STILL blocks Maya!
+    chat.card_status = "pending"
+    turn2 = chat.context("Go ahead and email Maya about the move")
+    await calendar_tools.withdraw_rejected_review(turn2)
+    still_waiting = chat_task_state.get_held_task(state.get)
+    assert still_waiting is not None
+    assert still_waiting.pending_prerequisite["proposal_id"] == proposal_id
+
+    blocked_turn2 = agent_tree._before_one_tool(email_tool, email_maya_args, turn2)
+    assert blocked_turn2 is not None
+    assert blocked_turn2["status"] == "prerequisite_pending"
+    # Plumber email is STILL allowed on Turn 2 while Maya's card waits!
+    assert agent_tree._before_one_tool(email_tool, plumber_draft_args, turn2) is None
+
+    # Step 5 (SHOULD FIX c): Unrelated Calendar read/tool returning "completed" or a different
+    # proposal_id returning "confirmed" NEVER clears Maya's waiting Calendar HeldTask!
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="calendar_events"),
+        {"days": 1},
+        turn2,
+        {"status": "completed", "events": []},
+    )
     agent_tree._after_one_tool(
         SimpleNamespace(name="confirm_prepared_calendar_proposal"),
-        {"proposal_id": "gcal_move_3pm_to_4pm"},
-        ctx_confirm,
-        {"status": "executed", "proposal_id": "gcal_move_3pm_to_4pm", "executed": True},
+        {"proposal_id": "gcal_unrelated_999"},
+        turn2,
+        {"status": "confirmed", "already_confirmed": True, "proposal_id": "gcal_unrelated_999"},
     )
-    after_confirm = chat_task_state.get_held_task(state.get)
-    assert after_confirm is not None
-    assert after_confirm.pending_prerequisite == {}
-    assert after_confirm.deferred_followup["tool"] == "propose_send_message"
+    assert (
+        chat_task_state.get_held_task(state.get).pending_prerequisite["proposal_id"] == proposal_id
+    )
 
-    # Completing the deferred follow-up clears HeldTask cleanly.
+    # Step 6 (MUST FIX 3): Owner taps Confirm outside chat (POST /api/one/calendar/proposals/execute
+    # transitions store to "executed"). Next turn's real withdraw_rejected_review -> _forget_settled_review
+    # immediately clears pending_prerequisite and promotes deferred_followup!
+    chat.card_status = "executed"
+    turn3 = chat.context("Now draft the email to Maya")
+    await calendar_tools.withdraw_rejected_review(turn3)
+    after_settle = chat_task_state.get_held_task(state.get)
+    assert after_settle is not None
+    assert after_settle.pending_prerequisite == {}
+    assert after_settle.deferred_followup["tool"] == "open_gmail_email_draft"
+    assert state.get(calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL) is None
+
+    # Maya's email draft is NOW immediately allowed!
+    assert agent_tree._before_one_tool(email_tool, email_maya_args, turn3) is None
+    # Opening Maya's draft clears deferred_followup cleanly with zero lingering prerequisite.
     agent_tree._after_one_tool(
-        SimpleNamespace(name="propose_send_message"),
-        {},
-        SimpleNamespace(state=state, invocation_id="inv-move-3", user_id="owner-jhumma"),
-        {"status": "sent", "executed": True},
+        email_tool,
+        email_maya_args,
+        turn3,
+        {"status": "draft_opened", "envelope": {"to": "maya@example.com"}},
     )
+    after_draft = chat_task_state.get_held_task(state.get)
+    assert after_draft is not None
+    assert after_draft.pending_prerequisite == {}
+    assert after_draft.deferred_followup == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal_status", ["cancelled", "expired"])
+async def test_must_fix_3_real_settlement_clears_prerequisite_on_cancel_and_expiry(
+    monkeypatch: pytest.MonkeyPatch, terminal_status: str
+) -> None:
+    """When owner cancels or lets the Calendar card expire, _forget_settled_review clears task & follow-up."""
+    chat = Chat(monkeypatch)
+    state = chat.state
+    turn1 = chat.context("Move Maya's sync and email Maya")
+    proposal_id = f"gcal_{terminal_status}_123456"
+    state[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+        "proposal_id": proposal_id,
+        "account_id": "default",
+        "action": "reschedule",
+        "conversation_id": state["hussh:conversation_id"],
+        "invocation_id": turn1.invocation_id,
+    }
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-1", "title": "Sync with Maya", "attendee_names": ["Maya"]},
+        turn1,
+        {"status": "confirmation_required", "proposal_id": proposal_id},
+    )
+    # Block dependent email to Maya -> attaches deferred_followup.
+    blocked = agent_tree._before_one_tool(
+        SimpleNamespace(name="open_gmail_email_draft"),
+        {"recipient_names": "Maya", "subject": "Moved sync", "body": "Moved to 4 PM."},
+        turn1,
+    )
+    assert blocked is not None and blocked["status"] == "prerequisite_pending"
+
+    # Card settles as cancelled/expired outside chat -> real pre-turn withdraw_rejected_review clears everything.
+    chat.card_status = terminal_status
+    turn2 = chat.context("What's next?")
+    await calendar_tools.withdraw_rejected_review(turn2)
     assert chat_task_state.get_held_task(state.get) is None
+    assert state.get(calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL) is None
+
+
+@pytest.mark.asyncio
+async def test_must_fix_3_real_confirm_tool_shape_and_unmonitored_proposals_never_linger() -> None:
+    """Real confirm_prepared_calendar_proposal shape (status='confirmed') clears prerequisite; unmonitored tools don't record one."""
+    state = _typed_state()
+    ctx1 = SimpleNamespace(state=state, invocation_id="inv-c1", user_id="owner-jhumma")
+
+    # 1. Unmonitored proposal type (propose_location_action) MUST NOT record pending_prerequisite.
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_location_action"),
+        {"action": "share_private"},
+        ctx1,
+        {"status": "proposal_ready", "proposal_id": "loc_1", "executed": False},
+    )
+    loc_task = chat_task_state.get_held_task(state.get)
+    assert loc_task is not None
+    assert loc_task.pending_prerequisite == {}
+
+    # 2. Monitored Calendar proposal cleared by REAL confirm_prepared_calendar_proposal response shape!
+    pid = "gcal_real_confirm_001"
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-2", "title": "Design Sync", "attendee_names": ["Maya"]},
+        ctx1,
+        {"status": "confirmation_required", "proposal_id": pid},
+    )
+    assert (
+        agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Design Sync moved", "body": "Moved."},
+            ctx1,
+        )["status"]
+        == "prerequisite_pending"
+    )
+    ctx2 = SimpleNamespace(state=state, invocation_id="inv-c2", user_id="owner-jhumma")
+    # Real shape from confirm_prepared_calendar_proposal: status="confirmed", already_confirmed=True, NO executed field!
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="confirm_prepared_calendar_proposal"),
+        {"proposal_id": pid},
+        ctx2,
+        {
+            "status": "confirmed",
+            "already_confirmed": True,
+            "proposal_id": pid,
+            "action": "reschedule",
+            "account_id": "default",
+            "event": {"id": "evt-2", "title": "Design Sync"},
+        },
+    )
+    promoted = chat_task_state.get_held_task(state.get)
+    assert promoted is not None
+    assert promoted.pending_prerequisite == {}
+    assert promoted.deferred_followup["tool"] == "open_gmail_email_draft"
+    assert (
+        agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Design Sync moved", "body": "Moved."},
+            ctx2,
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_must_fix_3_real_confirm_prepared_tool_and_executed_receipt_settlement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real confirm_prepared_calendar_proposal and purged-row executed_receipt both settle HeldTask."""
+    chat = Chat(monkeypatch)
+    state = chat.state
+    pid = "gcal_receipt_settled_0001"
+    turn1 = chat.context("Move Maya's sync to 4 PM")
+    state[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+        "proposal_id": pid,
+        "account_id": "default",
+        "action": "reschedule",
+        "conversation_id": state["hussh:conversation_id"],
+        "invocation_id": turn1.invocation_id,
+    }
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-receipt", "title": "Maya Sync", "attendee_names": ["Maya"]},
+        turn1,
+        {"status": "confirmation_required", "proposal_id": pid},
+    )
+    assert (
+        agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Maya Sync moved", "body": "Moved."},
+            turn1,
+        )["status"]
+        == "prerequisite_pending"
+    )
+
+    # Case A: Proposal row was already deleted by forget_executed (supersede returns None),
+    # while executed_receipt holds the real confirmation receipt -> _forget_settled_review
+    # recognizes it as confirmed and promotes deferred_followup!
+    chat.card_status = None
+    chat.service.proposals.executed_receipt = AsyncMock(
+        return_value={
+            "action": "reschedule",
+            "account_id": "default",
+            "event": {"id": "evt-receipt", "title": "Maya Sync"},
+        }
+    )
+    turn2 = chat.context("Email Maya now")
+    await calendar_tools.withdraw_rejected_review(turn2)
+    promoted = chat_task_state.get_held_task(state.get)
+    assert promoted is not None
+    assert promoted.pending_prerequisite == {}
+    assert promoted.deferred_followup["tool"] == "open_gmail_email_draft"
+
+    # Case B: Calling real confirm_prepared_calendar_proposal directly settles HeldTask too!
+    pid2 = "gcal_receipt_settled_0002"
+    turn3 = chat.context("Move Maya's sync again")
+    state[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+        "proposal_id": pid2,
+        "account_id": "default",
+        "action": "reschedule",
+        "conversation_id": state["hussh:conversation_id"],
+        "invocation_id": turn3.invocation_id,
+    }
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-receipt-2", "title": "Maya Sync 2", "attendee_names": ["Maya"]},
+        turn3,
+        {"status": "confirmation_required", "proposal_id": pid2},
+    )
+    assert (
+        agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Maya Sync 2 moved", "body": "Moved."},
+            turn3,
+        )["status"]
+        == "prerequisite_pending"
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_connector_tools.calendar_reads_via_door", lambda: False
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_connector_tools.calendar_turn_refusal", AsyncMock(return_value=None)
+    )
+    turn4 = chat.context("Did it go through?")
+    confirm_res = await calendar_tools.confirm_prepared_calendar_proposal(turn4, proposal_id=pid2)
+    assert confirm_res["status"] == "confirmed"
+    assert confirm_res["already_confirmed"] is True
+    settled_via_confirm = chat_task_state.get_held_task(state.get)
+    assert settled_via_confirm is not None
+    assert settled_via_confirm.pending_prerequisite == {}
+    assert settled_via_confirm.deferred_followup["tool"] == "open_gmail_email_draft"
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +725,12 @@ def test_p0_10_reconciler_strips_ghost_buttons_dedupes_next_steps_and_suppresses
         content=types.Content(
             role="model",
             parts=[
-                types.Part(text="Your draft is ready. Tap Send to deliver it. Tap Undo if needed.")
+                types.Part(
+                    text=(
+                        "Your draft is ready. Tap the Send button on the card to deliver it. "
+                        "Tap Undo on the receipt card if needed."
+                    )
+                )
             ],
         ),
     )
@@ -434,8 +738,8 @@ def test_p0_10_reconciler_strips_ghost_buttons_dedupes_next_steps_and_suppresses
         event_draft_only, affordances=[draft_only_aff]
     ).decode()
     assert "Your draft is ready." in encoded
-    assert "Tap Send" not in encoded
-    assert "Tap Undo" not in encoded
+    assert "Tap the Send button" not in encoded
+    assert "Tap Undo on the receipt card" not in encoded
 
     # 2. When Review address IS validly emitted, Tap Review address is preserved; when absent, stripped.
     valid_review_directive = {
@@ -554,3 +858,251 @@ def test_p0_10_reconciler_strips_ghost_buttons_dedupes_next_steps_and_suppresses
         reply_card_reconciler.reconcile_unbacked_action_references("Tap Review address.", ())
         == "That action card is not available right now."
     )
+
+
+# ---------------------------------------------------------------------------
+# Claude Review MUST FIX 1: strip_redundant_trailing_next_steps
+# ---------------------------------------------------------------------------
+
+
+def test_must_fix_1_next_steps_preserves_checklists_and_non_duplicate_items() -> None:
+    chips = ["Email the team", "Check calendar"]
+
+    # 1. Exact checklist without Next Steps heading (both inline and multiline) stays 100% intact!
+    packing_inline = "Packing list: [ ] Passport [ ] Charger"
+    assert (
+        reply_card_reconciler.strip_redundant_trailing_next_steps(
+            packing_inline, ["Passport", "Charger"]
+        )
+        == packing_inline
+    )
+    packing_multiline = "Packing list:\n- [ ] Passport\n- [ ] Charger"
+    assert (
+        reply_card_reconciler.strip_redundant_trailing_next_steps(
+            packing_multiline, ["Passport", "Charger"]
+        )
+        == packing_multiline
+    )
+
+    # 2. Launch plan under Next steps heading with non-duplicate items stays 100% intact!
+    launch_inline = "Plan for the launch. ## Next steps 1. Call Sam Tuesday 2. Pay the $400 deposit"
+    assert (
+        reply_card_reconciler.strip_redundant_trailing_next_steps(launch_inline, chips)
+        == launch_inline
+    )
+    launch_multiline = (
+        "Plan for the launch.\n\n## Next steps\n1. Call Sam Tuesday\n2. Pay the $400 deposit"
+    )
+    assert (
+        reply_card_reconciler.strip_redundant_trailing_next_steps(launch_multiline, chips)
+        == launch_multiline
+    )
+
+    # 3. Mixed case: 1 item repeats a real shown chip, 1 item is unique -> duplicate drops,
+    #    heading and unique item stay cleanly!
+    mixed_result = reply_card_reconciler.strip_redundant_trailing_next_steps(
+        launch_multiline, ["Call Sam Tuesday", "Email the team"]
+    )
+    assert mixed_result == "Plan for the launch.\n\n## Next steps\n1. Pay the $400 deposit"
+
+    # 4. All-duplicate case: every item repeats a shown chip -> heading + items both drop!
+    all_dup = reply_card_reconciler.strip_redundant_trailing_next_steps(
+        launch_multiline, ["Call Sam Tuesday", "Pay the $400 deposit"]
+    )
+    assert all_dup == "Plan for the launch."
+
+    # 5. Through closing_line_after_model with real [[next: ...]] chips:
+    ctx = SimpleNamespace(
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+        invocation_id="inv-mf1",
+    )
+    resp = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    text=(
+                        "Plan for the launch.\n\n"
+                        "## Next steps\n"
+                        "1. Call Sam Tuesday\n"
+                        "2. Pay the $400 deposit\n\n"
+                        "[[next: Call Sam Tuesday | Email the team]]"
+                    )
+                )
+            ],
+        )
+    )
+    closing_line.closing_line_after_model(ctx, resp)
+    text_out = "".join(p.text or "" for p in resp.content.parts)
+    assert text_out == "Plan for the launch.\n\n## Next steps\n1. Pay the $400 deposit"
+
+
+# ---------------------------------------------------------------------------
+# Claude Review MUST FIX 2: reconcile_unbacked_action_references
+# ---------------------------------------------------------------------------
+
+
+def test_must_fix_2_ordinary_prose_code_tables_lists_and_earlier_cards_preserved() -> None:
+    # ALL SEVEN exact sentences from Claude's review MUST stay 100% intact with no card in turn!
+    ordinary_sentences = (
+        "Select confirmed guests from the list.",
+        "Use sender names to filter your inbox.",
+        "Use send later if you want it to go out Monday.",
+        "In Gmail, open the message. Tap Undo to bring it back.",
+        "1. Open Mail. 2. Tap Send. 3. Done.",
+        "1. Open Mail.\n2. Tap Send.\n3. Done.",
+        "- Open Mail.\n- Tap Review address.\n- Done.",
+        "| Step | Action |\n| --- | --- |\n| 1 | Tap Review address. |",
+    )
+    for sentence in ordinary_sentences:
+        assert reply_card_reconciler.reconcile_unbacked_action_references(sentence, ()) == sentence
+
+    # Code block indentation and double spaces MUST stay byte-for-byte intact even when
+    # an unbacked ghost instruction outside the code block IS stripped!
+    with_code = (
+        "Tap Review address to reveal it.\n\n"
+        "```python\n"
+        "def greet():\n"
+        "    return  'hello  world'\n"
+        "```"
+    )
+    expected_code = "```python\ndef greet():\n    return  'hello  world'\n```"
+    assert (
+        reply_card_reconciler.reconcile_unbacked_action_references(with_code, ()) == expected_code
+    )
+
+    # Earlier-turn waiting draft card counted as present -> valid Send instructions survive!
+    draft_ref = pending_email_draft.admit_pending_email_draft(
+        {
+            "pendingEmailDraft": {
+                "to": "maya@example.com",
+                "subject": "Quick update",
+                "body": "Hello Maya",
+            }
+        }
+    )
+    ctx_earlier_draft = SimpleNamespace(
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            pending_email_draft.STATE_PENDING_EMAIL_DRAFT: draft_ref,
+        },
+        invocation_id="inv-earlier-draft",
+    )
+    earlier_actions = reply_card_reconciler.collect_turn_emitted_actions(ctx_earlier_draft)
+    assert "send" in earlier_actions
+    for text in (
+        "Your draft from earlier is still open. Tap Send",
+        "Your draft from earlier is still open. Tap Send on the card.",
+        "Your draft from earlier is still open. Tap the Send button on the card.",
+    ):
+        resp = LlmResponse(content=types.Content(role="model", parts=[types.Part(text=text)]))
+        closing_line.closing_line_after_model(ctx_earlier_draft, resp)
+        assert "".join(p.text or "" for p in resp.content.parts) == text
+
+    # Earlier-turn waiting Calendar proposal counted as present -> Confirm on card survives!
+    ctx_earlier_cal = SimpleNamespace(
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL: {
+                "proposal_id": "gcal_waiting_1",
+                "action": "reschedule",
+            },
+        },
+        invocation_id="inv-earlier-cal",
+    )
+    cal_text = "Your reschedule card is still open. Click Confirm on the card below."
+    cal_resp = LlmResponse(content=types.Content(role="model", parts=[types.Part(text=cal_text)]))
+    closing_line.closing_line_after_model(ctx_earlier_cal, cal_resp)
+    assert "".join(p.text or "" for p in cal_resp.content.parts) == cal_text
+
+    # Positive controls: real unbacked ghost instructions ARE still stripped cleanly!
+    assert (
+        reply_card_reconciler.reconcile_unbacked_action_references(
+            "I found Neelesh in a past meeting. Tap Review address to reveal it.", ()
+        )
+        == "I found Neelesh in a past meeting."
+    )
+    assert (
+        reply_card_reconciler.reconcile_unbacked_action_references(
+            "Ready to reach out. Tap Send request to connect with Priya.", ()
+        )
+        == "Ready to reach out."
+    )
+    assert (
+        reply_card_reconciler.reconcile_unbacked_action_references(
+            "Location ready. Click Create public link to share it.", ()
+        )
+        == "Location ready."
+    )
+    assert (
+        reply_card_reconciler.reconcile_unbacked_action_references(
+            "All set. Click Confirm on the card below to apply it.", ()
+        )
+        == "All set."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bonus Lane 2 Interop Pass-Through
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_lane_2_mail_draft_interop_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Optional draft_only / allow_send / offer_revision / draft_revision fields pass through cleanly."""
+    from hushh_mcp.one_adk import email_draft_tool
+
+    monkeypatch.setattr(
+        email_draft_tool,
+        "gmail_send_readiness",
+        AsyncMock(return_value="ready"),
+    )
+    state = {"hussh:user_id": "owner-lane2"}
+    ctx = SimpleNamespace(state=state, invocation_id="inv-l2")
+
+    opened = await agent_tree.open_gmail_email_draft(
+        "Draft a note to Sam without sending",
+        ctx,
+        to="sam@example.com",
+        subject="Notes",
+        body="Draft body for review.",
+        draft_only=True,
+        allow_send=False,
+        offer_revision=2,
+        draft_revision=3,
+    )
+    assert opened["status"] == "draft_opened"
+    assert opened["primary_action"] == "save_draft"
+    assert opened["draft_only"] is True
+    assert opened["allow_send"] is False
+    assert opened["offer_revision"] == 2
+    assert opened["draft_revision"] == 3
+    assert "Confirm and send" not in opened["message"]
+
+    projected = native_chat_output._mail_draft_tool_response("open_gmail_email_draft", opened)
+    assert projected is not None
+    assert projected["draft_only"] is True
+    assert projected["allow_send"] is False
+    assert projected["offer_revision"] == 2
+    assert projected["draft_revision"] == 3
+
+    # Reply draft interop pass-through as well.
+    reply_projected = native_chat_output._mail_draft_tool_response(
+        "open_gmail_reply_draft",
+        {
+            "status": "draft_opened",
+            "source_mail_ref": "rs1.abcdefghijklmnop1234",
+            "to": "sam@example.com",
+            "subject": "Re: Notes",
+            "body": "Sounds good.",
+            "draft_only": True,
+            "allow_send": False,
+            "offer_revision": 4,
+            "draft_revision": 1,
+        },
+    )
+    assert reply_projected is not None
+    assert reply_projected["draft_only"] is True
+    assert reply_projected["allow_send"] is False
+    assert reply_projected["offer_revision"] == 4
+    assert reply_projected["draft_revision"] == 1

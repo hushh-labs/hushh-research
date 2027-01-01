@@ -8,114 +8,119 @@ native_chat_output without relying on English intent heuristics:
 1. No duplicate Next Steps or competing follow-up chips:
    - When a blocking approval or review card owns the turn, suppress
      ``suggest_follow_ups`` chips.
-   - When ``suggest_follow_ups`` chips ARE emitted, strip redundant trailing
-     prose ``Next Steps`` / ``Suggested actions`` / ``- [ ]`` blocks.
-2. Zero ghost button instructions:
-   - Strip or reconcile UI tap instructions (such as ``Tap Review address``,
-     ``Tap Send``, ``Tap Undo``, ``Tap Create public link``) whenever that
-     action is NOT present in the turn's emitted directives or
-     :class:`CardAffordances.rendered_actions`.
+   - Never strip a checklist that has no explicit ``Next Steps`` heading.
+   - Under an explicit trailing ``Next Steps`` heading, drop an item ONLY when
+     it repeats an actual follow-up chip shown on this turn; keep every unique
+     item and drop the heading itself ONLY when zero items remain.
+2. Zero ghost button instructions (without damaging ordinary prose):
+   - Enforce strict word boundaries on every action label.
+   - Leave fenced code blocks, Markdown tables, and numbered/bulleted list
+     items completely untouched, and never collapse double spaces globally.
+   - Count still-waiting cards and proposals from earlier turns as present.
+   - Restrict generic words (``send``, ``undo``, ``confirm``, ``save``,
+     ``schedule``) strictly to explicit in-app button or card mentions, while
+     matching Hussh-specific affordance names (``Review address``,
+     ``Send request``, ``Create public link``) on explicit tap/click cues.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from hushh_mcp.one_adk.capability_contract import CardAffordances
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 
-_TRAILING_NEXT_STEPS_HEADING_RE = re.compile(
-    r"\n{1,}[ \t]*(?:#{1,6}[ \t]+|\*{2}|__)?"
-    r"(?:next\s+steps|suggested\s+(?:actions|next\s+steps|follow[- ]?ups)|recommended\s+next\s+steps)"
-    r"[ \t]*:?(?:\*{2}|__)?[ \t]*\n+"
-    r"(?:[ \t]*(?:[-*+](?:\s+\[[ xX]\])?|\d+[.)])\s+[^\n]+(?:\n+|$))+\Z",
+_STATE_PENDING_EMAIL_DRAFT = "temp:hussh:pending_email_draft"
+_STATE_PREPARED_DRAFT_PROPOSALS = "hussh:mail_prepared_draft_proposals"
+_STATE_PENDING_CALENDAR_PROPOSAL = "hussh:pending_calendar_proposal"
+
+_NEXT_STEPS_TITLE_BODY = (
+    r"(?:next\s+steps|suggested\s+(?:actions|next\s+steps|follow[- ]?ups)"
+    r"|recommended\s+next\s+steps)"
+)
+_TRAILING_NEXT_STEPS_BLOCK_RE = re.compile(
+    r"(?P<sep>\A|\n[ \t]*(?:\n[ \t]*)*)"
+    r"(?P<heading>(?:"
+    rf"(?:#{{1,6}}[ \t]+{_NEXT_STEPS_TITLE_BODY}[ \t]*:?[ \t]*)"
+    rf"|(?:(?:\*{{2}}|__)[ \t]*{_NEXT_STEPS_TITLE_BODY}[ \t]*:?[ \t]*(?:\*{{2}}|__)[ \t]*:?[ \t]*)"
+    rf"|(?:{_NEXT_STEPS_TITLE_BODY}[ \t]*:[ \t]*)"
+    r"))"
+    r"(?P<after_heading>\n+)"
+    r"(?P<items>(?:[ \t]*(?:[-*+](?:[ \t]+\[[ xX]\])?|\d+[.)])[ \t]+[^\n]+(?:\n|$))+)"
+    r"[ \t\n]*\Z",
     re.IGNORECASE,
 )
-_TRAILING_CHECKLIST_RE = re.compile(
-    r"\n{1,}(?:[ \t]*[-*+]\s+\[[ ]\]\s+[^\n]+(?:\n+|$))+\Z",
+_LIST_ITEM_LINE_RE = re.compile(
+    r"^(?P<indent>[ \t]*)"
+    r"(?P<marker>(?:[-*+](?:[ \t]+\[[ xX]\])?)|(?P<num>\d+)(?P<delim>[.)]))"
+    r"[ \t]+(?P<body>.+)$"
 )
+_PROTECTED_LINE_RE = re.compile(r"^[ \t]*(?:\||[-*+][ \t]+|\d+[.)][ \t]+)")
+_FENCE_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})")
+_PRECEDING_NUMBERED_STEP_RE = re.compile(r"(?:\A|\s)\d+[.)][ \t]*$")
+_MARKDOWN_WRAP_RE = re.compile(r"[*_`]+")
+_WORD_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_LIGHT_FILLER_TOKENS = frozenset({"a", "an", "the", "please"})
+
+# Explicit button/card target phrase required for generic action words.
+_CARD_OR_BUTTON_QUALIFIER = (
+    r"(?:"
+    r"\s+button\b(?:\s+(?:on\s+(?:the|this|that)\s+(?:[a-z]+\s+)?card\b(?:\s+(?:below|above)\b)?|(?:below|above)\b))?"
+    r"|\s+on\s+(?:the|this|that)\s+(?:[a-z]+\s+)?card\b(?:\s+(?:below|above)\b)?"
+    r"|\s+card\b(?:\s+(?:below|above)\b)?"
+    r")"
+)
+
+
+def _specific_affordance_pattern(label_re: str) -> re.Pattern[str]:
+    return re.compile(
+        r"(?:(?<=[.!?\n])[ \t]*|\A)"
+        r"(?:(?:please|you\s+can)\s+)?"
+        r"\b(?:tap|click|press|hit)\s+"
+        r"(?:the\s+)?"
+        rf"(?:\*{{1,2}}|[\"'`])?\b{label_re}\b(?:\*{{1,2}}|[\"'`])?"
+        r"(?:\s+(?:button\b|card\b|below\b|above\b"
+        r"|on\s+(?:the|this|that)\s+(?:[a-z]+\s+)?card\b(?:\s+(?:below|above)\b)?))?"
+        r"(?:\s+(?:to|if)\s+[^.!?\n]+)?[.!]?",
+        re.IGNORECASE,
+    )
+
+
+def _generic_button_pattern(label_re: str) -> re.Pattern[str]:
+    return re.compile(
+        r"(?:(?<=[.!?\n])[ \t]*|\A)"
+        r"(?:(?:please|you\s+can)\s+)?"
+        r"\b(?:tap|click|press|hit)\s+"
+        r"(?:the\s+)?"
+        rf"(?:\*{{1,2}}|[\"'`])?\b{label_re}\b(?:\*{{1,2}}|[\"'`])?"
+        rf"{_CARD_OR_BUTTON_QUALIFIER}"
+        r"(?:\s+(?:to|if)\s+[^.!?\n]+)?[.!]?",
+        re.IGNORECASE,
+    )
+
 
 # Canonical UI tap-instruction patterns mapped to the rendered action keys that authorize them.
 _ACTION_BUTTON_PATTERNS: tuple[tuple[str, tuple[str, ...], re.Pattern[str]], ...] = (
-    (
-        "review_address",
-        ("review_address",),
-        re.compile(
-            r"(?:(?<=[.!?\n])[ \t]*|\A)"
-            r"(?:please\s+|you\s+can\s+)?(?:tap|click|press|hit|select|use)\s+"
-            r"(?:the\s+)?(?:\*{1,2}|[\"'`])?review\s+address(?:\*{1,2}|[\"'`])?"
-            r"(?:\s+(?:button|card|below|above))?(?:\s+to\s+[^.!?\n]+)?[.!]?",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "send_request",
-        ("send_request",),
-        re.compile(
-            r"(?:(?<=[.!?\n])[ \t]*|\A)"
-            r"(?:please\s+|you\s+can\s+)?(?:tap|click|press|hit|select|use)\s+"
-            r"(?:the\s+)?(?:\*{1,2}|[\"'`])?send\s+request(?:\*{1,2}|[\"'`])?"
-            r"(?:\s+(?:button|card|below|above))?(?:\s+to\s+[^.!?\n]+)?[.!]?",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "send",
-        ("send",),
-        re.compile(
-            r"(?:(?<=[.!?\n])[ \t]*|\A)"
-            r"(?:please\s+|you\s+can\s+)?(?:tap|click|press|hit|select|use)\s+"
-            r"(?:the\s+)?(?:\*{1,2}|[\"'`])?send(?:\s+(?:email|message|now))?(?:\*{1,2}|[\"'`])?"
-            r"(?:\s+(?:button|card|below|above))?(?:\s+to\s+[^.!?\n]+)?[.!]?",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "undo",
-        ("undo",),
-        re.compile(
-            r"(?:(?<=[.!?\n])[ \t]*|\A)"
-            r"(?:please\s+|you\s+can\s+)?(?:tap|click|press|hit|select|use)\s+"
-            r"(?:the\s+)?(?:\*{1,2}|[\"'`])?undo(?:\*{1,2}|[\"'`])?"
-            r"(?:\s+(?:button|below|above))?(?:\s+(?:if|to)\s+[^.!?\n]+)?[.!]?",
-            re.IGNORECASE,
-        ),
-    ),
+    # Hussh-specific affordance names: safe to match on explicit tap/click cues.
+    ("review_address", ("review_address",), _specific_affordance_pattern(r"review\s+address")),
+    ("send_request", ("send_request",), _specific_affordance_pattern(r"send\s+request")),
     (
         "create_public_link",
         ("create_public_link",),
-        re.compile(
-            r"(?:(?<=[.!?\n])[ \t]*|\A)"
-            r"(?:please\s+|you\s+can\s+)?(?:tap|click|press|hit|select|use)\s+"
-            r"(?:the\s+)?(?:\*{1,2}|[\"'`])?create\s+public\s+link(?:\*{1,2}|[\"'`])?"
-            r"(?:\s+(?:button|card|below|above))?(?:\s+to\s+[^.!?\n]+)?[.!]?",
-            re.IGNORECASE,
-        ),
+        _specific_affordance_pattern(r"create\s+public\s+link"),
     ),
-    (
-        "save_draft",
-        ("save_draft",),
-        re.compile(
-            r"(?:(?<=[.!?\n])[ \t]*|\A)"
-            r"(?:please\s+|you\s+can\s+)?(?:tap|click|press|hit|select|use)\s+"
-            r"(?:the\s+)?(?:\*{1,2}|[\"'`])?save\s+draft(?:\*{1,2}|[\"'`])?"
-            r"(?:\s+(?:button|card|below|above))?(?:\s+to\s+[^.!?\n]+)?[.!]?",
-            re.IGNORECASE,
-        ),
-    ),
+    # Generic action words: strictly require an explicit in-app button or card mention.
+    ("send", ("send",), _generic_button_pattern(r"send(?:\s+(?:email|message|now))?")),
+    ("undo", ("undo",), _generic_button_pattern(r"undo")),
+    ("save_draft", ("save_draft",), _generic_button_pattern(r"save(?:\s+draft)?")),
+    ("schedule", ("schedule",), _generic_button_pattern(r"schedule(?:\s+(?:send|email))?")),
     (
         "confirm",
         ("confirm", "send", "add_to_calendar", "move_event"),
-        re.compile(
-            r"(?:(?<=[.!?\n])[ \t]*|\A)"
-            r"(?:please\s+|you\s+can\s+)?(?:tap|click|press|hit|select|use)\s+"
-            r"(?:the\s+)?(?:\*{1,2}|[\"'`])?(?:confirm|add\s+to\s+calendar|move\s+event)"
-            r"(?:\*{1,2}|[\"'`])?"
-            r"(?:\s+(?:button|card|below|above))?(?:\s+to\s+[^.!?\n]+)?[.!]?",
-            re.IGNORECASE,
-        ),
+        _generic_button_pattern(r"(?:confirm|add\s+to\s+calendar|move\s+event)"),
     ),
 )
 
@@ -146,6 +151,13 @@ _STRUCTURED_REVIEW_TOOLS = frozenset(
         "propose_core_file_edit",
     }
 )
+_GMAIL_DRAFT_DIRECTIVE_KINDS = frozenset(
+    {
+        "gmail_email_draft",
+        "gmail_reply_draft",
+        "gmail_information_request_reply",
+    }
+)
 
 
 def _unwrap_response(raw: Any) -> dict[str, Any] | None:
@@ -157,9 +169,22 @@ def _unwrap_response(raw: Any) -> dict[str, Any] | None:
     return None
 
 
+def _state_as_mapping(state: Any) -> Mapping[str, Any]:
+    if state is None:
+        return {}
+    to_dict = getattr(state, "to_dict", None)
+    if callable(to_dict):
+        raw_state = to_dict()
+        return raw_state if isinstance(raw_state, Mapping) else {}
+    if isinstance(state, Mapping):
+        return state
+    return {}
+
+
 def _actions_from_directive_payload(payload: Mapping[str, Any]) -> set[str]:
     actions: set[str] = set()
     action_id = str(payload.get("actionId") or payload.get("type") or "").strip()
+    kind = str(payload.get("kind") or "").strip()
     if action_id == "connect.review_address":
         from hushh_mcp.one_adk.address_review import valid
 
@@ -174,6 +199,16 @@ def _actions_from_directive_payload(payload: Mapping[str, Any]) -> set[str]:
         actions.update({"confirm", "add_to_calendar", "move_event"})
     elif action_id == "location.create_public_link":
         actions.update({"confirm", "create_public_link"})
+    elif kind in _GMAIL_DRAFT_DIRECTIVE_KINDS:
+        primary = str(payload.get("primary_action") or "").strip().lower()
+        if payload.get("draft_only") is True or payload.get("allow_send") is False:
+            actions.add("save_draft")
+        elif primary == "schedule" or payload.get("scheduled_send_at"):
+            actions.update({"schedule", "send", "save_draft"})
+        elif primary == "save_draft":
+            actions.update({"save_draft", "send"})
+        else:
+            actions.update({"send", "save_draft"})
     elif payload.get("needsConfirmation") is True and action_id:
         actions.add("confirm")
     return actions
@@ -229,8 +264,15 @@ def _actions_and_blocking_from_tool_response(
     if tool_name in _MAIL_DRAFT_TOOLS and status == "draft_opened":
         blocking = True
         primary = str(payload.get("primary_action") or "").strip().lower()
-        if primary == "save_draft" or payload.get("draft_only_requested") is True:
+        if (
+            primary == "save_draft"
+            or payload.get("draft_only_requested") is True
+            or payload.get("draft_only") is True
+            or payload.get("allow_send") is False
+        ):
             actions.add("save_draft")
+        elif primary == "schedule" or payload.get("scheduled_send_at"):
+            actions.update({"schedule", "send", "save_draft"})
         else:
             actions.update({"send", "save_draft"})
     elif tool_name in _CALENDAR_PROPOSAL_TOOLS and status == "confirmation_required":
@@ -288,18 +330,11 @@ def _current_invocation_tool_responses(callback_context: Any) -> list[tuple[str,
 
 
 def _state_directives(state: Any) -> list[Mapping[str, Any]]:
-    if state is None:
-        return []
-    to_dict = getattr(state, "to_dict", None)
-    if callable(to_dict):
-        raw_state = to_dict()
-        items = raw_state.items() if isinstance(raw_state, Mapping) else ()
-    elif isinstance(state, Mapping):
-        items = state.items()
-    else:
+    state_map = _state_as_mapping(state)
+    if not state_map:
         return []
     found: list[Mapping[str, Any]] = []
-    for key, val in items:
+    for key, val in state_map.items():
         if not isinstance(key, str):
             continue
         if key != STATE_PENDING_DIRECTIVE and not key.startswith(f"{STATE_PENDING_DIRECTIVE}:"):
@@ -307,6 +342,56 @@ def _state_directives(state: Any) -> list[Mapping[str, Any]]:
         if isinstance(val, Mapping) and isinstance(val.get("payload"), Mapping):
             found.append(val["payload"])
     return found
+
+
+def collect_waiting_state_actions(state: Any) -> frozenset[str]:
+    """Collect actions backed by cards/proposals still waiting from this or earlier turns."""
+    state_map = _state_as_mapping(state)
+    if not state_map:
+        return frozenset()
+    actions: set[str] = set()
+    for payload in _state_directives(state_map):
+        actions.update(_actions_from_directive_payload(payload))
+
+    pending_draft_ref = state_map.get(_STATE_PENDING_EMAIL_DRAFT)
+    if isinstance(pending_draft_ref, str) and pending_draft_ref.strip():
+        actions.update({"send", "save_draft", "schedule"})
+
+    prepared_drafts = state_map.get(_STATE_PREPARED_DRAFT_PROPOSALS)
+    if isinstance(prepared_drafts, Mapping) and prepared_drafts:
+        actions.update({"send", "save_draft"})
+
+    pending_calendar = state_map.get(_STATE_PENDING_CALENDAR_PROPOSAL)
+    if (
+        isinstance(pending_calendar, Mapping)
+        and str(pending_calendar.get("proposal_id") or "").strip()
+    ):
+        actions.update({"confirm", "add_to_calendar", "move_event"})
+        if str(pending_calendar.get("action") or "").strip().lower() == "booking_link":
+            actions.add("create_public_link")
+
+    try:
+        from hushh_mcp.one_adk.chat_task_state import get_held_task
+
+        task = get_held_task(state_map.get)
+    except Exception:  # noqa: BLE001
+        task = None
+    if task is not None and task.pending_prerequisite:
+        prereq = task.pending_prerequisite
+        prereq_connector = str(prereq.get("connector") or "").strip().lower()
+        prereq_tool = str(prereq.get("tool") or "").strip()
+        if prereq_connector == "calendar" or prereq_tool in _CALENDAR_PROPOSAL_TOOLS:
+            actions.update({"confirm", "add_to_calendar", "move_event"})
+            if prereq_tool == "propose_calendar_booking_link":
+                actions.add("create_public_link")
+        elif prereq_connector == "gmail" or prereq_tool in _MAIL_DRAFT_TOOLS:
+            actions.update({"send", "save_draft"})
+        elif prereq_connector == "location" or prereq_tool == "propose_location_action":
+            actions.update({"confirm", "create_public_link"})
+        else:
+            actions.add("confirm")
+
+    return frozenset(actions)
 
 
 def has_blocking_review_card_in_turn(callback_context: Any) -> bool:
@@ -323,11 +408,9 @@ def has_blocking_review_card_in_turn(callback_context: Any) -> bool:
 
 
 def collect_turn_emitted_actions(callback_context: Any) -> frozenset[str]:
-    """Collect the ground-truth set of actions rendered by directives/cards this turn."""
-    actions: set[str] = set()
+    """Collect ground-truth actions rendered this turn or still waiting from earlier turns."""
     state = getattr(callback_context, "state", None)
-    for payload in _state_directives(state):
-        actions.update(_actions_from_directive_payload(payload))
+    actions: set[str] = set(collect_waiting_state_actions(state))
     for tool_name, raw_resp in _current_invocation_tool_responses(callback_context):
         tool_actions, _ = _actions_and_blocking_from_tool_response(tool_name, raw_resp)
         actions.update(tool_actions)
@@ -360,9 +443,11 @@ def collect_event_emitted_actions(
     event: Any,
     directives: Sequence[Mapping[str, Any]] = (),
     affordances: Sequence[CardAffordances] = (),
+    *,
+    state: Any = None,
 ) -> frozenset[str]:
-    """Collect the ground-truth set of actions emitted on this single event."""
-    actions: set[str] = set()
+    """Collect ground-truth actions emitted on this event plus any waiting earlier-turn cards."""
+    actions: set[str] = set(collect_waiting_state_actions(state)) if state is not None else set()
     for aff in affordances:
         if isinstance(aff, CardAffordances):
             actions.update(aff.rendered_actions)
@@ -383,37 +468,291 @@ def collect_event_emitted_actions(
     return frozenset(actions)
 
 
-def strip_redundant_trailing_next_steps(text: str) -> str:
-    """Remove trailing prose Next Steps / checkbox sections duplicated by follow-up chips."""
-    if not text or not text.strip():
+def extract_follow_up_labels(raw: Any) -> tuple[str, ...]:
+    """Extract the rendered chip labels (and distinct prompts) from shown follow-ups."""
+    if raw is None:
+        return ()
+    labels: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: Any) -> None:
+        if isinstance(val, str):
+            clean = val.strip()
+            if clean and clean not in seen:
+                seen.add(clean)
+                labels.append(clean)
+
+    if isinstance(raw, Mapping):
+        for item in raw.get("suggestions") or ():
+            _add(item)
+        for key in ("nextActions", "moreActions"):
+            for entry in raw.get(key) or ():
+                if isinstance(entry, Mapping):
+                    _add(entry.get("label"))
+                    _add(entry.get("prompt"))
+                    _add(entry.get("message"))
+        return tuple(labels)
+    if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+        for item in raw:
+            if isinstance(item, str):
+                _add(item)
+            elif isinstance(item, Mapping):
+                _add(item.get("label"))
+                _add(item.get("prompt"))
+                _add(item.get("message"))
+            else:
+                _add(getattr(item, "label", None))
+                _add(getattr(item, "message", None))
+    return tuple(labels)
+
+
+def _normalize_step_tokens(raw: str) -> tuple[str, ...]:
+    cleaned = _MARKDOWN_WRAP_RE.sub("", unicodedata.normalize("NFKC", str(raw or "")))
+    return tuple(tok.casefold() for tok in _WORD_TOKEN_RE.findall(cleaned))
+
+
+def _content_tokens(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(tok for tok in tokens if tok not in _LIGHT_FILLER_TOKENS)
+
+
+def _is_inside_fenced_code(text: str, pos: int) -> bool:
+    open_char = ""
+    open_len = 0
+    for line in text[:pos].splitlines():
+        m = _FENCE_RE.match(line)
+        if not m:
+            continue
+        fence = m.group("fence")
+        if not open_char:
+            open_char = fence[0]
+            open_len = len(fence)
+        elif fence[0] == open_char and len(fence) >= open_len and not line[m.end() :].strip():
+            open_char = ""
+            open_len = 0
+    return bool(open_char)
+
+
+def _item_matches_shown_chip(
+    item_body: str,
+    chip_signatures: Sequence[tuple[tuple[str, ...], tuple[str, ...]]],
+) -> bool:
+    tokens = _normalize_step_tokens(item_body)
+    if not tokens:
+        return False
+    content = _content_tokens(tokens)
+    for chip_tokens, chip_content in chip_signatures:
+        if tokens == chip_tokens:
+            return True
+        if len(content) >= 2 and content == chip_content:
+            return True
+    return False
+
+
+def strip_redundant_trailing_next_steps(
+    text: str,
+    follow_up_labels: Collection[str] | None = None,
+) -> str:
+    """Drop items under an explicit trailing Next Steps heading that repeat shown chips.
+
+    Never strips checklists without an explicit Next Steps heading, and keeps
+    every item (plus the heading) that does not repeat a really shown chip.
+    """
+    if not text or not text.strip() or not follow_up_labels:
         return text
-    candidate = _TRAILING_NEXT_STEPS_HEADING_RE.sub("", text)
-    if candidate == text:
-        candidate = _TRAILING_CHECKLIST_RE.sub("", text)
-    candidate = candidate.rstrip()
-    return candidate if candidate else text
+    chip_signatures: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    for raw_label in follow_up_labels:
+        tokens = _normalize_step_tokens(str(raw_label or ""))
+        if tokens:
+            chip_signatures.append((tokens, _content_tokens(tokens)))
+    if not chip_signatures:
+        return text
+
+    match = _TRAILING_NEXT_STEPS_BLOCK_RE.search(text)
+    if match is None:
+        return text
+    if _is_inside_fenced_code(text, match.start("heading")):
+        return text
+
+    raw_items_block = match.group("items")
+    raw_lines = raw_items_block.splitlines()
+    kept_entries: list[tuple[str, re.Match[str] | None]] = []
+    dropped_any = False
+    for line in raw_lines:
+        item_match = _LIST_ITEM_LINE_RE.match(line)
+        if item_match is None:
+            if line.strip():
+                kept_entries.append((line, None))
+            continue
+        if _item_matches_shown_chip(item_match.group("body"), chip_signatures):
+            dropped_any = True
+        else:
+            kept_entries.append((line, item_match))
+
+    if not dropped_any:
+        return text
+
+    prefix = text[: match.start()]
+    if not kept_entries:
+        trimmed = prefix.rstrip()
+        return trimmed if trimmed else text
+
+    rebuilt_lines: list[str] = []
+    number_counter = 1
+    for line, item_match in kept_entries:
+        if item_match is not None and item_match.group("num") is not None:
+            indent = item_match.group("indent")
+            delim = item_match.group("delim")
+            body = item_match.group("body")
+            rebuilt_lines.append(f"{indent}{number_counter}{delim} {body}")
+            number_counter += 1
+        else:
+            rebuilt_lines.append(line)
+
+    rebuilt = (
+        prefix
+        + match.group("sep")
+        + match.group("heading")
+        + match.group("after_heading")
+        + "\n".join(rebuilt_lines)
+    )
+    return rebuilt
+
+
+def _split_protected_segments(text: str) -> list[tuple[bool, str]]:
+    """Split text into ``(is_protected, chunk)`` preserving exact characters and newlines.
+
+    Protected chunks: fenced code blocks (```` ``` ```` / ``~~~``), Markdown
+    table lines, and numbered/bulleted list lines.
+    """
+    segments: list[tuple[bool, str]] = []
+    buf: list[str] = []
+    buf_protected: bool | None = None
+
+    def _flush() -> None:
+        nonlocal buf, buf_protected
+        if buf and buf_protected is not None:
+            segments.append((buf_protected, "".join(buf)))
+            buf = []
+            buf_protected = None
+
+    open_char = ""
+    open_len = 0
+    for line in text.splitlines(keepends=True):
+        stripped_nl = line.rstrip("\r\n")
+        if open_char:
+            is_protected = True
+            m = _FENCE_RE.match(stripped_nl)
+            if (
+                m
+                and m.group("fence")[0] == open_char
+                and len(m.group("fence")) >= open_len
+                and not stripped_nl[m.end() :].strip()
+            ):
+                open_char = ""
+                open_len = 0
+        else:
+            m = _FENCE_RE.match(stripped_nl)
+            if m:
+                open_char = m.group("fence")[0]
+                open_len = len(m.group("fence"))
+                is_protected = True
+            elif _PROTECTED_LINE_RE.match(stripped_nl):
+                is_protected = True
+            else:
+                is_protected = False
+
+        if buf_protected is not None and buf_protected != is_protected:
+            _flush()
+        buf_protected = is_protected
+        buf.append(line)
+
+    _flush()
+    return segments
+
+
+def _strip_pattern_in_prose(segment: str, pattern: re.Pattern[str]) -> tuple[str, bool]:
+    """Remove unbacked matches inside a single editable prose segment without collapsing spaces."""
+    matches = [
+        m
+        for m in pattern.finditer(segment)
+        if not _PRECEDING_NUMBERED_STEP_RE.search(segment[: m.start()])
+    ]
+    if not matches:
+        return segment, False
+
+    pieces: list[str] = []
+    cursor = 0
+    for m in matches:
+        start, end = m.start(), m.end()
+        if start < cursor:
+            continue
+        pieces.append(segment[cursor:start])
+        # If the stripped clause began at start-of-segment or start-of-line, trim only
+        # horizontal whitespace immediately following the removed clause so the next
+        # sentence starts cleanly without touching double spaces elsewhere.
+        if start == 0 or segment[start - 1] == "\n":
+            while end < len(segment) and segment[end] in (" ", "\t"):
+                end += 1
+        cursor = end
+    pieces.append(segment[cursor:])
+    updated = "".join(pieces)
+    # Trim trailing horizontal whitespace left before a newline only on lines that changed.
+    updated = re.sub(r"[ \t]+\n", "\n", updated)
+    updated = re.sub(r"\n{3,}", "\n\n", updated)
+    return updated, updated != segment
 
 
 def reconcile_unbacked_action_references(text: str, emitted_actions: Collection[str]) -> str:
-    """Strip button tap instructions whose action is absent from emitted directives/affordances."""
+    """Strip unbacked in-app button/card references while preserving prose, code, tables, and lists."""
     if not text or not text.strip():
         return text
     present = {str(a).strip().lower() for a in emitted_actions if str(a or "").strip()}
-    updated = text
+    active_patterns = [
+        pattern
+        for _name, required_any, pattern in _ACTION_BUTTON_PATTERNS
+        if not any(key in present for key in required_any)
+    ]
+    if not active_patterns:
+        return text
+
+    segments = _split_protected_segments(text)
     changed = False
-    for _name, required_any, pattern in _ACTION_BUTTON_PATTERNS:
-        if any(key in present for key in required_any):
+    out_segments: list[tuple[bool, str]] = []
+    for is_protected, chunk in segments:
+        if is_protected:
+            out_segments.append((True, chunk))
             continue
-        next_text = pattern.sub("", updated)
-        if next_text != updated:
-            changed = True
-            updated = next_text
+        updated_chunk = chunk
+        chunk_changed = False
+        for pattern in active_patterns:
+            updated_chunk, did_change = _strip_pattern_in_prose(updated_chunk, pattern)
+            if did_change:
+                chunk_changed = True
+                changed = True
+        if chunk_changed and not updated_chunk.strip():
+            # Drop editable prose chunk that became empty after removing a ghost instruction.
+            out_segments.append((False, ""))
+        else:
+            if chunk_changed:
+                updated_chunk = updated_chunk.rstrip(" \t")
+            out_segments.append((False, updated_chunk))
+
     if not changed:
         return text
-    updated = re.sub(r"[ \t]+\n", "\n", updated)
-    updated = re.sub(r"\n{3,}", "\n\n", updated)
-    updated = re.sub(r"[ \t]{2,}", " ", updated).strip()
-    if not updated:
+
+    # Trim orphan blank lines at the outer boundary caused by removing a leading/trailing
+    # editable chunk, without touching indentation inside any protected code block.
+    while out_segments and not out_segments[0][0] and not out_segments[0][1].strip():
+        out_segments.pop(0)
+    while out_segments and not out_segments[-1][0] and not out_segments[-1][1].strip():
+        out_segments.pop()
+    if out_segments and not out_segments[0][0]:
+        out_segments[0] = (False, out_segments[0][1].lstrip("\r\n"))
+    if out_segments and not out_segments[-1][0]:
+        out_segments[-1] = (False, out_segments[-1][1].rstrip())
+
+    updated = "".join(chunk for _, chunk in out_segments)
+    if not updated.strip():
         return "That action card is not available right now."
     return updated
 
@@ -423,13 +762,17 @@ def reconcile_reply_text(
     *,
     emitted_actions: Collection[str] | None = None,
     has_follow_ups: bool = False,
+    follow_up_labels: Collection[str] | None = None,
 ) -> str:
-    """Apply trailing Next Steps deduplication and card-grounded button reconciliation."""
+    """Apply chip-grounded Next Steps deduplication and card-grounded button reconciliation."""
     if not text:
         return text
     out = text
-    if has_follow_ups:
-        out = strip_redundant_trailing_next_steps(out)
+    if follow_up_labels:
+        out = strip_redundant_trailing_next_steps(out, follow_up_labels)
+    elif has_follow_ups:
+        # Without concrete shown chip labels we never blindly delete prose items.
+        pass
     if emitted_actions is not None:
         out = reconcile_unbacked_action_references(out, emitted_actions)
     return out
@@ -438,6 +781,8 @@ def reconcile_reply_text(
 __all__ = [
     "collect_event_emitted_actions",
     "collect_turn_emitted_actions",
+    "collect_waiting_state_actions",
+    "extract_follow_up_labels",
     "has_blocking_review_card_in_event",
     "has_blocking_review_card_in_turn",
     "reconcile_reply_text",

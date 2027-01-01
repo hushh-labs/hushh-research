@@ -400,6 +400,17 @@ def just_unfinished(context: Any) -> GuestRoster | None:
 def drop_unfinished(context: Any, roster: GuestRoster) -> None:
     """Forget the list the owner was just being asked about, when they call it off."""
     _close(context, roster)
+    from hushh_mcp.one_adk.chat_task_state import clear_held_task, get_held_task
+
+    state = getattr(context, "state", None)
+    if state is not None:
+        existing = get_held_task(state.get)
+        if (
+            existing is not None
+            and existing.connector == "calendar"
+            and not existing.pending_prerequisite
+        ):
+            clear_held_task(state)
 
 
 def note_review(
@@ -423,6 +434,9 @@ def note_review(
         roster.proposal_id = proposal_id
         roster.revision += 1
         save_roster(context, roster)
+        from hushh_mcp.one_adk.chat_task_state import sync_calendar_held_task
+
+        sync_calendar_held_task(context, roster)
 
 
 def _open_reviews(context: Any) -> dict[str, dict[str, Any]]:

@@ -21,8 +21,10 @@ from google.genai import types
 from hushh_mcp.one_adk.account_status import missing_accounts
 from hushh_mcp.one_adk.drive_offer import may_offer, show_steps_beside
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.follow_up_suggestions import normalize_next_steps, shown_next_steps
 from hushh_mcp.one_adk.reply_card_reconciler import (
     collect_turn_emitted_actions,
+    extract_follow_up_labels,
     has_blocking_review_card_in_turn,
     reconcile_reply_text,
 )
@@ -144,16 +146,34 @@ def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
                 show_steps_beside(callback_context)
             calls.append(types.FunctionCall(name=_NEXT_CALL, args={"suggestions": asked["next"]}))
 
-    will_emit_follow_ups = (not blocking_card) and (
-        _NEXT_CALL in made or any(call.name == _NEXT_CALL for call in calls)
-    )
+    shown_follow_up_labels: tuple[str, ...] = ()
+    if not blocking_card:
+        raw_follow_up_args: Any = None
+        if _NEXT_CALL in made:
+            for part in content.parts or []:
+                if part.function_call and part.function_call.name == _NEXT_CALL:
+                    raw_follow_up_args = (part.function_call.args or {}).get("suggestions")
+                    break
+        else:
+            for call in calls:
+                if call.name == _NEXT_CALL:
+                    raw_follow_up_args = (call.args or {}).get("suggestions")
+                    break
+        if raw_follow_up_args is not None:
+            shown = shown_next_steps(
+                {"status": "shown", "nextActions": normalize_next_steps(raw_follow_up_args)}
+            )
+            if shown is not None:
+                shown_follow_up_labels = extract_follow_up_labels(shown)
+
     for part in content.parts or []:
         if part.thought or not isinstance(part.text, str) or not part.text:
             continue
         part.text = reconcile_reply_text(
             part.text,
             emitted_actions=emitted_actions,
-            has_follow_ups=will_emit_follow_ups,
+            has_follow_ups=bool(shown_follow_up_labels),
+            follow_up_labels=shown_follow_up_labels,
         )
 
     if calls:

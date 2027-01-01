@@ -67,6 +67,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
 )
 from hushh_mcp.one_adk.reply_card_reconciler import (
     collect_event_emitted_actions,
+    extract_follow_up_labels,
     has_blocking_review_card_in_event,
     reconcile_reply_text,
 )
@@ -2118,6 +2119,24 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
     return value.strip()[:limit]
 
 
+def _pass_through_mail_draft_interop(payload: dict[str, Any], out: dict[str, Any]) -> None:
+    """Pass optional typed draft-only/revision interop fields cleanly when present."""
+    raw_draft = payload.get("draft")
+    draft_src: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else {}
+    for flag in ("draft_only", "allow_send"):
+        val = payload.get(flag)
+        if not isinstance(val, bool):
+            val = draft_src.get(flag)
+        if isinstance(val, bool):
+            out[flag] = val
+    offer_rev = payload.get("offer_revision")
+    if isinstance(offer_rev, bool) or (isinstance(offer_rev, int) and offer_rev >= 0):
+        out["offer_revision"] = offer_rev
+    draft_rev = payload.get("draft_revision")
+    if isinstance(draft_rev, int) and not isinstance(draft_rev, bool) and draft_rev >= 0:
+        out["draft_revision"] = draft_rev
+
+
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
     """Project bounded live-only fields that open, or close, the interactive EmailDraftCard."""
     if tool_name not in _MAIL_DRAFT_TOOLS and tool_name != _TYPED_MAIL_SEND_TOOL:
@@ -2166,6 +2185,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
         if scheduled_display:
             out["scheduled_send_display"] = scheduled_display
+        _pass_through_mail_draft_interop(payload, out)
         return out
 
     if tool_name == "open_gmail_information_request_reply":
@@ -2243,6 +2263,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         ]
         if omitted:
             out["attachments_omitted"] = omitted
+    _pass_through_mail_draft_interop(payload, out)
     return out
 
 
@@ -2325,6 +2346,7 @@ def encode_native_chat_output(
     held_schedules: list[HeldSchedule] | None = None,
     emitted_actions: Collection[str] | None = None,
     affordances: Sequence[CardAffordances] = (),
+    state: Any = None,
 ) -> bytes:
     """Project an admitted One event without exposing provider or session state.
 
@@ -2491,11 +2513,12 @@ def encode_native_chat_output(
             {"functionResponse": {"name": unshown, "response": {"status": CARD_UNAVAILABLE}}}
         )
     if not event.partial and parts:
-        event_has_follow_ups = any(
-            isinstance(item.get("functionResponse"), dict)
-            and item["functionResponse"].get("name") == FOLLOW_UP_TOOL_NAME
-            for item in parts
-        )
+        event_follow_up_labels: list[str] = []
+        for item in parts:
+            fn_resp = item.get("functionResponse")
+            if isinstance(fn_resp, dict) and fn_resp.get("name") == FOLLOW_UP_TOOL_NAME:
+                event_follow_up_labels.extend(extract_follow_up_labels(fn_resp.get("response")))
+        event_has_follow_ups = bool(event_follow_up_labels)
         should_reconcile_actions = (
             emitted_actions is not None
             or bool(affordances)
@@ -2506,7 +2529,7 @@ def encode_native_chat_output(
         reconcile_actions: frozenset[str] | None = None
         if should_reconcile_actions:
             combined_actions = set(
-                collect_event_emitted_actions(event, event_directives, affordances)
+                collect_event_emitted_actions(event, event_directives, affordances, state=state)
             )
             if emitted_actions is not None:
                 combined_actions.update(emitted_actions)
@@ -2518,6 +2541,7 @@ def encode_native_chat_output(
                         item["text"],
                         emitted_actions=reconcile_actions,
                         has_follow_ups=event_has_follow_ups,
+                        follow_up_labels=event_follow_up_labels,
                     )
     if parts:
         frames.append(_output_frame(event, parts))

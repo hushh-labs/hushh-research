@@ -419,3 +419,39 @@ def test_held_task_clears_on_completion_expiry_and_typed_topic_change():
         args={"tickers": ["NVDA"]},
     )
     assert chat_task_state.get_held_task(state.get) is None
+
+
+def test_completion_matching_requires_proposal_or_event_match_never_bare_connector():
+    state = _state()
+    ctx1 = SimpleNamespace(state=state, invocation_id="inv-1")
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        ctx1,
+        {"status": "confirmation_required", "proposal_id": "gcal_waiting_1"},
+        args={"event_id": "evt-waiting-1", "title": "Maya Sync", "attendee_names": ["Maya"]},
+    )
+    # Unrelated Calendar read tool answering "completed" MUST NOT wipe the waiting task.
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="calendar_events"),
+        SimpleNamespace(state=state, invocation_id="inv-2"),
+        {"status": "completed", "events": []},
+    )
+    assert chat_task_state.get_held_task(state.get).pending_prerequisite["proposal_id"] == (
+        "gcal_waiting_1"
+    )
+    # A different Calendar proposal answering "confirmed" MUST NOT wipe the waiting task.
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="confirm_prepared_calendar_proposal"),
+        SimpleNamespace(state=state, invocation_id="inv-3"),
+        {"status": "confirmed", "already_confirmed": True, "proposal_id": "gcal_other_2"},
+    )
+    assert chat_task_state.get_held_task(state.get).pending_prerequisite["proposal_id"] == (
+        "gcal_waiting_1"
+    )
+    # Exact proposal_id confirmation clears it cleanly.
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="confirm_prepared_calendar_proposal"),
+        SimpleNamespace(state=state, invocation_id="inv-4"),
+        {"status": "confirmed", "already_confirmed": True, "proposal_id": "gcal_waiting_1"},
+    )
+    assert chat_task_state.get_held_task(state.get) is None

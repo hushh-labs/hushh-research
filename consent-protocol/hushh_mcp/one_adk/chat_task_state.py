@@ -12,8 +12,10 @@ connections and access again before it acts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -67,6 +69,7 @@ _ACTIONABLE_TASK_STATUSES = frozenset(
 _COMPLETION_STATUSES = frozenset(
     {
         "executed",
+        "confirmed",
         "sent",
         "already_sent",
         "completed",
@@ -74,11 +77,83 @@ _COMPLETION_STATUSES = frozenset(
         "canceled",
         "withdrawn",
         "deleted",
+        "expired",
     }
 )
-_CANCELLED_STATUSES = frozenset({"cancelled", "canceled", "withdrawn", "deleted"})
+_CANCELLED_STATUSES = frozenset({"cancelled", "canceled", "withdrawn", "deleted", "expired"})
 _ERROR_STATUSES = frozenset(
     {"blocked", "error", "failed", "unavailable", "invalid", "invalid_argument"}
+)
+# Only proposal tools whose external settlement is genuinely observed pre-turn
+# (e.g. Calendar via withdraw_rejected_review / _forget_settled_review) may
+# record a HeldTask.pending_prerequisite, preventing unmonitored prerequisites
+# from lingering until TTL expiry.
+_MONITORED_PREREQUISITE_TOOLS = frozenset(
+    {
+        "propose_calendar_event",
+        "propose_calendar_reschedule",
+        "propose_calendar_cancellation",
+    }
+)
+_READ_ONLY_TOOLS = frozenset(
+    {
+        "calendar_events",
+        "calendar_summary",
+        "calendar_free_busy",
+        "calendar_open_times",
+        "calendar_event_detail",
+        "calendar_calendars",
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_scan_receipts",
+        "gmail_read_thread",
+        "gmail_read_message",
+    }
+)
+_EMAIL_ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_ALPHA_TOKEN_RE = re.compile(r"[a-z]+")
+_IGNORE_NAME_TOKENS = frozenset(
+    {
+        "mr",
+        "mrs",
+        "ms",
+        "dr",
+        "the",
+        "my",
+        "our",
+        "team",
+        "info",
+        "hello",
+        "admin",
+        "support",
+        "noreply",
+        "calendar",
+        "mail",
+    }
+)
+_GENERIC_EVENT_TITLE_TOKENS = frozenset(
+    {
+        "meeting",
+        "sync",
+        "call",
+        "chat",
+        "event",
+        "catchup",
+        "lunch",
+        "dinner",
+        "coffee",
+        "check",
+        "update",
+        "review",
+        "standup",
+        "session",
+        "time",
+        "block",
+        "hold",
+    }
+)
+_INTERNAL_PREREQ_KEYS = frozenset(
+    {"invocation_id", "address_digests", "local_name_tokens", "account_id"}
 )
 _NON_PRIMARY_TOOLS = frozenset(
     {
@@ -649,13 +724,359 @@ def _is_staged_unexecuted_proposal(cap: Any, response: Mapping[str, Any]) -> boo
     return False
 
 
+def _address_digest(owner_id: str, email: str) -> str:
+    clean = str(email or "").strip().casefold()
+    if not clean or "@" not in clean:
+        return ""
+    return hashlib.sha256(f"{owner_id}:{clean}".encode()).hexdigest()[:16]
+
+
+def _email_local_tokens(email: str) -> list[str]:
+    local = str(email or "").strip().partition("@")[0].casefold()
+    return [
+        tok
+        for tok in _ALPHA_TOKEN_RE.findall(local)
+        if len(tok) >= 3 and tok not in _IGNORE_NAME_TOKENS
+    ]
+
+
+def _name_tokens(raw: str) -> list[str]:
+    norm = normalize_spoken_name(str(raw or ""))
+    if not norm:
+        return []
+    return [
+        tok
+        for tok in re.findall(r"[^\W_]+", norm, re.UNICODE)
+        if len(tok) >= 2 and tok not in _IGNORE_NAME_TOKENS
+    ]
+
+
+def _person_names_overlap(name_a: str, name_b: str) -> bool:
+    toks_a = _name_tokens(name_a)
+    toks_b = _name_tokens(name_b)
+    if not toks_a or not toks_b:
+        return False
+    if toks_a == toks_b:
+        return True
+    if len(toks_a) == 1:
+        return toks_a[0] in toks_b
+    if len(toks_b) == 1:
+        return toks_b[0] in toks_a
+    return toks_a[0] == toks_b[0] and toks_a[-1] == toks_b[-1]
+
+
+def _extract_prerequisite_people_and_digests(
+    args: Mapping[str, Any] | None,
+    response: Mapping[str, Any] | None,
+    state_getter: Callable[[str], Any],
+    *,
+    owner_id: str,
+    proposal_id: str,
+) -> tuple[list[str], list[str], list[str]]:
+    """Extract sanitized display names, owner-scoped email digests, and local name tokens.
+
+    Never returns raw email addresses.
+    """
+    names: list[str] = []
+    seen_names: set[str] = set()
+    digests: list[str] = []
+    seen_digests: set[str] = set()
+    local_tokens: list[str] = []
+    seen_local: set[str] = set()
+
+    def _add_name(raw: Any) -> None:
+        text = str(raw or "").strip()
+        if not text or "@" in text:
+            return
+        key = normalize_spoken_name(text) or text.casefold()
+        if key and key not in seen_names:
+            seen_names.add(key)
+            names.append(text[:120])
+
+    def _add_email(raw: Any) -> None:
+        text = str(raw or "").strip()
+        for addr in _EMAIL_ADDRESS_RE.findall(text):
+            dig = _address_digest(owner_id, addr)
+            if dig and dig not in seen_digests:
+                seen_digests.add(dig)
+                digests.append(dig)
+            for tok in _email_local_tokens(addr):
+                if tok not in seen_local:
+                    seen_local.add(tok)
+                    local_tokens.append(tok)
+
+    def _consume_attendee(item: Any) -> None:
+        if isinstance(item, str):
+            if "@" in item:
+                _add_email(item)
+            else:
+                _add_name(item)
+        elif isinstance(item, Mapping):
+            _add_name(item.get("displayName") or item.get("matched_name") or item.get("name"))
+            if item.get("email"):
+                _add_email(item.get("email"))
+
+    if isinstance(args, Mapping):
+        for key in ("attendee_names", "attendees", "add_attendees"):
+            val = args.get(key)
+            if isinstance(val, str):
+                for piece in re.split(r"[,;]", val):
+                    _consume_attendee(piece)
+            elif isinstance(val, list):
+                for item in val:
+                    _consume_attendee(item)
+
+    if isinstance(response, Mapping):
+        raw_people = response.get("people")
+        if isinstance(raw_people, list):
+            for row in raw_people:
+                if isinstance(row, Mapping):
+                    _add_name(row.get("matched_name") or row.get("name"))
+                    if row.get("name") and row.get("matched_name"):
+                        _add_name(row.get("name"))
+                    if row.get("email"):
+                        _add_email(row.get("email"))
+        plan = response.get("plan")
+        if isinstance(plan, Mapping):
+            for key in ("attendees", "add_attendees"):
+                vals = plan.get(key)
+                if isinstance(vals, list):
+                    for item in vals:
+                        _consume_attendee(item)
+            current_event = plan.get("current_event")
+            if isinstance(current_event, Mapping) and isinstance(
+                current_event.get("attendees"), list
+            ):
+                for item in current_event["attendees"]:
+                    _consume_attendee(item)
+        directive = response.get("directive")
+        if isinstance(directive, Mapping) and isinstance(directive.get("payload"), Mapping):
+            d_payload = directive["payload"]
+            for key in ("attendees", "attendeesAdded"):
+                vals = d_payload.get(key)
+                if isinstance(vals, list):
+                    for item in vals:
+                        _consume_attendee(item)
+
+    try:
+        for saved in saved_rosters(state_getter):
+            if proposal_id and saved.proposal_id and saved.proposal_id != proposal_id:
+                continue
+            for guest in saved.guests:
+                _add_name(guest.matched_name or guest.name)
+                if guest.email:
+                    _add_email(guest.email)
+    except Exception:  # noqa: BLE001
+        pass
+
+    return names[:_MAX_PEOPLE], digests[:_MAX_PEOPLE], local_tokens[: _MAX_PEOPLE * 2]
+
+
+def _extract_prerequisite_account_id(
+    args: Mapping[str, Any] | None, response: Mapping[str, Any] | None
+) -> str:
+    sources: list[Mapping[str, Any]] = []
+    if isinstance(response, Mapping):
+        sources.append(response)
+        if isinstance(response.get("plan"), Mapping):
+            sources.append(response["plan"])
+        directive = response.get("directive")
+        if isinstance(directive, Mapping) and isinstance(directive.get("payload"), Mapping):
+            sources.append(directive["payload"])
+    if isinstance(args, Mapping):
+        sources.append(args)
+    for src in sources:
+        for key in ("account_id", "accountId"):
+            val = src.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()[:120]
+    return ""
+
+
+def _prerequisite_overlaps_dispatch(
+    task: HeldTask,
+    args: Mapping[str, Any] | None,
+    *,
+    owner_id: str,
+) -> bool:
+    """Whether an outbound draft/message overlaps the unsettled prerequisite's people or event."""
+    prereq = task.pending_prerequisite
+    if not prereq:
+        return False
+
+    prereq_names: list[str] = []
+    for raw_name in prereq.get("people") or ():
+        if isinstance(raw_name, str) and raw_name.strip():
+            prereq_names.append(raw_name.strip())
+    for person in task.people:
+        for key in ("matched_name", "name"):
+            val = str(person.get(key) or "").strip()
+            if val and "@" not in val and val not in prereq_names:
+                prereq_names.append(val)
+    prereq_digests = {
+        str(d).strip() for d in (prereq.get("address_digests") or ()) if str(d or "").strip()
+    }
+    prereq_local_tokens = {
+        str(t).strip().casefold()
+        for t in (prereq.get("local_name_tokens") or ())
+        if str(t or "").strip()
+    }
+    prereq_pid = str(prereq.get("proposal_id") or "").strip()
+    prereq_eid = str(prereq.get("event_id") or task.event.get("event_id") or "").strip()
+    prereq_title = str(prereq.get("title") or task.event.get("title") or "").strip()
+
+    arg_map = args if isinstance(args, Mapping) else {}
+    recipient_emails: list[str] = []
+    recipient_names: list[str] = []
+
+    def _collect_recipients(raw_val: Any) -> None:
+        if isinstance(raw_val, str):
+            found_emails = _EMAIL_ADDRESS_RE.findall(raw_val)
+            recipient_emails.extend(found_emails)
+            remainder = _EMAIL_ADDRESS_RE.sub("", raw_val)
+            for piece in re.split(r"[,;\n]+|\band\b", remainder):
+                clean = piece.strip(" <>\"'")
+                if clean:
+                    recipient_names.append(clean)
+        elif isinstance(raw_val, list):
+            for item in raw_val:
+                _collect_recipients(item)
+
+    for key in (
+        "to",
+        "cc",
+        "bcc",
+        "recipient_names",
+        "cc_names",
+        "recipients",
+        "recipient_emails",
+        "person",
+        "recipient",
+        "target_name",
+        "circle_name",
+    ):
+        if arg_map.get(key):
+            _collect_recipients(arg_map.get(key))
+
+    # 1. Exact owner-scoped email digest match or email local-part name overlap.
+    for addr in recipient_emails:
+        if _address_digest(owner_id, addr) in prereq_digests:
+            return True
+        for tok in _email_local_tokens(addr):
+            if tok in prereq_local_tokens:
+                return True
+            if any(_person_names_overlap(tok, pname) for pname in prereq_names):
+                return True
+
+    # 2. Recipient name overlap with prerequisite people or attendee local tokens.
+    for rname in recipient_names:
+        if any(_person_names_overlap(rname, pname) for pname in prereq_names):
+            return True
+        rtoks = _name_tokens(rname)
+        if len(rtoks) == 1 and rtoks[0] in prereq_local_tokens:
+            return True
+
+    # 3. Explicit reference to the unsettled proposal_id, event_id, or distinctive event title.
+    text_parts = [
+        str(arg_map.get(key) or "").strip()
+        for key in ("subject", "body", "request", "text", "message")
+        if isinstance(arg_map.get(key), str) and str(arg_map.get(key) or "").strip()
+    ]
+    blob = "\n".join(text_parts)
+    if blob:
+        if prereq_pid and prereq_pid in blob:
+            return True
+        if len(prereq_eid) >= 8 and prereq_eid in blob:
+            return True
+        blob_lower = blob.casefold()
+        if prereq_title:
+            title_words = [
+                w for w in re.findall(r"[^\W_]+", prereq_title.casefold(), re.UNICODE) if w
+            ]
+            is_distinctive_title = len(title_words) >= 2 or (
+                len(title_words) == 1
+                and len(title_words[0]) >= 5
+                and title_words[0] not in _GENERIC_EVENT_TITLE_TOKENS
+            )
+            if is_distinctive_title:
+                phrase_re = re.compile(
+                    r"\b" + r"[\s'’\-]+".join(re.escape(w) for w in title_words) + r"\b"
+                )
+                if phrase_re.search(blob_lower):
+                    return True
+        # When no explicit recipient was passed at all, check if the draft body/request
+        # names one of the unsettled event's people directly.
+        if not recipient_emails and not recipient_names:
+            for pname in prereq_names:
+                ptoks = _name_tokens(pname)
+                if not ptoks:
+                    continue
+                first = ptoks[0]
+                if len(first) >= 3 and re.search(rf"\b{re.escape(first)}\b", blob_lower):
+                    return True
+
+    return False
+
+
+def settle_held_task_prerequisite(
+    state: Any,
+    *,
+    proposal_id: str,
+    outcome: str,
+    invocation_id: str = "",
+) -> HeldTask | None:
+    """Clear or promote HeldTask when a monitored proposal settles (confirmed/cancelled/expired)."""
+    if state is None:
+        return None
+    clean_pid = str(proposal_id or "").strip()
+    if not clean_pid:
+        return get_held_task(state.get)
+    existing = get_held_task(state.get)
+    if existing is None:
+        return None
+
+    prereq_pid = str(existing.pending_prerequisite.get("proposal_id") or "").strip()
+    event_pid = str(existing.event.get("proposal_id") or "").strip()
+    if clean_pid != prereq_pid and clean_pid != event_pid:
+        return existing
+
+    norm_outcome = str(outcome or "").strip().lower()
+    if norm_outcome in {"cancelled", "canceled", "withdrawn", "expired", "failed", "gone"}:
+        clear_held_task(state)
+        return None
+
+    if norm_outcome in {"confirmed", "executed", "executing"}:
+        if existing.deferred_followup:
+            followup = existing.deferred_followup
+            promoted = existing.model_copy(
+                update={
+                    "connector": str(followup.get("connector") or existing.connector),
+                    "goal": str(followup.get("goal") or existing.goal),
+                    "pending_prerequisite": {},
+                }
+            )
+            return save_held_task(state, promoted, invocation_id=invocation_id)
+        if existing.missing_field:
+            return save_held_task(
+                state,
+                existing.model_copy(update={"pending_prerequisite": {}}),
+                invocation_id=invocation_id,
+            )
+        clear_held_task(state)
+        return None
+
+    return existing
+
+
 def check_prerequisite_gate(
     tool: Any, args: dict[str, Any] | None, tool_context: Any
 ) -> dict[str, Any] | None:
-    """Block dependent external dispatch/announcement drafts in the same turn as an unconfirmed proposal.
+    """Block dependent external dispatch/announcement drafts while an overlapping proposal is unsettled.
 
-    Enforces P0 #2 strictly from typed ToolCapability + HeldTask.pending_prerequisite
-    metadata (zero English keyword heuristics) and records deferred_followup on HeldTask.
+    Enforces P0 #2 both in the same turn and across subsequent turns while the
+    monitored prerequisite proposal remains unsettled, scoped strictly to
+    overlapping recipients/people or explicit event references so unrelated
+    emails (e.g. emailing the plumber while Maya's move card waits) are allowed.
     """
     from hushh_mcp.one_adk.capability_contract import (
         ConfirmationPolicy,
@@ -673,9 +1094,7 @@ def check_prerequisite_gate(
     if task is None or not task.pending_prerequisite:
         return None
     prereq = task.pending_prerequisite
-    cur_inv = str(getattr(tool_context, "invocation_id", "") or "")
-    prereq_inv = str(prereq.get("invocation_id") or "")
-    if not (cur_inv and prereq_inv and cur_inv == prereq_inv):
+    if prereq.get("executed") is True:
         return None
 
     prereq_tool = str(prereq.get("tool") or "")
@@ -694,6 +1113,11 @@ def check_prerequisite_gate(
     if not (is_announcement_draft or is_external_dispatch):
         return None
 
+    owner_id = str(state.get("hussh:user_id") or "")
+    if not _prerequisite_overlaps_dispatch(task, args, owner_id=owner_id):
+        return None
+
+    cur_inv = str(getattr(tool_context, "invocation_id", "") or "")
     summary: dict[str, Any] = {}
     if isinstance(args, Mapping):
         for field_key in (
@@ -718,7 +1142,7 @@ def check_prerequisite_gate(
         task.model_copy(update={"deferred_followup": followup}),
         invocation_id=cur_inv,
     )
-    public_prereq = {k: v for k, v in prereq.items() if k != "invocation_id"}
+    public_prereq = {k: v for k, v in prereq.items() if k not in _INTERNAL_PREREQ_KEYS}
     return {
         "status": "prerequisite_pending",
         "reason_code": "prerequisite_confirmation_required",
@@ -821,6 +1245,7 @@ def _update_held_task_from_tool(
     connector, goal = _tool_connector_and_goal(tool_name, args)
     event_info = _extract_event_from_tool(args, response)
     proposal_id = str(event_info.get("proposal_id") or "").strip()
+    event_id = str(event_info.get("event_id") or "").strip()
     raw_people = response.get("people")
     people_rows = (
         _sanitize_task_people([r for r in raw_people if isinstance(r, Mapping)])
@@ -828,30 +1253,57 @@ def _update_held_task_from_tool(
         else []
     )
     executed_flag = response.get("executed") is True
+    is_read_only_tool = tool_name in _READ_ONLY_TOOLS
 
-    # 1. Deterministic completion / cancellation handling.
-    if existing is not None and (executed_flag or status_str in _COMPLETION_STATUSES):
+    # 1. Precise completion / cancellation handling (match proposal_id or event_id/goal first;
+    #    never let an unrelated read/tool on the same connector wipe a waiting HeldTask).
+    if (
+        existing is not None
+        and not is_read_only_tool
+        and (executed_flag or status_str in _COMPLETION_STATUSES)
+    ):
         prereq = existing.pending_prerequisite
         followup = existing.deferred_followup
-        matches_prereq = bool(
-            prereq
-            and (
-                (proposal_id and proposal_id == str(prereq.get("proposal_id") or ""))
-                or (connector and connector == str(prereq.get("connector") or ""))
-                or tool_name == str(prereq.get("tool") or "")
+        prereq_pid = str(prereq.get("proposal_id") or "").strip()
+        prereq_eid = str(prereq.get("event_id") or "").strip()
+        existing_pid = str(existing.event.get("proposal_id") or "").strip()
+        existing_eid = str(existing.event.get("event_id") or "").strip()
+
+        if prereq_pid:
+            matches_prereq = bool(proposal_id and proposal_id == prereq_pid)
+        elif prereq_eid:
+            matches_prereq = bool(event_id and event_id == prereq_eid)
+        else:
+            matches_prereq = bool(
+                prereq
+                and (
+                    tool_name == str(prereq.get("tool") or "")
+                    or (goal and goal == str(prereq.get("goal") or ""))
+                )
             )
-        )
+
+        followup_tool = str(followup.get("tool") or "").strip()
+        followup_goal = str(followup.get("goal") or "").strip()
         matches_followup = bool(
             followup
             and (
-                (connector and connector == str(followup.get("connector") or ""))
-                or tool_name == str(followup.get("tool") or "")
+                tool_name == followup_tool
+                or (goal and goal == followup_goal)
+                or (
+                    tool_name == "gmail_manage_drafts"
+                    and followup_tool in _ANNOUNCEMENT_DISPATCH_TOOLS
+                    and status_str in {"sent", "already_sent", "draft_saved"}
+                )
             )
         )
-        matches_main = bool(
-            (connector and connector == existing.connector)
-            or (proposal_id and proposal_id == str(existing.event.get("proposal_id") or ""))
-        )
+
+        if existing_pid:
+            matches_main = bool(proposal_id and proposal_id == existing_pid)
+        elif existing_eid:
+            matches_main = bool(event_id and event_id == existing_eid)
+        else:
+            matches_main = bool(goal and goal == existing.goal)
+
         if matches_prereq:
             if status_str in _CANCELLED_STATUSES or not followup:
                 clear_held_task(state)
@@ -884,8 +1336,15 @@ def _update_held_task_from_tool(
             )
 
     # 2. Deterministic topic-change clearing (strictly typed overlap, zero English parsing).
+    #    Never wipe a HeldTask whose monitored pending_prerequisite is still unsettled on screen.
+    has_unsettled_prereq = bool(
+        existing is not None
+        and existing.pending_prerequisite
+        and existing.pending_prerequisite.get("executed") is not True
+    )
     if (
         existing is not None
+        and not has_unsettled_prereq
         and tool_name not in _PEOPLE_BRIDGE_TOOLS
         and connector
         and (not cur_inv or cur_inv != last_inv)
@@ -909,7 +1368,11 @@ def _update_held_task_from_tool(
             existing = None
 
     cap = _resolve_tool_capability_for_call(tool, args)
-    staged_prereq = _is_staged_unexecuted_proposal(cap, response)
+    staged_prereq = (
+        tool_name in _MONITORED_PREREQUISITE_TOOLS
+        and bool(proposal_id)
+        and _is_staged_unexecuted_proposal(cap, response)
+    )
     is_actionable_connect = tool_name == "list_my_connections" and (
         bool((args or {}).get("request_connection"))
         or bool(response.get("profile_card"))
@@ -928,6 +1391,18 @@ def _update_held_task_from_tool(
                 existing.model_copy(update={"people": merged_people}),
                 invocation_id=cur_inv,
             )
+        return existing
+
+    # While an unsettled monitored prerequisite waits on screen, an unrelated actionable side
+    # task (e.g. drafting an email to the plumber while Maya's move card waits) must not
+    # overwrite or erase the waiting prerequisite.
+    if (
+        has_unsettled_prereq
+        and existing is not None
+        and not staged_prereq
+        and tool_name not in _PEOPLE_BRIDGE_TOOLS
+        and connector != existing.connector
+    ):
         return existing
 
     # Bridge lookup into an existing waiting primary-domain task without clobbering its connector/goal.
@@ -951,11 +1426,28 @@ def _update_held_task_from_tool(
     )
     pending_prerequisite = dict(existing.pending_prerequisite) if existing else {}
     if staged_prereq:
+        owner_id = str(state.get("hussh:user_id") or "")
+        prereq_people, prereq_digests, prereq_local_tokens = (
+            _extract_prerequisite_people_and_digests(
+                args,
+                response,
+                state.get,
+                owner_id=owner_id,
+                proposal_id=proposal_id,
+            )
+        )
+        prereq_account = _extract_prerequisite_account_id(args, response)
         pending_prerequisite = {
             "tool": tool_name,
             "connector": next_connector,
             "goal": next_goal,
-            **({"proposal_id": proposal_id} if proposal_id else {}),
+            "proposal_id": proposal_id,
+            **({"event_id": event_info["event_id"]} if event_info.get("event_id") else {}),
+            **({"title": event_info["title"]} if event_info.get("title") else {}),
+            **({"account_id": prereq_account} if prereq_account else {}),
+            **({"people": prereq_people} if prereq_people else {}),
+            **({"address_digests": prereq_digests} if prereq_digests else {}),
+            **({"local_name_tokens": prereq_local_tokens} if prereq_local_tokens else {}),
             **({"status": status_str} if status_str else {}),
             "executed": False,
             **({"invocation_id": cur_inv} if cur_inv else {}),
@@ -966,7 +1458,7 @@ def _update_held_task_from_tool(
         and not staged_prereq
         and (
             tool_name == str(deferred_followup.get("tool") or "")
-            or (connector and connector == str(deferred_followup.get("connector") or ""))
+            or (goal and goal == str(deferred_followup.get("goal") or ""))
         )
     ):
         # The deferred follow-up has now been staged/opened.
@@ -1117,7 +1609,9 @@ def _compact_active_task(task: HeldTask) -> dict[str, Any]:
     if task.missing_field:
         out["missing_field"] = task.missing_field
     if task.pending_prerequisite:
-        prereq = {k: v for k, v in task.pending_prerequisite.items() if k != "invocation_id"}
+        prereq = {
+            k: v for k, v in task.pending_prerequisite.items() if k not in _INTERNAL_PREREQ_KEYS
+        }
         if prereq:
             out["pending_prerequisite"] = prereq
     if task.deferred_followup:
@@ -1247,5 +1741,6 @@ __all__ = [
     "record_account_read",
     "record_chat_task_facts",
     "save_held_task",
+    "settle_held_task_prerequisite",
     "sync_calendar_held_task",
 ]

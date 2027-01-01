@@ -2119,6 +2119,10 @@ async def open_gmail_email_draft(
     scheduled_send_at: str = "",
     another_email: bool | None = None,
     people_scope: PeopleScope = "inherit",
+    draft_only: bool | None = None,
+    allow_send: bool | None = None,
+    offer_revision: int | None = None,
+    draft_revision: int | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -2199,6 +2203,9 @@ async def open_gmail_email_draft(
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
+    effective_draft_only = draft_only is True or allow_send is False
+    if effective_draft_only and not str(scheduled_send_at or "").strip():
+        action_mode = "save_draft"
     cleaned_schedule = str(scheduled_send_at or "").strip()
     scheduled_iso = ""
     scheduled_display = ""
@@ -2232,6 +2239,10 @@ async def open_gmail_email_draft(
         payload["drive_file_id"] = file_id
     if action_mode != "send":
         payload["primary_action"] = action_mode
+    if isinstance(draft_only, bool):
+        payload["draft_only"] = draft_only
+    if isinstance(allow_send, bool):
+        payload["allow_send"] = allow_send
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -2271,6 +2282,7 @@ async def open_gmail_email_draft(
         )
     if (
         not file_id
+        and not effective_draft_only
         and action_mode in {"send", "save_draft"}
         and not scheduled_iso
         and result.get("gmail_send") in {"ready", "unknown"}
@@ -2320,6 +2332,24 @@ async def open_gmail_email_draft(
             "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
             "empty To or Subject on the card."
         )
+    if isinstance(draft_only, bool):
+        result["draft_only"] = draft_only
+    if isinstance(allow_send, bool):
+        result["allow_send"] = allow_send
+    elif draft_only is True:
+        result["allow_send"] = False
+    if (
+        isinstance(offer_revision, int)
+        and not isinstance(offer_revision, bool)
+        and offer_revision >= 0
+    ):
+        result["offer_revision"] = offer_revision
+    if (
+        isinstance(draft_revision, int)
+        and not isinstance(draft_revision, bool)
+        and draft_revision >= 0
+    ):
+        result["draft_revision"] = draft_revision
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
