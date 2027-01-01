@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { Button } from "@hushh/morphy/ui/morphy";
+import { DESKTOP_RETURN_EVENT, leaveForProvider } from "@/lib/desktop/provider-return";
+import { ROUTES } from "@/lib/navigation/routes";
 import { OneMarketplaceService, type OwnerPayouts } from "@/lib/one-marketplace/service";
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
@@ -19,11 +21,16 @@ export function PayoutsCard({ token }: { token?: string }) {
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    OneMarketplaceService.getPayouts({ vaultOwnerToken: token })
-      .then((next) => !cancelled && setPayouts(next))
-      .catch(() => !cancelled && setPayouts(null));
+    const load = () => {
+      OneMarketplaceService.getPayouts({ vaultOwnerToken: token })
+        .then((next) => !cancelled && setPayouts(next))
+        .catch(() => !cancelled && setPayouts(null));
+    };
+    load();
+    window.addEventListener(DESKTOP_RETURN_EVENT, load);
     return () => {
       cancelled = true;
+      window.removeEventListener(DESKTOP_RETURN_EVENT, load);
     };
   }, [token]);
 
@@ -33,8 +40,8 @@ export function PayoutsCard({ token }: { token?: string }) {
     setBusy(true);
     try {
       const { url } = await OneMarketplaceService.startPayoutOnboarding({ vaultOwnerToken: token });
-      if (url.startsWith("https://connect.stripe.com/")) window.location.assign(url);
-      else throw new Error("Unexpected onboarding link");
+      if (!url.startsWith("https://connect.stripe.com/")) throw new Error("Unexpected onboarding link");
+      if (await leaveForProvider(url, `${ROUTES.ONE_MARKETPLACE}?payouts=done`)) setBusy(false);
     } catch {
       toast.error("Couldn't open payout setup. Try again.");
       setBusy(false);

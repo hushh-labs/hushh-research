@@ -82,5 +82,10 @@ const bridge: Partial<DesktopBridge> = {
   },
   getLocalPrincipalState: call("profile:state"),
   startLocal: call("profile:start"),
+  bank: { connect: call("bank:connect") },
+  location: {
+    access: call("location:access"),
+    change: call("location:change"),
+  },
 };
 contextBridge.exposeInMainWorld("__HUSHH_DESKTOP__", Object.freeze(bridge));
