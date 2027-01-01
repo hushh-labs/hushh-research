@@ -34,6 +34,7 @@ from revision_qualification import (
     inspect_cold,
     inspect_existing,
 )
+from workos_history import is_maintenance_notice
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -251,12 +252,18 @@ def _readers_qualified(*, emergency_sha: str | None = None) -> bool:
             ]
         )
     )
-    return bool(revisions) and all(
+    # A maintenance notice reads no account data and has no application source.
+    readers = [
+        row
+        for row in revisions
+        if not is_maintenance_notice(row, project=PROJECT, service=SERVICE, live=True)
+    ]
+    return bool(readers) and all(
         _source_supported(
             row.get("metadata", {}).get("labels", {}).get("deploy-sha", ""),
             emergency_sha=emergency_sha,
         )
-        for row in revisions
+        for row in readers
     )
 
 
