@@ -125,6 +125,7 @@ import {
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { localPageOf } from "@/lib/desktop/local-pages";
 import { isDesktopRuntime } from "@/lib/desktop/runtime";
+import { useLocalWorkspaceActive } from "@/lib/desktop/use-local-workspace";
 import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { recordDestinationEntry } from "@/lib/navigation/section-back-origin";
 import { useWebHistoryBack } from "@/lib/navigation/web-history-back";
@@ -394,15 +395,24 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     retainedDeckEnabled && optimisticRetainedTab !== null
       ? optimisticRetainedTab.pathname
       : pathname;
+  const isLocalWorkspaceActive = useLocalWorkspaceActive();
   const shellPathname = useMemo(
     () =>
       (effectiveRoutePathname === ROUTES.HOME ||
         (isDesktopRuntime() && localPageOf(effectiveRoutePathname))) &&
       !isPublicKnowledgeWorkspace &&
-      (authLoading || !isAuthenticated)
+      (authLoading ||
+        !isAuthenticated ||
+        (isDesktopRuntime() && isLocalWorkspaceActive))
         ? ROUTES.LOGIN
         : effectiveRoutePathname,
-    [authLoading, effectiveRoutePathname, isAuthenticated, isPublicKnowledgeWorkspace],
+    [
+      authLoading,
+      effectiveRoutePathname,
+      isAuthenticated,
+      isLocalWorkspaceActive,
+      isPublicKnowledgeWorkspace,
+    ],
   );
   const chromeState = useMemo(
     () => getKaiChromeState(shellPathname),

@@ -450,6 +450,16 @@ import { SelectionChip } from "@/components/agent/selection-chip";
 import { AgentFollowUpSuggestions, visibleFollowUps } from "@/components/agent/agent-follow-up-suggestions";
 import { chatStructuredExperienceItems, latestConnectorActionId, latestMailQuickActionId } from "@/lib/agent/structured-experience-order";
 import { PuppyOneSurface } from "@/components/agent/puppy-one-surface";
+import {
+  resolveChatOrigin,
+  tagConversationsWithOrigin,
+  type ChatOrigin,
+} from "@/lib/agent/chat-origin-labels";
+import type { LocalChatSummary } from "@/lib/desktop/agent";
+import { openLocalWorkspace } from "@/lib/desktop/local-principal";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
+import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
+import type { LocalVaultState } from "@/lib/desktop/vault";
 import { isPuppyLiveOnBuild } from "@/lib/one/owner-cloud";
 import {
   PRIVATE_MEMORY_PREPARATION_EVENT_ID,
@@ -2582,11 +2592,14 @@ export function AgentChatWorkspace({
   const [puppyModelMenu] = useState(createPuppyModelMenu);
   const puppyHistory = usePuppyConversations(
     isVaultUnlocked ? applicationOwnerId ?? null : null,
-    isPuppySurface && puppyLiveOnBuild && isVaultUnlocked,
+    puppyLiveOnBuild && isVaultUnlocked && (isPuppySurface || puppyEverOpened),
     isVaultUnlocked && puppyLiveOnBuild ? vaultKey : null,
     vaultSessionEpoch,
   );
   const { conversations: puppyConversations, activeId: puppyConversationId } = puppyHistory;
+  const localPrincipal = useLocalPrincipal();
+  const [desktopLocalChats, setDesktopLocalChats] = useState<LocalChatSummary[]>([]);
+  const [desktopLocalVaultState, setDesktopLocalVaultState] = useState<LocalVaultState | null>(null);
   const puppyLayerRef = useRef<HTMLDivElement>(null);
   const assignedDraftIdRef = useRef<string | null>(null);
   const lastHeaderConversation = useRef<string | null>(null);
@@ -18737,7 +18750,128 @@ export function AgentChatWorkspace({
   const historyOwner = historyListOwner.current;
   const hasCurrentHistory = historyOwner !== null &&
     isValidatedAuthSessionOwnerCurrent(historyOwner.auth) && isVaultSessionEpochCurrent(historyOwner.epoch);
-  const displayHistory = isPuppySurface ? puppyConversations : hasCurrentHistory ? conversations : [];
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    const bridge = window.__HUSHH_DESKTOP__;
+    let cancelled = false;
+    let sawVaultEvent = false;
+    const knownChatIds = new Set<string>();
+    const refreshLocalChats = () => {
+      if (cancelled || !bridge?.agent?.listChats) return;
+      void Promise.resolve()
+        .then(() => bridge.agent?.listChats())
+        .then((rows) => {
+          if (cancelled || !Array.isArray(rows)) return;
+          knownChatIds.clear();
+          for (const row of rows) knownChatIds.add(row.id);
+          setDesktopLocalChats(rows);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          knownChatIds.clear();
+          setDesktopLocalChats([]);
+        });
+    };
+    const applyVaultState = (nextState: LocalVaultState) => {
+      if (cancelled) return;
+      setDesktopLocalVaultState(nextState);
+      if (nextState === "unlocked") {
+        refreshLocalChats();
+      } else {
+        knownChatIds.clear();
+        setDesktopLocalChats([]);
+      }
+    };
+    const offVaultState = bridge?.vault?.onState?.((nextState) => {
+      sawVaultEvent = true;
+      applyVaultState(nextState);
+    });
+    if (bridge?.vault?.status) {
+      void Promise.resolve()
+        .then(() => bridge.vault?.status())
+        .then((nextState) => {
+          if (!sawVaultEvent && nextState) applyVaultState(nextState);
+        })
+        .catch(() => {
+          if (!cancelled && !sawVaultEvent) setDesktopLocalVaultState(null);
+        });
+    } else {
+      refreshLocalChats();
+    }
+    const offMessage = bridge?.agent?.onMessage?.((message) => {
+      if (message?.status !== "running" || !knownChatIds.has(message.chatId)) {
+        refreshLocalChats();
+      }
+    });
+    const offNotice = bridge?.agent?.onNotice?.(() => {
+      refreshLocalChats();
+    });
+    return () => {
+      cancelled = true;
+      offVaultState?.();
+      offMessage?.();
+      offNotice?.();
+    };
+  }, [applicationOwnerId, isHistoryDrawerOpen]);
+  const localChatsLocked = Boolean(
+    isDesktopRuntime() &&
+      localPrincipal.status === "local" &&
+      desktopLocalVaultState === "locked",
+  );
+  const handleUnlockLocalChats = useCallback(() => {
+    if (!isDesktopRuntime()) return;
+    handleHistoryDrawerOpenChange(false);
+    openLocalWorkspace();
+  }, [handleHistoryDrawerOpenChange]);
+  const unifiedDisplayHistory = useMemo(() => {
+    const cloudRows = hasCurrentHistory
+      ? tagConversationsWithOrigin(conversations, "cloud")
+      : [];
+    const puppyRows = tagConversationsWithOrigin(
+      puppyConversations.filter((row) => isPuppySurface || Boolean(row.revision)),
+      "puppy",
+    );
+    const localRows = isDesktopRuntime()
+      ? tagConversationsWithOrigin(
+          desktopLocalChats.map(({ id, title, updatedAt }) => ({
+            id,
+            title,
+            updated_at: updatedAt,
+            status: "active",
+            message_count: 0,
+            is_main_chat: false,
+          })),
+          "local",
+        )
+      : [];
+    return [...cloudRows, ...puppyRows, ...localRows];
+  }, [conversations, desktopLocalChats, hasCurrentHistory, isPuppySurface, puppyConversations]);
+  const handleSelectConversationOrigin = useCallback(
+    (nextConversationId: string, origin: ChatOrigin) => {
+      if (origin === "local") {
+        if (!isDesktopRuntime()) return;
+        handleHistoryDrawerOpenChange(false);
+        openLocalWorkspace(nextConversationId);
+        return;
+      }
+      handleHistoryDrawerOpenChange(false);
+      if (origin === "puppy") {
+        enterPuppySurface();
+        handleSelectPuppyConversation(nextConversationId);
+        return;
+      }
+      setAgentSurface("one");
+      setIsOneStreamDraft(nextConversationId === pinnedOneConversationId);
+      void handleSelectConversation(nextConversationId);
+    },
+    [
+      enterPuppySurface,
+      handleHistoryDrawerOpenChange,
+      handleSelectConversation,
+      handleSelectPuppyConversation,
+      pinnedOneConversationId,
+    ],
+  );
   const closedPaneScope = `${renderedWorkspaceOwnerId}:${vaultSessionEpoch}:${agentSurface}`;
   const closedProfileScope = `${closedPaneScope}:${isVaultUnlocked}:${hasChatAccess}`;
   const renderHistorySidebar = (
@@ -18749,10 +18883,14 @@ export function AgentChatWorkspace({
   ) => (
     <ChatAuxiliarySectionErrorBoundary
       section="history-sidebar"
-      resetKey={`${agentSurface}:${displayHistory.length}:${conversationId ?? "draft"}`}
+      resetKey={`${agentSurface}:${unifiedDisplayHistory.length}:${conversationId ?? "draft"}`}
     >
     <AgentHistorySidebar
-      conversations={displayHistory}
+      conversations={unifiedDisplayHistory}
+      showOriginLabels
+      localChatsLocked={localChatsLocked}
+      onUnlockLocalChats={localChatsLocked ? handleUnlockLocalChats : undefined}
+      onSelectConversationOrigin={handleSelectConversationOrigin}
       totalFocusedCount={!isPuppySurface && hasCurrentHistory ? totalFocusedConversationsCount : null}
       search={isPuppySurface ? undefined : historySearch}
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
@@ -18803,7 +18941,9 @@ export function AgentChatWorkspace({
     createDisabled: isPuppySurface ? puppyReadOnly : createNewChatDisabled,
     readOnly: isPuppySurface && puppyReadOnly,
     open: isHistoryDrawerOpen, surface: agentSurface,
-    conversations: displayHistory,
+    conversations: unifiedDisplayHistory,
+    showOriginLabels: true,
+    selectOrigin: handleSelectConversationOrigin,
     selected: isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId,
     selectSearchResult: (result) => { void selectHistorySearchResult(result); },
     pending: historyActionPendingId,
@@ -18820,7 +18960,12 @@ export function AgentChatWorkspace({
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   };
   const headerChat = nativeHistoryPort.ready
-    ? nativeHistoryPort.conversations.find((chat) => chat.id === conversationId && chat.is_main_chat === false)
+    ? nativeHistoryPort.conversations.find(
+        (chat) =>
+          chat.id === conversationId &&
+          chat.is_main_chat === false &&
+          resolveChatOrigin(chat, "one") === "cloud",
+      )
     : undefined;
   const getEmailDeliveryAuth = async (scope = emailScopeRef.current) => {
     const isCurrent = () => emailScopeRef.current === scope &&

@@ -21,7 +21,8 @@ describe("using One without an account", () => {
     expect(local.isLocalSession(false)).toBe(false);
   });
 
-  it("starts local once and leaves signed-in people alone", async () => {
+  it("starts local once and leaves signed-in people alone until local workspace is active", async () => {
+    const network = vi.spyOn(globalThis, "fetch");
     const local = await load({
       getLocalPrincipalState: async () => state(null),
       startLocal: async () => state(profile),
@@ -31,6 +32,27 @@ describe("using One without an account", () => {
     await local.startLocal();
     expect(local.getLocalPrincipal()).toEqual({ status: "local", profileId: profile });
     expect(local.isLocalSession(false)).toBe(true);
+    expect(local.isLocalSession(true)).toBe(false);
+
+    local.setLocalWorkspaceActive(true);
+    expect(local.isLocalWorkspaceActive()).toBe(true);
+    expect(local.isLocalSession(true)).toBe(true);
+
+    const unsupported = await local.answerLocally("/api/agent/cloud-only", { method: "POST" });
+    expect(unsupported.status).toBe(501);
+    expect(await unsupported.json()).toEqual({ code: "not_available_locally" });
+    expect(network).not.toHaveBeenCalled();
+
+    local.setLocalWorkspaceActive(false);
+    expect(local.isLocalSession(true)).toBe(false);
+    network.mockRestore();
+  });
+
+  it("ignores local workspace activation outside the desktop app", async () => {
+    const local = await load();
+    await local.readLocalPrincipal();
+    local.setLocalWorkspaceActive(true);
+    expect(local.isLocalWorkspaceActive()).toBe(false);
     expect(local.isLocalSession(true)).toBe(false);
   });
 

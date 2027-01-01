@@ -15,6 +15,7 @@ import { LocalShell } from "@/components/local-one/local-shell";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import { localPageOf, openLocalPage } from "@/lib/desktop/local-pages";
+import { takePendingLocalChatId } from "@/lib/desktop/local-principal";
 
 /** One on this computer: the sidebar, and the chat or page beside it. */
 export function LocalChat({
@@ -43,8 +44,12 @@ export function LocalChat({
   const refresh = useCallback(async () => void (await readChats()), [readChats]);
 
   useEffect(() => {
-    void readChats().then((found) => conversation.current?.openLast(found));
-    return agent.onNotice(() => void readChats());
+    let active = true;
+    void readChats().then((found) => {
+      if (active) void conversation.current?.openLast(found, takePendingLocalChatId());
+    });
+    const unsubscribe = agent.onNotice(() => void readChats());
+    return () => { active = false; unsubscribe(); };
   }, [agent, readChats]);
 
   async function change(work: Promise<void>) {
