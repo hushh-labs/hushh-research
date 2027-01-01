@@ -3543,6 +3543,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 
   .threadHeaderContent {
     padding-inline: 8px 10px;
+    padding-block: 6px;
     gap: 6px;
     flex-wrap: nowrap;
     align-items: center;
@@ -3561,9 +3562,8 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 
   .threadTitle h2,
   .threadTitle p {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: break-word;
   }
 
   .threadHeaderActions {
