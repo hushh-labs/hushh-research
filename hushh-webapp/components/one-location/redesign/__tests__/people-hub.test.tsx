@@ -114,6 +114,7 @@ describe("PeopleHub requests sent manage surface", () => {
     onStartAsk = vi.fn(),
     onOpenSharedWithMe = vi.fn(),
     onOpenActiveShares = vi.fn(),
+    onOpenNeedsReview = vi.fn(),
     onAddConnections = vi.fn(),
     onInvite = vi.fn(),
   }: {
@@ -122,6 +123,7 @@ describe("PeopleHub requests sent manage surface", () => {
     onStartAsk?: ReturnType<typeof vi.fn>;
     onOpenSharedWithMe?: ReturnType<typeof vi.fn>;
     onOpenActiveShares?: ReturnType<typeof vi.fn>;
+    onOpenNeedsReview?: ReturnType<typeof vi.fn>;
     onAddConnections?: ReturnType<typeof vi.fn>;
     onInvite?: ReturnType<typeof vi.fn>;
   } = {}) {
@@ -137,6 +139,7 @@ describe("PeopleHub requests sent manage surface", () => {
         onStartAsk={onStartAsk}
         onOpenActiveShares={onOpenActiveShares}
         onOpenSharedWithMe={onOpenSharedWithMe}
+        onOpenNeedsReview={onOpenNeedsReview}
       />,
     );
     return {
@@ -144,6 +147,7 @@ describe("PeopleHub requests sent manage surface", () => {
       onStartAsk,
       onOpenSharedWithMe,
       onOpenActiveShares,
+      onOpenNeedsReview,
       onAddConnections,
       onInvite,
     };
@@ -555,5 +559,153 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(within(dialog).getByText("Stop sharing with Roopmann V?")).toBeTruthy();
     expect(dialog.textContent).not.toContain("will immediately stop seeing your live location");
     expect(dialog.textContent).not.toContain("Scheduled to end");
+  });
+
+  it("surfaces incoming pending location requests in People with Review inline and dialog actions", () => {
+    const incomingRequest: OneLocationAccessRequest = {
+      id: "request_incoming_1",
+      ownerUserId: "viewer_jhumma",
+      requesterUserId: "owner_roopmann",
+      requesterDisplayName: "Roopmann V",
+      status: "pending",
+      requestedAt: "2026-08-25T00:10:00.000Z",
+      requestedDurationHours: 1,
+      requestedDurationMode: "timed",
+    };
+    const { onOpenNeedsReview, onStartShare, onStartAsk } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        activeOwnerGrants: [],
+        pendingOwnerRequests: [incomingRequest],
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Asked for your location")).toBeInTheDocument();
+    expect(
+      within(peopleList).queryByRole("button", { name: "Share your location with Roopmann V" }),
+    ).toBeNull();
+    const reviewButton = within(peopleList).getByRole("button", {
+      name: "Review Roopmann V's location request",
+    });
+    fireEvent.click(reviewButton);
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(1);
+    expect(onStartShare).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(peopleList).getByRole("button", {
+        name: /Open Location actions for Roopmann V/i,
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Roopmann V" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Review request" }));
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(2);
+    expect(onStartAsk).not.toHaveBeenCalled();
+  });
+
+  it("surfaces incoming extension requests alongside Stop when already sharing", () => {
+    const extensionRequest: OneLocationAccessRequest = {
+      id: "request_ext_1",
+      ownerUserId: "viewer_jhumma",
+      requesterUserId: "owner_roopmann",
+      requesterDisplayName: "Roopmann V",
+      status: "pending",
+      requestedAt: "2026-08-25T00:30:00.000Z",
+      extendsGrantId: "grant_outgoing_live",
+      isExtension: true,
+    };
+    const { onOpenNeedsReview } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        activeOwnerGrants: [
+          {
+            ...activeGrant,
+            id: "grant_outgoing_live",
+            ownerUserId: "viewer_jhumma",
+            recipientUserId: "owner_roopmann",
+          },
+        ],
+        pendingOwnerRequests: [extensionRequest],
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText(/Asked for more time/)).toBeInTheDocument();
+    expect(
+      within(peopleList).getByRole("button", { name: "Stop sharing your location with Roopmann V" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(peopleList).getByRole("button", { name: "Review Roopmann V's location request" }),
+    );
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces an off-page incoming requester in People when not searching", () => {
+    const offPageRequest: OneLocationAccessRequest = {
+      id: "request_offpage_1",
+      ownerUserId: "viewer_jhumma",
+      requesterUserId: "user_offpage_priya",
+      requesterDisplayName: "Priya Sharma",
+      status: "pending",
+      requestedAt: "2026-08-25T00:15:00.000Z",
+    };
+    const { onOpenNeedsReview } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        activeOwnerGrants: [],
+        pendingOwnerRequests: [offPageRequest],
+        requesterLabel: (req: OneLocationAccessRequest) =>
+          req.requesterDisplayName ?? "One member",
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Priya Sharma")).toBeInTheDocument();
+    expect(within(peopleList).getByText("Asked for your location")).toBeInTheDocument();
+    fireEvent.click(
+      within(peopleList).getByRole("button", { name: "Review Priya Sharma's location request" }),
+    );
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces an off-page incoming sharer in People and opens Shared with me without false readiness warnings", () => {
+    const offPageGrant: OneLocationGrant = {
+      ...activeGrant,
+      id: "grant_offpage_zara",
+      ownerUserId: "user_offpage_zara",
+      ownerDisplayName: "Zara Kapoor",
+    };
+    const { onOpenSharedWithMe } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        activeOwnerGrants: [],
+        pendingOwnerRequests: [],
+        receivedGrants: [offPageGrant],
+        grantOwnerLabel: (grant: OneLocationGrant) =>
+          grant.ownerDisplayName ?? "One member",
+        isRecipientShareReady: isShareReadyRecipient,
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Zara Kapoor")).toBeInTheDocument();
+    expect(within(peopleList).getByText("Sharing with you · 42 min left")).toBeInTheDocument();
+
+    fireEvent.click(
+      within(peopleList).getByRole("button", {
+        name: /Open Location actions for Zara Kapoor/i,
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Zara Kapoor" });
+    expect(dialog.textContent).not.toContain("needs to open One");
+    fireEvent.click(within(dialog).getByRole("button", { name: "View their location" }));
+    expect(onOpenSharedWithMe).toHaveBeenCalledTimes(1);
   });
 });
