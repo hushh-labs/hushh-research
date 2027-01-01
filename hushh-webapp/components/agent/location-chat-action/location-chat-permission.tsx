@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Capacitor } from "@capacitor/core";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { Button } from "@/components/ui/button";
 import type { HushhLocationPermissionState } from "@/lib/capacitor";
 import { resolveLocationRecoveryGuide } from "@/lib/one-location/location-permission-recovery";
@@ -288,7 +289,7 @@ export function LocationChatPermissionRecovery({
         ]
       : guide.steps.filter((step) => !step.startsWith("Come back here") && !step.startsWith("Reload this page"));
   return (
-    <div className="space-y-2 rounded-xl border border-border/70 bg-muted/50 p-3 text-sm" role="status">
+    <div className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} space-y-2 p-3.5 text-sm`} role="status">
       <p className="font-medium">{title}</p>
       <ol className="list-decimal space-y-1 pl-5">
         {steps.map((step) => <li key={step}>{step}</li>)}

@@ -24,6 +24,7 @@ import { isSosShareReadyRecipient } from "@/lib/one-location/sos-trigger";
 import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-location/types";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { LocationChatActionCard } from "./location-chat-action-card";
 import { captureChatLocation, chatLocationPermissionIssue, detectBlockedChatLocationPermission, enableChatDeviceLocation, formatChatLocationPermissionBlock, LocationChatPermissionRecovery, useAutoResumeOnLocationPermissionGrant, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { formatLocationClockTime, locationReviewDecision, locationTextPage, nextLocationTextPage, type LocationConversationReply, type LocationWaitingReview } from "@/lib/agent/main-chat-location-conversation";
@@ -652,7 +653,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   if (action === "sos_stop" && !active) return <LocationChatActionCard model={{
     phase: "result", title: "SMS", status: "No active alert.",
   }} />;
-  return <div className="space-y-3 rounded-2xl border border-border bg-card p-3 sm:p-4">
+  return <div className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} space-y-3 p-3 sm:p-4`}>
     {action !== "sms_contacts" && review ? <div hidden={editing} className="space-y-3">
       {!active && ready.length ? <>
         <LocationChatActionCard model={{
