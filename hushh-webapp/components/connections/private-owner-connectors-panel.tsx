@@ -69,6 +69,15 @@ export function PrivateOwnerConnectorsPanel(props: {
     );
     const entryAccounts = entry?.accounts ?? (entry?.connector === "gmail" ? google.mailAccounts : []);
     const showGoogleAccounts = Boolean(entry && entryAccounts.length > 0);
+    // Keep Disconnect available for working accounts. A pending verification
+    // adds a separate retry bound to the exact private credential.
+    const verificationActions = entry ? entryAccounts.flatMap((account, index) => {
+      if (account.custody === "hub" || account.status !== "connected" ||
+          !entry.verification?.includes(account.accountId)) return [];
+      const label = entryAccounts.length === 1 ? "Reconnect" : `Reconnect ${account.email || `account ${index + 1}`}`;
+      return [{ key: account.accountId, label, disabled,
+        run: () => void google.reconnectConnectorAccount(entry.connector, account) }];
+    }) : [];
     // Permissions carry their own Allow changes control, beside what it unlocks.
     const allowChangesInPermissions = Boolean(entry?.allowChanges && entry.permissions.length > 0);
     const googleRefresh = showGoogleRefresh ? (
@@ -172,6 +181,12 @@ export function PrivateOwnerConnectorsPanel(props: {
         {entry.permissions.length > 0 && <CalendarPermissionList permissions={entry.permissions}
           allowChanges={entry.allowChanges ? { disabled, run: () => void google.run(entry.connector, false) } : undefined} />}
         <div className="flex flex-wrap items-center gap-2" data-connector-action-bar="true">
+          {verificationActions.map(action => (
+            <Button key={action.key} variant="outline" size="compact" className={COMPACT_TOUCH_REACH}
+              disabled={action.disabled} onClick={action.run}>
+              {action.label}
+            </Button>
+          ))}
           {entry.canAddAccount ? (
             <Button
               variant="default"
@@ -348,6 +363,7 @@ export function PrivateOwnerConnectorsPanel(props: {
       busy: google.busy !== null || google.mailAccountBusyId !== null,
       background: entry.connected ? entry.backgroundPrep : null,
       actions: [
+        ...verificationActions,
         ...(google.retrySignIn ? [{ label: "Try again", disabled, run: google.retrySignIn }] : []),
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),

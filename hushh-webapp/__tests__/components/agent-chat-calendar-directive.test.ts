@@ -81,7 +81,7 @@ describe("getCalendarDirectiveFromToolEvent", () => {
     expect(block).toContain('requestedAccount !== selectedAccount');
     expect(block).toContain('runDirectiveConnect("calendar", requestedAccount)');
     const runnerAt = source.indexOf("const runDirectiveConnect = ");
-    const runner = source.slice(runnerAt, runnerAt + 3_000);
+    const runner = source.slice(runnerAt, source.indexOf("connectorInlineConnectRef.current =", runnerAt));
     expect(runner).toContain("connectCalendarInPlace(");
     expect(runner).toContain('purpose: "modify"');
     // A failed Calendar connect is still recorded.
@@ -98,20 +98,6 @@ describe("getCalendarDirectiveFromToolEvent", () => {
     expect(block).toContain("connectorContinueRef.current(adapter.provider)");
     expect(block).toContain("connectorInlineConnectRef.current(adapter.provider)");
     expect(block).toContain('trigger?.dataset.connectorAction === "continue"');
-  });
-
-  it("resumes connectors silently via typed hidden continuation metadata through the full tool/directive path", () => {
-    const source = readFileSync(join(process.cwd(), "components/agent/agent-chat-workspace.tsx"), "utf8");
-    const start = source.indexOf("connectorContinueRef.current = (provider: ConnectorContinuationProvider) => {");
-    const recovery = source.slice(start, source.indexOf("const submitComposerText", start));
-    expect(recovery).toContain("!conversationIdRef.current");
-    expect(recovery).toContain("runAgentTurn(spec.prompt, {");
-    expect(recovery).toContain("connectorContinuation: { provider: spec.provider, hidden: true }");
-    expect(recovery).not.toContain("sendFollowUpTurn(");
-    const handlerStart = source.indexOf("const runAgentTurn = async");
-    const fullTurn = source.slice(handlerStart, source.indexOf("const sendFollowUpTurn = async", handlerStart));
-    expect(fullTurn).toContain("onToolResult:");
-    expect(fullTurn).toContain("onSpecialistDirective:");
   });
 
   it("keeps malformed legacy reviews non-executable without breaking the stream", () => {
@@ -877,18 +863,22 @@ describe("pruneSupersededConnectorSurfaces & continuation dedupe", () => {
 
   it("blocks duplicate connector continuations for the same provider inside the cooldown window without blocking other providers", () => {
     const busy = new Set<"calendar" | "gmail">();
-    const lastAt = new Map<"calendar" | "gmail", number>();
+    const lastAt = new Map<"calendar" | "gmail", { at: number; message: string }>();
 
-    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_000, busy, lastAt)).toBe(false);
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_000, busy, lastAt, "first")).toBe(false);
     // Immediate duplicate from secondary grant event / callback is skipped.
-    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_050, busy, lastAt)).toBe(true);
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_050, busy, lastAt, "first")).toBe(true);
     // Independent provider is unaffected.
-    expect(shouldSkipDuplicateConnectorContinuation("gmail", 10_050, busy, lastAt)).toBe(false);
+    expect(shouldSkipDuplicateConnectorContinuation("gmail", 10_050, busy, lastAt, "first")).toBe(false);
+    // A second card from the same provider is a new request, even within 50ms.
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_050, busy, lastAt, "second")).toBe(false);
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_051, busy, lastAt, "second")).toBe(true);
+    expect(lastAt.size).toBe(2);
     // Active in-flight provider stays blocked even after cooldown.
     busy.add("calendar");
-    expect(shouldSkipDuplicateConnectorContinuation("calendar", 20_000, busy, lastAt)).toBe(true);
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 20_000, busy, lastAt, "second")).toBe(true);
     busy.delete("calendar");
     // Allowed again once idle and past cooldown.
-    expect(shouldSkipDuplicateConnectorContinuation("calendar", 20_000, busy, lastAt)).toBe(false);
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 20_000, busy, lastAt, "second")).toBe(false);
   });
 });

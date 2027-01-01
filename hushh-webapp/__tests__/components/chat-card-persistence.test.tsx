@@ -764,6 +764,45 @@ describe("a Drive offer under an email answer", { timeout: 20000 }, () => {
     expect(asked).toHaveLength(2);
   });
 
+  it("retries the saved account after an unconfirmed Google receipt and resumes only once", async () => {
+    const saved = { ...linked, accountId: "a".repeat(32), credentialId: "11111111-1111-4111-8111-111111111111",
+      connectorId: "drive", custody: "pod" };
+    google.connect.mockImplementationOnce(async () => {
+      google.accounts.mockResolvedValue([saved]);
+      notifyPrivateGoogleConnectorChanged("drive", "recheck");
+      return { ok: true, status: "connected", legacyCleanup: "unconfirmed" };
+    }).mockResolvedValueOnce({ ok: false, code: "SIGN_IN_CANCELLED" })
+      .mockImplementationOnce(async () => {
+        notifyPrivateGoogleConnectorChanged("drive", "signed_in");
+        return { ok: true, status: "connected", accountId: saved.accountId };
+      });
+    const asked = pod([offer, { say: "The launch moves to 27 December." }]);
+    render(ui());
+    await ask("what does neelam's email say", offer.say);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Drive" }));
+    await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(1));
+    await quiet();
+    expect(asked).toHaveLength(1);
+    expect(screen.queryByText("Connected")).toBeNull();
+    const reconnect = () => screen.getByRole("button", { name: "Reconnect Google Drive" });
+    fireEvent.click(reconnect());
+    await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(2));
+    expect(google.connect).toHaveBeenLastCalledWith("drive", expect.objectContaining({
+      requireSignIn: true,
+      mailAccount: { mode: "reconnect", accountId: saved.accountId, credentialId: saved.credentialId },
+    }));
+    await quiet();
+    expect(asked).toHaveLength(1);
+    fireEvent.click(reconnect());
+    await screen.findByText("The launch moves to 27 December.");
+    await quiet();
+    const [first, second] = asked.map(body => JSON.parse(body));
+    expect(asked).toHaveLength(2);
+    expect(second.threadId).toBe(first.threadId);
+    expect(second.forwardedProps.connectorContinuation).toMatchObject({ provider: "drive", hidden: true });
+    await screen.findByText("Connected");
+  });
+
   it("sends nothing when the person closes Google's window", async () => {
     google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
     const asked = pod([offer]);

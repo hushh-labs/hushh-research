@@ -3,6 +3,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import {
   CONNECTOR_STATUS_FRESH_TTL_MS,
   fetchPrivateGoogleConnectorStatuses,
+  invalidatePrivateGoogleConnectorStatus,
   peekPrivateGoogleConnectorStatuses,
   purgePrivateGoogleConnectorStatuses,
   prewarmPrivateGoogleConnectorStatuses,
@@ -162,6 +163,49 @@ describe("connector-status-cache vault-epoch SWR", () => {
     purgePrivateGoogleConnectorStatuses("owner-1");
     expect((await read)?.statuses.calendar).toBe("connected");
     expect(peekPrivateGoogleConnectorStatuses("owner-1", epoch)).toBeNull();
+  });
+
+  it("drops a late save's fresh absent row without evicting another owner or connector", async () => {
+    const epoch = snapshotVaultSessionEpoch();
+    vi.mocked(privateGoogleStatus).mockResolvedValueOnce({
+      connectorId: "gmail", status: "absent", accessLevel: null, capabilities: { read: false, manage: false },
+    });
+    const gmail = (owner: string) => fetchPrivateGoogleConnectorStatuses(owner, epoch, { connector: "gmail" });
+    expect((await gmail("owner"))?.statuses.gmail).toBe("absent");
+    await gmail("owner_other");
+    await fetchPrivateGoogleConnectorStatuses("owner", epoch, { connector: "calendar" });
+
+    invalidatePrivateGoogleConnectorStatus("owner", epoch, "gmail");
+    expect(peekPrivateGoogleConnectorStatuses("owner", epoch)?.data.statuses).toEqual({ calendar: "connected" });
+    expect((await gmail("owner_other"))?.statuses.gmail).toBe("connected");
+    expect((await gmail("owner"))?.statuses.gmail).toBe("connected");
+    expect(privateGoogleStatus).toHaveBeenCalledTimes(4);
+  });
+
+  it("retires old Gmail reads even in a shared prewarm and leaves sibling reads usable", async () => {
+    const epoch = snapshotVaultSessionEpoch();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    let gmailReads = 0;
+    vi.mocked(privateGoogleStatus).mockImplementation(async connector => {
+      const old = connector === "gmail" && ++gmailReads === 1;
+      if (old || connector === "drive") await pending;
+      return { connectorId: connector, status: old ? "absent" : "connected",
+        accessLevel: old ? null : "read", capabilities: { read: !old, manage: false } };
+    });
+    const prewarm = prewarmPrivateGoogleConnectorStatuses("owner", epoch);
+    const gmail = () => fetchPrivateGoogleConnectorStatuses("owner", epoch, { connector: "gmail" });
+    const old = gmail();
+    const drive = fetchPrivateGoogleConnectorStatuses("owner", epoch, { connector: "drive" });
+    invalidatePrivateGoogleConnectorStatus("owner", epoch, "gmail");
+    const fresh = gmail();
+    finish();
+    expect((await fresh)?.statuses.gmail).toBe("connected");
+    expect(await prewarm).toBeNull();
+    expect(await old).toBeNull();
+    expect((await drive)?.statuses.drive).toBe("connected");
+    expect(peekPrivateGoogleConnectorStatuses("owner", epoch)?.data.statuses.gmail).toBe("connected");
+    expect(privateGoogleStatus).toHaveBeenCalledTimes(5);
   });
 
   it.each(["lock", "purge", "owner"])("drops late row results after %s", async reason => {

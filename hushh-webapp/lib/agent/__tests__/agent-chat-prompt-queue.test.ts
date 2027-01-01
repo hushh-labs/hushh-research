@@ -1,18 +1,49 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canJoinAgentTurn,
   combineQueuedPromptText,
+  connectorRetryFor,
   editQueuedAgentPrompt,
   enqueueAgentPrompt,
+  promptDraftText,
   removeQueuedAgentPrompt,
   SerialAgentOperationQueue,
   takeJoinableRun,
+  type ConnectorRetry,
 } from "@/lib/agent/agent-chat-prompt-queue";
 
 describe("agent chat prompt queue", () => {
   const first = { id: "first", text: "First", createdAtMs: 1 };
   const second = { id: "second", text: "Second", createdAtMs: 2 };
   const third = { id: "third", text: "Third", createdAtMs: 3 };
+
+  it("never treats a connector resume as owner text when a pod cannot start", () => {
+    const resume = {
+      ...second,
+      joinable: true,
+      connectorContinuation: { provider: "calendar", hidden: true } as const,
+    };
+    expect(combineQueuedPromptText([first, resume, third])).toBe("First\n\nThird");
+    expect(combineQueuedPromptText([resume])).toBe("");
+    expect(promptDraftText(resume)).toBe("");
+    expect(promptDraftText(first)).toBe("First");
+    expect(canJoinAgentTurn(resume)).toBe(false);
+    expect(editQueuedAgentPrompt([resume], resume.id, "Replace")[0]).toEqual(resume);
+  });
+
+  it("keeps the original connector authority only for this message, owner, conversation and unlock", () => {
+    const scope = { ownerId: "owner", conversationId: "chat", messageId: "second", unlock: 4 };
+    const saved: ConnectorRetry = {
+      ...scope,
+      continuation: { provider: "connections", hidden: true, declined: ["sealed"] },
+    };
+    expect(connectorRetryFor(saved, scope)).toBe(saved.continuation);
+    expect(connectorRetryFor(null, scope)).toBeUndefined();
+    for (const changed of [{ ownerId: "other" }, { conversationId: "other" }, { messageId: "third" }, { unlock: 5 }]) {
+      expect(connectorRetryFor(saved, { ...scope, ...changed })).toBeUndefined();
+    }
+  });
 
   it("preserves FIFO insertion order", () => {
     const queue = [first, second].reduce(enqueueAgentPrompt, [] as Array<typeof first>);
