@@ -488,11 +488,15 @@ export function AnswerRequestCard({
   };
   const currentManualRefresh = manualRefresh?.lease.current() ? manualRefresh : null;
   const refreshing = currentManualRefresh?.pending === true;
+  const refreshLabel = state?.formatPreference === "pdf" ? "Refresh request" : "Refresh question";
   const refreshControl = <div className="min-w-0 space-y-1">
     <Button data-consent-role="compact-action" type="button" size="standard" variant="none"
-      data-consent-quiet-action="true" className="w-full rounded-full border border-border/80"
+      data-consent-quiet-action="true"
+      className={messagesLane
+        ? "min-h-[44px] w-full rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal [@media(hover:hover)_and_(pointer:fine)]:hover:text-white"
+        : "w-full rounded-full border border-border/80"}
       disabled={busy || refreshing} aria-busy={refreshing} onClick={refreshQuestion}>
-      {refreshing ? "Refreshing" : "Refresh question"}
+      {refreshing ? "Refreshing" : refreshLabel}
     </Button>
     {currentManualRefresh?.notice ? <HelperText role="status">{currentManualRefresh.notice}</HelperText> : null}
   </div>;
@@ -1553,13 +1557,15 @@ export function AnswerRequestCard({
         payment.requestStatus !== "expired" &&
         payment.requestStatus !== "revoked" &&
         payment.requestStatus !== "not_found" ? (
-          <div className="grid w-full grid-cols-2 gap-2" data-symmetric-pair="true">
+          <div className={messagesLane ? "flex flex-wrap items-center gap-[9px] pt-2" : "grid w-full grid-cols-2 gap-2"} data-symmetric-pair="true">
             <Button
               data-consent-role="compact-action"
               type="button"
               size="standard"
               variant="none"
-              className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
+              className={messagesLane
+                ? "min-h-[44px] flex-auto rounded-full border-0 bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal"
+                : "h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"}
               disabled={busy}
               onClick={() =>
                 void run(async (token, _epoch, current) => {
