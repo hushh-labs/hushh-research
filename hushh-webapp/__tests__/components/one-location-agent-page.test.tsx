@@ -1041,7 +1041,7 @@ async function openSharePersonStep() {
       screen.getByRole("button", { name: /^Share with more$/i }),
   );
   expect(
-    await screen.findByTestId("one-location-share-people"),
+    await screen.findByRole("heading", { name: "Share location" }),
   ).toBeTruthy();
 }
 
@@ -1801,8 +1801,8 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(oldPages.length).toBeGreaterThanOrEqual(2));
     if (flow === "Share") await openSharePersonStep();
     else await openAskFlow();
-    if (flow === "Share") expect(screen.getByText("Connected · Location receiving unavailable")).toBeTruthy();
-    else expect(screen.queryByText("Connected · Location receiving unavailable")).toBeNull();
+    if (flow === "Share") expect(screen.getByText("Needs to open One")).toBeTruthy();
+    else expect(screen.queryByText("Needs to open One")).toBeNull();
     expect(screen.queryByText("Invite them first")).toBeNull();
     const action = flow === "Share" ? /Select Advisor C for private sharing/i : /Select Advisor C for location request/i;
     if (flow === "Share") expect(screen.queryByRole("button", { name: action })).toBeNull();
@@ -1812,19 +1812,19 @@ describe("OneLocationAgentPage", () => {
       ...row, canReceiveLocation: true, keyId: "new-account-key", publicKeyJwk: { kty: "EC", crv: "P-256", x: "new-x", y: "new-y" },
     } : row) };
     act(() => dispatchOneLocationStateChanged("user_a", ["workspace"]));
-    await waitFor(() => expect(screen.queryByText("Connected · Location receiving unavailable")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Needs to open One")).toBeNull());
     await waitFor(() => expect(mockListRecipientsPage.mock.calls.length).toBeGreaterThanOrEqual(4));
     await act(async () => {
       for (const finish of oldPages) finish({ items: initial.recipients, page: 1, hasMore: false, totalCount: initial.recipients.length });
     });
     expect(screen.getByRole("button", { name: action })).toBeEnabled();
-    expect(screen.queryByText("Connected · Location receiving unavailable")).toBeNull();
+    expect(screen.queryByText("Needs to open One")).toBeNull();
     expect(screen.getAllByText("Advisor C")).toHaveLength(1);
 
     latest = { ...initial };
     act(() => dispatchOneLocationStateChanged("user_a", ["workspace"]));
-    if (flow === "Share") await waitFor(() => expect(screen.getByText("Connected · Location receiving unavailable")).toBeTruthy());
-    else expect(screen.queryByText("Connected · Location receiving unavailable")).toBeNull();
+    if (flow === "Share") await waitFor(() => expect(screen.getByText("Needs to open One")).toBeTruthy());
+    else expect(screen.queryByText("Needs to open One")).toBeNull();
     if (flow === "Share") expect(screen.queryByRole("button", { name: action })).toBeNull();
     else expect(screen.getByRole("button", { name: action })).toBeEnabled();
     expect(mockCreateGrant).not.toHaveBeenCalled();
@@ -3828,16 +3828,33 @@ describe("OneLocationAgentPage", () => {
     await openSharePersonStep();
 
     expect(screen.queryByText("Ready for private sharing")).toBeNull();
-    expect(screen.getByText("Connected · Location receiving unavailable")).toBeTruthy();
-    expect(
-      screen.getByTestId("one-location-share-send-link-fallback"),
-    ).toBeEnabled();
+    const notReadySection = screen.getByTestId("one-location-share-not-ready");
+    expect(within(notReadySection).getByText("Not ready yet")).toBeTruthy();
+    expect(within(notReadySection).getByText("Needs to open One")).toBeTruthy();
+    expect(screen.queryByTestId("one-location-share-send-link-fallback")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Send link/i })).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", {
         name: /Select Investor D for private sharing/i,
       }),
     );
+
+    // Inspecting an unready person explains why and offers Ask without wiping the active selection.
+    fireEvent.click(
+      within(notReadySection).getByRole("button", {
+        name: /Advisor C needs to open One/i,
+      }),
+    );
+    const unreadyDialog = await screen.findByRole("dialog", { name: "Advisor C" });
+    expect(within(unreadyDialog).getByRole("button", { name: "Ask for location" })).toBeEnabled();
+    fireEvent.keyDown(unreadyDialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Advisor C" })).toBeNull());
+    expect(
+      screen.getByRole("button", {
+        name: /Deselect Investor D for private sharing/i,
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
 
     expect(
       await screen.findByRole("button", { name: "Start sharing" }),
@@ -6052,7 +6069,7 @@ describe("OneLocationAgentPage", () => {
     });
 
     expect(screen.getAllByText("Advisor C").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Connected · Location receiving unavailable").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Needs to open One").length).toBeGreaterThan(0);
     expect(screen.queryByText(/8012|4455|9911/)).toBeNull();
   });
 
@@ -7227,11 +7244,56 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     await openSharePersonStep();
     expect(screen.getByText("Advisor C")).toBeTruthy();
-    expect(screen.getByText("Connected · Location receiving unavailable")).toBeTruthy();
+    expect(screen.getByText("Needs to open One")).toBeTruthy();
+    expect(screen.queryByTestId("one-location-share-send-link-fallback")).toBeNull();
     expect(
       screen.queryByRole("button", { name: /Select Advisor C/i }),
     ).toBeNull();
     expect(mockCreateGrant).not.toHaveBeenCalled();
+  });
+
+  it("places unnamed masked-phone unready contacts in Not ready yet as One member without Send link", async () => {
+    const unnamed = {
+      userId: "user_phone_only",
+      displayName: "********4854",
+      maskedPhone: "********4854",
+      phoneVerified: true,
+      keyId: null,
+      publicKeyJwk: null,
+      keyAlgorithm: "ECDH-P256-AES256-GCM",
+      canReceiveLocation: false,
+      connectedFromContacts: true,
+      recommendationScore: 100,
+      recommendationRank: 1,
+    };
+    const base = locationState();
+    const withUnnamed = {
+      ...base,
+      ownerGrants: [],
+      recipients: [unnamed, ...base.recipients],
+    };
+    mockGetState.mockResolvedValue(withUnnamed);
+    mockListRecipientsPage.mockResolvedValue({
+      items: withUnnamed.recipients,
+      page: 1,
+      hasMore: false,
+      totalCount: withUnnamed.recipients.length,
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+    await openSharePersonStep();
+
+    const readySection = screen.getByTestId("one-location-share-people");
+    expect(within(readySection).getByText("Trusted B")).toBeTruthy();
+    expect(within(readySection).queryByText("One member")).toBeNull();
+
+    const notReadySection = screen.getByTestId("one-location-share-not-ready");
+    expect(within(notReadySection).getByText("One member")).toBeTruthy();
+    expect(within(notReadySection).getByText("Ending in 4854 · Needs to open One")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("********4854");
+    expect(screen.queryByTestId("one-location-share-send-link-fallback")).toBeNull();
   });
 
   // Lives here, with the other Request-flow tests, and not up beside the share

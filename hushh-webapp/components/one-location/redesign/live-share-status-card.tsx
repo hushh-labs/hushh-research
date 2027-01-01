@@ -591,32 +591,31 @@ export function LiveShareStatusCard({
             ) : null}
             {showClock ? <span className="sr-only">{spoken}</span> : null}
           </p> : null}
-        </div>
-      </div>
-
-      {hasSmsAudience && status.audience ? (
-        <div className="mt-2" data-testid="one-location-live-share-audience">
-          <div className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "flex flex-wrap items-center gap-x-4 gap-y-1")} aria-label="Sharing methods">
-            {status.audience.locationCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5" data-testid="one-location-location-count">
-                <MapPin aria-hidden="true" className="h-4 w-4 shrink-0 text-[color:var(--app-accent)]" />
-                {status.audience.locationCount} Location {status.audience.locationCount === 1 ? "share" : "shares"}
-              </span>
-            ) : null}
-            {status.audience.smsCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5 text-[color:var(--app-destructive)]" data-testid="one-location-sms-count">
-                <SmsTextIcon size="xs" />
-                {status.audience.smsCount} Save My Soul {status.audience.smsCount === 1 ? "alert" : "alerts"}
-              </span>
-            ) : null}
-          </div>
-          {status.audience.bothCount > 0 ? (
-            <p className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "mt-1 text-[color:var(--app-secondary-label)]")} data-testid="one-location-overlap-count">
-              {status.audience.bothCount} {status.audience.bothCount === 1 ? "person receives" : "people receive"} both
-            </p>
+          {hasSmsAudience && status.audience ? (
+            <div className="mt-1.5" data-testid="one-location-live-share-audience">
+              <div className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "flex flex-wrap items-center gap-x-4 gap-y-1")} aria-label="Sharing methods">
+                {status.audience.locationCount > 0 ? (
+                  <span className="inline-flex items-center gap-1.5" data-testid="one-location-location-count">
+                    <MapPin aria-hidden="true" className="h-4 w-4 shrink-0 text-[color:var(--app-accent)]" />
+                    {status.audience.locationCount} Location {status.audience.locationCount === 1 ? "share" : "shares"}
+                  </span>
+                ) : null}
+                {status.audience.smsCount > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 text-[color:var(--app-destructive)]" data-testid="one-location-sms-count">
+                    <SmsTextIcon size="xs" />
+                    {status.audience.smsCount} Save My Soul {status.audience.smsCount === 1 ? "alert" : "alerts"}
+                  </span>
+                ) : null}
+              </div>
+              {status.audience.bothCount > 0 ? (
+                <p className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "mt-1 text-[color:var(--app-secondary-label)]")} data-testid="one-location-overlap-count">
+                  {status.audience.bothCount} {status.audience.bothCount === 1 ? "person receives" : "people receive"} both
+                </p>
+              ) : null}
+            </div>
           ) : null}
         </div>
-      ) : null}
+      </div>
 
       {singleGrant && progress !== null ? (
         <div aria-hidden="true" className={LIVE_SHARE_PROGRESS_TRACK_CLASSNAME}>

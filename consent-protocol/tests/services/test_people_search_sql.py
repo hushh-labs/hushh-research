@@ -189,29 +189,42 @@ def test_two_characters_drop_nothing() -> None:
 
 
 PAGED_PEOPLE_SEARCHES = (
-    # module, how many paged people searches it owns
-    (circle_service_module, 2),  # Circle members, and Add people
-    (agent_service_module, 1),  # the People tab's Connections list
-    (connections_service_module, 1),  # Connect's connections list
+    # module, how many paged people searches it owns, expected inner ORDER BY prefix
+    (
+        circle_service_module,
+        2,
+        "ORDER BY match_rank, normalized_name",
+    ),  # Circle members, and Add people
+    (
+        agent_service_module,
+        1,
+        "ORDER BY match_rank, readiness_rank, name_rank, normalized_name",
+    ),  # the People tab's Connections list (match_rank leads; ready & named sort first)
+    (
+        connections_service_module,
+        1,
+        "ORDER BY match_rank, normalized_name",
+    ),  # Connect's connections list
 )
 
 
 def test_every_paged_people_search_uses_the_shared_rule() -> None:
     # The divergence is the defect. A new paged list that writes its own
     # substring match is the same bug again on a fourth screen.
-    for module, expected in PAGED_PEOPLE_SEARCHES:
+    for module, expected, expected_order_by in PAGED_PEOPLE_SEARCHES:
         source = Path(module.__file__).read_text(encoding="utf-8")
         name = Path(module.__file__).name
+        assert expected_order_by.startswith("ORDER BY match_rank, "), name
         assert "people_query_match_params" in source, f"{name} builds its own binds"
         assert source.count("AS match_rank") == expected, name
-        assert source.count("ORDER BY match_rank, normalized_name") == expected, name
+        assert source.count(expected_order_by) == expected, name
         assert source.count("ORDER BY page_rows.match_rank") == expected, name
         assert source.count("WHERE NOT :query_is_single_char") == expected, name
 
 
 def test_no_paged_people_search_still_orders_by_name_alone() -> None:
     # The exact shape of the bug: a substring filter ordered A-Z.
-    for module, _ in PAGED_PEOPLE_SEARCHES:
+    for module, _, _ in PAGED_PEOPLE_SEARCHES:
         source = Path(module.__file__).read_text(encoding="utf-8")
         name = Path(module.__file__).name
         assert "ORDER BY normalized_name, user_id" not in source, name
