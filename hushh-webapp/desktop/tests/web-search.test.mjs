@@ -25,7 +25,10 @@ before(async () => {
   vault = new LocalVault(path.join(folder, "one.db"));
   await vault.create("correct horse battery");
 });
-after(() => rm(folder, { recursive: true, force: true }));
+after(() => {
+  vault.close();
+  return rm(folder, { recursive: true, force: true });
+});
 
 const choose = async (...choice) => vault.opened.write([await search.choose(vault.opened, ...choice)]);
 
