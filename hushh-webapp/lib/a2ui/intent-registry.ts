@@ -15,6 +15,7 @@ import {
   openProfilePane,
   profileConnectorsLocation,
 } from "@/lib/navigation/profile-pane";
+import { openProviderTab } from "@/lib/desktop/provider-return";
 import { calendarMeetingTarget } from "@/lib/calendar/calendar-url";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { buildKaiImportRoute, buildKaiMarketRoute, ROUTES } from "@/lib/navigation/routes";
@@ -1144,7 +1145,7 @@ export async function dispatchA2uiSurfaceIntent(
           headers,
           body: JSON.stringify({ return_surface: "one" }),
         });
-        const data = (await resp.json().catch(() => null)) as { url?: string } | null;
+        const data = (await resp.json().catch(() => null)) as { url?: string; return_url?: string } | null;
         if (resp.ok && typeof data?.url === "string") {
           let parsedUrl: URL | null = null;
           try {
@@ -1158,7 +1159,7 @@ export async function dispatchA2uiSurfaceIntent(
               const { Browser } = await import("@capacitor/browser");
               await Browser.open({ url: data.url });
             } else if (typeof window !== "undefined") {
-              window.open(data.url, "_blank", "noopener,noreferrer");
+              await openProviderTab(data.url, data.return_url ?? ROUTES.PROFILE_PAYOUTS);
             }
             return { handled: true, domain: "connector", action, target: "stripe_paying" };
           }
@@ -1191,7 +1192,7 @@ export async function dispatchA2uiSurfaceIntent(
             const { Browser } = await import("@capacitor/browser");
             await Browser.open({ url: data.url });
           } else if (typeof window !== "undefined") {
-            window.open(data.url, "_blank", "noopener,noreferrer");
+            await openProviderTab(data.url, `${ROUTES.ONE_MARKETPLACE}?payouts=done`);
           }
           return { handled: true, domain: "connector", action, target: provider };
         }

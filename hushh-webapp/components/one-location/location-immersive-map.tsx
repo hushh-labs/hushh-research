@@ -124,6 +124,7 @@ import {
   NEARBY_PRIVATE_RESUME_PARAM,
 } from "@/lib/one-location/nearby-private-navigation";
 import { LocationBus } from "@/lib/one-location/location-bus";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { OneLocationService } from "@/lib/one-location/service";
 import { isFixedLocationGrant } from "@/lib/one-location/notifications";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
@@ -4330,7 +4331,7 @@ export function LocationImmersiveMap({
               busy={busy === "locate"}
               onRetry={() => void locateMe()}
               onOpenSettings={
-                isNative()
+                isNative() || isDesktopRuntime()
                   ? () => {
                       void OneLocationService.openAppSettings().catch(() => {
                         toast.error("Settings could not be opened. Please open them manually.", { className: connectTypography.toast });

@@ -105,6 +105,7 @@ import {
 } from "@/lib/one-location/saved-locations";
 import { splitCheckInPlaceLabel } from "@/lib/one-location/check-in-place-label";
 import { stripPlusCodeSegment } from "@/lib/one-location/saved-location-address";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { OneLocationService } from "@/lib/one-location/service";
 import {
   PLACE_CATEGORIES,
@@ -3379,7 +3380,7 @@ export function NearbyCheckInSheet({
                         busy={capturing}
                         onRetry={() => void captureAndLoadPlaces(category)}
                         onOpenSettings={
-                          locationRecovery && isNative()
+                          locationRecovery && (isNative() || isDesktopRuntime())
                             ? () => void openRecoverySettings()
                             : undefined
                         }

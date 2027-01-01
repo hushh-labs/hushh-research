@@ -7,6 +7,7 @@
  * connections), and tamper-evident audit metadata only.
  */
 
+import { oneWebOrigin } from "@/lib/desktop/account";
 import { ApiService } from "@/lib/services/api-service";
 import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
 import {
@@ -186,7 +187,7 @@ export function buildSecretShareUrl(
   origin?: string,
 ): string {
   const base =
-    origin ?? (typeof window !== "undefined" ? window.location.origin : "");
+    origin ?? (typeof window !== "undefined" ? oneWebOrigin() : "");
   return `${base}/one/documents/open?secret=${encodeURIComponent(shareId)}#k=${encodeURIComponent(fragmentKey)}`;
 }
 
@@ -195,7 +196,7 @@ export function buildEnvelopeShareUrl(
   origin?: string,
 ): string {
   const base =
-    origin ?? (typeof window !== "undefined" ? window.location.origin : "");
+    origin ?? (typeof window !== "undefined" ? oneWebOrigin() : "");
   return `${base}/one/documents/open?exchange=${encodeURIComponent(envelopeId)}`;
 }
 

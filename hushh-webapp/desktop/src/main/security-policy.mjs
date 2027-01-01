@@ -79,9 +79,9 @@ export function validateConnectOrigin(rawOrigin) {
 }
 
 const SCRIPT_HASH = /^'sha256-[A-Za-z0-9+/]{43}='$/;
-const OPENS_OUTSIDE = new Set(["https:", "http:", "mailto:"]);
+const OPENS_OUTSIDE = new Set(["https:", "http:", "mailto:", "tel:"]);
 
-/** Whether an address may be handed to the system browser or mail app. */
+/** Whether an address may be handed to the system browser, mail app or phone app. */
 export function isSafeToOpenOutside(address) {
   if (!URL.canParse(address)) return false;
   const { protocol, username, password } = new URL(address);
@@ -103,6 +103,11 @@ const AGENT_SOURCES = [
   "azurecontainerapps.io",
 ].flatMap((domain) => [`https://*.${domain}`, `wss://*.${domain}`]);
 
+/** Google's maps, in One's pages (script) and as a plain picture of a place (frame). */
+const MAPS = "https://maps.googleapis.com";
+const MAP_SCRIPTS = [`${MAPS}/maps/api/js`, `${MAPS}/maps/api/js/`, `${MAPS}/maps-api-v3/`];
+const MAP_FRAMES = ["https://www.google.com/maps", "https://www.google.com/maps/"];
+
 /** Everything else a page asks the internet for waits until someone is signed in. */
 export function mayLeaveWithoutAccount(address) {
   return URL.canParse(address) && SIGN_IN_SOURCES.includes(new URL(address).origin);
@@ -117,16 +122,19 @@ export function buildDesktopCsp({ connectOrigins = [], scriptHashes = [] } = {})
     throw new Error("Inline scripts are only allowed by their sha256 hash.");
   }
   const validatedConnect = connectOrigins.map((origin) => validateConnectOrigin(origin));
-  const uniqueConnect = [...new Set(["'self'", DEFAULT_LOCAL_APP_ORIGIN, ...validatedConnect, ...SIGN_IN_SOURCES, ...AGENT_SOURCES])];
+  const uniqueConnect = [...new Set(["'self'", DEFAULT_LOCAL_APP_ORIGIN, ...validatedConnect, ...SIGN_IN_SOURCES, ...AGENT_SOURCES, MAPS])];
   return [
     "default-src 'self'",
     "base-uri 'none'",
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    ["script-src 'self'", ...new Set(scriptHashes)].join(" "),
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    ["script-src 'self'", ...MAP_SCRIPTS, ...new Set(scriptHashes)].join(" "),
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "worker-src 'self' blob:",
+    ["frame-src 'self' blob:", ...MAP_FRAMES].join(" "),
+    "img-src 'self' data: blob: https:",
     "media-src 'self' blob:",
     `connect-src ${uniqueConnect.join(" ")}`,
   ].join("; ");

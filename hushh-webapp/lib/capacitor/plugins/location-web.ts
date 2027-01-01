@@ -4,9 +4,29 @@ import type {
   HushhLocationPermissionState,
   HushhLocationPlugin,
 } from "@/lib/capacitor";
+import type { LocationAccess } from "@/lib/desktop/location";
 
 function geolocationAvailable(): boolean {
   return typeof navigator !== "undefined" && "geolocation" in navigator;
+}
+
+/** The desktop app knows more than the browser's permission query, which can't tell "not asked yet". */
+function desktopLocation() {
+  return typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__?.location;
+}
+
+function desktopPermission(state: LocationAccess): HushhLocationPermissionState {
+  return {
+    state,
+    precise: null,
+    background: state === "unavailable" ? "unavailable" : "foreground-only",
+    locationServicesEnabled: null,
+  };
+}
+
+async function changeDesktopAccess(): Promise<{ opened: boolean; sourcePlatform: "web" }> {
+  const access = await desktopLocation()?.change();
+  return { opened: access !== undefined && access !== "unavailable", sourcePlatform: "web" };
 }
 
 export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
@@ -19,6 +39,8 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
         locationServicesEnabled: false,
       };
     }
+    const desktop = desktopLocation();
+    if (desktop) return desktopPermission(await desktop.access());
     // "We could not read the permission" must resolve to `prompt`, never to a
     // denial. WebKit does not support the `geolocation` name in the Permissions
     // API, so on every iPhone this query REJECTS — and an unguarded await here
@@ -81,7 +103,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     opened: boolean;
     sourcePlatform: "web";
   }> {
-    return { opened: false, sourcePlatform: "web" };
+    return changeDesktopAccess();
   }
 
   async openNotificationSettings(): Promise<{
@@ -95,7 +117,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     opened: boolean;
     sourcePlatform: "web";
   }> {
-    return { opened: false, sourcePlatform: "web" };
+    return changeDesktopAccess();
   }
 
   async getCurrentPosition(options?: {

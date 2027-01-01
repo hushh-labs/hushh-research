@@ -42,7 +42,9 @@ desktop/src/main/     the app's own process
   index.ts            starts the app, and lists its parts
   desktop.ts          `Desktop`, the one object every part gets
   pages.ts            serves One's packaged pages at hussh-app://one.local, with the security policy
-  window-rules.ts     links, permissions, and bringing back a crashed or frozen page
+  window-rules.ts     links, and bringing back a crashed or frozen page
+  permissions.ts      what One's own page may use, such as your location
+  consent.ts          asks the person, and remembers a yes or no
   window-place.ts     remembers where the window was
   context-menu.ts     the right-click menu
   security-policy.mjs the security rules, without Electron
@@ -50,6 +52,8 @@ desktop/src/main/     the app's own process
   account/            signing in, One's servers, and answers from the browser
   models/             hardware check, model download and the model server
   vault/              the key store and encrypted storage
+  bank/               Plaid, in a window of its own that can't reach One or its sign-in
+  location/           where the person is: the Mac's own service, or Chromium's on Windows
   agent/              One's own work without the internet: files, tools and cards
 desktop/src/preload/  what One's pages can see of the app
 ```
