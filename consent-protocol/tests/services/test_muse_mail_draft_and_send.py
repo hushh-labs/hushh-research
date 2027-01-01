@@ -348,7 +348,8 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
         thread_id="thr-99",
     )
     assert created["status"] == "draft_saved"
-    assert created["draft_only"] is True
+    assert created["draft_only"] is False
+    assert created["allow_send"] is True
     assert created["sent"] is False
     assert created["draft_id"] == "r-brief-1"
     assert created["thread_id"] == "thr-99"
@@ -363,7 +364,8 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
         body="Refined reply for your review.",
     )
     assert updated["status"] == "draft_saved"
-    assert updated["draft_only"] is True
+    assert updated["draft_only"] is False
+    assert updated["allow_send"] is True
     assert updated["sent"] is False
     assert updated["proposal_id"].startswith("gmod_")
     assert updated["proposal_id"] != first_pid
@@ -783,7 +785,8 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
     )
     assert opened["status"] == "draft_opened"
     assert opened["sent"] is False
-    assert opened["draft_only"] is True
+    assert opened["draft_only"] is False
+    assert opened["allow_send"] is True
     pid = opened.get("proposal_id", "")
     assert pid.startswith("gmod_")
     assert opened["draft"]["proposalId"] == pid

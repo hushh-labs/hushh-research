@@ -341,22 +341,20 @@ async def draft_opened_result(
     )
 
     is_draft_only = bool(draft_only)
-    resolved_clarifications: set[str] = set()
-    if str(envelope.get("to") or "").strip():
-        resolved_clarifications.add("recipient")
-    if prefilled:
-        resolved_clarifications.add("subject_or_body")
+    # The editable Mail draft card collects and validates any missing To, Subject,
+    # or Body fields directly before sending. Missing fields must NOT set
+    # allow_send=False; only an explicit draft_only request removes Send/Schedule.
     affordances = resolve_card_affordances(
         resolve_tool_capability("open_gmail_email_draft"),
         SettledExecutionState(
             draft_only_requested=is_draft_only,
-            resolved_clarifications=frozenset(resolved_clarifications),
+            resolved_clarifications=frozenset({"recipient", "subject_or_body"}),
             supports_draft_save=True,
             send_label="Send",
             save_draft_label="Save draft",
         ),
     )
-    if not affordances.allow_send and is_draft_only:
+    if is_draft_only:
         return {
             "status": "draft_opened",
             "prefilled": prefilled,
@@ -380,7 +378,7 @@ async def draft_opened_result(
         "recipients": envelope["recipients"],
         "gmail_send": gmail_send,
         "draft_only": False,
-        "allow_send": affordances.allow_send,
+        "allow_send": True,
         "affordances": affordances.to_dict(),
         "message": draft_opened_message(gmail_send),
     }

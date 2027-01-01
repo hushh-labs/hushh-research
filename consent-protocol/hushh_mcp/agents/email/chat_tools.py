@@ -3370,6 +3370,27 @@ async def gmail_list_needs_reply(
     )
 
 
+def _offer_revision_token(offer: Any) -> str:
+    rev_fn = getattr(offer, "revision_token", None)
+    if callable(rev_fn):
+        return str(rev_fn() or "").strip()
+    return ""
+
+
+def _offer_account_id_at(offer: Any, ordinal: int) -> str:
+    fn = getattr(offer, "account_id_at", None)
+    if callable(fn):
+        return str(fn(ordinal) or "").strip()
+    return ""
+
+
+def _offer_thread_id_at(offer: Any, ordinal: int) -> str:
+    fn = getattr(offer, "thread_id_at", None)
+    if callable(fn):
+        return str(fn(ordinal) or "").strip()
+    return ""
+
+
 def _draft_revision_token(
     *,
     offer_revision: str,
@@ -3405,7 +3426,7 @@ async def open_gmail_reply_draft(
     follow_up: bool = False,
     primary_action: str = "send",
     scheduled_send_at: str = "",
-    draft_only: bool = False,
+    draft_only: bool | None = None,
     offer_revision: str = "",
 ) -> dict[str, Any]:
     """Open a source-bound editable reply, reply-all, or Sent follow-up draft to an email shown in chat.
@@ -3452,7 +3473,7 @@ async def open_gmail_reply_draft(
             "message": "Keep the reply within the supported size and try again.",
         }
 
-    is_draft_only = bool(draft_only)
+    is_draft_only = draft_only is True
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
@@ -3490,7 +3511,7 @@ async def open_gmail_reply_draft(
             "code": "stale_mail_offer",
             "message": "That email list expired. Search for the email again before replying.",
         }
-    current_offer_rev = offer.revision_token()
+    current_offer_rev = _offer_revision_token(offer)
     expected_rev = str(offer_revision or "").strip()
     if expected_rev and expected_rev != current_offer_rev:
         return {
@@ -3501,7 +3522,8 @@ async def open_gmail_reply_draft(
                 "List your mail again or confirm which email you want to reply to."
             ),
         }
-    if offer.ordinal_accounts and len(offer.ordinal_accounts) < ordinal:
+    ordinal_accounts = getattr(offer, "ordinal_accounts", None)
+    if ordinal_accounts and len(ordinal_accounts) < ordinal:
         return {
             "status": "clarification_required",
             "code": "ambiguous_mailbox_reference",
@@ -3550,7 +3572,7 @@ async def open_gmail_reply_draft(
                 reply_mode = "follow_up"
             else:
                 raise
-        expected_thread_id = offer.thread_id_at(ordinal)
+        expected_thread_id = _offer_thread_id_at(offer, ordinal)
         if expected_thread_id and source.thread_id and expected_thread_id != source.thread_id:
             return {
                 "status": "clarification_required",
@@ -3579,6 +3601,23 @@ async def open_gmail_reply_draft(
             "message": "I couldn't verify that email's reply details just now. Try again.",
         }
 
+    if draft_only is None:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            _is_target_draft_only_restricted,
+        )
+
+        if _is_target_draft_only_restricted(tool_context, thread_id=source.thread_id):
+            is_draft_only = True
+    if is_draft_only and cleaned_schedule:
+        return {
+            "status": "clarification_required",
+            "code": "draft_only_schedule_conflict",
+            "message": (
+                "Clarify whether you want an unsent draft only or a scheduled send "
+                "before I open the reply."
+            ),
+        }
+
     affordances = resolve_card_affordances(
         resolve_tool_capability("open_gmail_reply_draft"),
         SettledExecutionState(
@@ -3595,15 +3634,19 @@ async def open_gmail_reply_draft(
         scheduled_iso = ""
         scheduled_display = ""
 
-    mailbox_slot = offer.account_id_at(ordinal) or "default"
-    draft_rev = _draft_revision_token(
-        offer_revision=current_offer_rev,
-        mailbox=mailbox_slot,
-        account=source.account,
-        thread_id=source.thread_id,
-        message_id=source.message_id,
-        source_id=source_id,
-        draft_only=not allow_send,
+    mailbox_slot = _offer_account_id_at(offer, ordinal) or "default"
+    draft_rev = (
+        _draft_revision_token(
+            offer_revision=current_offer_rev,
+            mailbox=mailbox_slot,
+            account=source.account,
+            thread_id=source.thread_id,
+            message_id=source.message_id,
+            source_id=source_id,
+            draft_only=not allow_send,
+        )
+        if current_offer_rev or not allow_send
+        else ""
     )
     tool_context.state[_STATE_REPLY_DRAFT_BINDING] = {
         "offer_revision": current_offer_rev,
@@ -3627,13 +3670,22 @@ async def open_gmail_reply_draft(
             thread_id=source.thread_id,
             draft_revision=draft_rev,
         )
+    elif draft_only is False:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            clear_draft_only_restriction,
+        )
+
+        clear_draft_only_restriction(
+            tool_context,
+            thread_id=source.thread_id,
+        )
 
     cc_list = list(source.cc_list)
     payload: dict[str, Any] = {
         "kind": "gmail_reply_draft",
         "source_mail_ref": sealed_ref,
-        "offer_revision": current_offer_rev,
-        "draft_revision": draft_rev,
+        **({"offer_revision": current_offer_rev} if current_offer_rev else {}),
+        **({"draft_revision": draft_rev} if draft_rev else {}),
         "draft_only": not allow_send,
         "allow_send": allow_send,
         "affordances": affordances.to_dict(),
@@ -3672,8 +3724,8 @@ async def open_gmail_reply_draft(
         "status": "draft_opened",
         "source_mail_ref": sealed_ref,
         "source_id": source_id,
-        "offer_revision": current_offer_rev,
-        "draft_revision": draft_rev,
+        **({"offer_revision": current_offer_rev} if current_offer_rev else {}),
+        **({"draft_revision": draft_rev} if draft_rev else {}),
         "mailbox": mailbox_slot,
         "draft_only": not allow_send,
         "allow_send": allow_send,
@@ -3772,7 +3824,7 @@ async def open_gmail_forward_draft(
             "code": "stale_mail_offer",
             "message": "That email list expired. Search for the email again before forwarding.",
         }
-    current_offer_rev = offer.revision_token()
+    current_offer_rev = _offer_revision_token(offer)
     expected_rev = str(offer_revision or "").strip()
     if expected_rev and expected_rev != current_offer_rev:
         return {

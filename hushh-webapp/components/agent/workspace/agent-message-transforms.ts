@@ -681,9 +681,9 @@ export function getGmailEmailDraftPayload(
         ? rawAffordances.allow_send
         : undefined;
   const draftOnly =
-    rawResultRecord?.draft_only === true ||
     affordanceAllowSend === false ||
-    event.slots.draft_only === true;
+    event.slots.draft_only === true ||
+    (rawResultRecord?.draft_only === true && affordanceAllowSend !== true);
   const allowSend = draftOnly ? false : affordanceAllowSend;
   const rawDraftRecord =
     rawResultRecord?.draft &&

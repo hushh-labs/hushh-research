@@ -1671,6 +1671,218 @@ describe("EmailDraftCard", () => {
       expect(payload!.gmailSend).toBeNull();
       expect(payload!.scheduledSendAt).toBeUndefined();
       expect(payload!.initialDraft?.proposalId).toBeUndefined();
+
+      // (a) Normal complete email (draft_only=false, allow_send=true) keeps Send + proposalId.
+      const sendablePayload = getGmailEmailDraftPayload({
+        callId: "call-sendable-complete",
+        actionId: "gmail.draft",
+        slots: { request: "Email Pat about lunch" },
+        raw: {
+          toolName: "open_gmail_email_draft",
+          result: {
+            status: "draft_opened",
+            draft_only: false,
+            allow_send: true,
+            sent: false,
+            affordances: {
+              allow_send: true,
+              allow_save_draft: true,
+              rendered_actions: ["send", "save_draft"],
+            },
+            envelope: { to: "pat@example.com", cc: "", bcc: "" },
+            draft: {
+              instruction: "Email Pat about lunch",
+              to: "pat@example.com",
+              cc: "",
+              bcc: "",
+              subject: "Lunch",
+              body: "Noon tomorrow?",
+              proposalId: "gmod_sendable_pod_proposal_1234",
+            },
+            gmail_send: "ready",
+          },
+        },
+      });
+      expect(sendablePayload).not.toBeNull();
+      expect(sendablePayload!.draftOnly).toBeUndefined();
+      expect(sendablePayload!.allowSend).toBe(true);
+      expect(sendablePayload!.initialDraft?.proposalId).toBe("gmod_sendable_pod_proposal_1234");
+    });
+
+    it("keeps Send enabled across normal complete, missing-recipient, and missing-body cards", async () => {
+      const { getGmailEmailDraftPayload } = await import(
+        "@/components/agent/workspace/agent-message-transforms"
+      );
+
+      // (a) Normal complete email renders Send enabled immediately.
+      vi.mocked(EmailDeliveryService.prepare).mockResolvedValue({
+        actionId: "action-complete",
+        expiresAt: null,
+      });
+      vi.mocked(EmailDeliveryService.send).mockResolvedValue({
+        actionId: "action-complete",
+        messageId: "msg-complete",
+        threadId: null,
+        outcomeUnknown: false,
+      });
+      const completePayload = getGmailEmailDraftPayload({
+        callId: "call-complete",
+        actionId: "gmail.draft",
+        slots: { request: "Email Pat" },
+        raw: {
+          toolName: "open_gmail_email_draft",
+          result: {
+            status: "draft_opened",
+            draft_only: false,
+            allow_send: true,
+            affordances: {
+              allow_send: true,
+              allow_save_draft: true,
+              rendered_actions: ["send", "save_draft"],
+            },
+            envelope: { to: "pat@example.com", cc: "", bcc: "" },
+            draft: {
+              instruction: "Email Pat",
+              to: "pat@example.com",
+              cc: "",
+              bcc: "",
+              subject: "Sync",
+              body: "Are we still on for 3pm?",
+            },
+            gmail_send: "ready",
+          },
+        },
+      });
+      expect(completePayload!.draftOnly).toBeUndefined();
+      expect(completePayload!.allowSend).toBe(true);
+      const { unmount: unmountComplete } = render(
+        <EmailDraftCard
+          initialInstruction={completePayload!.instruction}
+          initialDraft={completePayload!.initialDraft ?? undefined}
+          draftOnly={Boolean(completePayload!.draftOnly)}
+          allowSend={completePayload!.allowSend}
+          gmailSend={completePayload!.gmailSend}
+          getAuth={getAuth}
+          onRequireVault={vi.fn()}
+          onDismiss={vi.fn()}
+          onSent={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId("one-email-draft-send")).toBeEnabled();
+      unmountComplete();
+
+      // (b) Opened without a recipient (draft_only=false): typing To enables and sends cleanly.
+      const missingToPayload = getGmailEmailDraftPayload({
+        callId: "call-missing-to",
+        actionId: "gmail.draft",
+        slots: { request: "Draft an email to my manager" },
+        raw: {
+          toolName: "open_gmail_email_draft",
+          result: {
+            status: "draft_opened",
+            draft_only: false,
+            allow_send: true,
+            affordances: {
+              allow_send: true,
+              allow_save_draft: true,
+              rendered_actions: ["send", "save_draft"],
+            },
+            envelope: { to: "", cc: "", bcc: "" },
+            draft: {
+              instruction: "Draft an email to my manager",
+              to: "",
+              cc: "",
+              bcc: "",
+              subject: "Weekly update",
+              body: "Here is this week's update.",
+            },
+            gmail_send: "ready",
+          },
+        },
+      });
+      expect(missingToPayload!.draftOnly).toBeUndefined();
+      expect(missingToPayload!.allowSend).toBe(true);
+
+      const onSent = vi.fn();
+      const { unmount: unmountMissingTo } = render(
+        <EmailDraftCard
+          initialInstruction={missingToPayload!.instruction}
+          initialDraft={missingToPayload!.initialDraft ?? undefined}
+          draftOnly={Boolean(missingToPayload!.draftOnly)}
+          allowSend={missingToPayload!.allowSend}
+          primaryAction={missingToPayload!.primaryAction}
+          gmailSend={missingToPayload!.gmailSend}
+          getAuth={getAuth}
+          onRequireVault={vi.fn()}
+          onDismiss={vi.fn()}
+          onSent={onSent}
+        />,
+      );
+      expect(screen.getByTestId("one-email-draft-card")).not.toHaveAttribute("data-draft-only");
+      const sendBtn = screen.getByTestId("one-email-draft-send");
+      expect(sendBtn).toBeInTheDocument();
+      fireEvent.change(screen.getByTestId("one-email-draft-to"), {
+        target: { value: "manager@example.com" },
+      });
+      expect(sendBtn).toBeEnabled();
+      fireEvent.click(sendBtn);
+      await waitFor(() => expect(EmailDeliveryService.send).toHaveBeenCalledTimes(1));
+      expect(EmailDeliveryService.prepare).toHaveBeenCalledWith(
+        expect.objectContaining({
+          draft: expect.objectContaining({ to: "manager@example.com" }),
+        }),
+      );
+      expect(onSent).toHaveBeenCalledTimes(1);
+      unmountMissingTo();
+
+      // (c) Opened without a body (draft_only=false): Send stays present and enabled once typed.
+      const missingBodyPayload = getGmailEmailDraftPayload({
+        callId: "call-missing-body",
+        actionId: "gmail.draft",
+        slots: { request: "Draft an email to Pat" },
+        raw: {
+          toolName: "open_gmail_email_draft",
+          result: {
+            status: "draft_opened",
+            draft_only: false,
+            allow_send: true,
+            affordances: {
+              allow_send: true,
+              allow_save_draft: true,
+              rendered_actions: ["send", "save_draft"],
+            },
+            envelope: { to: "pat@example.com", cc: "", bcc: "" },
+            draft: {
+              instruction: "Draft an email to Pat",
+              to: "pat@example.com",
+              cc: "",
+              bcc: "",
+              subject: "Hello",
+              body: "",
+            },
+            gmail_send: "ready",
+          },
+        },
+      });
+      expect(missingBodyPayload!.draftOnly).toBeUndefined();
+      expect(missingBodyPayload!.allowSend).toBe(true);
+      render(
+        <EmailDraftCard
+          initialInstruction={missingBodyPayload!.instruction}
+          initialDraft={missingBodyPayload!.initialDraft ?? undefined}
+          draftOnly={Boolean(missingBodyPayload!.draftOnly)}
+          allowSend={missingBodyPayload!.allowSend}
+          gmailSend={missingBodyPayload!.gmailSend}
+          getAuth={getAuth}
+          onRequireVault={vi.fn()}
+          onDismiss={vi.fn()}
+          onSent={vi.fn()}
+        />,
+      );
+      const bodyEditor = screen.getByTestId("one-email-draft-message");
+      bodyEditor.innerHTML = "Hi Pat, quick hello.";
+      fireEvent.input(bodyEditor);
+      expect(screen.getByTestId("one-email-draft-send")).toBeEnabled();
     });
   });
 });

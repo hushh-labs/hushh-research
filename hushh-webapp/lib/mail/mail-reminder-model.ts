@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AttentionItem, BriefPriority, BriefReminder, MailOrigin, PriorityLevel, UpdateItem } from "@/lib/mail/mail-brief-client";
+import { foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 /**
@@ -239,7 +240,7 @@ export function attentionAllowed(tasks: readonly TodoItem[], mailbox: Mailbox, n
  */
 export function visibleUpdates(updates: readonly UpdateItem[], tasks: readonly TodoItem[], mailbox: Mailbox): UpdateItem[] {
   const held = decisions(tasks, mailbox, "update");
-  return updates.filter((update) => {
+  return foldUpdateRepeats(updates).filter((update) => {
     const decision = held.get(update.id);
     if (!decision || decision.meta.stamp !== updateStamp(update)) return true;
     return !(decision.meta.state === "dismissed" && decision.task.status === "deleted");

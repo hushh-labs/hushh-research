@@ -2119,6 +2119,7 @@ async def open_gmail_email_draft(
     scheduled_send_at: str = "",
     another_email: bool | None = None,
     people_scope: PeopleScope = "inherit",
+    draft_only: bool | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -2196,10 +2197,33 @@ async def open_gmail_email_draft(
             }
         resolved_to = own_address = owner_addr
 
+    is_draft_only = draft_only is True
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
     cleaned_schedule = str(scheduled_send_at or "").strip()
+    if draft_only is None:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            is_revising_draft_only_compose_card,
+        )
+
+        if is_revising_draft_only_compose_card(
+            tool_context,
+            to=resolved_to,
+            another_email=another_email,
+        ):
+            is_draft_only = True
+    if is_draft_only and cleaned_schedule:
+        return {
+            "status": "clarification_required",
+            "code": "draft_only_schedule_conflict",
+            "message": (
+                "Clarify whether you want an unsent draft only or a scheduled send "
+                "before I open the email."
+            ),
+        }
+    if is_draft_only:
+        action_mode = "save_draft"
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -2232,6 +2256,9 @@ async def open_gmail_email_draft(
         payload["drive_file_id"] = file_id
     if action_mode != "send":
         payload["primary_action"] = action_mode
+    if is_draft_only:
+        payload["draft_only"] = True
+        payload["allow_send"] = False
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -2239,7 +2266,12 @@ async def open_gmail_email_draft(
         "kind": "prompt",
         "payload": payload,
     }
-    result = await draft_opened_result(user_id, envelope, prefilled=bool(body.strip()))
+    result = await draft_opened_result(
+        user_id,
+        envelope,
+        prefilled=bool(body.strip()),
+        draft_only=is_draft_only,
+    )
     # Transient live-only draft fields for the native SSE editable card;
     # external_read_projection replaces the entire tool response with a
     # redaction marker before durable session persistence.
@@ -2256,7 +2288,7 @@ async def open_gmail_email_draft(
     }
     if action_mode != "send":
         result["primary_action"] = action_mode
-        if action_mode == "save_draft":
+        if action_mode == "save_draft" and not is_draft_only:
             result["message"] = (
                 "An editable draft is open. It is saved only when the person reviews it "
                 "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
@@ -2271,6 +2303,7 @@ async def open_gmail_email_draft(
         )
     if (
         not file_id
+        and not is_draft_only
         and action_mode in {"send", "save_draft"}
         and not scheduled_iso
         and result.get("gmail_send") in {"ready", "unknown"}
@@ -2308,6 +2341,23 @@ async def open_gmail_email_draft(
                     "An editable draft is open. The person can tap Send on the card, or "
                     "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
                 )
+    elif is_draft_only:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            _safe_envelope_digest,
+            record_draft_only_restriction,
+        )
+
+        restricted_digest = _safe_envelope_digest(
+            to=result["draft"]["to"],
+            cc=result["draft"]["cc"],
+            bcc=result["draft"]["bcc"],
+            subject=result["draft"]["subject"],
+            body=result["draft"]["body"],
+        )
+        record_draft_only_restriction(
+            tool_context,
+            envelope_digest=restricted_digest,
+        )
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
         result["cleared"] = cleared

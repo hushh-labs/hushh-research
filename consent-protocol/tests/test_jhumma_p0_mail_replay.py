@@ -845,11 +845,12 @@ async def test_p0_7_draft_only_reply_uses_capability_contract_binds_revisions_an
         "hussh:timezone": "UTC",
         "temp:one_execution_surface": "typed_chat",
         "hussh:mail_read_offer": offer_dict,
-        # Pre-existing stale sendable proposal on an unsaved card must be stripped on draft_only!
+        # Pre-existing stale sendable proposal on the same thread must be stripped on draft_only!
         "hussh:mail_prepared_draft_proposals": {
             "gmod_stale_card_proposal_123456": {
                 "proposal_id": "gmod_stale_card_proposal_123456",
                 "draft_id": "",
+                "thread_id": "thr_2",
                 "envelope_sha256": "a" * 64,
                 "prepared_in": "inv-earlier",
             }
@@ -1143,3 +1144,727 @@ async def test_p0_4a_delegated_mail_read_saved_answer_reconciled_and_partial_fal
     assert delayed_res["coverage"]["may_be_partial"] is True
     assert delayed_res["structured"]["truncated"] is True
     assert "[Draft reply]" not in delayed_res["response"]
+
+
+def _make_reply_and_compose_harness(monkeypatch: pytest.MonkeyPatch):
+    """Shared deterministic harness for reply-draft + open_gmail_email_draft + send_prepared."""
+    from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.pending_email_draft import (
+        STATE_PENDING_EMAIL_DRAFT,
+        admit_pending_email_draft,
+    )
+    from hushh_mcp.services.pod_gmail_mailbox import envelope_sha256
+
+    gmail = _FakeGmail()
+    thread_map = {"msg_1": "thr_1", "msg_2": "thr_2"}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        mid = request.url.path.rsplit("/", 1)[-1]
+        tid = thread_map[mid]
+        sender = "Alice <alice@example.com>" if mid == "msg_1" else "Priya <priya@example.com>"
+        subj = "Thread one" if mid == "msg_1" else "Thread two"
+        body_bytes = json.dumps(
+            {
+                "id": mid,
+                "threadId": tid,
+                "internalDate": "1798815600000",
+                "labelIds": ["INBOX"],
+                "payload": {
+                    "headers": [
+                        {"name": "From", "value": sender},
+                        {"name": "To", "value": OWNER_EMAIL},
+                        {"name": "Subject", "value": subj},
+                        {"name": "Message-ID", "value": f"<{mid}@example.com>"},
+                    ]
+                },
+            }
+        ).encode("utf-8")
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=httpx.ByteStream(body_bytes),
+        )
+
+    transport = httpx.MockTransport(respond)
+    orig_read_reply = reply_source.read_reply_source
+
+    async def patched_read_reply(**kwargs: Any):
+        kwargs.setdefault(
+            "reader_factory", lambda **rk: GmailMetadataReader(transport=transport, **rk)
+        )
+        return await orig_read_reply(**kwargs)
+
+    sent_records: list[dict[str, Any]] = []
+    proposals: dict[str, dict[str, Any]] = {}
+    counter = {"n": 0}
+
+    class _StubPodActions:
+        async def propose_prepared_draft(
+            self,
+            *,
+            user_id: str,
+            draft_payload: dict[str, Any],
+            draft_id: str = "",
+            thread_id: str = "",
+            **_kwargs: Any,
+        ) -> dict[str, Any]:
+            counter["n"] += 1
+            pid = f"gmod_proposal_{counter['n']:020d}"
+            digest = envelope_sha256(
+                to=draft_payload.get("to") or "",
+                cc=draft_payload.get("cc") or "",
+                bcc=draft_payload.get("bcc") or "",
+                subject=str(draft_payload.get("subject") or ""),
+                body=str(draft_payload.get("body") or ""),
+                thread_id=thread_id,
+            )
+            proposals[pid] = {
+                "proposal_id": pid,
+                "to": str(draft_payload.get("to") or ""),
+                "subject": str(draft_payload.get("subject") or ""),
+                "draft_id": draft_id,
+                "thread_id": thread_id,
+                "envelope_sha256": digest,
+            }
+            return {"proposal_id": pid, "envelope_sha256": digest}
+
+        async def confirm_prepared_draft_send(
+            self,
+            *,
+            user_id: str,
+            proposal_id: str,
+            expected_envelope_sha256: str | None = None,
+        ) -> dict[str, Any]:
+            rec = proposals[proposal_id]
+            assert expected_envelope_sha256 == rec["envelope_sha256"]
+            sent_records.append(dict(rec))
+            return {
+                "status": "sent",
+                "to": rec["to"],
+                "subject": rec["subject"],
+            }
+
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: gmail)
+    monkeypatch.setattr(reply_source, "read_reply_source", patched_read_reply)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.workspace_mcp_tools._owner", AsyncMock(return_value=OWNER)
+    )
+    monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
+    monkeypatch.setattr(
+        email_draft_tool,
+        "active_connections",
+        AsyncMock(
+            return_value=[
+                {"email": "bob@example.com", "display_name": "Bob"},
+                {"email": "alex@example.com", "display_name": "Alex"},
+                {"email": "priya@example.com", "display_name": "Priya"},
+                {"email": "sam@example.com", "display_name": "Sam"},
+                {"email": "alice@example.com", "display_name": "Alice"},
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_gmail_mailbox.pod_mailbox_actions", lambda: _StubPodActions()
+    )
+
+    offer_dict = make_mail_read_offer(
+        {
+            "account": "sub-owner-1",
+            "mailbox": "inbox",
+            "message_ids": ["msg_1", "msg_2"],
+            "thread_ids": ["thr_1", "thr_2"],
+        },
+        owner_id=OWNER,
+        conversation_id="conv-p0-7-scope",
+    )
+    assert offer_dict is not None
+    state: dict[str, Any] = {
+        "hussh:user_id": OWNER,
+        "hussh:conversation_id": "conv-p0-7-scope",
+        "hussh:timezone": "UTC",
+        "temp:one_execution_surface": "typed_chat",
+        "temp:hussh:email_draft_envelope": True,
+        "hussh:mail_read_offer": offer_dict,
+    }
+    ctx = SimpleNamespace(invocation_id="inv-1", state=state)
+
+    def show_card(card: dict[str, Any] | None) -> None:
+        if card is None:
+            state.pop(STATE_PENDING_EMAIL_DRAFT, None)
+        else:
+            state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
+                {"pendingEmailDraft": card}
+            )
+
+    return SimpleNamespace(
+        agent_tree=agent_tree,
+        ctx=ctx,
+        state=state,
+        sent=sent_records,
+        show_card=show_card,
+    )
+
+
+@pytest.mark.asyncio
+async def test_p0_7_draft_only_reply_on_t1_does_not_block_new_sendable_email_while_t1_stays_blocked(
+    monkeypatch,
+):
+    """Regression A: draft-only reply on t1 never taints a later sendable email while t1 stays blocked."""
+    h = _make_reply_and_compose_harness(monkeypatch)
+
+    # Turn 1: draft-only reply on thread thr_1.
+    reply_t1 = await chat_tools.open_gmail_reply_draft(
+        ordinal=1,
+        body="Hi Alice, drafting this for review only.",
+        tool_context=h.ctx,
+        draft_only=True,
+    )
+    assert reply_t1["status"] == "draft_opened"
+    assert reply_t1["draft_only"] is True
+    assert reply_t1["allow_send"] is False
+    assert reply_t1["affordances"]["rendered_actions"] == ["save_draft"]
+    assert h.state["hussh:mail_reply_draft_binding"]["thread_id"] == "thr_1"
+    assert h.state["hussh:mail_reply_draft_binding"]["draft_only"] is True
+
+    # Turn 2: open a brand-new sendable email to someone else (Bob, unsaved card, draft_id="").
+    h.ctx.invocation_id = "inv-2"
+    bob_draft = await h.agent_tree.open_gmail_email_draft(
+        request="Email Bob about lunch",
+        tool_context=h.ctx,
+        to="bob@example.com",
+        subject="Lunch tomorrow",
+        body="Hi Bob, want to grab lunch at noon?",
+    )
+    assert bob_draft["status"] == "draft_opened"
+    assert bob_draft["allow_send"] is True
+    assert bob_draft["affordances"]["allow_send"] is True
+    bob_pid = bob_draft["proposal_id"]
+    assert bob_pid.startswith("gmod_")
+
+    # Verify Bob's unsaved proposal is NOT restricted by t1's mail_reply_draft_binding.
+    bob_entry = h.state["hussh:mail_prepared_draft_proposals"][bob_pid]
+    assert (
+        workspace_tools._is_draft_only_restricted(
+            h.ctx,
+            proposal_id=bob_pid,
+            entry=bob_entry,
+            explicit_draft_only=False,
+        )
+        is False
+    )
+
+    # Turn 3: user has Bob's card on screen and types "send it" (omitted proposal_id) -> sends!
+    h.ctx.invocation_id = "inv-3"
+    h.show_card(
+        {
+            "to": "bob@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Lunch tomorrow",
+            "body": "Hi Bob, want to grab lunch at noon?",
+            "proposalId": bob_pid,
+            "sourceBound": False,
+        }
+    )
+    sent_bob = await workspace_tools.gmail_manage_drafts(h.ctx, action="send_prepared")
+    assert sent_bob["status"] == "sent"
+    assert sent_bob["to"] == "bob@example.com"
+    assert [row["to"] for row in h.sent] == ["bob@example.com"]
+
+    # Thread thr_1 ITSELF remains blocked (both via reply card on screen and via a thr_1 proposal).
+    h.ctx.invocation_id = "inv-4"
+    h.show_card(
+        {
+            "to": "alice@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Re: Thread one",
+            "body": "Hi Alice, drafting this for review only.",
+            "sourceBound": True,
+            "sourceMailRef": reply_t1["source_mail_ref"],
+        }
+    )
+    blocked_t1_screen = await workspace_tools.gmail_manage_drafts(h.ctx, action="send_prepared")
+    assert blocked_t1_screen["status"] == "blocked"
+    assert blocked_t1_screen["code"] == "EMAIL_DRAFT_ONLY_RESTRICTION"
+    assert blocked_t1_screen["allow_send"] is False
+
+    h.state["hussh:mail_prepared_draft_proposals"] = {
+        "gmod_t1_stale_proposal_12345678": {
+            "proposal_id": "gmod_t1_stale_proposal_12345678",
+            "draft_id": "",
+            "thread_id": "thr_1",
+            "envelope_sha256": "d" * 64,
+            "prepared_in": "inv-earlier",
+        }
+    }
+    blocked_t1_prop = await workspace_tools.gmail_manage_drafts(
+        h.ctx,
+        action="send_prepared",
+        proposal_id="gmod_t1_stale_proposal_12345678",
+    )
+    assert blocked_t1_prop["status"] == "blocked"
+    assert blocked_t1_prop["code"] == "EMAIL_DRAFT_ONLY_RESTRICTION"
+    assert blocked_t1_prop["allow_send"] is False
+    assert [row["to"] for row in h.sent] == ["bob@example.com"]
+
+
+@pytest.mark.asyncio
+async def test_p0_7_draft_only_reply_without_draft_id_preserves_earlier_sendable_email_proposal(
+    monkeypatch,
+):
+    """Regression B: opening draft-only reply B without draft_id preserves earlier sendable email A."""
+    h = _make_reply_and_compose_harness(monkeypatch)
+
+    # Turn 1: open sendable email A first (unsaved card, draft_id="").
+    email_a = await h.agent_tree.open_gmail_email_draft(
+        request="Email Alex about dinner",
+        tool_context=h.ctx,
+        to="alex@example.com",
+        subject="Dinner Friday",
+        body="Hi Alex, does 7pm work on Friday?",
+    )
+    assert email_a["status"] == "draft_opened"
+    assert email_a["allow_send"] is True
+    pid_a = email_a["proposal_id"]
+    assert pid_a.startswith("gmod_")
+    assert pid_a in h.state["hussh:mail_prepared_draft_proposals"]
+
+    # Turn 2: open draft-only reply B on thread thr_2 (no draft_id) AND direct record call without draft_id.
+    h.ctx.invocation_id = "inv-2"
+    reply_b = await chat_tools.open_gmail_reply_draft(
+        ordinal=2,
+        body="Hi Priya, holding this reply as draft only.",
+        tool_context=h.ctx,
+        draft_only=True,
+    )
+    assert reply_b["status"] == "draft_opened"
+    assert reply_b["draft_only"] is True
+    assert reply_b["allow_send"] is False
+    assert reply_b["affordances"]["rendered_actions"] == ["save_draft"]
+
+    # Direct restriction without draft_id on another thread also leaves email A intact.
+    workspace_tools.record_draft_only_restriction(h.ctx, thread_id="thr_3")
+    assert pid_a in h.state["hussh:mail_prepared_draft_proposals"]
+
+    # Turn 3a: with draft-only reply B on screen, typing "send it" (no proposal_id) blocks reply B
+    # and NEVER accidentally dispatches email A.
+    h.ctx.invocation_id = "inv-3"
+    h.show_card(
+        {
+            "to": "priya@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Re: Thread two",
+            "body": "Hi Priya, holding this reply as draft only.",
+            "sourceBound": True,
+            "sourceMailRef": reply_b["source_mail_ref"],
+        }
+    )
+    blocked_b = await workspace_tools.gmail_manage_drafts(h.ctx, action="send_prepared")
+    assert blocked_b["status"] == "blocked"
+    assert blocked_b["code"] == "EMAIL_DRAFT_ONLY_RESTRICTION"
+    assert blocked_b["allow_send"] is False
+    assert h.sent == []
+
+    # Turn 3b: with email A on screen, typing "send it" sends email A cleanly!
+    h.show_card(
+        {
+            "to": "alex@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Dinner Friday",
+            "body": "Hi Alex, does 7pm work on Friday?",
+            "proposalId": pid_a,
+            "sourceBound": False,
+        }
+    )
+    sent_a = await workspace_tools.gmail_manage_drafts(h.ctx, action="send_prepared")
+    assert sent_a["status"] == "sent"
+    assert sent_a["proposal_id"] == pid_a
+    assert sent_a["to"] == "alex@example.com"
+    assert [row["to"] for row in h.sent] == ["alex@example.com"]
+
+    # Turn 3c: draft-only reply B remains blocked after email A is sent.
+    h.show_card(None)
+    still_blocked_b = await workspace_tools.gmail_manage_drafts(h.ctx, action="send_prepared")
+    assert still_blocked_b["status"] == "blocked"
+    assert still_blocked_b["code"] == "EMAIL_DRAFT_ONLY_RESTRICTION"
+    assert still_blocked_b["allow_send"] is False
+
+
+@pytest.mark.asyncio
+async def test_p0_7_open_gmail_email_draft_missing_fields_draft_only_and_schedule_conflict(
+    monkeypatch,
+):
+    """Combined-tree invariants: missing fields stay sendable, draft_only aligns affordances, schedule conflicts clarify."""
+    h = _make_reply_and_compose_harness(monkeypatch)
+
+    # 1. Missing recipient/body with draft_only=False MUST keep allow_send=True in both top-level and affordances.
+    missing_direct = await email_draft_tool.draft_opened_result(
+        OWNER,
+        {"to": "", "cc": "", "bcc": "", "recipients": []},
+        prefilled=False,
+        draft_only=False,
+    )
+    assert missing_direct["status"] == "draft_opened"
+    assert missing_direct["draft_only"] is False
+    assert missing_direct["allow_send"] is True
+    assert missing_direct["affordances"]["allow_send"] is True
+    assert "send" in missing_direct["affordances"]["rendered_actions"]
+
+    missing_opened = await h.agent_tree.open_gmail_email_draft(
+        request="Draft an email to my manager",
+        tool_context=h.ctx,
+        to="",
+        subject="Weekly status",
+        body="",
+    )
+    assert missing_opened["status"] == "draft_opened"
+    assert missing_opened["draft_only"] is False
+    assert missing_opened["allow_send"] is True
+    assert missing_opened["affordances"]["allow_send"] is True
+    assert "send" in missing_opened["affordances"]["rendered_actions"]
+
+    # 2. open_gmail_email_draft(..., draft_only=True) passes draft_only into draft_opened_result
+    # so top-level and affordances agree 100% and no sendable proposal is minted.
+    draft_only_opened = await h.agent_tree.open_gmail_email_draft(
+        request="Draft a note to Priya without sending",
+        tool_context=h.ctx,
+        to="priya@example.com",
+        subject="Draft note",
+        body="Hi Priya, holding this as a draft.",
+        draft_only=True,
+    )
+    assert draft_only_opened["status"] == "draft_opened"
+    assert draft_only_opened["draft_only"] is True
+    assert draft_only_opened["allow_send"] is False
+    assert draft_only_opened["primary_action"] == "save_draft"
+    assert draft_only_opened["gmail_send"] is None
+    assert draft_only_opened["affordances"]["allow_send"] is False
+    assert draft_only_opened["affordances"]["rendered_actions"] == ["save_draft"]
+    assert "proposal_id" not in draft_only_opened
+    assert "proposalId" not in draft_only_opened["draft"]
+
+    # Attempting typed send_prepared on that draft-only compose card is blocked.
+    h.ctx.invocation_id = "inv-try-send-draft-only"
+    h.show_card(
+        {
+            "to": "priya@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Draft note",
+            "body": "Hi Priya, holding this as a draft.",
+            "sourceBound": False,
+        }
+    )
+    blocked = await workspace_tools.gmail_manage_drafts(h.ctx, action="send_prepared")
+    assert blocked["status"] == "blocked"
+    assert blocked["code"] == "EMAIL_DRAFT_ONLY_RESTRICTION"
+    assert blocked["allow_send"] is False
+
+    # 3. Contradictory draft_only=True + scheduled_send_at asks for clarification (matching reply tool).
+    h.state.pop("hussh:pending_directive:gmail_email_draft", None)
+    conflict = await h.agent_tree.open_gmail_email_draft(
+        request="Draft only and schedule for tomorrow morning",
+        tool_context=h.ctx,
+        to="priya@example.com",
+        subject="Schedule conflict",
+        body="Hi Priya,",
+        draft_only=True,
+        scheduled_send_at="2027-01-02T09:00:00",
+    )
+    assert conflict["status"] == "clarification_required"
+    assert conflict["code"] == "draft_only_schedule_conflict"
+    assert "hussh:pending_directive:gmail_email_draft" not in h.state
+
+
+@pytest.mark.asyncio
+async def test_p0_7_editing_restricted_draft_preserves_draft_only_without_lifting(monkeypatch):
+    """Body/subject edits that omit draft_only MUST preserve draft_only=True while leaving unrelated drafts sendable."""
+    h = _make_reply_and_compose_harness(monkeypatch)
+
+    class _StubMutableDraftService:
+        async def create_draft(self, **kwargs: Any) -> dict[str, Any]:
+            return {
+                "status": "draft_saved",
+                "draft_only": True,
+                "sent": False,
+                "draft_id": "draft-edit-42",
+                "thread_id": kwargs.get("thread_id") or "thr-edit-42",
+                "to": kwargs.get("to") or "",
+                "subject": kwargs.get("subject") or "",
+            }
+
+        async def list_drafts(self, **kwargs: Any) -> dict[str, Any]:
+            return {
+                "status": "ok",
+                "draft_ids": ["draft-edit-42"],
+                "draft_versions": {"draft-edit-42": "v1"},
+            }
+
+        async def update_draft(self, **kwargs: Any) -> dict[str, Any]:
+            return {
+                "status": "draft_saved",
+                "draft_only": True,
+                "sent": False,
+                "draft_id": kwargs["draft_id"],
+                "thread_id": "thr-edit-42",
+                "to": kwargs.get("to") or "priya@example.com",
+                "subject": kwargs.get("subject") or "Draft note",
+                "_prepared": {
+                    "body": kwargs.get("body") or "Edited body text.",
+                    "cc": "",
+                    "bcc": "",
+                },
+            }
+
+    monkeypatch.setattr(
+        workspace_tools,
+        "get_gmail_labels_drafts_settings_service",
+        lambda: _StubMutableDraftService(),
+    )
+
+    # Open unrelated sendable email A first.
+    email_a = await h.agent_tree.open_gmail_email_draft(
+        request="Email Alex",
+        tool_context=h.ctx,
+        to="alex@example.com",
+        subject="Dinner",
+        body="See you at 7pm.",
+    )
+    assert email_a["draft_only"] is False
+    assert email_a["allow_send"] is True
+    assert email_a["sent"] is False
+    pid_a = email_a["proposal_id"]
+
+    # Save draft-only draft B in Gmail Drafts.
+    h.ctx.invocation_id = "inv-create-restricted"
+    created = await workspace_tools.gmail_manage_drafts(
+        h.ctx,
+        action="create",
+        to="priya@example.com",
+        subject="Draft note",
+        body="First version.",
+        draft_only=True,
+    )
+    assert created["draft_only"] is True
+    assert created["allow_send"] is False
+    assert "proposal_id" not in created
+    assert pid_a in h.state["hussh:mail_prepared_draft_proposals"]
+
+    # Body-only edit via gmail_manage_drafts(action="update") WITHOUT passing draft_only MUST keep restriction!
+    await workspace_tools.gmail_manage_drafts(h.ctx, action="list")
+    h.ctx.invocation_id = "inv-body-edit"
+    edited = await workspace_tools.gmail_manage_drafts(
+        h.ctx,
+        action="update",
+        ordinal=1,
+        body="Shortened body only.",
+    )
+    assert edited["draft_only"] is True
+    assert edited["allow_send"] is False
+    assert edited["affordances"]["allow_send"] is False
+    assert "proposal_id" not in edited
+    assert pid_a in h.state["hussh:mail_prepared_draft_proposals"]
+
+    # Body-only revision on a draft-only reply thread (omitting draft_only) also preserves draft_only=True!
+    reply_v1 = await chat_tools.open_gmail_reply_draft(
+        ordinal=2,
+        body="First draft reply.",
+        tool_context=h.ctx,
+        draft_only=True,
+    )
+    assert reply_v1["draft_only"] is True
+    assert reply_v1["allow_send"] is False
+    reply_v2 = await chat_tools.open_gmail_reply_draft(
+        ordinal=2,
+        body="Shorter draft reply.",
+        tool_context=h.ctx,
+    )
+    assert reply_v2["draft_only"] is True
+    assert reply_v2["allow_send"] is False
+    assert reply_v2["affordances"]["rendered_actions"] == ["save_draft"]
+
+    # Body-only revision on an open draft-only compose card (omitting draft_only) preserves draft_only=True!
+    compose_v1 = await h.agent_tree.open_gmail_email_draft(
+        request="Draft note to Sam without sending",
+        tool_context=h.ctx,
+        to="sam@example.com",
+        subject="Contract notes",
+        body="First version for Sam.",
+        draft_only=True,
+    )
+    assert compose_v1["draft_only"] is True
+    assert compose_v1["allow_send"] is False
+    h.show_card(
+        {
+            "to": "sam@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Contract notes",
+            "body": "First version for Sam.",
+            "sourceBound": False,
+        }
+    )
+    compose_v2 = await h.agent_tree.open_gmail_email_draft(
+        request="Make the body shorter",
+        tool_context=h.ctx,
+        to="sam@example.com",
+        subject="Contract notes",
+        body="Shorter version for Sam.",
+    )
+    assert compose_v2["draft_only"] is True
+    assert compose_v2["allow_send"] is False
+    assert "proposal_id" not in compose_v2
+
+    # Unrelated sendable email A is STILL intact and sendable by typing!
+    h.ctx.invocation_id = "inv-send-a"
+    h.show_card(
+        {
+            "to": "alex@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Dinner",
+            "body": "See you at 7pm.",
+            "proposalId": pid_a,
+            "sourceBound": False,
+        }
+    )
+    sent_a = await workspace_tools.gmail_manage_drafts(h.ctx, action="send_prepared")
+    assert sent_a["status"] == "sent"
+    assert sent_a["to"] == "alex@example.com"
+
+    # Explicit draft_only=False on draft-edit-42 lifts ONLY draft-edit-42 and mints a sendable proposal.
+    h.ctx.invocation_id = "inv-explicit-send-enable"
+    await workspace_tools.gmail_manage_drafts(h.ctx, action="list")
+    unlocked = await workspace_tools.gmail_manage_drafts(
+        h.ctx,
+        action="update",
+        ordinal=1,
+        body="Approved to send now.",
+        draft_only=False,
+    )
+    assert unlocked["draft_only"] is False
+    assert unlocked["allow_send"] is True
+    assert unlocked["sent"] is False
+    assert unlocked["proposal_id"].startswith("gmod_")
+
+
+@pytest.mark.asyncio
+async def test_p0_7_native_chat_output_projects_sendable_and_restricted_drafts_and_opaque_revisions(
+    monkeypatch,
+):
+    """Verify full event projection through encode_native_chat_output for normal, incomplete, and draft-only cards."""
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+
+    h = _make_reply_and_compose_harness(monkeypatch)
+
+    def _project(tool_name: str, tool_result: dict[str, Any]) -> dict[str, Any]:
+        ev = Event(
+            id=f"ev-{tool_name}",
+            invocation_id="inv-proj",
+            author="one",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id="call-proj",
+                            name=tool_name,
+                            response=tool_result,
+                        )
+                    )
+                ],
+            ),
+        )
+        raw_frame = encode_native_chat_output(ev).decode("utf-8")
+        data_line = next(line for line in raw_frame.splitlines() if line.startswith("data: "))
+        frame = json.loads(data_line.removeprefix("data: "))
+        return frame["content"]["parts"][0]["functionResponse"]["response"]
+
+    # (a) Normal complete email: draft_only=False, allow_send=True, proposalId preserved, NEVER marked draft_only.
+    complete_email = await h.agent_tree.open_gmail_email_draft(
+        request="Email Bob about Friday",
+        tool_context=h.ctx,
+        to="bob@example.com",
+        subject="Friday sync",
+        body="See you at 2pm.",
+    )
+    assert complete_email["draft_only"] is False
+    assert complete_email["allow_send"] is True
+    assert complete_email["sent"] is False
+    proj_complete = _project("open_gmail_email_draft", complete_email)
+    assert proj_complete.get("draft_only") is not True
+    assert proj_complete.get("allow_send") is not False
+    assert proj_complete["gmail_send"] == "ready"
+    assert proj_complete["draft"]["proposalId"] == complete_email["proposal_id"]
+
+    # (b) Missing recipient & (c) missing body: neither marks draft_only or allow_send=False.
+    no_to = await h.agent_tree.open_gmail_email_draft(
+        request="Draft to my manager",
+        tool_context=h.ctx,
+        to="",
+        subject="Update",
+        body="Ready once addressed.",
+    )
+    assert no_to["draft_only"] is False and no_to["allow_send"] is True
+    proj_no_to = _project("open_gmail_email_draft", no_to)
+    assert proj_no_to.get("draft_only") is not True
+    assert proj_no_to.get("allow_send") is not False
+
+    no_body = await h.agent_tree.open_gmail_email_draft(
+        request="Draft to Bob",
+        tool_context=h.ctx,
+        to="bob@example.com",
+        subject="Quick note",
+        body="",
+    )
+    assert no_body["draft_only"] is False and no_body["allow_send"] is True
+    proj_no_body = _project("open_gmail_email_draft", no_body)
+    assert proj_no_body.get("draft_only") is not True
+    assert proj_no_body.get("allow_send") is not False
+
+    # (d) Explicit draft_only=True compose card: projected with draft_only=True, allow_send=False, no gmail_send/proposalId.
+    restricted_email = await h.agent_tree.open_gmail_email_draft(
+        request="Draft to Priya, do not send",
+        tool_context=h.ctx,
+        to="priya@example.com",
+        subject="Draft only",
+        body="Hold in drafts.",
+        draft_only=True,
+    )
+    proj_restricted = _project("open_gmail_email_draft", restricted_email)
+    assert proj_restricted["draft_only"] is True
+    assert proj_restricted["allow_send"] is False
+    assert proj_restricted["primary_action"] == "save_draft"
+    assert "gmail_send" not in proj_restricted
+    assert "proposalId" not in proj_restricted["draft"]
+
+    # (e) Reply drafts preserve opaque string offer_revision (off_...) and draft_revision (drf_...).
+    normal_reply = await chat_tools.open_gmail_reply_draft(
+        ordinal=1,
+        body="Sounds good, Alice!",
+        tool_context=h.ctx,
+    )
+    proj_normal_reply = _project("open_gmail_reply_draft", normal_reply)
+    assert proj_normal_reply["offer_revision"].startswith("off_")
+    assert proj_normal_reply["draft_revision"].startswith("drf_")
+    assert proj_normal_reply.get("draft_only") is not True
+    assert proj_normal_reply.get("allow_send") is not False
+
+    restricted_reply = await chat_tools.open_gmail_reply_draft(
+        ordinal=2,
+        body="Draft reply for Priya only.",
+        tool_context=h.ctx,
+        draft_only=True,
+    )
+    proj_restricted_reply = _project("open_gmail_reply_draft", restricted_reply)
+    assert proj_restricted_reply["offer_revision"].startswith("off_")
+    assert proj_restricted_reply["draft_revision"].startswith("drf_")
+    assert proj_restricted_reply["draft_only"] is True
+    assert proj_restricted_reply["allow_send"] is False
+    assert proj_restricted_reply["primary_action"] == "save_draft"

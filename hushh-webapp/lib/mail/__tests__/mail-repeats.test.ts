@@ -40,8 +40,8 @@ const ask = (id: string, title: string, over: Partial<AttentionItem> = {}): Atte
   ...over,
 });
 
-describe("Single authoritative server grouping parity (no divergent client-side re-folding)", () => {
-  it("preserves server-projected update rows 1:1 without fuzzy title/word folding", () => {
+describe("Mail repeat grouping parity", () => {
+  it("folds differently-worded repeat update notices while keeping distinct amounts separate", () => {
     const serverRows = [
       update("a", "Google Account access granted to Hushh", "Google reports that Hushh was allowed access to some of your Google Account data.", { on: "2026-12-05", repeatCount: 2 }),
       update("b", "Linked Google Account security alert", "Google reports that Hushh was granted access to your linked Google account.", { on: "2026-12-06" }),
@@ -51,9 +51,10 @@ describe("Single authoritative server grouping parity (no divergent client-side 
     const snapshot = [...serverRows];
     const out = foldUpdateRepeats(serverRows);
 
-    expect(out).toEqual(serverRows);
-    expect(out).not.toBe(serverRows);
-    expect(out[0]!.repeatCount).toBe(2);
+    expect(out).toHaveLength(3);
+    expect(out[0]).toMatchObject({ id: "a", repeatCount: 3 });
+    expect(out[1]!.id).toBe("c");
+    expect(out[2]!.id).toBe("d");
     expect(serverRows).toEqual(snapshot);
   });
 
