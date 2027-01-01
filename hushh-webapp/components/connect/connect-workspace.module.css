@@ -564,7 +564,7 @@
 }
 /* Keep the shell's 44px hit box. Transparent block borders leave a 36px
    face, with the same 12px inset for text and icon-plus-label actions. */
-.workspace :global(button.ui-text-compact-button-label:not([data-relationship])),
+.workspace :global(button.ui-text-compact-button-label:not([data-relationship]):not([data-circle-pill-action])),
 .actions button,
 .filters button,
 .directoryTrigger,

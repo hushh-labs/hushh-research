@@ -3149,21 +3149,26 @@ export function CircleDetailFlow({
                         {inviteCode.code}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <div className="grid w-full grid-cols-2 gap-2.5">
                       <Button
                         type="button"
                         variant="outline"
-                        size="action"
-                        className="border border-[#D1D1D6] bg-white text-foreground dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)]"
+                        size="compact"
+                        data-connect-role="action"
+                        data-circle-pill-action=""
+                        className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-foreground shadow-none hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
                         disabled={busy}
                         onClick={() => void copyInviteCode(inviteCode.code)}
                       >
-                        <Copy className="h-4 w-4" />
+                        <Copy className="size-4 shrink-0" />
                         {codeCopied ? "Copied" : "Copy code"}
                       </Button>
                       <Button
                         type="button"
-                        size="action"
+                        size="compact"
+                        data-connect-role="action"
+                        data-circle-pill-action=""
+                        className="h-11 min-h-11 w-full rounded-full border border-transparent text-white shadow-none"
                         disabled={busy}
                         onClick={() =>
                           void onShareCode(circle, inviteCode.code)
@@ -3171,22 +3176,26 @@ export function CircleDetailFlow({
                       >
                         <Share2
                           inheritColor
-                          className="h-4 w-4 text-white"
+                          className="size-4 shrink-0 text-white"
                         />
                         Share invite
                       </Button>
-                      {canRotateInviteCode ? (
+                    </div>
+                    {canRotateInviteCode ? (
+                      <div className="flex justify-center">
                         <Button
                           type="button"
                           variant="text"
-                          size="action"
+                          size="compact"
+                          data-connect-role="action"
+                          className="h-9 min-h-9 rounded-full px-3"
                           disabled={busy}
                           onClick={() => setReplaceCodeConfirmOpen(true)}
                         >
                           Replace code
                         </Button>
-                      ) : null}
-                    </div>
+                      </div>
+                    ) : null}
                   </>
                 ) : inviteCodeNeedsOwnerRotation && !canRotateInviteCode ? (
                   <div className="py-2 text-center">
@@ -3246,18 +3255,23 @@ export function CircleDetailFlow({
 
           {canStartChat || canInviteMembers ? (
             <div
-              className="flex flex-wrap items-center justify-center gap-3"
+              className={cn(
+                "grid w-full gap-3",
+                canStartChat && canInviteMembers ? "grid-cols-2" : "grid-cols-1",
+              )}
               data-testid="one-location-circle-top-actions"
             >
               {canStartChat ? (
                 <Button
                   type="button"
-                  size="prominent"
-                  className="h-11 min-h-11 min-w-[160px] rounded-full px-6 text-[14px] font-semibold"
+                  size="compact"
+                  data-connect-role="action"
+                  data-circle-pill-action=""
+                  className="h-11 min-h-11 w-full rounded-full border border-transparent text-white shadow-none"
                   onClick={() => onStartChat?.(circle)}
                   data-testid="one-location-circle-start-chat"
                 >
-                  <MessageCircle className="h-4 w-4 text-white" />
+                  <MessageCircle className="size-4 shrink-0 text-white" />
                   Start Chat
                 </Button>
               ) : null}
@@ -3265,7 +3279,10 @@ export function CircleDetailFlow({
                 <AddPeopleAction
                   onClick={openPeopleSheet}
                   disabled={busy}
-                  className="h-11 min-h-11 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-foreground hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+                  iconSize={16}
+                  data-connect-role="action"
+                  data-circle-pill-action=""
+                  className="ui-text-compact-button-label h-11 min-h-11 w-full justify-center gap-2 rounded-full border border-[#D1D1D6] bg-white px-4 text-foreground shadow-none hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
                   data-testid="one-location-circle-add-people-row"
                 />
               ) : null}
@@ -3691,7 +3708,7 @@ export function CircleDetailFlow({
                   data-connect-role="action"
                   className={cn(CARD_SURFACE, CIRCLE_DESTRUCTIVE_ACTION)}
                 >
-                  <Trash2 inheritColor className="h-4 w-4" />
+                  <Trash2 inheritColor className="size-4 shrink-0" />
                   Delete circle
                 </Button>
               </AlertDialogTrigger>
