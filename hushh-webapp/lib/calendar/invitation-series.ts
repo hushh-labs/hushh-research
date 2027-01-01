@@ -17,6 +17,24 @@ export function canAnswerSeries(event: CalendarInvitation, review: Review | unde
   return Boolean(event.series_available && review?.rows.some(row => canReviewInvitation(event, row)));
 }
 
+/**
+ * How one tap can answer more than one date of this invitation, or null when it can't.
+ *
+ * "review" is the signed row of the list. It can't accept while a calendar is unread, and only the first
+ * date of a Maybe series is signed. "meeting" is the door the Schedule uses, which answers from any date.
+ * An agent that can't answer "This and following" does not have that door yet.
+ */
+export function seriesDoor(event: CalendarInvitation, answer: Decision, list: { events: readonly CalendarInvitation[]; complete: boolean; review: Review | undefined }): "review" | "meeting" | null {
+  if (canAnswerSeries(event, list.review)) {
+    if (answer !== "accepted" || list.complete) return "review";
+    return event.following_available ? "meeting" : null;
+  }
+  const signed = event.response_status === "tentative" && event.can_respond && event.recurring_event_id && list.events.some(other =>
+    other.calendar_id === event.calendar_id && other.recurring_event_id === event.recurring_event_id
+    && other.response_status === "tentative" && other.following_available && canAnswerSeries(other, list.review));
+  return signed ? "meeting" : null;
+}
+
 export function reviewExpired(review: Review, now: number): boolean {
   return now - Number(review.card.split(".")[0]) * 1000 > FRESH_FOR_MS;
 }
