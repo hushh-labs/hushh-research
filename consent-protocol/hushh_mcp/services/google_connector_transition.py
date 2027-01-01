@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -18,6 +20,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from hushh_mcp.runtime_settings import get_core_security_settings
 from hushh_mcp.services.google_connector_transition_store import (
     LegacyCredential,
     TransitionRefused,
@@ -36,6 +39,8 @@ from hushh_mcp.services.pod_request_signing import VerifiedPod
 METADATA_KEY = "googleConnectorTransition"
 COMPLETE_PATH = "/api/one/google/connect/transition/complete"
 _TTL_MS = 10 * 60 * 1000
+_REVIEW_SCOPE = "all_google_project_grants"
+_REVIEW_ID = re.compile(r"gcv_([a-f0-9]{16})[a-f0-9]{64}")
 _PROVIDER_BUDGET_S = 15
 _FAMILIES = ("google_provider_connections", "kai_gmail_connections")
 
@@ -130,20 +135,48 @@ def _legacy_token(record: LegacyCredential) -> str:
     )
 
 
-def _affected_services(connection: Any, owner: str, records: list[LegacyCredential]) -> list[str]:
+def _grant_review(
+    connection: Any, owner: str, records: list[LegacyCredential]
+) -> tuple[list[str], dict[str, str]]:
     services = {"gmail"} if any(r.family == _FAMILIES[1] for r in records) else set()
+    revisions = {}
     if any(r.family == _FAMILIES[0] for r in records):
         grants = (
             connection.execute(
-                text("SELECT service FROM google_service_grants WHERE user_id=:owner"),
+                text(
+                    "SELECT service, xmin::text AS revision FROM google_service_grants "
+                    "WHERE user_id=:owner ORDER BY service FOR UPDATE"
+                ),
                 {"owner": owner},
             )
             .mappings()
             .all()
         )
-        known = {str(g["service"]) for g in grants} & {"gmail", "calendar", "drive", "contacts"}
+        revisions = {str(g["service"]): str(g["revision"]) for g in grants}
+        known = revisions.keys() & {"gmail", "calendar", "drive", "contacts"}
         services.update(known or {"gmail", "calendar", "drive", "contacts"})
-    return sorted(services)
+    return sorted(services), revisions
+
+
+def _review_id(issued_at_ms: int, terms: dict) -> str:
+    """Bind the displayed impact to locked grants, without persisting a pending review."""
+    body = json.dumps([issued_at_ms, terms], sort_keys=True, separators=(",", ":")).encode()
+    signature = hmac.digest(
+        get_core_security_settings().app_signing_key.encode(),
+        b"google-connector-transition-review-v1\0" + body,
+        "sha256",
+    )
+    return f"gcv_{issued_at_ms:016x}{signature.hex()}"
+
+
+def _matches_review(review_id: str | None, now: int, terms: dict) -> bool:
+    match = _REVIEW_ID.fullmatch(review_id or "")
+    if not match:
+        return False
+    issued_at = int(match[1], 16)
+    return 0 <= now - issued_at < _TTL_MS and hmac.compare_digest(
+        match[0], _review_id(issued_at, terms)
+    )
 
 
 class GoogleConnectorTransitionService:
@@ -158,23 +191,26 @@ class GoogleConnectorTransitionService:
             self._db = get_db()
         return self._db
 
-    def _begin(self, owner: str, profile: str, confirmed: bool) -> tuple[dict, list, dict]:
+    def _begin(
+        self, owner: str, profile: str, confirmed: bool, review_id: str | None, legacy_client: bool
+    ) -> tuple[dict, list, dict]:
         from hushh_mcp.services.pod_google_oauth import (  # noqa: PLC0415
             GoogleOAuthError,
             native_client_id,
             validate_native_client,
         )
 
-        if not native_client_id(profile):
+        client_id = native_client_id(profile)
+        if not client_id:
             raise TransitionRefused("CLIENT_PROFILE_UNSUPPORTED", 422)
         try:
-            validate_native_client(profile, native_client_id(profile))
+            validate_native_client(profile, client_id)
         except GoogleOAuthError:
             raise TransitionRefused("CLIENT_PROFILE_UNSUPPORTED", 422) from None
-        now = int(self._clock() * 1000)
         with self.db.engine.begin() as connection:
             row = _registry(connection, owner, profile)
             records = _rows(connection, owner)
+            now = int(self._clock() * 1000)
             admit_revocation_recovery(row, records, now)
             previous = _state(row)
             snapshots = _snapshots(records)
@@ -188,16 +224,56 @@ class GoogleConnectorTransitionService:
             if previous.get("phase") in {"ready", "authorizing"} and not prior_confirmed:
                 raise TransitionRefused("GOOGLE_TRANSITION_CONNECTION_CHANGED")
             has_grants = any(has_credential(record.row) for record in records)
-            if has_grants and not prior_confirmed and confirmed is not True:
-                return (
-                    {
-                        "status": "confirmation_required",
-                        "services": _affected_services(connection, owner, records),
-                        "scope": "all_google_project_grants",
+            # Older clients auto-confirm or reject a fourth response field.
+            # Allow a fresh connection but never issue a review to those clients.
+            needs_review = has_grants and not prior_confirmed
+            submitted_review = confirmed or review_id is not None
+            if legacy_client and (needs_review or submitted_review):
+                raise TransitionRefused("GOOGLE_TRANSITION_CLIENT_UPDATE_REQUIRED")
+            # A second approval must never replace an in-flight sign-in receipt,
+            # even if the last credential was removed while review was open.
+            if submitted_review and not needs_review:
+                raise TransitionRefused("GOOGLE_TRANSITION_CONNECTION_CHANGED")
+            if needs_review:
+                services, revisions = _grant_review(connection, owner, records)
+                # A prior attempt consumes its review even when Google was unreachable.
+                # Keep the registry and grant rows locked through the fence below.
+                terms = {
+                    "owner": owner,
+                    "profile": profile,
+                    "client": client_id,
+                    "pod": row["hushh_id"],
+                    "target": row["deployment_target"],
+                    "key": row["pod_key_id"],
+                    "signingKey": row["pod_signing_key_id"],
+                    "epoch": row.get("placement_epoch", 0) or 0,
+                    "previous": previous.get("id"),
+                    "snapshots": snapshots,
+                    "grants": revisions,
+                    "permissions": {
+                        r.family: [
+                            r.row.get("status"),
+                            r.row.get("revoked"),
+                            r.row.get("scope_csv"),
+                            r.row.get("send_grant_generation"),
+                        ]
+                        for r in records
                     },
-                    [],
-                    {},
-                )
+                    "services": services,
+                    "scope": _REVIEW_SCOPE,
+                }
+                now = int(self._clock() * 1000)
+                if confirmed is not True or not _matches_review(review_id, now, terms):
+                    return (
+                        {
+                            "status": "confirmation_required",
+                            "services": services,
+                            "scope": _REVIEW_SCOPE,
+                            "reviewId": _review_id(now, terms),
+                        },
+                        [],
+                        {},
+                    )
             receipt = TransitionReceipt(
                 id="gct_" + secrets.token_hex(16), nonce=secrets.token_urlsafe(32)
             )
@@ -254,8 +330,19 @@ class GoogleConnectorTransitionService:
                 settle_revocation_recovery(connection, owner, row)
             _write_state(connection, owner, current)
 
-    async def prepare(self, *, owner: str, profile: str, confirmed: bool, post: Any = None) -> dict:
-        response, records, state = await asyncio.to_thread(self._begin, owner, profile, confirmed)
+    async def prepare(
+        self,
+        *,
+        owner: str,
+        profile: str,
+        confirmed: bool,
+        review_id: str | None = None,
+        legacy_client: bool = False,
+        post: Any = None,
+    ) -> dict:
+        response, records, state = await asyncio.to_thread(
+            self._begin, owner, profile, confirmed, review_id, legacy_client
+        )
         if not state:
             return response
         provider_confirmed = state["providerConfirmed"] or await _revoke(records, post)

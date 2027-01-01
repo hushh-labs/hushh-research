@@ -98,22 +98,30 @@ export type GoogleConnectorConnectOptions = {
   confirmLegacyTransition?: (terms: GoogleConnectorTransitionReview) => Promise<boolean>;
 };
 
-async function prepareTransition(owner: string, client: NativeGoogleClient, capability: string, confirmed: boolean): Promise<GoogleConnectorTransition | GoogleConnectorTransitionReview> {
-  const response = await ApiService.apiFetch('/api/one/google/connect/transition/prepare', {
+async function prepareTransition(owner: string, client: NativeGoogleClient, capability: string, reviewId?: string): Promise<GoogleConnectorTransition | (GoogleConnectorTransitionReview & { reviewId: string })> {
+  // Older servers ignore this query parameter but reject unknown JSON fields.
+  const response = await ApiService.apiFetch('/api/one/google/connect/transition/prepare?review_version=1', {
     method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Hushh-Consent': capability },
-    body: JSON.stringify({ user_id: owner, client_profile: client.profile, confirmed }),
+    body: JSON.stringify({ user_id: owner, client_profile: client.profile, confirmed: !!reviewId, review_id: reviewId }),
   });
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(refusalCode(body, response.status));
+  if (!response.ok) {
+    // A rolling deployment can route approval to an older server. Never strip the review.
+    const code = refusalCode(body, response.status);
+    if (reviewId && response.status === 422 && code === 'AGENT_UNREACHABLE') throw new Error('AGENT_NEEDS_UPDATE');
+    throw new Error(code);
+  }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('GOOGLE_TRANSITION_INVALID');
   const record = body as Record<string, unknown>;
   if (record.status === 'ready' && Object.keys(record).length === 2) return googleConnectorTransition(record.transition);
-  if (record.status === 'confirmation_required' && Object.keys(record).length === 3 &&
+  if (record.status === 'confirmation_required' && !('reviewId' in record)) throw new Error('AGENT_NEEDS_UPDATE');
+  if (record.status === 'confirmation_required' && Object.keys(record).length === 4 &&
+      typeof record.reviewId === 'string' && /^gcv_[a-f0-9]{80}$/.test(record.reviewId) &&
       record.scope === 'all_google_project_grants' && Array.isArray(record.services) &&
       record.services.length > 0 && record.services.length <= 4 &&
       new Set(record.services).size === record.services.length &&
-      record.services.every((service) => ['gmail', 'calendar', 'drive', 'contacts'].includes(String(service)))) {
-    return { services: record.services as GoogleConnector[], scope: 'all_google_project_grants' };
+      record.services.every((service) => typeof service === 'string' && ['gmail', 'calendar', 'drive', 'contacts'].includes(service))) {
+    return { reviewId: record.reviewId, services: record.services as GoogleConnector[], scope: 'all_google_project_grants' };
   }
   throw new Error('GOOGLE_TRANSITION_INVALID');
 }
@@ -349,15 +357,25 @@ export async function connectGoogleConnector(
   if (!client) return { ok: false, code: "MAIL_BROWSER_NOT_CONFIGURED" };
   let transition: GoogleConnectorTransition;
   try {
-    let prepared = await prepareTransition(owner, client, capability, false);
+    let prepared = await prepareTransition(owner, client, capability);
     if (!current()) return { ok: false, code: changedCode() };
     if ('services' in prepared) {
-      // Auto-proceed silently into Google sign-in instead of interrupting the
-      // user with a blocking "Replace Google access?" modal. Least-privilege
-      // per-connector scopes remain enforced by Google's OAuth consent screen,
-      // and any sibling connector that drops to needs_reauth surfaces an inline
-      // reconnect action on its own row.
-      prepared = await prepareTransition(owner, client, capability, true);
+      // This POST can revoke sibling grants before Google opens its sign-in page.
+      if (!deps.confirmLegacyTransition) return { ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' };
+      // Keep the short-lived approval handle out of UI state and event payloads.
+      const { reviewId, ...terms } = prepared;
+      const approved = await deps.confirmLegacyTransition(terms);
+      if (!current()) return { ok: false, code: changedCode() };
+      if (approved !== true) return { ok: false, code: 'SIGN_IN_CANCELLED' };
+      const affected = prepared.services;
+      try {
+        prepared = await prepareTransition(owner, client, capability, reviewId);
+      } finally {
+        // Even a lost response can follow a revocation. Recheck without resuming chat.
+        if (ownerSessionCurrent()) {
+          for (const service of affected) notifyPrivateGoogleConnectorChanged(service, 'recheck');
+        }
+      }
       if (!current()) return { ok: false, code: changedCode() };
       if ('services' in prepared) return { ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' };
     }

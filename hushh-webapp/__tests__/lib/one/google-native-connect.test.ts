@@ -94,26 +94,99 @@ describe("google native connect", () => {
     expect(openAuthSession).not.toHaveBeenCalled();
   });
 
-  it('auto-confirms legacy project transition silently and proceeds directly into PKCE', async () => {
+  describe('project-wide Google replacement', () => {
     const terms = { services: ['gmail', 'drive'], scope: 'all_google_project_grants' };
-    apiFetch.mockImplementation(async (_path, init) => new Response(JSON.stringify(JSON.parse(init.body).confirmed
-      ? { status: 'ready', transition: TRANSITION } : { status: 'confirmation_required', ...terms })));
-    const confirmLegacyTransition = vi.fn(async () => false);
-    const openAuthSession = vi.fn().mockRejectedValue(new Error('SIGN_IN_CANCELLED'));
-    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, confirmLegacyTransition, openAuthSession }))
-      .resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
-    expect(confirmLegacyTransition).not.toHaveBeenCalled();
-    expect(apiFetch).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toEqual({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: false });
-    expect(JSON.parse(apiFetch.mock.calls[1][1].body)).toEqual({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: true });
-    expect(openAuthSession).toHaveBeenCalledOnce();
+    beforeEach(() => {
+      apiFetch.mockImplementation(async (_path, init) => new Response(JSON.stringify(JSON.parse(init.body).confirmed
+        ? { status: 'ready', transition: TRANSITION } : { status: 'confirmation_required', reviewId: 'gcv_' + 'a'.repeat(80), ...terms })));
+    });
+
+    it.each([
+      ['unavailable', 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED'],
+      ['declined', 'SIGN_IN_CANCELLED'],
+      ['cancelled', 'POD_OWNER_CHANGED'],
+      ['locked', 'PRIVATE_AGENT_UNLOCK_REQUIRED'],
+    ])('keeps every old grant when review is %s', async (reason, code) => {
+      let active = true;
+      const review = vi.fn(async () => {
+        if (reason === 'locked') advanceVaultSessionEpoch();
+        if (reason === 'cancelled') active = false;
+        return reason !== 'declined';
+      });
+      const openAuthSession = vi.fn();
+      await expect(connectGoogleConnector('calendar', {
+        platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession, isCurrent: () => active,
+        confirmLegacyTransition: reason === 'unavailable' ? undefined : review,
+      })).resolves.toEqual({ ok: false, code });
+      if (reason !== 'unavailable') expect(review).toHaveBeenCalledExactlyOnceWith(terms);
+      expect(apiFetch).toHaveBeenCalledOnce();
+      expect(JSON.parse(apiFetch.mock.calls[0][1].body).confirmed).toBe(false);
+      expect(openAuthSession).not.toHaveBeenCalled();
+    });
+
+    it.each(['initial', 'approval'])('stops at an older API during %s without retrying unsigned', async (step) => {
+      const confirmLegacyTransition = vi.fn(async () => true);
+      const openAuthSession = vi.fn();
+      if (step === 'initial') {
+        apiFetch.mockResolvedValueOnce(Response.json({ status: 'confirmation_required', ...terms }));
+      } else {
+        apiFetch.mockResolvedValueOnce(Response.json({
+          status: 'confirmation_required', reviewId: 'gcv_' + 'a'.repeat(80), ...terms,
+        })).mockResolvedValueOnce(Response.json({
+          detail: [{ type: 'extra_forbidden', loc: ['body', 'review_id'] }],
+        }, { status: 422 }));
+      }
+      await expect(connectGoogleConnector('calendar', {
+        platform: 'ios', vaultOwnerCapability: CAPABILITY, confirmLegacyTransition, openAuthSession,
+      })).resolves.toEqual({ ok: false, code: 'AGENT_NEEDS_UPDATE' });
+      expect(confirmLegacyTransition).toHaveBeenCalledTimes(step === 'initial' ? 0 : 1);
+      expect(apiFetch).toHaveBeenCalledTimes(step === 'initial' ? 1 : 2);
+      expect(openAuthSession).not.toHaveBeenCalled();
+    });
+
+    it('does not approve a changed set of grants or start sign-in after the review expires', async () => {
+      apiFetch.mockImplementation(async (_path, init) => new Response(JSON.stringify({
+        status: 'confirmation_required', ...terms,
+        reviewId: JSON.parse(init.body).confirmed ? 'gcv_' + 'b'.repeat(80) : 'gcv_' + 'a'.repeat(80),
+      })));
+      const openAuthSession = vi.fn();
+      const confirmLegacyTransition = vi.fn(async () => true);
+      await expect(connectGoogleConnector('calendar', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession, confirmLegacyTransition }))
+        .resolves.toEqual({ ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' });
+      expect(apiFetch).toHaveBeenCalledTimes(2);
+      expect(confirmLegacyTransition).toHaveBeenCalledExactlyOnceWith(terms);
+      expect(openAuthSession).not.toHaveBeenCalled();
+    });
+
+    it('revokes only after approval and rechecks affected accounts even if Google sign-in is cancelled', async () => {
+      const changed = vi.fn();
+      window.addEventListener('one:private-google-connector-changed', changed);
+      try {
+        const confirmLegacyTransition = vi.fn(async () => {
+          expect(apiFetch).toHaveBeenCalledOnce();
+          return true;
+        });
+        const openAuthSession = vi.fn().mockRejectedValue(new Error('SIGN_IN_CANCELLED'));
+        await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, confirmLegacyTransition, openAuthSession }))
+          .resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
+        expect(confirmLegacyTransition).toHaveBeenCalledExactlyOnceWith(terms);
+        expect(apiFetch).toHaveBeenCalledTimes(2);
+        expect(JSON.parse(apiFetch.mock.calls[1][1].body)).toEqual({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: true, review_id: 'gcv_' + 'a'.repeat(80) });
+        expect(openAuthSession).toHaveBeenCalledOnce();
+        expect(changed.mock.calls.map(([event]) => event.detail)).toEqual([
+          { connector: 'gmail', reason: 'recheck' }, { connector: 'drive', reason: 'recheck' },
+        ]);
+      } finally {
+        window.removeEventListener('one:private-google-connector-changed', changed);
+      }
+    });
   });
 
   it('refuses stale vault epoch during transition and credential-bearing transition metadata before PKCE', async () => {
     const openAuthSession = vi.fn();
     apiFetch.mockImplementation(async () => {
       advanceVaultSessionEpoch();
-      return new Response(JSON.stringify({ status: 'confirmation_required', services: ['gmail'], scope: 'all_google_project_grants' }));
+      return new Response(JSON.stringify({ status: 'confirmation_required', reviewId: 'gcv_' + 'c'.repeat(80), services: ['gmail'], scope: 'all_google_project_grants' }));
     });
     await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession }))
       .resolves.toEqual({ ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' });
@@ -220,7 +293,7 @@ describe("google native connect", () => {
     expect(sent).toMatchObject({ kind: "authorization_code", clientProfile: "hussh_ios", clientId: IOS_CLIENT, code: "4/0Acode" });
     expect(sent.transition).toEqual(TRANSITION);
     expect(sent.mailAccount).toBeUndefined(); // Existing permission upgrades keep their legacy behavior.
-    expect(apiFetch).toHaveBeenCalledWith('/api/one/google/connect/transition/prepare', expect.objectContaining({
+    expect(apiFetch).toHaveBeenCalledWith('/api/one/google/connect/transition/prepare?review_version=1', expect.objectContaining({
       headers: expect.objectContaining({ 'X-Hushh-Consent': CAPABILITY }),
       body: JSON.stringify({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: false }),
     }));

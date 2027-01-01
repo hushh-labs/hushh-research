@@ -79,8 +79,33 @@ def test_transition_prepare_requires_vault_owner_capability_and_exact_owner(boun
     assert validate.await_args.args[:2] == ("synthetic-owner-capability", ConsentScope.VAULT_OWNER)
     assert response.status_code == 200 and set(response.json()) == {"status", "transition"}
     service.prepare.assert_awaited_once_with(
-        owner=PAYLOAD["user_id"], profile="hussh_ios", confirmed=False
+        owner=PAYLOAD["user_id"],
+        profile="hussh_ios",
+        confirmed=False,
+        review_id=None,
+        legacy_client=True,
     )
+    review_id = "gcv_" + "a" * 80
+    approved = {**body, "confirmed": True, "review_id": review_id}
+    assert (
+        client.post(path + "?review_version=1", json=approved, headers=headers).status_code == 200
+    )
+    service.prepare.assert_awaited_with(
+        owner=PAYLOAD["user_id"],
+        profile="hussh_ios",
+        confirmed=True,
+        review_id=review_id,
+        legacy_client=False,
+    )
+    service.prepare.side_effect = google_connector_transition.TransitionRefused(
+        "GOOGLE_TRANSITION_CLIENT_UPDATE_REQUIRED"
+    )
+    refused = client.post(path, json=body, headers=headers)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {
+        "code": "DEVICE_UNSUPPORTED",
+        "reason": "GOOGLE_TRANSITION_CLIENT_UPDATE_REQUIRED",
+    }
 
 
 @pytest.mark.parametrize("signed,standby", [(False, False), (True, True)])

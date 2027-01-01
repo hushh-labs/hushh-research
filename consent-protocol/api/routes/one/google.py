@@ -28,11 +28,14 @@ class GoogleTransitionPrepare(BaseModel):
     user_id: str = Field(min_length=1, max_length=256)
     client_profile: Literal["hussh_ios", "hussh_android", "hussh_web", "hussh_uat_mail_web"]
     confirmed: bool = False
+    review_id: str | None = Field(default=None, max_length=128, repr=False)
 
 
 @router.post("/connect/transition/prepare")
 async def prepare_transition(
-    payload: GoogleTransitionPrepare, owner: dict = Depends(require_vault_owner_token)
+    payload: GoogleTransitionPrepare,
+    owner: dict = Depends(require_vault_owner_token),
+    review_version: str | None = None,
 ):
     from hushh_mcp.services.google_connector_transition import (  # noqa: PLC0415
         TransitionRefused,
@@ -42,9 +45,19 @@ async def prepare_transition(
     verify_user_id_match(str(owner.get("user_id") or ""), payload.user_id)
     try:
         return await get_google_connector_transition_service().prepare(
-            owner=payload.user_id, profile=payload.client_profile, confirmed=payload.confirmed
+            owner=payload.user_id,
+            profile=payload.client_profile,
+            confirmed=payload.confirmed,
+            review_id=payload.review_id,
+            legacy_client=review_version != "1",
         )
     except TransitionRefused as error:
+        if error.code == "GOOGLE_TRANSITION_CLIENT_UPDATE_REQUIRED":
+            # Installed clients already translate this code to "Update the app".
+            raise HTTPException(
+                status_code=error.status,
+                detail={"code": "DEVICE_UNSUPPORTED", "reason": error.code},
+            ) from None
         raise HTTPException(status_code=error.status, detail={"code": error.code}) from None
     except Exception:
         raise HTTPException(
