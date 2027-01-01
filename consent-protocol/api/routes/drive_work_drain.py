@@ -57,21 +57,15 @@ def _admitted_stages() -> frozenset[str]:
     v1 = os.getenv("DRIVE_WORKER_V1_ONLY", "false").strip().lower()
     removals_worker = os.getenv("DRIVE_WORKER_REMOVALS_ONLY", "false").strip().lower()
     issued = os.getenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "false").strip().lower()
-    removals_maintenance = os.getenv("DRIVE_REMOVALS_MAINTENANCE_ENABLED", "false").strip().lower()
-    if issued not in {"true", "false"} or removals_maintenance not in {"true", "false"}:
+    if issued not in {"true", "false"}:
         return frozenset()
-    if issued == "true" or removals_maintenance == "true":
+    if issued == "true":
         if (
             environment in {"production", "uat"}
             and os.getenv("K_SERVICE") == "consent-protocol"
             and worker == drain == v1 == removals_worker == "false"
         ):
-            stages: set[str] = set()
-            if issued == "true":
-                stages.add("issued")
-            if removals_maintenance == "true":
-                stages.add(_REMOVALS_DRAIN_STAGE)
-            return frozenset(stages)
+            return frozenset({"issued"})
         return frozenset()
     if (
         environment in {"production", "uat", "test", "local", "development"}

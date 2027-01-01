@@ -178,25 +178,36 @@ stage that defaults off and requires zero Stripe credentials:
   `owner_payouts`, `packet_orders`, `document_deliveries`, or `notifications`,
   and skips `ConnectorAttemptRetention` and `purge_expired`.
 
-Two explicit off-by-default runtime roles admit `{"stage":"removals"}`:
+Strictly one off-by-default runtime role admits `{"stage":"removals"}`:
 
-1. **Dedicated removals-only worker (zero Stripe secrets):** deploy
-   `consent-protocol-drive-removals-worker` via
-   `ENABLE_PRODUCTION_DRIVE_REMOVALS_WORKER=true GCP_PROJECT_ID=hushh-pda bash deploy/drive/deploy_removals_worker_prod.sh`.
-   It binds `DRIVE_WORKER_MODE=true`, `DRIVE_WORK_DRAIN_ENABLED=true`,
-   `DRIVE_WORKER_REMOVALS_ONLY=true`, `DRIVE_WORKER_V1_ONLY=false`, and zero
-   Stripe secrets, and verifies revision provenance through
-   `deploy/drive/removals_worker_contract.py verify-revision`.
-2. **API maintenance mode (`consent-protocol`):** set
-   `DRIVE_REMOVALS_MAINTENANCE_ENABLED=true` alongside
-   `DRIVE_WORK_DRAIN_ENABLED=false`, `DRIVE_WORKER_MODE=false`, and
-   `DRIVE_WORKER_V1_ONLY=false`. This composes cleanly with
-   `DRIVE_ISSUED_MAINTENANCE_ENABLED=true` when both are enabled on
-   `consent-protocol`.
+- **Dedicated removals-only worker (zero Stripe secrets):**
+  `consent-protocol-drive-removals-worker` binds `DRIVE_WORKER_MODE=true`,
+  `DRIVE_WORK_DRAIN_ENABLED=true`, `DRIVE_WORKER_REMOVALS_ONLY=true`,
+  `DRIVE_WORKER_V1_ONLY=false`, `DRIVE_ISSUED_MAINTENANCE_ENABLED=false`, and
+  zero Stripe secrets, with revision provenance verified through
+  `deploy/drive/removals_worker_contract.py verify-revision`. The public
+  `consent-protocol` API service never admits `{"stage":"removals"}`.
 
 Configure the independent `drive-removals-prod` Cloud Scheduler job (never under
-the legacy `drive-work-*` prefix) with
-`deploy/drive/setup_removals_scheduler_prod.sh`. The helper creates or updates
-the job in `PAUSED` state by default until `ENABLE_REMOVALS_SCHEDULER=true` is
-explicitly passed, and verifies the target through
+the legacy `drive-work-*` prefix) targeting only
+`consent-protocol-drive-removals-worker` with
+`deploy/drive/setup_removals_scheduler_prod.sh`. When creating a new job, the
+helper uses an inert non-firing schedule 6 months ahead in `Etc/UTC`, pauses
+the job, verifies `state=PAUSED`, and only then updates the cadence to
+`*/5 * * * *` (preventing any firing race between create and pause), then
+verifies the target through
 `deploy/drive/removals_worker_contract.py verify-job`.
+
+### Pre-production governance gates before live enablement
+
+1. **Governed workflow rollout only:** Production deployment goes through a
+   governed operation in `.github/workflows/deploy-production.yml` (never
+   ad-hoc script execution from a developer laptop).
+2. **Explicit founder authorization for IAM access:** Granting
+   `roles/run.invoker` to `drive-work-drain-sched@hushh-pda.iam.gserviceaccount.com`
+   on `consent-protocol-drive-removals-worker` is an access change and requires
+   explicit founder authorization in the same approval as enabling the job.
+3. **Counts-only preflight before first run:** The first production run is
+   bounded and preceded by read-only counts only (revokes waiting, timed shares
+   past expiry, and bulk removals waiting) reviewed before resuming
+   `drive-removals-prod`.

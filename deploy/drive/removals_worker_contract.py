@@ -22,7 +22,6 @@ from urllib.parse import urlsplit
 PROJECT = "hushh-pda"
 REGION = "us-central1"
 SERVICE = "consent-protocol-drive-removals-worker"
-API_SERVICE = "consent-protocol"
 RUNTIME_SERVICE_ACCOUNT = "consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com"
 SCHEDULER_ACCOUNT = "drive-work-drain-sched@hushh-pda.iam.gserviceaccount.com"
 PUBLIC_ORIGIN = "https://api.hushh.ai"
@@ -48,7 +47,6 @@ REQUIRED_ENV = {
     "DRIVE_WORKER_REMOVALS_ONLY": "true",
     "DRIVE_WORKER_V1_ONLY": "false",
     "DRIVE_ISSUED_MAINTENANCE_ENABLED": "false",
-    "DRIVE_REMOVALS_MAINTENANCE_ENABLED": "false",
     "DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID": PROJECT,
     "DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL": SCHEDULER_ACCOUNT,
     "DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE": PUBLIC_ORIGIN,
@@ -108,7 +106,11 @@ def verify_removals_worker_revision(
         raise RemovalsContractError("Removals worker revision deploy-sha mismatch")
 
     conditions = (revision.get("status") or {}).get("conditions") or []
-    ready = [item for item in conditions if isinstance(item, dict) and item.get("type") == "Ready"]
+    ready = [
+        item
+        for item in conditions
+        if isinstance(item, dict) and item.get("type") == "Ready"
+    ]
     if len(ready) != 1 or ready[0].get("status") != "True":
         raise RemovalsContractError("Removals worker revision is not Ready")
 
@@ -133,11 +135,19 @@ def verify_removals_worker_revision(
     secret_refs: dict[str, str] = {}
     for item in env_items:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-            raise RemovalsContractError("Removals worker environment entry is malformed")
+            raise RemovalsContractError(
+                "Removals worker environment entry is malformed"
+            )
         name = item["name"]
-        secret_name = ((item.get("valueFrom") or {}).get("secretKeyRef") or {}).get("name")
+        secret_name = ((item.get("valueFrom") or {}).get("secretKeyRef") or {}).get(
+            "name"
+        )
         upper_name = name.upper()
         upper_secret = str(secret_name or "").upper()
+        if name == "DRIVE_REMOVALS_MAINTENANCE_ENABLED":
+            raise RemovalsContractError(
+                "Removals worker must not set retired API maintenance flag"
+            )
         if (
             any(upper_name.startswith(prefix) for prefix in FORBIDDEN_ENV_PREFIXES)
             or name in FORBIDDEN_ENV_NAMES
@@ -172,11 +182,17 @@ def verify_removals_scheduler_job(
 ) -> dict[str, object]:
     """Prove the independent removals scheduler targets only stage='removals'."""
     if JOB_NAME.startswith("drive-work-"):
-        raise RemovalsContractError("Removals job must not share the legacy drive-work-* prefix")
-    if target_origin != PUBLIC_ORIGIN and not WORKER_ORIGIN.fullmatch(target_origin):
-        raise RemovalsContractError("Removals scheduler origin is outside the reviewed boundary")
+        raise RemovalsContractError(
+            "Removals job must not share the legacy drive-work-* prefix"
+        )
+    if not WORKER_ORIGIN.fullmatch(target_origin):
+        raise RemovalsContractError(
+            "Removals scheduler origin is outside the reviewed boundary"
+        )
     if expected_state is not None and expected_state not in {"ENABLED", "PAUSED"}:
-        raise RemovalsContractError("Expected scheduler state must be ENABLED or PAUSED")
+        raise RemovalsContractError(
+            "Expected scheduler state must be ENABLED or PAUSED"
+        )
     if not isinstance(job, dict):
         raise RemovalsContractError("Scheduler job payload is invalid")
 
@@ -185,7 +201,9 @@ def verify_removals_scheduler_job(
         raise RemovalsContractError("Removals scheduler job name mismatch")
 
     state = job.get("state")
-    allowed_states = {expected_state} if expected_state is not None else {"ENABLED", "PAUSED"}
+    allowed_states = (
+        {expected_state} if expected_state is not None else {"ENABLED", "PAUSED"}
+    )
     if state not in allowed_states:
         raise RemovalsContractError("Removals scheduler job state is outside contract")
 
@@ -225,7 +243,9 @@ def verify_removals_scheduler_job(
         or parsed.fragment
         or uri != target_origin + DRAIN_PATH
     ):
-        raise RemovalsContractError("Removals scheduler URI does not match target origin")
+        raise RemovalsContractError(
+            "Removals scheduler URI does not match target origin"
+        )
 
     headers = target.get("headers")
     if headers != REVIEWED_HEADERS:
@@ -237,7 +257,9 @@ def verify_removals_scheduler_job(
         or oidc.get("serviceAccountEmail") != SCHEDULER_ACCOUNT
         or oidc.get("audience") != PUBLIC_ORIGIN
     ):
-        raise RemovalsContractError("Removals scheduler OIDC identity or audience is invalid")
+        raise RemovalsContractError(
+            "Removals scheduler OIDC identity or audience is invalid"
+        )
 
     raw_body = target.get("body")
     if not isinstance(raw_body, str):
@@ -249,7 +271,9 @@ def verify_removals_scheduler_job(
         raise RemovalsContractError("Removals scheduler body is malformed") from exc
     expected_body = json.dumps({"stage": STAGE}, separators=(",", ":"))
     if parsed_body != {"stage": STAGE} or decoded != expected_body:
-        raise RemovalsContractError("Removals scheduler body must request only stage=removals")
+        raise RemovalsContractError(
+            "Removals scheduler body must request only stage=removals"
+        )
 
     return {
         "name": JOB_NAME,
