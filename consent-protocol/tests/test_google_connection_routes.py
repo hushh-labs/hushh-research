@@ -81,6 +81,49 @@ def test_transition_prepare_requires_vault_owner_capability_and_exact_owner(boun
     service.prepare.assert_awaited_once_with(
         owner=PAYLOAD["user_id"], profile="hussh_ios", confirmed=False
     )
+    connect_first = {
+        "user_id": PAYLOAD["user_id"],
+        "client_profile": "hussh_ios",
+        "connect_first": True,
+    }
+    for request in (connect_first, {**body, "confirmed": True}):
+        issued = client.post(path, json=request, headers=headers)
+        assert issued.status_code == 200 and issued.json() == response.json()
+    for malformed in (False, None, 1, "true"):
+        bad = client.post(path, json={**body, "connect_first": malformed}, headers=headers)
+        assert bad.status_code == 422
+    assert service.prepare.await_count == 3
+
+
+@pytest.mark.parametrize("operation", ["admit", "complete"])
+def test_old_pod_cannot_begin_or_finish_a_connect_first_sign_in(boundary, monkeypatch, operation):
+    from api.routes.one import pod_identity_auth
+    from hushh_mcp.services import google_connector_transition
+    from hushh_mcp.services.pod_request_signing import VerifiedPod
+
+    client, _ = boundary
+    principal = VerifiedPod("hushh-owner", key_id="fixture")
+    monkeypatch.setattr(pod_identity_auth, "verify_pod_request", AsyncMock(return_value=principal))
+    mutate = AsyncMock()
+    monkeypatch.setattr(
+        google_connector_transition,
+        "get_google_connector_transition_service",
+        lambda: SimpleNamespace(mutate=mutate),
+    )
+    payload = {
+        "operation": operation,
+        "transition": {"id": "gct_" + "a" * 32, "nonce": "b" * 43},
+        "connectorId": "calendar",
+        "credentialId": "11111111-2222-4333-8444-555555555555",
+        "clientProfile": "hussh_ios",
+        "podKeyId": "pod-key",
+        "issuedAtMs": 10001,
+        "epoch": 0,
+    }
+    response = client.post("/api/one/google/connect/transition/complete", json=payload)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "GOOGLE_TRANSITION_INVALID"
+    mutate.assert_not_awaited()
 
 
 @pytest.mark.parametrize("signed,standby", [(False, False), (True, True)])

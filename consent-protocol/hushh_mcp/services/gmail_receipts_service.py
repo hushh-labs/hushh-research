@@ -2474,15 +2474,12 @@ class GmailReceiptsService:
         )
 
         row = await asyncio.to_thread(self._fetch_connection_row, user_id=user_id)
-        claim = None
-        if row:
-            # Disable the durable connection first. In-flight workers check this
-            # state, and receipt upserts below also require it, so no Gmail
-            # data can race back into the cache while disconnect is finishing.
-            claim = await asyncio.to_thread(
-                begin_gmail_disconnect,
-                self.db,
-                """
+        # Invalidate an outstanding sign-in even before the first saved login.
+        # Disabling an existing row also fences in-flight receipt workers.
+        claim = await asyncio.to_thread(
+            begin_gmail_disconnect,
+            self.db,
+            """
                 UPDATE kai_gmail_connections
                 SET status = 'disconnected',
                     revoked = TRUE,
@@ -2508,12 +2505,12 @@ class GmailReceiptsService:
                     token_updated_at = NOW(),
                     updated_at = NOW()
                 WHERE user_id = :user_id
-                """,
-                {"user_id": user_id, "watch_enabled": self._watch_enabled()},
-                row,
-                cleanup_sql=_CLEAR_PRIMARY_FOLLOWUPS,
-            )
-
+            """,
+            {"user_id": user_id, "watch_enabled": self._watch_enabled()},
+            row,
+            cleanup_sql=_CLEAR_PRIMARY_FOLLOWUPS,
+        )
+        if row:
             active_runs = await self._execute_raw_async(
                 """
                 SELECT run_id, user_id, status

@@ -30,7 +30,10 @@ class GoogleTransitionPrepare(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     user_id: str = Field(min_length=1, max_length=256)
     client_profile: Literal["hussh_ios", "hussh_android", "hussh_web", "hussh_uat_mail_web"]
+    # Old clients send confirmed. Its value never authorizes a disconnect.
     confirmed: bool = False
+    # New clients include this field so revoke-first servers reject their request.
+    connect_first: bool = True
 
 
 @router.post("/connect/transition/prepare")
@@ -43,6 +46,8 @@ async def prepare_transition(
     )
 
     verify_user_id_match(str(owner.get("user_id") or ""), payload.user_id)
+    if not payload.connect_first:
+        raise HTTPException(status_code=422, detail={"code": "GOOGLE_TRANSITION_INVALID"})
     try:
         return await get_google_connector_transition_service().prepare(
             owner=payload.user_id, profile=payload.client_profile, confirmed=payload.confirmed
