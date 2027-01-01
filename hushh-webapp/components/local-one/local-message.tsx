@@ -20,6 +20,7 @@ import {
 import type { LongPressTarget } from "@/components/agent/workspace/muse-reply-blocks";
 import { FileText, X } from "@/components/icons";
 import { LocalPicture } from "@/components/local-one/local-pictures";
+import { LocalSources } from "@/components/local-one/local-sources";
 import { applyA2uiMessage } from "@/lib/a2ui/surface-store";
 import type { LocalAgentBridge, LocalAttachment, LocalCard, LocalChatMessage, LocalRating } from "@/lib/desktop/agent";
 import { Button } from "@hushh/morphy/ui/morphy";
@@ -181,6 +182,7 @@ export function LocalMessage({
       {cards.map((card) => (
         <Card key={card.id} card={card} onIntent={onIntent} />
       ))}
+      {message.searches ? <LocalSources searches={message.searches} /> : null}
       {running && (activity || !text) ? (
         <p role="status" className="text-sm text-muted-foreground motion-safe:animate-pulse">
           {activity ?? "Thinking"}

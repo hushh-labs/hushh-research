@@ -36,6 +36,7 @@ const agent = {
     schedules: [],
   })),
   saveDraft: vi.fn(async () => {}),
+  getWebSearch: vi.fn(async () => ({ service: null, withKey: [] })),
   onNotice: () => () => {},
   stop: vi.fn(async () => {}),
   onMessage: (listener: (message: LocalChatMessage) => void) => ((hear = listener), () => {}),
@@ -170,6 +171,17 @@ describe("the offline chat", () => {
     expect(agent.saveDraft).toHaveBeenCalledWith(null, "Something new");
   });
 
+  it("gives the keyboard back to the sidebar after Search and voice", async () => {
+    await show();
+    const row = screen.getByRole("button", { name: "Search and voice" });
+    row.focus();
+    fireEvent.click(row);
+    const sheet = await screen.findByRole("dialog", { name: "Search and voice" });
+    await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
   it("opens Dashboard, Connect and Feed, and keeps the draft", async () => {
     const pushed = vi.spyOn(window.history, "pushState");
     const view = await show();
@@ -237,7 +249,11 @@ describe("the offline chat", () => {
         <LocalChat agent={agent as unknown as LocalAgentBridge} onChangeModel={() => {}} onLock={() => {}} />,
       );
     };
+    const item = (id: string, folderId: string | null, more = {}) => ({ id, kind: "file", folderId, ...more });
+    const items = [item("a", null), item("b", null, { trashedAt: 1 }), item("c", "d"), item("d", null, { kind: "folder", trashedAt: 1 })];
+    vi.stubGlobal("__HUSHH_DESKTOP__", { library: { list: async () => items } });
     open("");
+    expect((await screen.findByText("file")).parentElement?.textContent).toContain("1");
     expect((await screen.findByText("saved")).parentElement?.textContent).toContain("2");
     // The app's page-wide link handler would load the web's page, which locks the vault.
     for (const tile of screen.getAllByRole("link")) expect(tile.dataset.noRouteTransition).toBe("true");
@@ -246,6 +262,7 @@ describe("the offline chat", () => {
     open("open=gmail");
     expect(screen.getByRole("heading", { name: "Mail" })).toBeTruthy();
     expect(screen.getByText(/needs an account/)).toBeTruthy();
+    vi.unstubAllGlobals();
     window.history.replaceState(null, "", "/");
   });
 

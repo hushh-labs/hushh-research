@@ -65,6 +65,7 @@ const SHEET_CONSUMERS = [
   "components/goals/goal-form-sheet.tsx",
   "components/local-one/local-plans-sheet.tsx",
   "components/local-one/local-shell.tsx",
+  "components/local-one/local-tools-sheet.tsx",
   "components/one-location/contact-sync-results-sheet.tsx",
   "components/one-location/nearby-check-in/nearby-check-in-sheet.tsx",
   "components/one-location/onboarding/onboarding-option-sheet.tsx",

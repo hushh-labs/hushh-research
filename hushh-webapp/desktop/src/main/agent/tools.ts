@@ -5,6 +5,7 @@ import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 
 import { LOCAL_FILE_NAMES, LOCAL_REPEATS } from "../../../../lib/desktop/agent";
 import type { LocalCard, LocalFileName, LocalRepeat } from "../../../../lib/desktop/agent";
+import type { WebSearchRecord } from "../../../../lib/desktop/web-search";
 import type { Change, OpenVault } from "../vault/store";
 import { card } from "./cards";
 import { readLibrary, readWords, searchLibrary } from "./library";
@@ -12,6 +13,8 @@ import { localTime } from "./planner";
 import { fileChange, fileId, rank, readFile, scheduleChange, taskChange, wordsOf } from "./records";
 import type { Offer, Schedule, StoredMessage, Task } from "./records";
 import { excerpt, oneLine } from "./text";
+import { searchWeb, WebSearchError } from "./web-search";
+import type { WebSearchErrorCode } from "./web-search";
 
 export interface ToolOutcome {
   /** What the model reads. */
@@ -19,6 +22,15 @@ export interface ToolOutcome {
   changes?: Change[];
   card?: LocalCard;
   offers?: Record<string, Offer>;
+  /** Shown under the answer, so the person sees what left the computer. */
+  search?: WebSearchRecord;
+}
+
+/** What only some tools need. */
+export interface ToolMeans {
+  /** The way to the internet. Only web_search uses it. */
+  request: typeof fetch;
+  signal?: AbortSignal;
 }
 
 interface Tool {
@@ -27,7 +39,7 @@ interface Tool {
   activity: string;
   parameters: Record<string, { type: string; description: string; enum?: readonly string[] }>;
   required: string[];
-  run(args: Record<string, string>, vault: OpenVault): Promise<ToolOutcome>;
+  run(args: Record<string, string>, vault: OpenVault, means: ToolMeans): Promise<ToolOutcome>;
 }
 
 export const FILE_MAX = 32_000;
@@ -49,6 +61,17 @@ const SECRET = refuse(
 );
 
 const DUE_INVALID = refuse("TASK_DUE_AT_INVALID", "Write the date as 2027-01-31 or 2027-01-31T09:00.");
+const NO_SEARCH: Record<WebSearchErrorCode, string> = {
+  off: "Nothing was searched. Web search is off. Tell the person they can turn it on under Search and voice in the menu.",
+  key_refused: "The search service refused the person's key. They can change it under Search and voice in the menu.",
+  limit_reached: "The search service has reached its limit for now.",
+  offline: "The search service can't be reached. The computer may be offline.",
+  failed: "The search service had a problem.",
+};
+
+/** A failed search is no reason to refuse a question the model can answer. */
+const WITHOUT_SEARCH =
+  "There are no results, so name no source. If you know the answer, give it. If it needs fresh facts, say you couldn't look them up.";
 
 /** The names and arguments match the cloud agent's tools in consent-protocol where one exists. */
 export const TOOLS: Record<string, Tool> = {
@@ -271,6 +294,29 @@ export const TOOLS: Record<string, Tool> = {
     },
   },
 
+  web_search: {
+    description:
+      "Search the web for fresh facts, such as news, prices and opening hours, and for facts you don't know. Only the query leaves the computer, so never put private details about the person in it.",
+    activity: "Searching the web",
+    parameters: { query: { type: "string", description: "A few plain search words." } },
+    required: ["query"],
+    async run({ query }, vault, { request, signal }) {
+      const words = oneLine(query, 200);
+      if (containsSecretSpan(words))
+        return refuse("SECRET_REFUSED", "Passwords, keys and card numbers are never sent to a search.");
+      try {
+        const { service, results } = await searchWeb(vault, words, request, signal);
+        return {
+          result: { status: results.length ? "ok" : "nothing_found", query: words, results },
+          search: { service, query: words, results: results.map(({ title, url }) => ({ title, url })) },
+        };
+      } catch (error) {
+        if (!(error instanceof WebSearchError)) throw error;
+        return refuse(`WEB_SEARCH_${error.code.toUpperCase()}`, `${NO_SEARCH[error.code]} ${WITHOUT_SEARCH}`);
+      }
+    },
+  },
+
   list_tasks: {
     description: "Show the person's tasks.",
     activity: "Reading your tasks",
@@ -475,7 +521,7 @@ export const TOOLS: Record<string, Tool> = {
 };
 
 /** In the shape the model server expects. Always the same text, so the model can reuse it. */
-export const TOOL_LIST = Object.entries(TOOLS).map(([name, tool]) => ({
+const TOOL_LIST = Object.entries(TOOLS).map(([name, tool]) => ({
   type: "function",
   function: {
     name,
@@ -484,11 +530,16 @@ export const TOOL_LIST = Object.entries(TOOLS).map(([name, tool]) => ({
   },
 }));
 
+/** The model gets web_search only while it is on. */
+export const toolList = (webSearch: boolean) =>
+  webSearch ? TOOL_LIST : TOOL_LIST.filter(({ function: { name } }) => name !== "web_search");
+
 /** Runs one call from the model. Models write the arguments, so nothing in them is trusted. */
 export async function runTool(
   name: string,
   argumentsJson: string,
   vault: OpenVault,
+  means: ToolMeans = { request: fetch },
 ): Promise<ToolOutcome> {
   const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (!tool) return refuse("TOOL_UNKNOWN", "There is no such tool.");
@@ -504,7 +555,7 @@ export async function runTool(
   }
   const missing = tool.required.filter((key) => !args[key]?.trim());
   if (missing.length) return refuse("ARGUMENTS_MISSING", `Missing: ${missing.join(", ")}.`);
-  return tool.run(args, vault);
+  return tool.run(args, vault, means);
 }
 
 /** The one task that is meant, or what to tell the model. */
