@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import { createPublicKey } from "node:crypto";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { release, updateKey } from "./release.mjs";
@@ -13,10 +14,19 @@ const plugins = [];
 if (release) {
   const catalog = path.resolve(process.env.ONE_SIGNED_MODEL_LIST);
   const { envelope } = JSON.parse(readFileSync(catalog, "utf8"));
-  const trustedKeyPem = readFileSync(process.env.ONE_MODEL_PUBLIC_KEY, "utf8");
-  if (!trustedKeyPem.startsWith("-----BEGIN PUBLIC KEY-----")) throw new Error("Expected a public model key.");
+  const pins = JSON.parse(readFileSync(process.env.ONE_MODEL_PUBLIC_KEYS, "utf8"));
+  if (!pins || Array.isArray(pins) || Object.keys(pins).length !== 2 || !Object.hasOwn(pins, envelope.keyId))
+    throw new Error("Provide the active and spare model keys.");
+  const publicKeys = Object.entries(pins).map(([id, pem]) => {
+    if (!id || /^test/i.test(id) || typeof pem !== "string" || !pem.startsWith("-----BEGIN PUBLIC KEY-----"))
+      throw new Error("Expected a production public model key.");
+    const modelKey = createPublicKey(pem);
+    if (modelKey.asymmetricKeyType !== "ed25519") throw new Error("Expected Ed25519.");
+    return modelKey.export({ type: "spki", format: "pem" });
+  });
+  if (new Set([...publicKeys, key]).size !== 3) throw new Error("Use independent signing keys.");
+  const trustedKeyPem = pins[envelope.keyId];
   const { verifySignedModelManifest } = await import("../../lib/desktop/model-manifest.ts");
-  if (!envelope.keyId || envelope.keyId === "test") throw new Error("Test catalog in a release.");
   verifySignedModelManifest(envelope, {
     pinnedPublicKeyPem: trustedKeyPem,
     nowMs: Date.now(),
@@ -26,6 +36,10 @@ if (release) {
     name: "release-models",
     setup(builder) {
       builder.onResolve({ filter: /signed-test-list[.]json$/ }, () => ({ path: catalog, namespace: "release" }));
+      builder.onResolve({ filter: /models[\\/]public-keys[.]json$/ }, () => ({ path: "pins", namespace: "release-pins" }));
+      builder.onLoad({ filter: /.*/, namespace: "release-pins" }, () => ({
+        contents: JSON.stringify(pins), loader: "json",
+      }));
       builder.onLoad({ filter: /.*/, namespace: "release" }, () => ({
         contents: JSON.stringify({ envelope, trustedKeyPem }),
         loader: "json",
