@@ -1410,13 +1410,17 @@ jobs:
         run: *production_sql_proxy
 
       - name: Verify protected document reader and rollback compatibility
-        if: env.MAINTENANCE_CONTINUE != 'true' && steps.document-mode.outputs.configured == 'true' && !inputs.frontend_auth_domain_refresh
+        if: steps.document-mode.outputs.configured == 'true' && !inputs.frontend_auth_domain_refresh
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STAGED_WORKER_RUN_ID: ${{ steps.staged-worker.outputs.run_id }}
         run: |
           set -euo pipefail
+          if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
+            echo "Skipping protected document reader check during locked maintenance_continue."
+            exit 0
+          fi
           retained=()
           if [ -n "$STAGED_WORKER_RUN_ID" ]; then retained=(--staged-worker-run-id "$STAGED_WORKER_RUN_ID"); fi
           if [ "$PHONE_DEPLOY_PHASE" = cold ]; then retained=(--cold-release-mode); fi
@@ -1865,15 +1869,7 @@ jobs:
           ADVISORS_API_BASE_URL: ${{ vars.ADVISORS_API_BASE_URL || 'https://brokercheck.35.253.255.106.sslip.io' }}
           INSURANCE_AGENTS_API_BASE_URL: ${{ vars.INSURANCE_AGENTS_API_BASE_URL || 'https://insurance-agents.34.61.69.175.sslip.io' }}
           ONE_PLACES_DIRECTORY_ENABLED_PROD: ${{ vars.ONE_PLACES_DIRECTORY_ENABLED_PROD || 'true' }}
-        run: |
-          set -euo pipefail
-          if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
-            gcloud secrets versions describe latest \
-              --secret="${DRIVE_CANDIDATE_RUNTIME_SECRET}" \
-              --project="${{ env.GCP_PROJECT_ID }}" >/dev/null
-            exit 0
-          fi
-          bash deploy/drive/sync_runtime_config_prod.sh
+        run: bash deploy/drive/sync_runtime_config_prod.sh
 
       - name: Qualify current account lifecycle producer
         if: steps.scope.outputs.deploy_backend == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || steps.cold-schema-intent.outcome == 'success')
@@ -4662,15 +4658,7 @@ jobs:
           ADVISORS_API_BASE_URL: ${{ vars.ADVISORS_API_BASE_URL || 'https://brokercheck.35.253.255.106.sslip.io' }}
           INSURANCE_AGENTS_API_BASE_URL: ${{ vars.INSURANCE_AGENTS_API_BASE_URL || 'https://insurance-agents.34.61.69.175.sslip.io' }}
           ONE_PLACES_DIRECTORY_ENABLED_PROD: ${{ vars.ONE_PLACES_DIRECTORY_ENABLED_PROD || 'true' }}
-        run: |
-          set -euo pipefail
-          if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
-            gcloud secrets versions describe latest \
-              --secret="${DRIVE_CANDIDATE_RUNTIME_SECRET}" \
-              --project="${{ env.GCP_PROJECT_ID }}" >/dev/null
-            exit 0
-          fi
-          bash deploy/drive/sync_runtime_config_prod.sh
+        run: bash deploy/drive/sync_runtime_config_prod.sh
 
       - name: Prepare private production Drive worker
         id: prepare-worker
@@ -5769,6 +5757,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: write
       id-token: write
     env:
       MAINTENANCE_ENVIRONMENT: production
@@ -5778,19 +5767,32 @@ jobs:
       APPLICATION_SHA: ${{ inputs.sha }}
       OPERATION: ${{ needs.validate-dispatch.outputs.operation }}
     steps:
+      - name: Require current-attempt deployment security
+        env:
+          SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$SECURITY_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Validate production incident boundary
+        id: dispatch-authority
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/production_emergency.py dispatch
       - name: Require the approved source and current security attempt
         env:
+          MODE: ${{ steps.dispatch-authority.outputs.mode }}
           SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
           RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}
           RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "$MODE" = ordinary
           [[ "$SECURITY_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_ACTOR"
           python3 scripts/ci/uat-retention-maintenance.py --environment production --check-mutations --state-dir "$RUNNER_TEMP/production-maintenance-guard"

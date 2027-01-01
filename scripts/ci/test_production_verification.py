@@ -3472,19 +3472,39 @@ class ProductionVerificationTests(unittest.TestCase):
             self.assertEqual(after_cleanup1["projected_connections"], 340)
 
             # Retry 2 after Retry 1 also fails after backend + rollback deploy:
-            # retires previous baseline reset + c2 + r2 -> stays 340 <= 360!
+            # Also cover a failed copy with NO status.imageDigest (only digest-pinned spec.containers[0].image),
+            # while verifying a mutable tag (:latest) without status.imageDigest is NEVER matched.
             c2, r2 = stage_attempt_leftovers("2")
+            c2_no_status = "consent-protocol-00502-nostatus"
+            revs[c2_no_status] = prod_rev(
+                "consent-protocol", c2_no_status, sha=SHA, img=cand_img, run=run_id, max_scale=10
+            )
+            revs[c2_no_status]["status"].pop("imageDigest")
+            c2_mutable = "consent-protocol-00502-mutable"
+            revs[c2_mutable] = prod_rev(
+                "consent-protocol",
+                c2_mutable,
+                sha=SHA,
+                img="gcr.io/hushh-pda/consent-protocol:latest",
+                run=run_id,
+                max_scale=10,
+            )
+            revs[c2_mutable]["status"].pop("imageDigest")
             with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "99102"}):
                 found2 = revisions.find_leftovers(plan)
                 self.assertEqual(
                     found2,
                     [
                         ("consent-protocol", c2),
+                        ("consent-protocol", c2_no_status),
                         ("consent-protocol", r2),
                         ("consent-protocol", f"consent-protocol-baseline-{run_id}-99101"),
                     ],
                 )
                 revisions.retire_leftovers(plan, found2)
+            self.assertNotIn(c2_no_status, revs)
+            self.assertIn(c2_mutable, revs)
+            revs.pop(c2_mutable)
             after_cleanup2 = eval_capacity(continue_notice=(notice_api, notice_img))
             self.assertTrue(after_cleanup2["admitted"])
             self.assertEqual(after_cleanup2["projected_connections"], 340)

@@ -566,6 +566,11 @@ def find_leftovers(plan):
             rev_name = meta.get("name", "")
             labels = meta.get("labels") or {}
             digest = (row.get("status") or {}).get("imageDigest")
+            if not digest:
+                containers = (row.get("spec") or {}).get("containers") or []
+                image = containers[0].get("image") if len(containers) == 1 else None
+                if isinstance(image, str) and "@sha256:" in image:
+                    digest = image
             if (
                 not rev_name
                 or rev_name in protected
