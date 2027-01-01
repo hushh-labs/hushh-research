@@ -151,6 +151,25 @@ class ToolCapability:
             return self
         return self.action_overrides.get(key, FAIL_CLOSED_CAPABILITY)
 
+    def __copy__(self) -> ToolCapability:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> ToolCapability:
+        return self
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (
+            _reconstruct_tool_capability,
+            (
+                self.external_dispatch_class,
+                self.reversible_until,
+                self.default_privacy_scope,
+                self.required_clarifications,
+                self.confirmation_policy,
+                tuple(self.action_overrides.items()),
+            ),
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize into a clean JSON-safe contract payload."""
         return {
@@ -160,6 +179,24 @@ class ToolCapability:
             "required_clarifications": list(self.required_clarifications),
             "confirmation_policy": str(self.confirmation_policy),
         }
+
+
+def _reconstruct_tool_capability(
+    external_dispatch_class: ExternalDispatchClass,
+    reversible_until: ReversibleUntil,
+    default_privacy_scope: PrivacyScope,
+    required_clarifications: tuple[str, ...],
+    confirmation_policy: ConfirmationPolicy,
+    action_overrides: tuple[tuple[str, ToolCapability], ...],
+) -> ToolCapability:
+    return ToolCapability(
+        external_dispatch_class=external_dispatch_class,
+        reversible_until=reversible_until,
+        default_privacy_scope=default_privacy_scope,
+        required_clarifications=required_clarifications,
+        confirmation_policy=confirmation_policy,
+        action_overrides=dict(action_overrides),
+    )
 
 
 # Fail-closed default for ANY undeclared built-in tool, unknown tool name,

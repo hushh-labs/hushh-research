@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import copy
 import inspect
 from pathlib import Path
 from types import SimpleNamespace
@@ -100,6 +101,33 @@ def test_tool_capability_is_immutable_validated_and_serializable() -> None:
             reversible_until="always",
             default_privacy_scope="private",
         )
+
+
+def test_tool_capability_and_attached_adk_tools_support_copy_deepcopy_and_reduce() -> None:
+    """Attached ToolCapability objects must survive ADK LlmRequest deepcopies and reduction."""
+    loc_cap = resolve_tool_capability("propose_location_action")
+    assert loc_cap.action_overrides
+    assert copy.copy(loc_cap) is loc_cap
+    assert copy.deepcopy(loc_cap) is loc_cap
+
+    reconstruct, args = loc_cap.__reduce__()
+    restored = reconstruct(*args)
+    assert restored == loc_cap
+    assert restored.for_action("share_public") == loc_cap.for_action("share_public")
+    assert restored.for_action("undeclared_action") == FAIL_CLOSED_CAPABILITY
+
+    ft = FunctionTool(location_chat_proposal.propose_location_action)
+    cloned_ft = copy.deepcopy(ft)
+    assert get_attached_capability(cloned_ft) == loc_cap
+    assert resolve_tool_capability(cloned_ft, action="share_public") == loc_cap.for_action(
+        "share_public"
+    )
+
+    ts = workspace_toolsets.CalendarToolset([agent_tree.propose_calendar_event])
+    cloned_tools = copy.deepcopy(list(ts.declared_tools))
+    assert get_attached_capability(cloned_tools[0]) == resolve_tool_capability(
+        "propose_calendar_event"
+    )
 
 
 def test_cold_lookup_lazily_loads_core_registrations_while_mcp_stays_fast_fail_closed(
