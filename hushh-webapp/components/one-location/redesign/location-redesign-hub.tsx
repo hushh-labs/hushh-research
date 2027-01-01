@@ -7676,7 +7676,7 @@ function ShareFlow({
                     aria-hidden="true"
                     className="h-2 w-2 shrink-0 rounded-full bg-[color:var(--app-success)]"
                   />
-                  <span className="truncate">
+                  <span className="min-w-0 break-words">
                     Already sharing with {alreadySharing.length} people
                   </span>
                 </span>
