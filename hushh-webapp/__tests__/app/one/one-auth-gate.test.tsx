@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   user: { uid: "user_1" } as { uid: string } | null,
   desktop: false,
+  localWorkspaceActive: false,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -20,6 +21,12 @@ vi.mock("@/hooks/use-auth", () => ({
 
 vi.mock("@/components/local-one/local-entry", () => ({ LocalEntry: () => <div>local One</div> }));
 vi.mock("@/lib/desktop/runtime", () => ({ isDesktopRuntime: () => mocks.desktop }));
+vi.mock("@/lib/desktop/use-local-workspace", () => ({
+  useLocalWorkspaceActive: () => mocks.localWorkspaceActive,
+}));
+vi.mock("@/lib/desktop/local-principal", () => ({
+  setLocalWorkspaceActive: vi.fn(),
+}));
 
 vi.mock("@/components/vault/vault-lock-guard", () => ({
   VaultLockGuard: ({ children }: { children: ReactNode }) => (
@@ -50,6 +57,7 @@ describe("OneAuthGate", () => {
     mocks.replace.mockReset();
     mocks.user = { uid: "user_1" };
     mocks.desktop = false;
+    mocks.localWorkspaceActive = false;
   });
   afterEach(() => {
     window.localStorage.clear();
@@ -102,6 +110,16 @@ describe("OneAuthGate", () => {
     expect(Boolean(screen.queryByTestId("vault-lock-guard"))).toBe(!opensLocal);
     expect(mocks.replace.mock.calls).toEqual(opensLocal === "root" ? [["/"]] : []);
     if (opensLocal === "here") expect(await screen.findByText("local One")).toBeTruthy();
+  });
+
+  it("opens local One pages when signed in on desktop with an active local workspace", async () => {
+    mocks.pathname = "/one/feed";
+    mocks.desktop = true;
+    mocks.user = { uid: "user_1" };
+    mocks.localWorkspaceActive = true;
+    render(<OneAuthGate><div>Cloud feed</div></OneAuthGate>);
+    expect(screen.queryByTestId("vault-lock-guard")).toBeNull();
+    expect(await screen.findByText("local One")).toBeTruthy();
   });
 
   it("renders public temporary location links without the login guards", () => {
