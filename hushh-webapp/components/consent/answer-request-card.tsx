@@ -158,17 +158,20 @@ function statusPillMeta(status: string): { label: string; variant: "secondary" |
 function RequestStatusHeader({
   state,
   effectiveStatus,
+  fallbackRequesterName,
 }: {
   state: AnswerRequestState | null;
   effectiveStatus: string;
+  fallbackRequesterName?: string | null;
 }) {
   if (!state) return null;
   const pill = statusPillMeta(effectiveStatus);
   const kindLabel = state.formatPreference === "pdf" ? "Document request" : "Question request";
+  const resolvedRequesterName = state.requesterDisplayName?.trim() || fallbackRequesterName?.trim() || null;
   const counterpart =
     state.role === "owner"
-      ? state.requesterDisplayName
-        ? `From ${state.requesterDisplayName}`
+      ? resolvedRequesterName
+        ? `From ${resolvedRequesterName}`
         : null
       : state.ownerDisplayName
         ? `Asked ${state.ownerDisplayName}`
@@ -841,11 +844,21 @@ export function AnswerRequestCard({
       vaultFileMode;
     if (isOpenEndedVaultLane) {
       return (
-        <div className="space-y-3">
-          {state ? <RequestStatusHeader state={state} effectiveStatus={state.requestStatus} /> : null}
+        <div className="w-full min-w-0 space-y-3">
+          {state ? (
+            <RequestStatusHeader
+              state={state}
+              effectiveStatus={state.requestStatus}
+              fallbackRequesterName={pending.requesterDisplayName}
+            />
+          ) : null}
           <OpenEndedOwnerFulfillmentCard
             key={pending.requestId}
             request={pending}
+            presentation="dialog"
+            paymentsEnabled={
+              payments === "on" ? true : payments === "off" ? false : undefined
+            }
             onLaunchBrowserPrompt={(prompt) => {
               queuePendingChatLaunch({ prompt, requestId: pending.requestId, openBrowser: true });
               router.push("/");
@@ -1089,6 +1102,18 @@ export function AnswerRequestCard({
         {state?.negotiationState === "countered_by_owner" &&
         typeof state.offeredAmountCents === "number" &&
         !["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(payment.requestStatus) ? (
+          payments === "off" ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.025] px-3.5 py-2.5 text-xs dark:bg-white/[0.035]"
+              data-testid="requester-paid-coming-soon"
+              role="status"
+            >
+              <span className="font-medium text-foreground">Paid answers</span>
+              <Badge variant="secondary" className="rounded-full text-[11px]">
+                Coming soon
+              </Badge>
+            </div>
+          ) : (
           <div
             className="space-y-2.5 rounded-[14px] border border-[color:var(--app-separator)]/65 bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
             data-testid="requester-counter-offer-banner"
@@ -1196,6 +1221,7 @@ export function AnswerRequestCard({
               </div>
             ) : null}
           </div>
+          )
         ) : null}
 
         {state?.negotiationState === "accepted" &&
