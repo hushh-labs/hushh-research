@@ -63,7 +63,11 @@ from hushh_mcp.services.google_calendar_meeting_grant import (
     read_calendar_grant_identity as resolve_calendar_grant_identity,
 )
 from hushh_mcp.services.google_calendar_profile_photo import CalendarProfilePhotos
-from hushh_mcp.services.google_connection_cached_token import cached_bearer
+from hushh_mcp.services.google_connection_cached_token import (
+    BearerLifetime,
+    cached_bearer,
+    issued_expiry,
+)
 from hushh_mcp.services.google_connection_contract import (
     CALENDAR_GUEST_PHOTO_SCOPE,
     CALENDAR_LIST_READ_SCOPE,
@@ -145,6 +149,10 @@ def _now() -> datetime:
 
 def _clean(value: object | None) -> str:
     return str(value or "").strip()
+
+
+class GoogleGrantRejected(GoogleConnectionError):
+    """Google explicitly rejected the grant during token exchange."""
 
 
 class GoogleConnectionService:
@@ -456,7 +464,7 @@ class GoogleConnectionService:
             if oauth_error == "invalid_grant" or (
                 oauth_error == "unauthorized_client" and data.get("grant_type") == "refresh_token"
             ):
-                raise GoogleConnectionError(
+                raise GoogleGrantRejected(
                     "Google connection needs reauthorization", status_code=401
                 )
             raise GoogleConnectionError("Google authorization request failed", status_code=502)
@@ -755,7 +763,7 @@ class GoogleConnectionService:
             token_scope=_clean(token.get("scope")),
             covers=_scopes_cover,
         )
-        expires_at = _now() + timedelta(seconds=max(60, int(token.get("expires_in") or 3600)))
+        expires_at = issued_expiry(token, issued_at=_now())
         refresh = self._encrypt(refresh_token, aad=f"google-connection:{user_id}")
         access = self._encrypt(access_token, aad=f"google-connection:{user_id}")
         connection_sql = """INSERT INTO google_provider_connections (
@@ -947,7 +955,7 @@ class GoogleConnectionService:
             if _scopes_cover(set(scopes.split()), set(self.scopes("calendar", "manage")))
             else "read"
         )
-        expires = _now() + timedelta(seconds=max(60, int(token.get("expires_in") or 3600)))
+        expires = issued_expiry(token, issued_at=_now())
 
         def publish() -> None:
             with self.db.engine.begin() as connection:
@@ -1105,7 +1113,7 @@ class GoogleConnectionService:
         aad = self._calendar_account_aad(user_id, calendar_account_id)
         refresh = self._encrypt(refresh_token, aad=aad)
         access = self._encrypt(_clean(token["access_token"]), aad=aad)
-        expires = _now() + timedelta(seconds=max(60, int(token.get("expires_in") or 3600)))
+        expires = issued_expiry(token, issued_at=_now())
 
         def publish() -> None:
             with self.db.engine.begin() as connection:
@@ -1524,6 +1532,7 @@ class GoogleConnectionService:
         access_level: Literal["read", "manage"],
         account_id: str = "default",
         force_refresh: bool = False,
+        lifetime: BearerLifetime | None = None,
     ) -> str:
         from hushh_mcp.services.owner_placement_guard import admit_hub_content
 
@@ -1541,6 +1550,7 @@ class GoogleConnectionService:
                 service=service,
                 access_level=access_level,
                 force_refresh=force_refresh,
+                lifetime=lifetime,
             )
         required_scopes = set(self.scopes(service, access_level))
         service_name = "Google Calendar" if service == "calendar" else "Google service"
@@ -1586,6 +1596,7 @@ class GoogleConnectionService:
             force_refresh=force_refresh,
             decrypt=self._decrypt,
             now=_now,
+            lifetime=lifetime,
         )
         if cached is not None:
             return cached
@@ -1593,6 +1604,7 @@ class GoogleConnectionService:
             {"ciphertext": row.get("refresh_token_ciphertext"), "iv": row.get("refresh_token_iv")},
             aad=f"google-connection:{user_id}",
         )
+        issued_at = _now()
         try:
             token = await self._post_form(
                 _TOKEN_URL,
@@ -1614,6 +1626,9 @@ class GoogleConnectionService:
         access_token = _clean(token.get("access_token"))
         if not access_token:
             raise GoogleConnectionError("Google connection needs reauthorization", status_code=401)
+        expires_at = issued_expiry(token, issued_at=issued_at)
+        if lifetime is not None:
+            lifetime.expires_at = expires_at
         envelope = self._encrypt(access_token, aad=f"google-connection:{user_id}")
         token_write = await self._execute_raw_async(
             """UPDATE google_provider_connections SET access_token_ciphertext = :ciphertext,
@@ -1630,8 +1645,7 @@ class GoogleConnectionService:
                RETURNING user_id""",
             {
                 **envelope,
-                "expires_at": _now()
-                + timedelta(seconds=max(60, int(token.get("expires_in") or 3600))),
+                "expires_at": expires_at,
                 "user_id": user_id,
                 "expected_refresh_ciphertext": row.get("refresh_token_ciphertext"),
                 "expected_subject": row.get("provider_subject"),
@@ -1640,7 +1654,11 @@ class GoogleConnectionService:
             },
         )
         if not token_write.data:
-            raise GoogleConnectionError("Google connection is no longer active", status_code=409)
+            raise GoogleConnectionError(
+                "Google connection is no longer active",
+                status_code=409,
+                reason_code="calendar_connection_changed" if service == "calendar" else None,
+            )
         return access_token
 
     async def calendar_list_access_token(
@@ -1649,6 +1667,7 @@ class GoogleConnectionService:
         user_id: str,
         account_id: str = "default",
         force_refresh: bool = False,
+        lifetime: BearerLifetime | None = None,
     ) -> str:
         """Mint or return a Calendar access token after verifying subscribed-list scope."""
         has_list_scope = await self.has_service_scope(
@@ -1669,6 +1688,7 @@ class GoogleConnectionService:
             access_level="read",
             account_id=account_id,
             force_refresh=force_refresh,
+            lifetime=lifetime,
         )
 
     async def _additional_calendar_access_token(
@@ -1679,6 +1699,7 @@ class GoogleConnectionService:
         service: Literal["calendar", "gmail"] = "calendar",
         access_level: Literal["read", "manage"],
         force_refresh: bool = False,
+        lifetime: BearerLifetime | None = None,
     ) -> str:
         row = await self._calendar_account(user_id, account_id)
         row_status = _clean((row or {}).get("status"))
@@ -1716,6 +1737,7 @@ class GoogleConnectionService:
             force_refresh=force_refresh,
             decrypt=self._decrypt,
             now=_now,
+            lifetime=lifetime,
         )
         if cached is not None:
             return cached
@@ -1731,6 +1753,7 @@ class GoogleConnectionService:
             {"ciphertext": refresh_ciphertext, "iv": refresh_iv},
             aad=aad,
         )
+        issued_at = _now()
         try:
             token = await self._post_form(
                 _TOKEN_URL,
@@ -1752,6 +1775,9 @@ class GoogleConnectionService:
         access_token = _clean(token.get("access_token"))
         if not access_token:
             raise GoogleConnectionError("Google connection needs reauthorization", status_code=401)
+        expires_at = issued_expiry(token, issued_at=issued_at)
+        if lifetime is not None:
+            lifetime.expires_at = expires_at
         envelope = self._encrypt(access_token, aad=aad)
         updated = await self._execute_raw_async(
             """UPDATE google_calendar_additional_accounts SET
@@ -1762,8 +1788,7 @@ class GoogleConnectionService:
             RETURNING account_id""",
             {
                 **envelope,
-                "expires_at": _now()
-                + timedelta(seconds=max(60, int(token.get("expires_in") or 3600))),
+                "expires_at": expires_at,
                 "user_id": user_id,
                 "account_id": account_id,
                 "expected_refresh": refresh_ciphertext,
@@ -1771,7 +1796,11 @@ class GoogleConnectionService:
             },
         )
         if not updated.data:
-            raise GoogleConnectionError("Calendar connection changed", status_code=409)
+            raise GoogleConnectionError(
+                "Calendar connection changed",
+                status_code=409,
+                reason_code="calendar_connection_changed" if service == "calendar" else None,
+            )
         return access_token
 
     async def status(
@@ -1911,11 +1940,53 @@ class GoogleConnectionService:
         """
         if service not in {"drive", "calendar", "gmail"}:
             return None
+        if account_id != "default" and service not in {"calendar", "gmail"}:
+            return None
+        row = await self._grant_row(user_id, service, account_id)
+        _check_calendar_read_email(row, expected_calendar_email)
+        return self._grant_binding(row, user_id, service, account_id)
+
+    async def calendar_broker_grant(
+        self, *, user_id: str, account_id: str
+    ) -> tuple[str, str, str, tuple[str, ...] | None]:
+        """Project status, account, scopes and authorization identity from one snapshot."""
+        row = await self._grant_row(user_id, "calendar", account_id)
+        if not row:
+            return "disconnected", "", "", None
+        state = row.get("status") if account_id != "default" else row.get("connection_status")
+        if account_id == "default":
+            if state != "connected":
+                return _clean(state) or "disconnected", "", "", None
+            state = row.get("grant_status")
+        binding = self._grant_binding(row, user_id, "calendar", account_id)
+        return (
+            _clean(state) or "disconnected",
+            _clean(row.get("provider_email")),
+            _clean(row.get("scope_csv")),
+            binding,
+        )
+
+    async def _grant_row(
+        self, user_id: str, service: GoogleService, account_id: str
+    ) -> dict[str, Any] | None:
         if account_id != "default":
-            if service not in {"calendar", "gmail"}:
-                return None
-            row = await self._calendar_account(user_id, account_id)
-            _check_calendar_read_email(row, expected_calendar_email)
+            return await self._calendar_account(user_id, account_id)
+        result = await self._execute_raw_async(
+            """SELECT c.provider_subject, c.provider_email, c.status AS connection_status, c.connected_at,
+                      c.refresh_token_ciphertext, g.status AS grant_status,
+                      g.scope_csv, g.xmin::text AS grant_revision
+               FROM google_provider_connections c
+               LEFT JOIN google_service_grants g ON g.user_id = c.user_id AND g.provider = c.provider
+                 AND g.service = :service
+               WHERE c.user_id = :user_id AND c.provider = 'google'""",
+            {"user_id": user_id, "service": service},
+        )
+        return result.data[0] if result.data else None
+
+    def _grant_binding(
+        self, row: dict[str, Any] | None, user_id: str, service: GoogleService, account_id: str
+    ) -> tuple[str, ...] | None:
+        if account_id != "default":
             if (
                 not row
                 or row["status"] != "connected"
@@ -1939,17 +2010,6 @@ class GoogleConnectionService:
                 str(row["scope_csv"]),
                 *((str(row.get("gmail_read_generation")),) if service == "gmail" else ()),
             )
-        result = await self._execute_raw_async(
-            """SELECT c.provider_subject, c.provider_email, c.status AS connection_status, c.connected_at,
-                      c.refresh_token_ciphertext, g.status AS grant_status,
-                      g.scope_csv, g.xmin::text AS grant_revision
-               FROM google_provider_connections c
-               JOIN google_service_grants g ON g.user_id = c.user_id AND g.provider = c.provider
-               WHERE c.user_id = :user_id AND c.provider = 'google' AND g.service = :service""",
-            {"user_id": user_id, "service": service},
-        )
-        row = result.data[0] if result.data else None
-        _check_calendar_read_email(row, expected_calendar_email)
         required = set(self.scopes(service, "read"))
         granted = set(_clean((row or {}).get("scope_csv")).replace(",", " ").split())
         if (
