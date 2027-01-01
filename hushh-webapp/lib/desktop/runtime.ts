@@ -8,6 +8,8 @@ import type { LocalLibraryBridge } from "./library";
 import type { LocalVaultBridge } from "./vault";
 import type { DesktopBankBridge } from "./bank";
 import type { DesktopLocationBridge } from "./location";
+import type { DesktopNotifications } from "./notifications";
+import type { LocalVoiceBridge } from "./voice";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
@@ -46,6 +48,8 @@ export interface DesktopBridge {
   readonly library: LocalLibraryBridge;
   readonly bank: DesktopBankBridge;
   readonly location: DesktopLocationBridge;
+  readonly voice: LocalVoiceBridge;
+  readonly notifications: DesktopNotifications;
 }
 
 declare global {

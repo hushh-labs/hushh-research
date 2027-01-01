@@ -11,10 +11,11 @@ import type { DesktopCalls } from "../../../../lib/desktop/calls";
 import type { Desktop } from "../desktop";
 import { modelFolders } from "../models";
 import type { LocalModels } from "../models/local-models";
+import { voiceFolder } from "../voice";
 import { addBackup } from "./backup";
 import type { AgentCall, FromAgent } from "./process";
 
-const CALLS: Exclude<AgentCall, "engine:stop" | "vault:back-up" | "vault:restore">[] = [
+const CALLS: Exclude<AgentCall, "engine:stop" | "listening:stop" | "vault:back-up" | "vault:restore">[] = [
   "vault:status",
   "vault:create",
   "vault:unlock",
@@ -56,6 +57,10 @@ const CALLS: Exclude<AgentCall, "engine:stop" | "vault:back-up" | "vault:restore
   "library:restore",
   "library:remove",
   "library:search",
+  "agent:get-web-search",
+  "agent:set-web-search",
+  "agent:prepare-listening",
+  "agent:transcribe",
 ];
 const LOCK_LIMIT = 3_000;
 /** Without details: the system keeps notifications outside the vault. */
@@ -66,7 +71,7 @@ const NOTICES: Partial<Record<LocalNotice, string>> = {
 };
 
 /** Starts the agent's process when it is needed, and ends it to lock the vault. */
-export function addAgent(desktop: Desktop, models: LocalModels) {
+export function addAgent(desktop: Desktop, models: LocalModels, voice: LocalModels) {
   const folder = path.join(app.getPath("userData"), "vault");
   let running: UtilityProcess | null = null;
   let server: number | null = null;
@@ -80,7 +85,7 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
     const { dataDir, engineDir } = modelFolders();
     const agent = utilityProcess.fork(
       path.join(app.getAppPath(), "out/agent.mjs"),
-      [path.join(folder, "one.db"), dataDir, engineDir],
+      [path.join(folder, "one.db"), dataDir, engineDir, voiceFolder()],
       { serviceName: "One agent" },
     );
     agent.on("message", (message: FromAgent) => {
@@ -166,6 +171,10 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
 
   models.releaseEngine = async () => {
     if (running) await send(running, "engine:stop", []);
+  };
+
+  voice.releaseEngine = async () => {
+    if (running) await send(running, "listening:stop", []);
   };
 
   powerMonitor.on("suspend", lock);

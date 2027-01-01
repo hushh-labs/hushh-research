@@ -16,7 +16,7 @@ const FORMAT = 1;
 export interface Entry {
   /** Unique in the whole vault. */
   id: string;
-  kind: "chat" | "message" | "picture" | "file" | "item" | "content" | "words" | "backup" | "task" | "schedule" | "feed" | "draft";
+  kind: "chat" | "message" | "picture" | "file" | "item" | "content" | "words" | "backup" | "task" | "schedule" | "feed" | "draft" | "setting";
   /** What it belongs to, such as the chat of a message. */
   parent?: string;
   value: unknown;

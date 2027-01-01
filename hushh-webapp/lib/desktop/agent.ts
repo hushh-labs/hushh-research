@@ -3,6 +3,7 @@
 
 import type { NextAction } from "../agent/follow-up-suggestions";
 import type { LocalEngineTiming } from "./local-inference-engine";
+import type { WebSearchChoice, WebSearchRecord, WebSearchService } from "./web-search";
 
 /** One Morphy-One A2UI v1.0 message, for applyA2uiMessage in lib/a2ui/surface-store.ts. */
 export type LocalSurfaceMessage = Record<string, unknown>;
@@ -52,6 +53,8 @@ export interface LocalChatMessage {
   /** How fast the model was, over all its steps. Missing until the first step is over. */
   timing?: LocalReplyTiming;
   cards: LocalCard[];
+  /** The web searches behind this answer. */
+  searches?: WebSearchRecord[];
   attachments?: LocalAttachment[];
   /** What the model thought before it answered, as it wrote it. */
   thinking?: string;
@@ -189,6 +192,10 @@ export interface LocalAgentBridge {
   getFeed(): Promise<LocalFeed>;
   hideFeedCard(id: string): Promise<void>;
   /** A scheduled prompt ran, a task is due or the Feed is new, so the lists may be different. */
+  getWebSearch(): Promise<WebSearchChoice>;
+  /** Null turns it off. A key is kept in the vault, and an empty one is removed. */
+  setWebSearch(service: WebSearchService | null, key?: string): Promise<WebSearchChoice>;
+  /** A scheduled prompt ran or a task is due, so the lists may be different. */
   onNotice(listener: (notice: LocalNotice) => void): () => void;
   /** Always the whole message, so a missed one does no harm. */
   onMessage(listener: (message: LocalChatMessage) => void): () => void;

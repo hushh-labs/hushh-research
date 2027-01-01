@@ -17,6 +17,8 @@ import { Attachment, LocalMessage } from "@/components/local-one/local-message";
 import { modelInUse, VisionDownload } from "@/components/local-one/local-pictures";
 import { isPicture, readAttachment, READABLE_FILES, readPicture } from "@/components/local-one/read-attachment";
 import { useLocalDrafts } from "@/components/local-one/use-local-drafts";
+import { LocalVoiceBar, LocalVoiceButton } from "@/components/local-one/local-voice";
+import { useLocalVoice } from "@/components/local-one/use-local-voice";
 import { computeChatTimeSeparators } from "@/lib/agent/chat-time-separators";
 import { shouldCaptureLargePaste } from "@/lib/agent/large-text-attachment";
 import { LOCAL_ATTACHMENTS_MAX, LOCAL_PICTURES_MAX } from "@/lib/desktop/agent";
@@ -51,6 +53,8 @@ interface Waiting {
   /** Its chat. Not the open one, when the person has moved on. */
   place: string;
   createdAtMs: number;
+  /** Voice waits for this: whether One got the message. */
+  onSent?: (sent: boolean) => void;
 }
 
 /** Stands for a reply this page hasn't heard of, such as a scheduled one. */
@@ -79,6 +83,7 @@ export function LocalConversation({
   ref,
   onChat,
   onChanged,
+  onVoiceSetUp,
 }: {
   agent: LocalAgentBridge;
   /** Whether the chat page is showing. */
@@ -87,6 +92,8 @@ export function LocalConversation({
   onChat: (id: string | undefined) => void;
   /** The list of chats is different now. */
   onChanged: () => Promise<void>;
+  /** Voice needs its download first. */
+  onVoiceSetUp: () => void;
 }) {
   const [messages, setMessages] = useState<LocalChatMessage[]>([]);
   const { draftOf, setDraft, moveNewDraft, loadDrafts, keepDrafts } = useLocalDrafts(agent);
@@ -116,17 +123,25 @@ export function LocalConversation({
   const chatId = isNew(place) ? undefined : place;
   const draft = draftOf(chatId);
   const running = messages.some(({ status }) => status === "running");
+  const voiceBridge = typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__?.voice;
+  const voice = useLocalVoice({ voice: voiceBridge, messages, onSend: (text) => new Promise((resolve) => send(text, [], resolve)) });
+  const stopVoice = voice.stop;
+  // Another page or another chat ends a spoken conversation.
+  useEffect(() => {
+    if (!active) stopVoice();
+  }, [active, stopVoice]);
 
   const goTo = useCallback((next: string) => {
     shown.current = next;
     setPlace(next);
   }, []);
   const show = useCallback((id: string | undefined, next: LocalChatMessage[]) => {
+    stopVoice();
     goTo(id ?? newPlace());
     setMessages(next);
     setReplyTo(null);
     following.current = !goal.current;
-  }, [goTo]);
+  }, [goTo, stopVoice]);
 
   const open = useCallback(
     async (id: string, messageId?: string | null) => {
@@ -178,6 +193,7 @@ export function LocalConversation({
     const { text, files, place: to } = item;
     try {
       await add(() => agent.send(text, isNew(to) ? undefined : to, files), to);
+      item.onSent?.(true);
     } catch (error) {
       if (String(error).includes("AGENT_BUSY")) {
         // A scheduled prompt came first.
@@ -193,6 +209,7 @@ export function LocalConversation({
       const here = isNew(shown.current) ? undefined : shown.current;
       setDraft(here, (now) => [text, now].filter((part) => part.trim()).join("\n\n"));
       setAttached((now) => [...files, ...now]);
+      item.onSent?.(false);
     }
   }, [add, agent, setDraft]);
 
@@ -262,9 +279,9 @@ export function LocalConversation({
   }
 
   /** Goes out now, or when One has finished its answer. */
-  function send(text: string, files: LocalAttachment[] = []) {
-    if (!text.trim() && !files.length) return;
-    const item = { id: crypto.randomUUID(), text, files, place: shown.current, createdAtMs: Date.now() };
+  function send(text: string, files: LocalAttachment[] = [], onSent?: Waiting["onSent"]) {
+    if (!text.trim() && !files.length) return onSent?.(false);
+    const item = { id: crypto.randomUUID(), text, files, place: shown.current, createdAtMs: Date.now(), onSent };
     setQueue((now) => [...now, item]);
   }
 
@@ -283,6 +300,11 @@ export function LocalConversation({
           : "That didn't work. Try again.",
       ),
     );
+  }
+
+  function removeQueued(id: string) {
+    queue.find((item) => item.id === id)?.onSent?.(false);
+    setQueue((now) => now.filter((item) => item.id !== id));
   }
 
   function saveQueued(id: string) {
@@ -462,7 +484,7 @@ export function LocalConversation({
           onEditChange={(text) => setEditing((now) => now && { ...now, text })}
           onEditSave={saveQueued}
           onEditCancel={() => setEditing(null)}
-          onRemove={(id) => setQueue((now) => now.filter((item) => item.id !== id))}
+          onRemove={removeQueued}
           onSendNow={() => void agent.stop()}
         />
         {needsVision ? <VisionDownload model={model} /> : null}
@@ -511,6 +533,12 @@ export function LocalConversation({
             event.target.value = "";
           }}
         />
+        {voice.problem ? (
+          <p role="alert" className="pb-2 text-sm text-destructive">
+            {voice.problem}
+          </p>
+        ) : null}
+        {voice.phase === "idle" ? null : <LocalVoiceBar voice={voice} />}
         <ConversationComposer
           value={draft}
           onChange={(text) => setDraft(chatId, text)}
@@ -530,6 +558,11 @@ export function LocalConversation({
             >
               <Plus aria-hidden className="size-5" />
             </ShellActionSurface>
+          }
+          trailingAction={
+            voiceBridge && voice.phase === "idle" ? (
+              <LocalVoiceButton bridge={voiceBridge} onStart={voice.start} onSetUp={onVoiceSetUp} />
+            ) : undefined
           }
           showSend={!running || hasDraft}
           emptyAction={

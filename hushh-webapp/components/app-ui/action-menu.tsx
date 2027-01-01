@@ -56,6 +56,7 @@ export type ActionMenuItem = {
   label: ReactNode;
   icon?: LucideIcon;
   iconClassName?: string;
+  destructive?: boolean;
   onSelect: () => void;
   disabled?: boolean;
   /** Marks the row busy without unmounting it, so a repeat tap is refused
@@ -67,6 +68,9 @@ export type ActionMenuItem = {
 
 const ITEM_CLASSNAME =
   "flex min-h-11 w-full items-center gap-3 rounded-[10px] px-3 text-[15px] font-normal leading-5 text-[color:var(--app-primary-label)] hover:bg-[color:var(--app-neutral-fill)] hover:text-[color:var(--app-primary-label)] focus:!bg-[color:var(--app-neutral-fill)] focus:!text-[color:var(--app-primary-label)] data-[highlighted]:!bg-[color:var(--app-neutral-fill)] data-[highlighted]:!text-[color:var(--app-primary-label)] dark:hover:bg-[color:var(--app-neutral-fill-strong)] dark:focus:!bg-[color:var(--app-neutral-fill-strong)] dark:data-[highlighted]:!bg-[color:var(--app-neutral-fill-strong)] disabled:text-[color:var(--app-tertiary-label)] disabled:opacity-45 data-[disabled]:!text-[color:var(--app-tertiary-label)] data-[disabled]:opacity-45 focus:[&_svg]:!text-[color:var(--app-secondary-label)] data-[highlighted]:[&_svg]:!text-[color:var(--app-secondary-label)]";
+
+const DESTRUCTIVE_ITEM_CLASSNAME =
+  "text-destructive hover:bg-[color:var(--app-destructive-tint)] hover:text-destructive focus:!bg-[color:var(--app-destructive-tint)] focus:!text-destructive data-[highlighted]:!bg-[color:var(--app-destructive-tint)] data-[highlighted]:!text-destructive focus:[&_svg]:!text-destructive data-[highlighted]:[&_svg]:!text-destructive";
 
 function WebActionMenu({
   label,
@@ -171,12 +175,17 @@ function WebActionMenu({
                     }}
                     className={cn(
                       ITEM_CLASSNAME,
+                      item.destructive && DESTRUCTIVE_ITEM_CLASSNAME,
                       "relative touch-manipulation overflow-hidden text-left transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 disabled:opacity-50",
                     )}
                   >
                     {Icon ? (
                       <Icon
-                        className={cn("h-4 w-4 shrink-0 text-[color:var(--app-secondary-label)]", item.iconClassName)}
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          item.destructive ? "text-destructive" : "text-[color:var(--app-secondary-label)]",
+                          item.iconClassName,
+                        )}
                         aria-hidden="true"
                       />
                     ) : null}
@@ -236,11 +245,18 @@ function WebActionMenu({
                 }
                 item.onSelect();
               }}
-              className={ITEM_CLASSNAME}
+              className={cn(
+                ITEM_CLASSNAME,
+                item.destructive && DESTRUCTIVE_ITEM_CLASSNAME,
+              )}
             >
               {Icon ? (
                 <Icon
-                  className={cn("h-4 w-4 shrink-0 text-[color:var(--app-secondary-label)]", item.iconClassName)}
+                  className={cn(
+                    "h-4 w-4 shrink-0",
+                    item.destructive ? "text-destructive" : "text-[color:var(--app-secondary-label)]",
+                    item.iconClassName,
+                  )}
                   aria-hidden="true"
                 />
               ) : null}

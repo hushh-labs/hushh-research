@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { desktopNotifications } from "@/lib/desktop/notifications";
 import { activeNotificationKeyId } from "./preview-keys";
 
 type ReadBoundary = { threadId: string; keyId: string; sequence?: number; before?: number; messageId?: string; badgeCount?: number; badgeVersion?: number };
@@ -12,6 +13,8 @@ export const ChatSystemNotifications = {
         await HushhNotifications.clearChatNotifications(boundary);
         return;
       }
+      const desktop = desktopNotifications();
+      if (desktop) { await desktop.clearRead(boundary); return; }
       const registration = await navigator.serviceWorker?.getRegistration("/firebase-messaging-sw.js");
       if (boundary.keyId !== activeNotificationKeyId()) return;
       registration?.active?.postMessage({ type: "hushh:chat_read", ...boundary });

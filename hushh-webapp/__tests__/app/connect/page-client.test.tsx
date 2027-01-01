@@ -3360,16 +3360,19 @@ describe("Connect — the phone-width geometry QA reported", () => {
   });
 
   it("reserves the clear-button gutter only once there is something to clear", async () => {
-    // 44px of right padding held back from a field whose only content is its
-    // placeholder is 44px the placeholder does not get.
+    // Holding right padding back from an empty field takes space away from the
+    // placeholder when there is no clear button yet.
     render(<ConnectPageClient />);
     const field = (screen.getByLabelText("Search people")) as HTMLInputElement;
+    const shell = field.closest("[data-connect-search-shell]") as HTMLElement;
 
-    expect(field.className).toContain("pr-3.5");
-    expect(field.className).not.toContain("pr-11");
+    expect(shell.className).toContain("pr-3.5");
+    expect(shell.className).not.toContain("pr-0");
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
 
     fireEvent.change(field, { target: { value: "ada" } });
-    expect(field.className).toContain("pr-11");
+    expect(shell.className).toContain("pr-0");
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeVisible();
   });
 
   it("redacts contact-only cancellation summaries without cancelling ambiguous requests", async () => {
@@ -4456,8 +4459,8 @@ describe("Connect saved view entry and removal", () => {
     render(<ConnectPageClient />);
     const searchField = screen.getByLabelText("Search people") as HTMLInputElement;
     expect(searchField).toHaveAttribute("maxLength", "160");
-    const iconWrapper = searchField.previousElementSibling;
-    expect(iconWrapper).toHaveClass("z-10");
+    const searchShell = searchField.closest("[data-connect-search-shell]");
+    expect(searchShell?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
 
     const overlong = "a".repeat(175);
     fireEvent.change(searchField, { target: { value: overlong } });
