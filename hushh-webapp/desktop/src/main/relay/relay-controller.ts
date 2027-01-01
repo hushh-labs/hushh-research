@@ -188,17 +188,21 @@ export class RelayController {
   }
 
   async unpair(): Promise<RelayStatus> {
-    this.disconnectClient();
     const existing = this.options.pairing.load();
-    const deps = this.enrollmentDeps();
-    const idToken = await this.getIdToken().catch(() => null);
-    if (existing && deps && idToken) {
-      await deleteTrustedDevice(deps, { deviceId: existing.deviceId, idToken });
-    }
+    const known = this.idToken && Date.now() < this.idToken.until ? this.idToken.value : null;
+    // First, so that no answer from the network and no model update can connect it again.
+    this.disconnectClient();
     this.options.pairing.clear();
     this.idToken = null;
     this.lastError = null;
     this.connectionState = this.enabled ? "unpaired" : "disabled";
+    this.emit();
+    const deps = this.enrollmentDeps();
+    if (existing && deps) {
+      const idToken = known ?? (existing.signIn &&
+        (await refreshDeviceIdToken(deps, existing.signIn).catch(() => null))?.idToken);
+      if (idToken) await deleteTrustedDevice(deps, { deviceId: existing.deviceId, idToken });
+    }
     if (!this.options.isVaultUnlocked()) {
       await this.options.stopModel();
     }
@@ -274,6 +278,8 @@ export class RelayController {
       renewSession: deps
         ? async (current: StoredRelayPairing) => {
             const updated = await renewOrReAdmitSession(deps, current, this.getIdToken);
+            if (this.options.pairing.load()?.deviceId !== current.deviceId)
+              throw new Error("This computer was unpaired meanwhile.");
             this.options.pairing.save(updated);
             return this.options.pairing.load() ?? { ...current, ...updated };
           }

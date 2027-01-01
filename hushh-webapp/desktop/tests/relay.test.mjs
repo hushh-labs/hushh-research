@@ -1162,3 +1162,53 @@ test("disconnecting after a restart still removes the computer from the account"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("disconnecting forgets the sign-in before any request, and nothing late brings it back", async () => {
+  const { RelayController } = await load("relay/relay-controller.ts");
+  const { RelayPairingStore } = await load("relay/pairing.ts");
+  const { RelaySettingsStore } = await load("relay/settings.ts");
+  const dir = mkdtempSync(path.join(tmpdir(), "one-relay-unpair-"));
+  try {
+    const store = () => new RelayPairingStore(dir, () => "macos_keychain", makeFakeVault());
+    const settings = new RelaySettingsStore(dir);
+    settings.update({ enabled: true, openAtLogin: true, openAtLoginOffered: true });
+    store().save({
+      podUrl: "ws://127.0.0.1:1", podPublicKey: makeX25519Pair().publicKeyB64, podKeyId: "pk_1",
+      hushhId: "hushh_1", deviceId: "tdv_1", sessionId: "sid_1", sessionToken: "old", epoch: 1,
+      signIn: { refreshToken: "refresh-1", apiKey: "public-config" },
+    });
+    const models = makeModelsStatus();
+    const told = [];
+    let answerRenewal;
+    const atRequest = [];
+    const controller = new RelayController({
+      settings, pairing: store(), hubOrigin: "https://one.example",
+      engine: { kind: "llama_server", async *streamChat() {} },
+      getModelsStatus: async () => models, getCachedModelsStatus: () => models,
+      getKeyringBackend: () => "macos_keychain", isVaultUnlocked: () => true, stopModel: async () => {},
+      applyOpenAtLogin: () => {}, getTrayAvailability: () => ({ supported: true, reason: null }),
+      onStatus: ({ state }) => told.push(state),
+      fetchFn: async (url) => {
+        if (String(url).endsWith("/session/renew")) return new Promise((resolve) => (answerRenewal = resolve));
+        atRequest.push(store().load());
+        controller.handleModelsStatus(models); // The model stops or changes while this waits.
+        return Response.json({ id_token: "fresh", refresh_token: "refresh-2" });
+      },
+    });
+    await controller.start();
+    const renewing = controller.client.options.renewSession(controller.options.pairing.load());
+    const refused = assert.rejects(renewing, /unpaired/);
+    const status = await controller.unpair();
+    answerRenewal(Response.json({
+      role: "device", scopes: ["puppy.inference"], session: "new", sid: "sid_2", epoch: 1, expiresAt: Date.now() + 1e6,
+    }));
+    await refused;
+    assert.deepEqual(atRequest, [null, null]);
+    assert.equal(store().load(), null);
+    assert.equal(controller.client, null);
+    assert.equal(told.at(-1), "unpaired");
+    assert.deepEqual([status.paired, status.state, status.openAtLogin], [false, "unpaired", true]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
