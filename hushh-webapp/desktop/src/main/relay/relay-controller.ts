@@ -13,6 +13,7 @@ import { evaluateRelayEligibility } from "./eligibility";
 import {
   deleteTrustedDevice,
   fetchTrustedDeviceStatus,
+  refreshDeviceIdToken,
   renewOrReAdmitSession,
   type EnrollmentDeps,
   type TrustedDeviceStatusResult,
@@ -42,6 +43,8 @@ export interface RelayControllerOptions {
   totalTimeoutMs?: number;
 }
 
+const ID_TOKEN_MS = 50 * 60_000;
+
 /**
  * Owns the "Use this computer's AI on my other devices" switch, pairing state,
  * slow-machine eligibility check, and outbound RelayClient lifecycle.
@@ -51,8 +54,8 @@ export class RelayController {
   private connectionState: RelayConnectionState = "disabled";
   private lastError: string | null = null;
   private modelsStatus: LocalModelsStatus | null;
-  /** Held strictly in memory; never persisted to disk. */
-  private authToken: string | null = null;
+  /** Lasts an hour. The pairing in the keychain can ask for the next one. */
+  private idToken: { value: string; until: number } | null = null;
 
   constructor(private readonly options: RelayControllerOptions) {
     this.modelsStatus = options.getCachedModelsStatus();
@@ -112,9 +115,18 @@ export class RelayController {
     this.emit();
   }
 
-  setAuthToken(token: string | null): void {
-    this.authToken = typeof token === "string" && token.trim() ? token.trim() : null;
-  }
+  private readonly getIdToken = async (): Promise<string | null> => {
+    if (this.idToken && Date.now() < this.idToken.until) return this.idToken.value;
+    const pairing = this.options.pairing.load();
+    const deps = this.enrollmentDeps();
+    if (!pairing?.signIn || !deps) return null;
+    const { idToken, signIn } = await refreshDeviceIdToken(deps, pairing.signIn);
+    const current = this.options.pairing.load();
+    if (current?.deviceId !== pairing.deviceId) return null; // Unpaired meanwhile.
+    if (signIn.refreshToken !== pairing.signIn.refreshToken) this.options.pairing.save({ ...current, signIn });
+    this.idToken = { value: idToken, until: Date.now() + ID_TOKEN_MS };
+    return idToken;
+  };
 
   async reconnect(): Promise<RelayStatus> {
     if (!this.enabled) return this.status();
@@ -179,11 +191,12 @@ export class RelayController {
     this.disconnectClient();
     const existing = this.options.pairing.load();
     const deps = this.enrollmentDeps();
-    if (existing && deps && this.authToken) {
-      await deleteTrustedDevice(deps, { deviceId: existing.deviceId, idToken: this.authToken });
+    const idToken = await this.getIdToken().catch(() => null);
+    if (existing && deps && idToken) {
+      await deleteTrustedDevice(deps, { deviceId: existing.deviceId, idToken });
     }
     this.options.pairing.clear();
-    this.setAuthToken(null);
+    this.idToken = null;
     this.lastError = null;
     this.connectionState = this.enabled ? "unpaired" : "disabled";
     if (!this.options.isVaultUnlocked()) {
@@ -260,19 +273,20 @@ export class RelayController {
       },
       renewSession: deps
         ? async (current: StoredRelayPairing) => {
-            const updated = await renewOrReAdmitSession(deps, current, this.authToken);
+            const updated = await renewOrReAdmitSession(deps, current, this.getIdToken);
             this.options.pairing.save(updated);
             return this.options.pairing.load() ?? { ...current, ...updated };
           }
         : undefined,
       checkDeviceStatus: deps
         ? async (afterActivationId?: string | null, signal?: AbortSignal): Promise<TrustedDeviceStatusResult> => {
-            if (!this.authToken) {
+            const idToken = await this.getIdToken();
+            if (!idToken) {
               throw new Error("No active sign-in token.");
             }
             return fetchTrustedDeviceStatus(deps, {
               deviceId: pairing.deviceId,
-              idToken: this.authToken,
+              idToken,
               afterActivationId,
               signal,
             });
@@ -288,6 +302,7 @@ export class RelayController {
         if (this.client !== client) return;
         this.client = null;
         this.options.pairing.clear();
+        this.idToken = null;
         this.connectionState = "revoked";
         this.lastError = reason;
         if (!this.options.isVaultUnlocked()) {

@@ -3,7 +3,7 @@
 
 import { createPrivateKey, createSign, generateKeyPairSync } from "node:crypto";
 
-import type { RelayPairInput } from "../../../../lib/desktop/relay";
+import type { DeviceSignIn, RelayPairInput } from "../../../../lib/desktop/relay";
 import { validateRelayPodUrl, type StoredRelayPairing } from "./pairing";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -476,8 +476,9 @@ export async function fetchTrustedDeviceStatus(
 export async function renewOrReAdmitSession(
   deps: EnrollmentDeps,
   pairing: StoredRelayPairing,
-  idToken: string | null,
+  getIdToken: () => Promise<string | null>,
 ): Promise<RelayPairInput> {
+  let idToken: string | null;
   try {
     const renewed = await renewDevicePodSession(deps, pairing);
     return {
@@ -497,6 +498,7 @@ export async function renewOrReAdmitSession(
     };
   } catch (error) {
     if (error instanceof DeviceRevokedError) throw error;
+    idToken = pairing.devicePrivateKeyPkcs8B64 ? await getIdToken() : null;
     if (!idToken || !pairing.devicePrivateKeyPkcs8B64) throw error;
   }
 
@@ -627,7 +629,7 @@ export async function exchangePairApproval(
   deps: EnrollmentDeps,
   answer: { code: string; verifier: string; signal: AbortSignal },
   apiKey: string,
-): Promise<{ deviceId: string; idToken: string }> {
+): Promise<{ deviceId: string; idToken: string; signIn: DeviceSignIn }> {
   const post = (url: string, data: object) => fetchJson(deps, url, {
     method: "POST", redirect: "error", credentials: "omit",
     headers: { "Content-Type": "application/json" },
@@ -644,7 +646,33 @@ export async function exchangePairApproval(
     `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(apiKey)}`,
     { token: device.firebase_custom_token, returnSecureToken: true },
   );
-  const identity = session.body as { idToken?: string } | null;
-  if (!session.response.ok || !identity?.idToken) throw new Error("Could not verify this computer.");
-  return { idToken: identity.idToken, deviceId: device.device_id };
+  const identity = session.body as { idToken?: string; refreshToken?: string } | null;
+  if (!session.response.ok || !identity?.idToken || !identity.refreshToken)
+    throw new Error("Could not verify this computer.");
+  return {
+    idToken: identity.idToken,
+    deviceId: device.device_id,
+    signIn: { refreshToken: identity.refreshToken, apiKey },
+  };
+}
+
+/** One's server refuses this sign-in as soon as the computer is removed from Trusted devices. */
+export async function refreshDeviceIdToken(
+  deps: EnrollmentDeps,
+  { refreshToken, apiKey }: DeviceSignIn,
+): Promise<{ idToken: string; signIn: DeviceSignIn }> {
+  const { response, body } = await fetchJson(
+    deps,
+    `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: "POST",
+      redirect: "error",
+      credentials: "omit",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }).toString(),
+    },
+  );
+  const fresh = body as { id_token?: string; refresh_token?: string } | null;
+  if (!response.ok || !fresh?.id_token) throw new Error("Could not verify this computer.");
+  return { idToken: fresh.id_token, signIn: { refreshToken: fresh.refresh_token || refreshToken, apiKey } };
 }

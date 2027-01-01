@@ -4,14 +4,13 @@
 import { app, net, safeStorage } from "electron";
 import { setTimeout as delay } from "node:timers/promises";
 import { BrowserQuestion } from "../account/ask-browser";
-import { enrollAndPairDevice, exchangePairApproval, generateDeviceP256KeyPair, RelayEnrollmentError } from "./enrollment";
+import { deleteTrustedDevice, enrollAndPairDevice, exchangePairApproval, generateDeviceP256KeyPair, RelayEnrollmentError } from "./enrollment";
 
 import type { LocalModelsStatus } from "../../../../lib/desktop/models";
 import type {
   RelayStatus,
   RelayTrayAvailability,
 } from "../../../../lib/desktop/relay";
-import type { Account } from "../account/account";
 import type { Desktop } from "../desktop";
 import type { LocalModels } from "../models/local-models";
 import type { ModelHost } from "../models/model-host";
@@ -22,7 +21,6 @@ import { applyOpenAtLogin, RelaySettingsStore } from "./settings";
 
 export interface AddRelayOptions {
   desktop: Desktop;
-  account: Account;
   models: LocalModels;
   modelHost: ModelHost;
   vault: { unlocked: boolean };
@@ -31,7 +29,7 @@ export interface AddRelayOptions {
 }
 
 export function addRelay(options: AddRelayOptions): RelayController {
-  const { desktop, account, models, modelHost, vault } = options;
+  const { desktop, models, modelHost, vault } = options;
   const userDataDir = app.getPath("userData");
   let cachedModels: LocalModelsStatus | null = null;
 
@@ -70,10 +68,6 @@ export function addRelay(options: AddRelayOptions): RelayController {
     },
   });
 
-  account.onChange((userId) => {
-    if (!userId) controller.setAuthToken(null);
-  });
-
   modelHost.setKeepAlive(() => controller.keepsModelAlive);
 
   const originalTell = desktop.tell.bind(desktop);
@@ -104,20 +98,25 @@ export function addRelay(options: AddRelayOptions): RelayController {
     const grant = await exchangePairApproval(deps, answer, apiKey);
     // Only the unlocked owner on the phone can approve this computer for inference.
     const until = Date.now() + 180_000;
-    for (;;) {
-      answer.signal.throwIfAborted();
-      try {
-        const input = await enrollAndPairDevice(deps, { ...grant, platform, existingKeyPair: keys });
+    try {
+      for (;;) {
         answer.signal.throwIfAborted();
-        controller.setAuthToken(grant.idToken);
-        settings.update({ enabled: true });
-        return controller.pair(input);
-      } catch (error) {
-        if (!(error instanceof RelayEnrollmentError) || error.code !== "PUPPY_OWNER_APPROVAL_REQUIRED")
-          throw error;
-        if (Date.now() >= until) throw new Error("Puppy access was not approved in time.");
-        await delay(5_000, undefined, { signal: answer.signal });
+        try {
+          const input = await enrollAndPairDevice(deps, { ...grant, platform, existingKeyPair: keys });
+          answer.signal.throwIfAborted();
+          settings.update({ enabled: true });
+          return await controller.pair({ ...input, signIn: grant.signIn });
+        } catch (error) {
+          if (!(error instanceof RelayEnrollmentError) || error.code !== "PUPPY_OWNER_APPROVAL_REQUIRED")
+            throw error;
+          if (Date.now() >= until) throw new Error("Puppy access was not approved in time.");
+          await delay(5_000, undefined, { signal: answer.signal });
+        }
       }
+    } catch (error) {
+      // Otherwise every failed try leaves another computer in Trusted devices.
+      if (!pairing.load()) await deleteTrustedDevice(deps, grant);
+      throw error;
     }
   });
   desktop.answer("relay:unpair", () => {

@@ -180,6 +180,7 @@ export class RelayPairingStore {
         typeof input.devicePublicKeySpkiB64 === "string" && input.devicePublicKeySpkiB64.trim()
           ? input.devicePublicKeySpkiB64.trim()
           : existing?.devicePublicKeySpkiB64,
+      signIn: input.signIn ?? (existing?.deviceId === input.deviceId ? existing.signIn : undefined),
       pairedAtMs: existing?.deviceId === input.deviceId ? existing.pairedAtMs : Date.now(),
     };
     const encrypted = this.vault.encryptString(JSON.stringify(stored));

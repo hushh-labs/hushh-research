@@ -1106,17 +1106,59 @@ test("pairing redeems PKCE only at the hub and keeps identity exchange out of th
       assert.equal(init.credentials, "omit");
       return Response.json(calls.length === 1
         ? { device_id: "tdv_test", firebase_custom_token: "synthetic-grant" }
-        : { idToken: "synthetic-session" });
+        : { idToken: "synthetic-session", refreshToken: "synthetic-refresh" });
     },
   };
   const grant = await exchangePairApproval(deps, {
     code: "tdc_test", verifier: "synthetic-verifier", signal: new AbortController().signal,
   }, "public-config");
-  assert.deepEqual(grant, { deviceId: "tdv_test", idToken: "synthetic-session" });
+  assert.deepEqual(grant, {
+    deviceId: "tdv_test", idToken: "synthetic-session",
+    signIn: { refreshToken: "synthetic-refresh", apiKey: "public-config" },
+  });
   assert.deepEqual(calls, [
     ["https://one.example/api/account/trusted-device-authorizations/exchange",
       { code: "tdc_test", code_verifier: "synthetic-verifier" }],
     ["https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=public-config",
       { token: "synthetic-grant", returnSecureToken: true }],
   ]);
+});
+
+// Guards device removal: a token lasts an hour, and after a restart there is none in memory.
+test("disconnecting after a restart still removes the computer from the account", async () => {
+  const { RelayController } = await load("relay/relay-controller.ts");
+  const { RelayPairingStore } = await load("relay/pairing.ts");
+  const { RelaySettingsStore } = await load("relay/settings.ts");
+  const dir = mkdtempSync(path.join(tmpdir(), "one-relay-signin-"));
+  try {
+    const store = () => new RelayPairingStore(dir, () => "macos_keychain", makeFakeVault());
+    store().save({
+      podUrl: "https://pod.example.hussh.ai", podPublicKey: makeX25519Pair().publicKeyB64, podKeyId: "pk_1",
+      hushhId: "hushh_1", deviceId: "tdv_1", sessionId: "sid_1", sessionToken: "expired", epoch: 1,
+      signIn: { refreshToken: "refresh-1", apiKey: "public-config" },
+    });
+    const calls = [];
+    const models = makeModelsStatus();
+    const controller = new RelayController({
+      settings: new RelaySettingsStore(dir), pairing: store(), hubOrigin: "https://one.example",
+      engine: { kind: "llama_server", async *streamChat() {} },
+      getModelsStatus: async () => models, getCachedModelsStatus: () => models,
+      getKeyringBackend: () => "macos_keychain", isVaultUnlocked: () => true, stopModel: async () => {},
+      applyOpenAtLogin: () => {}, getTrayAvailability: () => ({ supported: true, reason: null }), onStatus: () => {},
+      fetchFn: async (url, init) => {
+        calls.push([init.method, String(url), init.headers.Authorization ?? String(init.body)]);
+        return Response.json({ id_token: "fresh", refresh_token: "refresh-2" });
+      },
+    });
+    assert.equal(JSON.stringify(controller.status()).includes("refresh-1"), false);
+    await controller.unpair();
+    assert.deepEqual(calls, [
+      ["POST", "https://securetoken.googleapis.com/v1/token?key=public-config",
+        "grant_type=refresh_token&refresh_token=refresh-1"],
+      ["DELETE", "https://one.example/api/account/trusted-devices/tdv_1", "Bearer fresh"],
+    ]);
+    assert.equal(store().load(), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

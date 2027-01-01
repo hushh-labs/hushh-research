@@ -64,6 +64,12 @@ export interface RelayStatus {
   lastError: string | null;
 }
 
+/** This computer's own sign-in. Only in the main process, encrypted with the system keychain. */
+export interface DeviceSignIn {
+  refreshToken: string;
+  apiKey: string;
+}
+
 export interface RelayPairInput {
   podUrl: string;
   podPublicKey: string;
@@ -78,6 +84,7 @@ export interface RelayPairInput {
   bindingVersion?: number;
   devicePrivateKeyPkcs8B64?: string;
   devicePublicKeySpkiB64?: string;
+  signIn?: DeviceSignIn;
 }
 
 export interface DesktopRelayBridge {

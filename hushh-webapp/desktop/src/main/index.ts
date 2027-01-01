@@ -97,7 +97,6 @@ function addParts() {
   const vault = addAgent(desktop, modelHost);
   relay = addRelay({
     desktop,
-    account,
     models,
     modelHost,
     vault,
