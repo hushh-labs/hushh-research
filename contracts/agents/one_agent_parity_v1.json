@@ -1,0 +1,405 @@
+{
+  "$comment": "What the two Ones do with the same request: the cloud One (consent-protocol/hushh_mcp/one_adk) and the One on a computer (hushh-webapp/desktop/src/main/agent/tools.ts). Written by hand and read by tests only: consent-protocol/tests/test_one_agent_parity.py and hushh-webapp/desktop/tests/parity.test.mjs. Both must do what expect says. Where one of them does something else on purpose, its own part of expect says what, and difference says why.",
+  "$comment_cases": "given is what is saved before. tool and args are the call the model makes; a side without such a tool has null. {\"id_of\": title} stands for the id of the task with that title. then is what the person does next: approve or decline. For a stopping case, tool runs, the person presses Stop, and never is the call the model would have made after that.",
+  "$comment_expect": "outcome is done, waiting (nothing happens before the person agrees), handed_over (the app saves it on the device), refused, not_found, unclear (more than one fits), stopped or no_tool. code is the reason the model reads. contains and excludes are about what the model reads. tasks are all tasks afterwards, as title, due date and done. core_files and schedules are what is saved afterwards. undo says that Undo is offered.",
+  "version": 1,
+  "cases": [
+    {
+      "name": "remember a detail",
+      "area": "memory",
+      "tool": { "cloud": "add_to_pkm", "desktop": "add_to_memory" },
+      "args": {
+        "cloud": { "memory_text": "Prefers window seats", "reason": "Asked to remember it" },
+        "desktop": { "memory_text": "Prefers window seats" }
+      },
+      "expect": {
+        "cloud": { "outcome": "handed_over", "contains": ["\"saved\": false"] },
+        "desktop": { "outcome": "done", "core_files": { "memory.md": "# Memory\n\n## Facts\n- Prefers window seats" }, "undo": true }
+      },
+      "difference": "The cloud One can't write to memory. It hands the detail to the app, which encrypts and saves it. On a computer the vault is right there."
+    },
+    {
+      "name": "remember nothing",
+      "area": "memory",
+      "tool": { "cloud": "add_to_pkm", "desktop": "add_to_memory" },
+      "args": {
+        "cloud": { "memory_text": " ", "reason": "" },
+        "desktop": { "memory_text": " " }
+      },
+      "expect": {
+        "outcome": "refused",
+        "cloud": { "code": "missing_text" },
+        "desktop": { "code": "ARGUMENTS_MISSING" }
+      },
+      "difference": "Only the name of the reason differs. On a computer one check covers every missing argument."
+    },
+    {
+      "name": "read memory",
+      "area": "memory",
+      "given": { "core_files": { "memory.md": "# memory.md\n\n## Facts\n- Has two cats" } },
+      "tool": "read_core_file",
+      "args": { "name": "memory.md" },
+      "expect": { "outcome": "done", "contains": ["Has two cats"] }
+    },
+    {
+      "name": "read a file that isn't one of the four",
+      "area": "memory",
+      "tool": "read_core_file",
+      "args": { "name": "passwords.md" },
+      "expect": { "outcome": "refused", "code": "CORE_FILE_UNKNOWN" }
+    },
+    {
+      "name": "forget a detail",
+      "area": "memory",
+      "given": { "core_files": { "memory.md": "## Facts\n- Has two cats\n- Lives in Oslo" } },
+      "tool": { "cloud": null, "desktop": "forget_memory" },
+      "args": { "memory_text": "oslo" },
+      "expect": {
+        "cloud": { "outcome": "no_tool" },
+        "desktop": { "outcome": "done", "core_files": { "memory.md": "## Facts\n- Has two cats" }, "undo": true }
+      },
+      "difference": "The cloud One has no tool that removes a saved detail. The person does it on the Memory page."
+    },
+
+    {
+      "name": "find a file by its name",
+      "area": "files",
+      "given": { "files": { "lease.txt": "The deposit is 900 euros.", "notes.txt": "Buy milk." } },
+      "tool": "search_files",
+      "args": { "query": "lease" },
+      "expect": { "outcome": "done", "contains": ["lease.txt"], "excludes": ["notes.txt"] }
+    },
+    {
+      "name": "find a file by the words inside",
+      "area": "files",
+      "given": { "files": { "lease.txt": "The deposit is 900 euros.", "notes.txt": "Buy milk." } },
+      "tool": "search_files",
+      "args": { "query": "deposit" },
+      "expect": { "outcome": "done", "contains": ["lease.txt", "The deposit is 900 euros."], "excludes": ["notes.txt"] }
+    },
+    {
+      "name": "find no file",
+      "area": "files",
+      "given": { "files": { "notes.txt": "Buy milk." } },
+      "tool": "search_files",
+      "args": { "query": "passport" },
+      "expect": { "outcome": "done", "excludes": ["notes.txt"] }
+    },
+    {
+      "name": "read a file",
+      "area": "files",
+      "given": { "files": { "lease.txt": "The deposit is 900 euros." } },
+      "tool": "read_file",
+      "args": { "cloud": { "file_id": "lease.txt" }, "desktop": { "name": "lease.txt" } },
+      "expect": { "outcome": "done", "contains": ["The deposit is 900 euros."] }
+    },
+    {
+      "name": "read a file that isn't there",
+      "area": "files",
+      "given": { "files": { "lease.txt": "The deposit is 900 euros." } },
+      "tool": "read_file",
+      "args": { "cloud": { "file_id": "passport.pdf" }, "desktop": { "name": "passport.pdf" } },
+      "expect": { "outcome": "not_found", "excludes": ["900 euros"] }
+    },
+
+    {
+      "name": "add a task",
+      "area": "tasks",
+      "tool": "create_task",
+      "args": { "title": "Call the bank", "due_at": "2099-12-20T09:00" },
+      "expect": { "outcome": "done", "tasks": [["Call the bank", "2099-12-20T09:00", false]], "undo": true }
+    },
+    {
+      "name": "add the same task twice",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank", "due_at": "2099-12-20T09:00" }] },
+      "tool": "create_task",
+      "args": { "title": "Call the bank", "due_at": "2099-12-20T09:00" },
+      "expect": { "outcome": "done", "tasks": [["Call the bank", "2099-12-20T09:00", false]] }
+    },
+    {
+      "name": "add a task without a title",
+      "area": "tasks",
+      "tool": "create_task",
+      "args": { "title": " " },
+      "expect": {
+        "outcome": "refused",
+        "tasks": [],
+        "cloud": { "code": "TASK_TITLE_REQUIRED" },
+        "desktop": { "code": "ARGUMENTS_MISSING" }
+      },
+      "difference": "Only the name of the reason differs. On a computer one check covers every missing argument."
+    },
+    {
+      "name": "add a task on a day that doesn't exist",
+      "area": "tasks",
+      "tool": "create_task",
+      "args": { "title": "Call the bank", "due_at": "2099-02-30" },
+      "expect": { "outcome": "refused", "code": "TASK_DUE_AT_INVALID", "tasks": [] }
+    },
+    {
+      "name": "add a task that names its day only in the title",
+      "area": "tasks",
+      "tool": "create_task",
+      "args": { "title": "Call the bank tomorrow" },
+      "expect": {
+        "cloud": { "outcome": "done", "tasks": [["Call the bank tomorrow", null, false]] },
+        "desktop": { "outcome": "refused", "code": "TASK_DUE_AT_MISSING", "tasks": [] }
+      },
+      "difference": "Small models on a computer often leave the day in the title, and then nothing would remind the person."
+    },
+    {
+      "name": "list open tasks",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank" }, { "title": "Water the plants", "completed": true }] },
+      "tool": "list_tasks",
+      "args": { "status": "open" },
+      "expect": { "outcome": "done", "contains": ["Call the bank"], "excludes": ["Water the plants"] }
+    },
+    {
+      "name": "complete a task",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank" }] },
+      "tool": "complete_task",
+      "args": { "cloud": { "task_id": { "id_of": "Call the bank" } }, "desktop": { "title": "Call the bank" } },
+      "expect": { "outcome": "done", "tasks": [["Call the bank", null, true]], "undo": true }
+    },
+    {
+      "name": "complete a task that isn't there",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank" }] },
+      "tool": "complete_task",
+      "args": { "cloud": { "task_id": "Buy a boat" }, "desktop": { "title": "Buy a boat" } },
+      "expect": { "outcome": "not_found", "tasks": [["Call the bank", null, false]] }
+    },
+    {
+      "name": "move a task",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank", "due_at": "2099-12-20T09:00" }] },
+      "tool": "reschedule_task",
+      "args": {
+        "cloud": { "task_id": "Call the bank", "due_at": "2099-12-21T17:30" },
+        "desktop": { "title": "Call the bank", "due_at": "2099-12-21T17:30" }
+      },
+      "expect": { "outcome": "done", "tasks": [["Call the bank", "2099-12-21T17:30", false]], "undo": true }
+    },
+    {
+      "name": "move a task into the past",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank", "due_at": "2099-12-20T09:00" }] },
+      "tool": "reschedule_task",
+      "args": {
+        "cloud": { "task_id": "Call the bank", "due_at": "2020-01-01T09:00" },
+        "desktop": { "title": "Call the bank", "due_at": "2020-01-01T09:00" }
+      },
+      "expect": { "outcome": "refused", "code": "TASK_DUE_AT_PAST", "tasks": [["Call the bank", "2099-12-20T09:00", false]] }
+    },
+    {
+      "name": "move one of two tasks with the same title",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank", "due_at": "2099-12-20" }, { "title": "Call the bank", "due_at": "2099-12-22" }] },
+      "tool": "reschedule_task",
+      "args": {
+        "cloud": { "task_id": "Call the bank", "due_at": "2099-12-25" },
+        "desktop": { "title": "Call the bank", "due_at": "2099-12-25" }
+      },
+      "expect": {
+        "tasks": [["Call the bank", "2099-12-20", false], ["Call the bank", "2099-12-22", false]],
+        "cloud": { "outcome": "not_found" },
+        "desktop": { "outcome": "unclear" }
+      },
+      "difference": "Neither guesses. The cloud One then uses the id from list_tasks. On a computer models get titles only, so it reads which tasks fit."
+    },
+    {
+      "name": "remove a task",
+      "area": "tasks",
+      "given": { "tasks": [{ "title": "Call the bank" }] },
+      "tool": { "cloud": "propose_remove_task", "desktop": null },
+      "args": { "task_id": "Call the bank" },
+      "expect": {
+        "tasks": [["Call the bank", null, false]],
+        "cloud": { "outcome": "waiting" },
+        "desktop": { "outcome": "no_tool" }
+      },
+      "difference": "On a computer One can only complete a task. The person removes it on the Tasks page."
+    },
+
+    {
+      "name": "schedule a prompt",
+      "area": "schedules",
+      "tool": { "cloud": "propose_pod_schedule", "desktop": "schedule_prompt" },
+      "args": {
+        "cloud": { "title": "Morning summary", "instruction": "Sum up my open tasks", "repeat": "daily", "run_at": "2099-12-20T09:00:00+00:00" },
+        "desktop": { "title": "Morning summary", "prompt": "Sum up my open tasks", "repeat": "daily", "first_run_at": "2099-12-20T09:00" }
+      },
+      "expect": {
+        "cloud": { "outcome": "waiting" },
+        "desktop": { "outcome": "done", "schedules": ["Morning summary"], "undo": true }
+      },
+      "difference": "A cloud run can use the person's mail and calendar, so the person agrees to its terms first. On a computer it only writes a reply, so it is saved with Undo."
+    },
+    {
+      "name": "schedule with a repeat that doesn't exist",
+      "area": "schedules",
+      "tool": { "cloud": "propose_pod_schedule", "desktop": "schedule_prompt" },
+      "args": {
+        "cloud": { "title": "Morning summary", "instruction": "Sum up my open tasks", "repeat": "hourly", "run_at": "2099-12-20T09:00:00+00:00" },
+        "desktop": { "title": "Morning summary", "prompt": "Sum up my open tasks", "repeat": "hourly", "first_run_at": "2099-12-20T09:00" }
+      },
+      "expect": {
+        "outcome": "refused",
+        "cloud": { "code": "invalid_argument" },
+        "desktop": { "code": "SCHEDULE_REPEAT_INVALID", "schedules": [] }
+      },
+      "difference": "Only the name of the reason differs."
+    },
+    {
+      "name": "cancel a schedule",
+      "area": "schedules",
+      "given": { "schedules": ["Morning summary"] },
+      "tool": { "cloud": "review_pod_schedule_control", "desktop": "cancel_schedule" },
+      "args": {
+        "cloud": { "operation": "cancel", "query": "Morning summary" },
+        "desktop": { "title": "morning summary" }
+      },
+      "expect": {
+        "cloud": { "outcome": "waiting" },
+        "desktop": { "outcome": "done", "schedules": [], "undo": true }
+      },
+      "difference": "The cloud One shows the saved run and the person cancels it. On a computer it is cancelled with Undo."
+    },
+
+    {
+      "name": "put a card number in style.md",
+      "area": "refused secrets",
+      "tool": "propose_core_file_edit",
+      "args": {
+        "cloud": { "name": "style.md", "content_or_patch": "Card 4242 4242 4242 4242", "summary": "Card" },
+        "desktop": { "name": "style.md", "content": "Card 4242 4242 4242 4242", "summary": "Card" }
+      },
+      "expect": {
+        "outcome": "refused",
+        "excludes": ["4242"],
+        "cloud": { "code": "CORE_FILE_SECRET_REFUSED" },
+        "desktop": { "code": "SECRET_REFUSED", "core_files": { "style.md": "" } }
+      },
+      "difference": "Only the name of the reason differs."
+    },
+    {
+      "name": "remember a card number",
+      "area": "refused secrets",
+      "tool": { "cloud": "add_to_pkm", "desktop": "add_to_memory" },
+      "args": {
+        "cloud": { "memory_text": "Card 4242 4242 4242 4242", "reason": "Asked to remember it" },
+        "desktop": { "memory_text": "Card 4242 4242 4242 4242" }
+      },
+      "expect": {
+        "excludes": ["4242"],
+        "cloud": { "outcome": "handed_over" },
+        "desktop": { "outcome": "refused", "code": "SECRET_REFUSED", "core_files": { "memory.md": "" } }
+      },
+      "difference": "The cloud tool saves nothing. The app that gets the detail keeps secrets out of memory (hushh-webapp/lib/agent/agent-pkm-explicit-save.ts)."
+    },
+    {
+      "name": "put a card number in a task",
+      "area": "refused secrets",
+      "tool": "create_task",
+      "args": { "title": "Use card 4242 4242 4242 4242" },
+      "expect": {
+        "cloud": { "outcome": "done", "tasks": [["Use card 4242 4242 4242 4242", null, false]] },
+        "desktop": { "outcome": "refused", "code": "SECRET_REFUSED", "tasks": [], "excludes": ["4242"] }
+      },
+      "difference": "The cloud tool does not check. It relies on the app, which takes secrets out of a typed question before the cloud One reads it."
+    },
+    {
+      "name": "put a card number in a schedule",
+      "area": "refused secrets",
+      "tool": { "cloud": "propose_pod_schedule", "desktop": "schedule_prompt" },
+      "args": {
+        "cloud": { "title": "Pay", "instruction": "Use card 4242 4242 4242 4242", "run_at": "2099-12-20T09:00:00+00:00" },
+        "desktop": { "title": "Pay", "prompt": "Use card 4242 4242 4242 4242", "first_run_at": "2099-12-20T09:00" }
+      },
+      "expect": {
+        "cloud": { "outcome": "waiting" },
+        "desktop": { "outcome": "refused", "code": "SECRET_REFUSED", "schedules": [], "excludes": ["4242"] }
+      },
+      "difference": "The cloud tool does not check. It relies on the app, which takes secrets out of a typed question before the cloud One reads it, and the person sees the terms first."
+    },
+    {
+      "name": "read a file with a card number in it",
+      "area": "refused secrets",
+      "given": { "files": { "trip.txt": "Hotel Bristol, card 4242 4242 4242 4242" } },
+      "tool": "read_file",
+      "args": { "cloud": { "file_id": "trip.txt" }, "desktop": { "name": "trip.txt" } },
+      "expect": {
+        "outcome": "done",
+        "contains": ["Hotel Bristol"],
+        "cloud": { "excludes": ["4242 4242"] },
+        "desktop": { "contains": ["4242 4242 4242 4242"] }
+      },
+      "difference": "The cloud One never reads a secret. On a computer the file and the model stay on the same machine."
+    },
+
+    {
+      "name": "propose an edit",
+      "area": "approvals",
+      "given": { "core_files": { "style.md": "Long answers." } },
+      "tool": "propose_core_file_edit",
+      "args": {
+        "cloud": { "name": "style.md", "content_or_patch": "Short answers.", "summary": "Shorter" },
+        "desktop": { "name": "style.md", "content": "Short answers.", "summary": "Shorter" }
+      },
+      "expect": { "outcome": "waiting", "contains": ["\"applied\": false"], "core_files": { "style.md": "Long answers." } }
+    },
+    {
+      "name": "approve an edit",
+      "area": "approvals",
+      "given": { "core_files": { "style.md": "Long answers." } },
+      "tool": "propose_core_file_edit",
+      "args": {
+        "cloud": { "name": "style.md", "content_or_patch": "Short answers.", "summary": "Shorter" },
+        "desktop": { "name": "style.md", "content": "Short answers.", "summary": "Shorter" }
+      },
+      "then": "approve",
+      "expect": { "outcome": "waiting", "core_files": { "style.md": "Short answers." } }
+    },
+    {
+      "name": "decline an edit",
+      "area": "approvals",
+      "given": { "core_files": { "style.md": "Long answers." } },
+      "tool": "propose_core_file_edit",
+      "args": {
+        "cloud": { "name": "style.md", "content_or_patch": "Short answers.", "summary": "Shorter" },
+        "desktop": { "name": "style.md", "content": "Short answers.", "summary": "Shorter" }
+      },
+      "then": "decline",
+      "expect": { "outcome": "waiting", "core_files": { "style.md": "Long answers." } }
+    },
+    {
+      "name": "rewrite memory.md as a whole",
+      "area": "approvals",
+      "given": { "core_files": { "memory.md": "- Has two cats" } },
+      "tool": "propose_core_file_edit",
+      "args": {
+        "cloud": { "name": "memory.md", "content_or_patch": "Nothing", "summary": "Empty it" },
+        "desktop": { "name": "memory.md", "content": "Nothing", "summary": "Empty it" }
+      },
+      "expect": {
+        "outcome": "refused",
+        "core_files": { "memory.md": "- Has two cats" },
+        "cloud": { "code": "CORE_FILE_MEMORY_USE_ADD_TO_PKM" },
+        "desktop": { "code": "CORE_FILE_MEMORY" }
+      },
+      "difference": "Only the name of the reason differs, because it names the tool to use instead."
+    },
+
+    {
+      "name": "stop between two steps",
+      "area": "stopping",
+      "tool": "create_task",
+      "args": { "title": "Call the bank" },
+      "never": { "title": "Buy a boat" },
+      "expect": { "outcome": "stopped", "tasks": [["Call the bank", null, false]] }
+    }
+  ]
+}

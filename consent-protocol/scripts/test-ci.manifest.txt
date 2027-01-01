@@ -1527,6 +1527,7 @@ tests/test_pod_calendar_invitations_account.py
 tests/test_pod_calendar_invitation_offers.py
 tests/test_calendar_series_replies_and_whole_days.py
 tests/test_reschedule_task_tool.py
+tests/test_one_agent_parity.py
 tests/test_calendar_cancel_live_event.py
 tests/test_calendar_schedule_table_once.py
 tests/test_plain_mail_results.py
