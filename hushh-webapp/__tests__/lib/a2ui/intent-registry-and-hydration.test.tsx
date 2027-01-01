@@ -191,9 +191,11 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       });
     }
 
+    const onContinueConnector = vi.fn();
     const locRes = await dispatchA2uiSurfaceIntent({
       surfaceId: "conn_location",
       intent: "connector.connect:location",
+      onContinueConnector,
       onFollowUpPrompt,
     });
     expect(locRes).toEqual({
@@ -202,17 +204,17 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       action: "connect",
       target: "location",
     });
-    expect(onFollowUpPrompt).toHaveBeenCalledWith(
-      "Check my location permission for this turn and continue.",
-    );
+    expect(onContinueConnector).toHaveBeenCalledWith("location");
 
     const refreshRes = await dispatchA2uiSurfaceIntent({
       surfaceId: "conn_plaid",
       intent: "connector.refresh:plaid",
+      onContinueConnector,
       onFollowUpPrompt,
     });
     expect(refreshRes.handled).toBe(true);
-    expect(onFollowUpPrompt).toHaveBeenCalledWith("Refresh my Plaid status and continue.");
+    expect(onContinueConnector).toHaveBeenCalledWith("plaid");
+    expect(onFollowUpPrompt).not.toHaveBeenCalled();
 
     const nativeConnectMod = await import("@/lib/one/google-native-connect");
     const connectSpy = vi
@@ -239,9 +241,123 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
           vaultOwnerCapability: "cap_token",
         }),
       );
-      expect(unlockedPrompts).toContain("Continue my pending Google Calendar request.");
+      // This surface has no continuation handler. Never send a substitute user prompt.
+      expect(unlockedPrompts).toEqual([]);
+      await dispatchA2uiSurfaceIntent({
+        surfaceId: "conn_calendar_inline",
+        intent: "connector.refresh:calendar",
+        onContinueConnector: () => false,
+        onFollowUpPrompt: (p) => unlockedPrompts.push(p),
+      });
+      expect(unlockedPrompts).toEqual([]);
     } finally {
       connectSpy.mockRestore();
+    }
+  });
+
+  it("opens Calendar access only from the current connector card", async () => {
+    const onOpenConnections = vi.fn();
+    const notifyError = vi.fn();
+    const resume = vi.fn();
+    const card = {
+      surfaceId: "restored_calendar",
+      intent: "connector.open_hub:calendar",
+      onOpenConnections,
+      onContinueConnector: resume,
+      notifyError,
+    };
+
+    const stale = await dispatchA2uiSurfaceIntent({ ...card, isCurrent: () => false });
+    expect(stale).toEqual({ handled: true, domain: "connector", action: "open_hub", target: "calendar" });
+    expect(onOpenConnections).not.toHaveBeenCalled();
+    expect(notifyError).toHaveBeenCalledExactlyOnceWith(
+      "This card is out of date. Ask One to check your connection again.",
+    );
+
+    await dispatchA2uiSurfaceIntent({ ...card, isCurrent: () => true });
+    expect(onOpenConnections).toHaveBeenCalledExactlyOnceWith("calendar", expect.anything());
+    expect(onOpenConnections.mock.calls[0][1].dataset.connectorAction).toBe("manage");
+    expect(notifyError).toHaveBeenCalledTimes(1);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it("requires a current connector card before starting access or sending a refresh", async () => {
+    const notifyError = vi.fn();
+    const dispatch = vi.fn();
+    const intents = ["connector.reconnect:calendar", "connector.refresh:calendar", "plaid.refresh"];
+    for (const intent of intents) {
+      await dispatchA2uiSurfaceIntent({
+        surfaceId: "old_card",
+        intent,
+        isCurrent: () => false,
+        onOpenConnections: dispatch,
+        onContinueConnector: dispatch,
+        onFollowUpPrompt: dispatch,
+        notifyError,
+      });
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(notifyError).toHaveBeenCalledTimes(intents.length);
+  });
+
+  it("ignores a late connector failure instead of opening Profile in a different chat", async () => {
+    const profile = await import("@/lib/navigation/profile-pane");
+    const open = vi.spyOn(profile, "openProfilePane").mockImplementation(() => undefined);
+    const notice = vi.fn();
+    let current = true;
+    try {
+      const pending = dispatchA2uiSurfaceIntent({
+        surfaceId: "location_card",
+        intent: "connector.connect:location",
+        vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+        isCurrent: () => current,
+        onContinueConnector: notice,
+        notifyError: notice,
+        notifySuccess: notice,
+      });
+      current = false;
+      await pending;
+      expect(open).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("discards late Google results when the initiating card was cancelled or the chat changed", async () => {
+    const mod = await import("@/lib/one/google-native-connect");
+    const connect = vi.spyOn(mod, "connectGoogleConnector");
+    const resume = vi.fn();
+    const notice = vi.fn();
+    const confirmLegacyTransition = vi.fn(async () => false);
+    let current = true;
+    const ctx = {
+      surfaceId: "calendar_card",
+      intent: "connector.connect:calendar",
+      vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+      isCurrent: () => current,
+      confirmLegacyTransition,
+      onContinueConnector: resume,
+      onFollowUpPrompt: notice,
+      notifySuccess: notice,
+      notifyError: notice,
+    };
+    try {
+      connect.mockImplementationOnce(async () => {
+        current = false;
+        return { ok: true, status: "connected" } as const;
+      });
+      await dispatchA2uiSurfaceIntent(ctx);
+      expect(resume).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+      expect(connect.mock.calls[0][1]?.isCurrent?.()).toBe(false);
+      current = true;
+      connect.mockResolvedValueOnce({ ok: true, status: "connected" });
+      await dispatchA2uiSurfaceIntent(ctx);
+      expect(resume).toHaveBeenCalledExactlyOnceWith("calendar");
+      expect(connect.mock.calls[1][1]?.confirmLegacyTransition).toBeDefined();
+    } finally {
+      connect.mockRestore();
     }
   });
 
@@ -255,15 +371,17 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
         const notifySuccess = vi.fn();
         const notifyError = vi.fn();
         const prompts: string[] = [];
+        const resume = vi.fn();
         await dispatchA2uiSurfaceIntent({
           surfaceId: "conn_gmail_add",
+          onContinueConnector: resume,
           intent: "connector.add_account:gmail",
           vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
           onFollowUpPrompt: (p) => prompts.push(p),
           notifySuccess,
           notifyError,
         });
-        return { notifySuccess, notifyError, prompts };
+        return { notifySuccess, notifyError, prompts, resume };
       };
       connectSpy.mockResolvedValueOnce({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) });
       const duplicate = await run();
@@ -271,12 +389,14 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       expect(duplicate.notifySuccess).not.toHaveBeenCalled();
       expect(duplicate.notifyError).toHaveBeenCalledWith("This Gmail account is already connected. Choose another Google account.");
       expect(duplicate.prompts).toEqual([]);
+      expect(duplicate.resume).not.toHaveBeenCalled();
 
       // Negative control: a real new account is still announced and refreshed.
       connectSpy.mockResolvedValueOnce({ ok: true, status: "connected", accountId: "b".repeat(32) });
       const added = await run();
       expect(added.notifySuccess).toHaveBeenCalledWith("Added another Gmail account.");
-      expect(added.prompts).toContain("Refresh my Gmail accounts and continue.");
+      expect(added.prompts).toEqual([]);
+      expect(added.resume).toHaveBeenCalledExactlyOnceWith("gmail");
     } finally {
       connectSpy.mockRestore();
     }

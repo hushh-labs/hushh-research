@@ -250,8 +250,9 @@ import {
 import {
   AgentConnectorConnectingContext,
   AgentConnectorContinuationContext,
+  type AgentConnectorContinuationHandler,
 } from "@/components/agent/connector-read-receipt";
-import { PRIVATE_GOOGLE_CONNECTOR_CHANGED } from "@/lib/services/private-google-connections";
+import { PRIVATE_GOOGLE_CONNECTOR_CHANGED, type PrivateGoogleConnectorChangedDetail } from "@/lib/services/private-google-connections";
 import {
   getConnectorAdapter,
   isHiddenContinuationMessage,
@@ -332,6 +333,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   openProfilePane,
   profileConnectorsLocation,
+  resolveProfilePaneUrlState,
   replaceProfilePaneLocation,
   requestProfilePaneOpen,
   requestProfilePanePrewarm,
@@ -1222,7 +1224,7 @@ export function pruneSupersededConnectorSurfaces(
 }
 
 /**
- * Pure per-provider cooldown guard preventing duplicate hidden connector
+ * Remember only the last message per provider to avoid duplicate hidden connector
  * continuation turns when an OAuth grant fires both a DOM grant event and an
  * inline intent callback within the same settlement window.
  */
@@ -1230,13 +1232,13 @@ export function shouldSkipDuplicateConnectorContinuation(
   provider: ConnectorContinuationProvider,
   nowMs: number,
   busyProviders: ReadonlySet<ConnectorContinuationProvider>,
-  lastTriggeredAt: Map<ConnectorContinuationProvider, number>,
+  lastTriggeredAt: Map<ConnectorContinuationProvider, { at: number; message: string }>,
+  message: string,
   windowMs: number = CONNECTOR_CONTINUATION_DEDUPE_WINDOW_MS,
 ): boolean {
-  if (busyProviders.has(provider)) return true;
   const previous = lastTriggeredAt.get(provider);
-  if (previous !== undefined && nowMs - previous < windowMs) return true;
-  lastTriggeredAt.set(provider, nowMs);
+  if (previous?.message === message && (busyProviders.has(provider) || nowMs - previous.at < windowMs)) return true;
+  lastTriggeredAt.set(provider, { at: nowMs, message });
   return false;
 }
 const ChatTasksDialog = dynamic(() => import("./chat-tasks-dialog"), { ssr: false });
@@ -2449,6 +2451,9 @@ export function AgentChatWorkspace({
     dropPendingAppActions();
     // Nor does a password typed for a login card in the chat that just closed.
     forgetLoginCardPrefills();
+    connectorContinueBusyRef.current.clear();
+    lastConnectorContinuationAtRef.current.clear();
+    connectorProfileOriginRef.current = null;
   }));
   const pendingChatKeyRetryRef = useRef<{
     text: string;
@@ -2773,11 +2778,17 @@ export function AgentChatWorkspace({
     };
   }, []);
   // Unified modular connector lifecycle controller backed by connector-adapter-registry.
-  const connectorContinueRef = useRef<(provider: ConnectorContinuationProvider) => void>(() => undefined);
+  const connectorContinueRef = useRef<(provider: ConnectorContinuationProvider) => boolean>(() => false);
   const connectorInlineConnectRef = useRef<(provider: ConnectorContinuationProvider) => void>(() => undefined);
   const connectorCancelConnectRef = useRef<() => void>(() => undefined);
   const connectorContinueBusyRef = useRef<Set<ConnectorContinuationProvider>>(new Set());
-  const lastConnectorContinuationAtRef = useRef<Map<ConnectorContinuationProvider, number>>(new Map());
+  const lastConnectorContinuationAtRef = useRef(new Map<ConnectorContinuationProvider, { at: number; message: string }>());
+  const connectorProfileOriginRef = useRef<{
+    provider: ConnectorContinuationProvider;
+    conversation: string;
+    message: string;
+  } | null>(null);
+  const latestConnectorOrigin = useRef<string | null>(null);
   const openConnectorSurface = useCallback((
     provider?: WorkspaceConnectorProvider,
     trigger?: HTMLButtonElement,
@@ -2799,6 +2810,12 @@ export function AgentChatWorkspace({
         return;
       }
     }
+    // Only a trip to Manage from this chat can resume it. Background changes
+    // still refresh account badges but cannot answer a different conversation.
+    const message = latestConnectorOrigin.current;
+    const conversation = conversationIdRef.current;
+    connectorProfileOriginRef.current = adapter && message && conversation
+      ? { provider: adapter.provider, conversation, message } : null;
     // The pane is the one modal surface: leave the history drawer first.
     setIsHistoryDrawerOpen(false);
     setDrawerMode("chats");
@@ -5938,8 +5955,11 @@ export function AgentChatWorkspace({
     if (!owner?.uid || !applicationOwnerId) return;
     const ownerId = applicationOwnerId;
     const originConversation = conversationIdRef.current;
+    const originEpoch = chatSessionRef.current.value;
+    const originMessage = latestConnectorOrigin.current;
     const isCurrent = () => workspaceOwnerIdRef.current === ownerId &&
-      (kind !== "calendar" || conversationIdRef.current === originConversation);
+      latestConnectorOrigin.current === originMessage &&
+      chatSessionRef.current.isCurrent(originEpoch) && conversationIdRef.current === originConversation;
     const ownsDirective = (pending: typeof pendingSpecialistDirectiveRef.current) =>
       Boolean(sourceDirective) &&
       pending?.sourceAssistantMessageId === sourceDirective?.sourceAssistantMessageId &&
@@ -6009,10 +6029,13 @@ export function AgentChatWorkspace({
         const pending = pendingSpecialistDirectiveRef.current;
         if (outcome === "connected") {
           const directiveStillActive = Boolean(pending && ownsDirective(pending));
-          if (directiveStillActive && pending) {
+          if (kind === "calendar") notifyCalendarConnectionChanged(ownerId);
+          const accepted = (directiveStillActive || !sourceDirective) && conversationIdRef.current &&
+            connectorContinueRef.current(kind === "calendar" ? "calendar" : "gmail");
+          if (accepted && directiveStillActive && pending) {
             settleConnectorMessage(pending);
             setPendingSpecialistDirective(current => ownsDirective(current) ? null : current);
-          } else if (!sourceDirective) {
+          } else if (accepted && !sourceDirective) {
             const latestAssistant = messagesRef.current.findLast(
               (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
             );
@@ -6025,16 +6048,6 @@ export function AgentChatWorkspace({
             setPendingSpecialistDirective(null);
           }
           toast.success(kind === "calendar" ? "Calendar access updated." : inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
-          if (kind === "calendar") {
-            notifyCalendarConnectionChanged(ownerId);
-            if ((directiveStillActive || !sourceDirective) && conversationIdRef.current) {
-              connectorContinueRef.current("calendar");
-            }
-          } else {
-            if ((directiveStillActive || !sourceDirective) && conversationIdRef.current) {
-              connectorContinueRef.current("gmail");
-            }
-          }
         } else if (outcome === "failed") {
           if (!sourceDirective || (pending && ownsDirective(pending))) {
             toast.error(inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
@@ -6071,6 +6084,12 @@ export function AgentChatWorkspace({
         return;
       }
       const ownerId = applicationOwnerId;
+      const epoch = chatSessionRef.current.value;
+      const originConversation = conversationIdRef.current;
+      const originMessage = latestConnectorOrigin.current;
+      const isCurrent = () => workspaceOwnerIdRef.current === ownerId &&
+        latestConnectorOrigin.current === originMessage &&
+        chatSessionRef.current.isCurrent(epoch) && conversationIdRef.current === originConversation;
       const started = directiveConnect.start(
         provider,
         (controls) => ({
@@ -6090,8 +6109,9 @@ export function AgentChatWorkspace({
               const outcome = await Promise.race([
                 connectGoogleConnector(provider, {
                   vaultOwnerCapability: vaultOwnerToken,
+                  confirmLegacyTransition: terms => confirmTransition(terms),
                   isCurrent: () =>
-                    workspaceOwnerIdRef.current === ownerId &&
+                    isCurrent() &&
                     !controls.signal.aborted &&
                     !controls.cancelSignal.aborted,
                 }),
@@ -6100,7 +6120,7 @@ export function AgentChatWorkspace({
               if (outcome === "cancelled" || controls.cancelSignal.aborted) {
                 return "not_connected" as const;
               }
-              if (outcome.ok || outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
+              if (outcome.ok) {
                 return "connected" as const;
               }
               if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
@@ -6118,22 +6138,19 @@ export function AgentChatWorkspace({
         }),
         (outcome, { cancelled }) => {
           setSpecialistBusy(false);
-          if (cancelled || workspaceOwnerIdRef.current !== ownerId) return;
+          if (cancelled || !isCurrent()) return;
           const label = getConnectorAdapter(provider).label;
           if (outcome === "connected") {
             const latestAssistant = messagesRef.current.findLast(
               (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
             );
-            if (latestAssistant) {
+            if (conversationIdRef.current && connectorContinueRef.current(provider) && latestAssistant) {
               setSettledConnectorMessage({
                 localId: latestAssistant.id,
                 serverId: latestAssistant.serverMessageId,
               });
             }
             toast.success(`${label} access connected.`);
-            if (conversationIdRef.current) {
-              connectorContinueRef.current(provider);
-            }
           } else if (outcome === "phone_handoff") {
             openProfilePane(
               window.location.pathname,
@@ -14822,7 +14839,7 @@ export function AgentChatWorkspace({
   const syncQueuedPrompts = () => {
     const prompts = operationQueueRef.current
       .snapshot()
-      .flatMap((operation) => (operation.prompt ? [operation.prompt] : []));
+      .flatMap((operation) => (operation.prompt && !operation.prompt.connectorContinuation ? [operation.prompt] : []));
     setQueuedPrompts(current => !prompts.length && !current.length ? current : prompts);
     // A sent bubble stays only while its prompt is queued or running; a
     // removed, refused or restored-to-composer prompt takes it away.
@@ -14926,7 +14943,31 @@ export function AgentChatWorkspace({
               current.trim() ? `${savedText}\n\n${current.trim()}` : savedText,
             );
           }
-          toast.info("One is still starting up. Your message is saved in the composer.");
+          // None of these operations reached the pod. Only the owner's words
+          // belong in the composer. A retry keeps the original typed authority.
+          const resumes = remaining.filter(prompt => prompt.connectorContinuation);
+          if (resumes.length) {
+            const conversation = conversationIdRef.current;
+            const origin = latestConnectorOrigin.current;
+            let retried = false;
+            toast.info(savedText
+              ? "Your message is in the composer. One couldn’t resume the connected task."
+              : "One couldn’t resume the connected task.", {
+              action: { label: "Retry", onClick: () => {
+                if (retried || !chatSessionRef.current.isCurrent(waitEpoch) ||
+                    workspaceOwnerIdRef.current !== applicationOwnerId || latestConnectorOrigin.current !== origin ||
+                    conversationIdRef.current !== conversation || !isVaultSessionEpochCurrent(vaultSessionEpoch)) return;
+                retried = true;
+                for (const item of resumes) {
+                  if (item.connectorContinuation) {
+                    enqueueConnectorRef.current({ ...item.connectorContinuation, prompt: item.text }, true);
+                  }
+                }
+              } },
+            });
+          } else {
+            toast.info("One is still starting up. Your message is saved in the composer.");
+          }
         }
       }
     } finally {
@@ -14939,11 +14980,15 @@ export function AgentChatWorkspace({
   const drainOperationQueue = async () => {
     await operationQueueRef.current.drain(
       async (operation) => {
+        const provider = operation.prompt?.connectorContinuation?.provider;
+        const epoch = chatSessionRef.current.value;
+        if (provider) connectorContinueBusyRef.current.add(provider);
         runningPromptIdRef.current = operation.prompt?.id ?? null;
         try {
           syncQueuedPrompts();
           await trackComposerOperation(operation.run(operation));
         } finally {
+          if (provider && chatSessionRef.current.isCurrent(epoch)) connectorContinueBusyRef.current.delete(provider);
           runningPromptIdRef.current = null;
           syncQueuedPrompts();
         }
@@ -15076,12 +15121,15 @@ export function AgentChatWorkspace({
     > & { ownWords?: boolean; offerToLiveTurn?: boolean; onSlotRefused?: () => void } = {},
   ) => {
     const chatEpoch = chatSessionRef.current.value;
+    const connectorConversation = options.connectorContinuation ? conversationIdRef.current : null;
+    const connectorOrigin = latestConnectorOrigin.current;
+    if (options.connectorContinuation && (!hasChatAccess || !connectorConversation)) return;
     const text = textInput.trim();
     const attachments = options.attachments ?? [];
     const mediaAttachments = options.mediaAttachments ?? [];
     if (!text && attachments.length === 0 && mediaAttachments.length === 0) return;
     // Before it can queue behind, or join, the turn that raised the card.
-    if (attachments.length === 0 && mediaAttachments.length === 0 && !personSelectionHandle && interceptBareReviewReply(text)) return;
+    if (!options.connectorContinuation && attachments.length === 0 && mediaAttachments.length === 0 && !personSelectionHandle && interceptBareReviewReply(text)) return;
     const createdAtMs = Date.now();
     const prompt: QueuedAgentPrompt = {
       id: crypto.randomUUID(),
@@ -15093,12 +15141,12 @@ export function AgentChatWorkspace({
       driveSearchSelection: options.driveSearchSelection,
       timeZoneOverride: options.timeZoneOverride,
       connectorContinuation: options.connectorContinuation,
-      gmailInformationRequestWorkflowId: gmailKycReplyRequest?.workflow_id,
+      gmailInformationRequestWorkflowId: options.connectorContinuation ? undefined : gmailKycReplyRequest?.workflow_id,
       // A reply supplies owner facts for Soul, not structured identity writes.
       // Once a draft is on screen, a follow-up revises that draft
       // instead ("remove the account number"), so it confirms no save.
       kycInformationSaveConfirmed:
-        Boolean(gmailKycReplyRequest?.workflow_id) && !emailDraftOpen,
+        !options.connectorContinuation && Boolean(gmailKycReplyRequest?.workflow_id) && !emailDraftOpen,
       // Plain typed text only; a picker choice, file attachment, or hidden connector continuation keeps its own turn.
       joinable: hasChatAccess && !mediaAttachments.length && !personSelectionHandle && !options.calendarMeeting && !options.timeZoneOverride && !options.connectorContinuation &&
         // A message that may answer a card starts its own turn, where One reads it against the card.
@@ -15129,6 +15177,9 @@ export function AgentChatWorkspace({
           // sealing. Never start another turn until its receipt is terminal.
           await queuedSettlementGateRef.current?.promise;
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+          if (current.connectorContinuation && (latestConnectorOrigin.current !== connectorOrigin ||
+              conversationIdRef.current !== connectorConversation ||
+              workspaceOwnerIdRef.current !== applicationOwnerId || !isVaultUnlockGenerationCurrent(vaultUnlock))) return;
           // Keep each queued question distinct and process prompts cleanly in
           // FIFO order rather than silently concatenating two separate questions
           // into one ambiguous turn.
@@ -16026,43 +16077,34 @@ export function AgentChatWorkspace({
     });
   };
 
+  const enqueueConnectorContinuation = (spec: ConnectorContinuationSpec, retryUnsent = false) => {
+    const pending = pendingSpecialistDirectiveRef.current;
+    if (spec.provider === "calendar" && pending?.delegateAgentId === "agent_calendar" &&
+        pending.directive.payload.type === "calendar.execute_proposal") {
+      toast.info("Review the Calendar proposal in this conversation before continuing.", { className: calendarType.toast });
+      return false;
+    }
+    const message = latestConnectorOrigin.current;
+    const last = lastConnectorContinuationAtRef.current;
+    if (!message || !hasChatAccess || !conversationIdRef.current || !spec.prompt.trim() ||
+        (last.get(spec.provider)?.message === message &&
+          operationQueueRef.current.snapshot().some(item => item.prompt?.connectorContinuation?.provider === spec.provider)) ||
+        shouldSkipDuplicateConnectorContinuation(spec.provider, Date.now(), connectorContinueBusyRef.current,
+          last, message, retryUnsent ? 0 : CONNECTOR_CONTINUATION_DEDUPE_WINDOW_MS)) {
+      return false;
+    }
+    const { prompt, ...connectorContinuation } = spec;
+    enqueuePrompt(prompt, undefined, { connectorContinuation, offerToLiveTurn: false });
+    return true;
+  };
+
   connectorContinueRef.current = (provider: ConnectorContinuationProvider) => {
     const adapter = getConnectorAdapter(provider);
-    if (
-      provider === "calendar" &&
-      pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
-      pendingSpecialistDirective.directive.payload.type === "calendar.execute_proposal"
-    ) {
-      toast.info("Review the Calendar proposal in this conversation before continuing.", { className: calendarType.toast });
-      return;
-    }
     if (!conversationIdRef.current) {
       toast.info(`Open the conversation containing your ${adapter.label} request to continue.`, provider === "calendar" ? { className: calendarType.toast } : undefined);
-      return;
+      return false;
     }
-    if (
-      isChatLoading ||
-      isStreaming ||
-      isToolWorking ||
-      shouldSkipDuplicateConnectorContinuation(
-        provider,
-        Date.now(),
-        connectorContinueBusyRef.current,
-        lastConnectorContinuationAtRef.current,
-      )
-    ) {
-      return;
-    }
-    connectorContinueBusyRef.current.add(provider);
-    const spec = adapter.buildContinuation();
-    // Re-enter the existing typed tools with this conversation's context and typed
-    // hidden-continuation metadata so reload hides the resume turn deterministically.
-    void runAgentTurn(spec.prompt, {
-      source: "typed",
-      connectorContinuation: { provider: spec.provider, hidden: true },
-    }).finally(() => {
-      connectorContinueBusyRef.current.delete(provider);
-    });
+    return enqueueConnectorContinuation(adapter.buildContinuation());
   };
 
   const renamePrivateAgentFromChat = async (name: string) => {
@@ -16933,6 +16975,9 @@ export function AgentChatWorkspace({
   }, [directiveConnect.pending?.key]);
   const directiveConnectCancellable = directiveConnect.pending?.cancellable !== false;
   const latestVisibleMessageId = latestVisibleMessage?.id ?? null;
+  useLayoutEffect(() => {
+    latestConnectorOrigin.current = latestVisibleMessageId;
+  }, [latestVisibleMessageId]);
   const latestVisibleServerMessageId = latestVisibleMessage?.serverMessageId;
   const connectorConnectingContextValue = useMemo(
     () => ({
@@ -16959,58 +17004,32 @@ export function AgentChatWorkspace({
   );
   useEffect(() => {
     if (typeof window === "undefined") return;
+    // The originating card is authoritative across both A2UI and legacy
+    // presentations. A disconnect or a different Profile visit is not a reply.
+    const retireOnExit = () => {
+      const pane = resolveProfilePaneUrlState(window.location.search);
+      if (!pane.open || pane.location.panel !== "connectors") connectorProfileOriginRef.current = null;
+    };
     const onExternalConnectorGrantChanged = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{ connector?: string; reason?: string }>
-      ).detail;
-      if (!detail?.connector || detail.reason !== "changed") return;
-      const changed = detail.connector as ConnectorContinuationProvider;
-      if (
-        !conversationIdRef.current ||
-        isChatLoading ||
-        isStreaming ||
-        directiveConnect.pending !== null ||
-        connectorActionId === undefined ||
-        !latestVisibleMessage
-      ) {
-        return;
-      }
-      const waitingOnChangedConnector = latestItems.some(({ id, experience }) => {
-        if (id !== connectorActionId) return false;
-        if (experience.type === "one.workspace_connector_setup.v1") {
-          return experience.provider === changed;
-        }
-        if (experience.type === "one.connector_read.v1") {
-          const mapped = experience.connector === "mail" ? "gmail" : experience.connector;
-          return mapped === changed;
-        }
-        return false;
-      });
-      if (!waitingOnChangedConnector) return;
+      const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail>).detail;
+      const origin = connectorProfileOriginRef.current;
+      if (!origin || !detail?.signedIn || detail.connector !== origin.provider ||
+          origin.conversation !== conversationIdRef.current || origin.message !== latestVisibleMessage?.id ||
+          directiveConnect.pending !== null) return;
+      connectorProfileOriginRef.current = null;
+      if (!connectorContinueRef.current(origin.provider)) return;
       setSettledConnectorMessage({
         localId: latestVisibleMessage.id,
         serverId: latestVisibleMessage.serverMessageId,
       });
-      setPendingSpecialistDirective(null);
-      connectorContinueRef.current(changed);
     };
-    window.addEventListener(
-      PRIVATE_GOOGLE_CONNECTOR_CHANGED,
-      onExternalConnectorGrantChanged,
-    );
-    return () =>
-      window.removeEventListener(
-        PRIVATE_GOOGLE_CONNECTOR_CHANGED,
-        onExternalConnectorGrantChanged,
-      );
-  }, [
-    connectorActionId,
-    directiveConnect.pending,
-    isChatLoading,
-    isStreaming,
-    latestItems,
-    latestVisibleMessage,
-  ]);
+    window.addEventListener("popstate", retireOnExit);
+    window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onExternalConnectorGrantChanged);
+    return () => {
+      window.removeEventListener("popstate", retireOnExit);
+      window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onExternalConnectorGrantChanged);
+    };
+  }, [directiveConnect.pending, latestVisibleMessage]);
   // An answer with its own next step owns the prompt space before generic suggestions.
   const responseControls = hasActiveReview || connectorActionId !== undefined ? "request"
     : chatOnboarding.pending ? "onboarding"
@@ -19905,41 +19924,34 @@ export function AgentChatWorkspace({
     continueWithConsentOutcomeRef.current = continueWithConsentOutcome;
   });
 
-  const connectorContinuationContextValue = useMemo(
-    () =>
-      hasChatAccess && !isStreaming
-        ? {
-            continueAfterConnectorSync: (continuation: ConnectorContinuationSpec) => {
-              if (
-                shouldSkipDuplicateConnectorContinuation(
-                  continuation.provider,
-                  Date.now(),
-                  connectorContinueBusyRef.current,
-                  lastConnectorContinuationAtRef.current,
-                )
-              ) {
-                return;
-              }
-              const latestAssistant = messagesRef.current.findLast(
-                (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
-              );
-              if (latestAssistant) {
-                setSettledConnectorMessage({
-                  localId: latestAssistant.id,
-                  serverId: latestAssistant.serverMessageId,
-                });
-              }
-              enqueuePromptRef.current(continuation.prompt, undefined, {
-                connectorContinuation: {
-                  provider: continuation.provider,
-                  hidden: continuation.hidden,
-                },
-              });
-            },
-          }
-        : null,
-    [hasChatAccess, isStreaming],
-  );
+  const enqueueConnectorRef = useRef(enqueueConnectorContinuation);
+  useLayoutEffect(() => { enqueueConnectorRef.current = enqueueConnectorContinuation; });
+  const connectorEpoch = chatSessionRef.current.value;
+  const connectorContinuationContextValue = useMemo<AgentConnectorContinuationHandler | null>(() => {
+    if (!hasChatAccess || !conversationId || !applicationOwnerId) return null;
+    const isCurrent = (sourceMessageId?: string) => chatSessionRef.current.isCurrent(connectorEpoch) &&
+      latestConnectorOrigin.current === latestVisibleMessageId && (!sourceMessageId || sourceMessageId === latestVisibleMessageId) &&
+      workspaceOwnerIdRef.current === applicationOwnerId && isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+      conversationIdRef.current === conversationId;
+    return {
+      isCurrent,
+      confirmLegacyTransition: (provider, terms) => isCurrent()
+        ? confirmTransition(terms, provider === "calendar" ? "calendar" : undefined)
+        : Promise.resolve(false),
+      continueAfterConnectorSync: (continuation) => {
+        if (!isCurrent() || !enqueueConnectorRef.current(continuation)) return;
+        const latestAssistant = messagesRef.current.findLast(
+          (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
+        );
+        if (latestAssistant) {
+          setSettledConnectorMessage({
+            localId: latestAssistant.id,
+            serverId: latestAssistant.serverMessageId,
+          });
+        }
+      },
+    };
+  }, [applicationOwnerId, confirmTransition, connectorEpoch, conversationId, hasChatAccess, latestVisibleMessageId, vaultSessionEpoch]);
   const consentContinuationContextValue = useMemo(
     () =>
       hasChatAccess
@@ -20886,7 +20898,9 @@ export function AgentChatWorkspace({
                         }
                       }}
                       onOpenConnections={(provider, trigger) => {
-                        if (latestResponseScope.current === responseScope) openConnectorSurface(provider, trigger);
+                        if (latestResponseScope.current === responseScope && message.id === latestConnectorOrigin.current) {
+                          openConnectorSurface(provider, trigger);
+                        }
                       }}
                       onRefreshClient={handleRefreshClient}
                       activeConnectorActionId={message.id === latestVisibleMessage?.id ? activeConnectorActionId : null}

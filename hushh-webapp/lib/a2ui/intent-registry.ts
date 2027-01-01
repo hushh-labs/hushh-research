@@ -23,6 +23,7 @@ import {
   isConnectorContinuationProvider,
   type ConnectorContinuationProvider,
 } from "@/lib/connections/connector-adapter-registry";
+import type { GoogleConnectorTransitionReview } from "@/lib/one/google-native-connect";
 import type { GoogleConnector } from "@/lib/one/connector-credential-seal";
 import type { A2uiSurfaceFieldValues } from "./agent-bridge";
 import { notifyActiveA2uiBridgeChanged } from "./active-bridge-registry";
@@ -110,6 +111,8 @@ export type A2uiIntentDispatchContext = {
   messageId?: string;
   vaultAccess?: A2uiVaultAccessContext | null;
   onFollowUpPrompt?: (prompt: string) => void;
+  isCurrent?: () => boolean;
+  confirmLegacyTransition?: (provider: GoogleConnector, terms: GoogleConnectorTransitionReview) => Promise<boolean>;
   onContinueConnector?: (provider: ConnectorContinuationProvider) => boolean | void;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void> | void;
   onOpenVerifiedAdvisorPicker?: () => Promise<boolean> | boolean;
@@ -873,10 +876,19 @@ function resolveTriggerButton(): HTMLButtonElement | null {
   return null;
 }
 
+// Explain an explicit tap on an old card. Later async results expire silently.
+function isCurrentConnectorTap(ctx: A2uiIntentDispatchContext): boolean {
+  if (ctx.isCurrent?.() !== false) return true;
+  ctx.notifyError?.("This card is out of date. Ask One to check your connection again.");
+  return false;
+}
+
 function openConnectorHub(
   provider: string,
   ctx: A2uiIntentDispatchContext,
 ): void {
+  // A connector may finish after its card has been dismissed or its chat replaced.
+  if (ctx.isCurrent?.() === false) return;
   const cleanProvider = provider.trim().toLowerCase();
   if (
     WORKSPACE_CONNECTORS.has(cleanProvider as WorkspaceConnectorProvider) &&
@@ -908,10 +920,11 @@ function emitConnectorContinuation(
   provider: string,
   fallbackPrompt: string,
 ): boolean {
+  if (ctx.isCurrent?.() === false) return false;
   const normalized = provider.trim().toLowerCase();
-  if (ctx.onContinueConnector && isConnectorContinuationProvider(normalized)) {
-    const handled = ctx.onContinueConnector(normalized);
-    if (handled !== false) return true;
+  if (isConnectorContinuationProvider(normalized)) {
+    // Missing or retired chat context cannot turn a silent resume into owner text.
+    return !!ctx.onContinueConnector && ctx.onContinueConnector(normalized) !== false;
   }
   return emitFollowUp(ctx, fallbackPrompt);
 }
@@ -1007,18 +1020,24 @@ export async function dispatchA2uiSurfaceIntent(
   if (head.startsWith("connector.") || head === "plaid.connect") {
     const action = head === "plaid.connect" ? "connect" : head.slice("connector.".length);
     const provider = head === "plaid.connect" ? "plaid" : (target.toLowerCase() || "custom");
+    const handled = { handled: true, domain: "connector", action, target: provider } as const;
+    const retired = () => ctx.isCurrent?.() === false;
+    if (!isCurrentConnectorTap(ctx)) return handled;
     const label = CONNECTOR_LABELS[provider] ?? "connector";
     if (action === "refresh") {
       emitConnectorContinuation(ctx, provider, `Refresh my ${label} status and continue.`);
-      return { handled: true, domain: "connector", action, target: provider };
+      return handled;
     }
     if (provider === "location" && (action === "connect" || action === "reconnect")) {
       if (ctx.vaultAccess) {
         try {
           const { Capacitor } = await import("@capacitor/core");
+          if (retired()) return handled;
           if (Capacitor.isNativePlatform()) {
             const { HushhLocation } = await import("@/lib/capacitor");
+            if (retired()) return handled;
             const state = await HushhLocation.requestLocationPermission();
+            if (retired()) return handled;
             if (state.state === "denied") {
               await HushhLocation.openAppSettings();
             } else if (state.state === "unavailable") {
@@ -1040,7 +1059,7 @@ export async function dispatchA2uiSurfaceIntent(
       if (!emitConnectorContinuation(ctx, "location", "Check my location permission for this turn and continue.")) {
         openConnectorHub(provider, ctx);
       }
-      return { handled: true, domain: "connector", action, target: provider };
+      return handled;
     }
     // Inline single-account & multi-account Google OAuth directly inside Agent Chat
     if (
@@ -1052,11 +1071,17 @@ export async function dispatchA2uiSurfaceIntent(
         const { addAccountResult, connectGoogleConnector, connectRefusalMessage } = await import(
           "@/lib/one/google-native-connect"
         );
-        const outcome = await connectGoogleConnector(provider as GoogleConnector, {
+        const googleProvider = provider as GoogleConnector;
+        const confirm = ctx.confirmLegacyTransition;
+        if (retired()) return handled;
+        const outcome = await connectGoogleConnector(googleProvider, {
+          isCurrent: ctx.isCurrent,
+          confirmLegacyTransition: confirm ? terms => confirm(googleProvider, terms) : undefined,
           ...(action === "add_account" ? { mailAccount: { mode: "add" } } : {}),
           ...(provider === "calendar" ? { includeCalendarList: true } : {}),
           vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,
         });
+        if (retired()) return handled;
         if (action === "add_account") {
           // Signing in to an account that is already connected adds nothing, so
           // it is never reported as an added account.
@@ -1069,22 +1094,22 @@ export async function dispatchA2uiSurfaceIntent(
           } else {
             ctx.notifyError?.(added.message);
           }
-          return { handled: true, domain: "connector", action, target: provider };
+          return handled;
         }
-        if (outcome.ok || outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
+        if (outcome.ok) {
           ctx.notifySuccess?.(`Connected ${label}.`);
           emitConnectorContinuation(ctx, provider, `Continue my pending ${label} request.`);
-          return { handled: true, domain: "connector", action, target: provider };
+          return handled;
         }
         if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
           openConnectorHub(provider, ctx);
-          return { handled: true, domain: "connector", action, target: provider };
+          return handled;
         }
         ctx.notifyError?.(connectRefusalMessage(outcome.code, label));
       } catch {
         openConnectorHub(provider, ctx);
       }
-      return { handled: true, domain: "connector", action, target: provider };
+      return handled;
     }
     // Inline Plaid Link directly inside Chat (`connect` or `add_account`)
     if (
@@ -1096,12 +1121,14 @@ export async function dispatchA2uiSurfaceIntent(
     ) {
       try {
         const { connectVaultPlaid } = await import("@/lib/finance/plaid-vault/vault-sync");
+        if (retired()) return handled;
         const linked = await connectVaultPlaid({
           userId: ctx.vaultAccess.userId,
           vaultKey: ctx.vaultAccess.vaultKey,
           vaultOwnerToken: ctx.vaultAccess.vaultOwnerToken,
           originSurface: "agentone_chat",
         });
+        if (retired()) return handled;
         if (linked.status === "connected") {
           ctx.notifySuccess?.(
             linked.institutionName
@@ -1110,10 +1137,10 @@ export async function dispatchA2uiSurfaceIntent(
           );
           emitConnectorContinuation(ctx, "plaid", "Refresh my Plaid balances and continue.");
         }
-        return { handled: true, domain: "connector", action, target: provider };
+        return handled;
       } catch {
         openConnectorHub(provider, ctx);
-        return { handled: true, domain: "connector", action, target: provider };
+        return handled;
       }
     }
     // Inline Stripe Paying setup (`mode="setup"`, zero charge) returning straight back to Chat
@@ -1127,9 +1154,11 @@ export async function dispatchA2uiSurfaceIntent(
     ) {
       try {
         const { ApiService } = await import("@/lib/services/api-service");
+        if (retired()) return handled;
         const firebaseToken = ctx.vaultAccess.getFirebaseIdToken
           ? await ctx.vaultAccess.getFirebaseIdToken()
           : null;
+        if (retired()) return handled;
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
         };
@@ -1146,6 +1175,7 @@ export async function dispatchA2uiSurfaceIntent(
           body: JSON.stringify({ return_surface: "one" }),
         });
         const data = (await resp.json().catch(() => null)) as { url?: string; return_url?: string } | null;
+        if (retired()) return handled;
         if (resp.ok && typeof data?.url === "string") {
           let parsedUrl: URL | null = null;
           try {
@@ -1155,8 +1185,10 @@ export async function dispatchA2uiSurfaceIntent(
           }
           if (parsedUrl?.protocol === "https:" && parsedUrl.hostname === "checkout.stripe.com") {
             const { Capacitor } = await import("@capacitor/core");
+            if (retired()) return handled;
             if (Capacitor.isNativePlatform()) {
               const { Browser } = await import("@capacitor/browser");
+              if (retired()) return handled;
               await Browser.open({ url: data.url });
             } else if (typeof window !== "undefined") {
               await openProviderTab(data.url, data.return_url ?? ROUTES.PROFILE_PAYOUTS);
@@ -1177,6 +1209,7 @@ export async function dispatchA2uiSurfaceIntent(
     ) {
       try {
         const { ApiService } = await import("@/lib/services/api-service");
+        if (retired()) return handled;
         const resp = await ApiService.apiFetch("/api/one/payouts/onboard", {
           method: "POST",
           headers: {
@@ -1186,15 +1219,18 @@ export async function dispatchA2uiSurfaceIntent(
           body: JSON.stringify({ return_path: href }),
         });
         const data = (await resp.json().catch(() => null)) as { url?: string } | null;
+        if (retired()) return handled;
         if (resp.ok && typeof data?.url === "string" && data.url.startsWith("https://")) {
           const { Capacitor } = await import("@capacitor/core");
+          if (retired()) return handled;
           if (Capacitor.isNativePlatform()) {
             const { Browser } = await import("@capacitor/browser");
+            if (retired()) return handled;
             await Browser.open({ url: data.url });
           } else if (typeof window !== "undefined") {
             await openProviderTab(data.url, `${ROUTES.ONE_MARKETPLACE}?payouts=done`);
           }
-          return { handled: true, domain: "connector", action, target: provider };
+          return handled;
         }
       } catch {
         // Fall through to connector hub
@@ -1207,13 +1243,13 @@ export async function dispatchA2uiSurfaceIntent(
       action === "open_hub"
     ) {
       openConnectorHub(provider, ctx);
-      return { handled: true, domain: "connector", action, target: provider };
+      return handled;
     }
   }
 
   // 3. Finance, Portfolio, Plaid, Market Movers & Stock Analysis
   if (head === "plaid.refresh") {
-    emitFollowUp(ctx, "Refresh my Plaid balances and cash flow.");
+    if (isCurrentConnectorTap(ctx)) emitFollowUp(ctx, "Refresh my Plaid balances and cash flow.");
     return { handled: true, domain: "plaid", action: "refresh" };
   }
   if (head.startsWith("finance.")) {

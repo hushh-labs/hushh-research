@@ -176,6 +176,7 @@ export type A2uiSurfaceActionHandler = (
     fieldValues: A2uiSurfaceFieldValues;
     secretRefsPresent: string[];
     onCalendarError?: (message: string) => void;
+    isCurrent?: () => boolean;
   },
 ) => void | Promise<void>;
 
@@ -721,16 +722,18 @@ export function A2uiSurfaceView({
   } | null>(null);
   const [, setSettleRevision] = useState(0);
   const followUpsRetired = useContext(A2uiFollowUpsRetiredContext);
-  const pendingIntentRef = useRef<string | null>(null);
+  const pendingIntentRef = useRef<symbol | null>(null);
   const fieldValuesRef = useRef<A2uiSurfaceFieldValues>(fieldValues);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
+    setPendingIntent(null);
     return () => {
       mountedRef.current = false;
+      pendingIntentRef.current = null;
     };
-  }, []);
+  }, [surfaceId]);
 
   const visibleSurface = useMemo(() =>
     receipt && isPendingCalendarProposalSurface(surface, receipt.proposalId)
@@ -840,13 +843,16 @@ export function A2uiSurfaceView({
       const handler = onSurfaceActionRef.current;
       if (!handler) return;
       const calendar = /^calendar\.(confirm|dismiss)_proposal(:|$)/.test(intent);
-      pendingIntentRef.current = intent;
+      // A second tap can retry the same intent while the old provider window returns.
+      const attempt = Symbol(intent);
+      pendingIntentRef.current = attempt;
+      const isCurrent = () => mountedRef.current && pendingIntentRef.current === attempt;
       if (calendar) {
         setPendingIntent(intent);
         setCalendarError(null);
       }
       const finish = () => {
-        if (pendingIntentRef.current !== intent) return;
+        if (!isCurrent()) return;
         pendingIntentRef.current = null;
         if (mountedRef.current) setPendingIntent(null);
       };
@@ -855,6 +861,7 @@ export function A2uiSurfaceView({
         result = handler(surfaceId, intent, {
           fieldValues: fieldValuesRef.current,
           secretRefsPresent,
+          ...(intent.startsWith("connector.") || intent === "plaid.connect" ? { isCurrent } : {}),
           ...(calendar ? { onCalendarError: setCalendarError } : {}),
         });
       } catch {

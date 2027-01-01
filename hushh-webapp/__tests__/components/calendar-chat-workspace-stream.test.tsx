@@ -2585,7 +2585,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     let finishConnect!: (outcome: "connected") => void;
     const connection = new Promise<"connected">(resolve => { finishConnect = resolve; });
     const connect = vi.spyOn(connections, "connectGmailInPlace").mockReturnValue({ surface: "window", result: connection });
-    vi.spyOn(ApiService, "apiFetchStream")
+    const stream = vi.spyOn(ApiService, "apiFetchStream")
       .mockImplementationOnce(async () => mailRead("mail-first", "Connect Gmail to see which emails need a reply.", false))
       .mockImplementationOnce(async () => mailRead("mail-latest", "Connect Gmail in Connections to check for replies.", true))
       .mockImplementationOnce(async () => outcome === "connected"
@@ -2630,6 +2630,21 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(screen.queryByRole("button", { name: "Connect Gmail", exact: true })).not.toBeInTheDocument();
     const nextAction = outcome === "superseded" ? "Connect Calendar" : "How do I check Mail?";
     expect(await screen.findByRole("button", { name: nextAction, exact: true })).toBeEnabled();
+    if (outcome === "connected") {
+      expect(await screen.findByText("Two emails in your inbox are waiting for a reply.")).toBeVisible();
+    }
+    const requests = stream.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    const resumes = requests.filter(request => request.forwardedProps.connectorContinuation);
+    if (outcome === "connected") {
+      // Only the initiating chat receives the single hidden turn and its reply.
+      expect(resumes).toHaveLength(1);
+      expect(resumes[0].threadId).toBe(requests[1].threadId);
+      expect(resumes[0].forwardedProps.connectorContinuation).toEqual({ provider: "gmail", hidden: true });
+      expect(screen.queryByText(resumes[0].messages.at(-1).content)).not.toBeInTheDocument();
+      expect(composer).toHaveValue("");
+    } else {
+      expect(resumes).toHaveLength(0);
+    }
   });
 
   it("denied consent retains one actionable authorization card without continuing or executing", async () => {
