@@ -642,7 +642,7 @@ export function reconcileNativeFeedback(toasts: readonly ToastT[]) {
     if (entry.owner.ready?.() === false || entry.form?.ready() === false) continue;
     const message = [t.title, t.description].filter(Boolean).join(" ");
     const tone = t.type === "default" || t.type === "action" || !t.type ? "normal" : t.type;
-    const duration = tone === "loading" || t.duration === Infinity ? 0 : Math.max(1000, Math.min(30000, t.duration ?? 3600));
+    const duration = tone === "loading" || t.duration === Infinity ? 0 : Math.max(1000, Math.min(30000, t.duration ?? 2800));
     const actionToken = entry.notice?.options.action?.token ?? null;
     const actionLabel = entry.notice?.options.action?.label ?? null;
     const fingerprint = JSON.stringify([message, tone, duration, t.dismissible, actionToken, actionLabel]);

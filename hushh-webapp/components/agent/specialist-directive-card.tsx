@@ -477,7 +477,6 @@ import {
   requesterShortName,
 } from "@/lib/consent/consent-owner-copy";
 import { CONSENT_DECISION_LABELS } from "@/lib/consent/consent-decision-contract";
-import { useArmedAction } from "@/lib/ui/use-armed-action";
 
 export type PendingConsentCardStatus =
   | "pending" | "approved" | "denied" | "cancelled"
@@ -920,14 +919,11 @@ export function SpecialistPendingConsentRequestCard({
 }
 
 export type OneStreamEventKind =
-  | "incoming_connection"
   | "shared_access_unlocked"
   | "commerce_settlement";
 
 export type OneStreamEventStatus =
   | "pending"
-  | "accepted"
-  | "declined"
   | "acknowledged";
 
 export type OneStreamEventItem = {
@@ -938,7 +934,6 @@ export type OneStreamEventItem = {
   headline: string;
   detail?: string | null;
   href?: string | null;
-  requiresScopeReview?: boolean;
   status: OneStreamEventStatus;
 };
 
@@ -946,33 +941,19 @@ const resolvedOneStreamStatusLabels: Record<
   Exclude<OneStreamEventStatus, "pending">,
   string
 > = {
-  accepted: "Connected",
-  declined: "Declined",
   acknowledged: "Reviewed",
 };
 
 export function OneStreamEventCard({
   item,
   busy = false,
-  onAccept,
-  onDecline,
   onOpen,
 }: {
   item: OneStreamEventItem;
   busy?: boolean;
-  onAccept?: (item: OneStreamEventItem) => void;
-  onDecline?: (item: OneStreamEventItem) => void;
   onOpen?: (item: OneStreamEventItem) => void;
 }) {
   const resolved = item.status !== "pending";
-  const declineTap = useArmedAction();
-  const { armed: declineArmed, disarm: disarmDecline } = declineTap;
-
-  useEffect(() => {
-    if (busy || resolved) disarmDecline();
-  }, [busy, resolved, disarmDecline]);
-
-  const isConnection = item.eventKind === "incoming_connection";
   const isSharedAccess = item.eventKind === "shared_access_unlocked";
   const isSettlement = item.eventKind === "commerce_settlement";
   const hasNamedActor = Boolean(
@@ -986,9 +967,7 @@ export function OneStreamEventCard({
     ? resolvedOneStreamStatusLabels[item.status as Exclude<OneStreamEventStatus, "pending">]
     : isSharedAccess
       ? null
-      : isSettlement
-        ? "Settlement"
-        : "Invite";
+      : "Settlement";
   const badgeToneClass = resolved
     ? "border-black/[0.08] bg-black/[0.04] text-muted-foreground dark:border-white/[0.1] dark:bg-white/[0.06]"
     : isSettlement
@@ -1006,7 +985,7 @@ export function OneStreamEventCard({
     >
       <div className="flex min-w-0 flex-col gap-3 @[460px]:flex-row @[460px]:items-center @[460px]:justify-between @[460px]:gap-4">
       <div className="flex min-w-0 flex-1 items-start gap-3 @[460px]:items-center">
-        {isConnection || hasNamedActor ? (
+        {hasNamedActor ? (
           <div className="relative shrink-0">
             <ConnectionPersonAvatar
               label={item.actorLabel || "Someone"}
@@ -1069,40 +1048,9 @@ export function OneStreamEventCard({
             disabled={busy}
             onClick={() => onOpen(item)}
           >
-            {isConnection && item.requiresScopeReview ? "Review" : "Open"}
+            Open
             <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
           </Button>
-        ) : null}
-        {!resolved && isConnection ? (
-          <>
-            {onDecline ? (
-              <Button
-                data-testid="one-stream-event-decline"
-                size="compact"
-                variant={declineArmed ? "destructive" : "subdued"}
-                disabled={busy}
-                aria-label={declineTap.ariaLabel("Decline")}
-                data-armed={declineArmed ? "true" : undefined}
-                onClick={() => {
-                  if (busy) return;
-                  declineTap.activate(() => onDecline(item));
-                }}
-              >
-                {declineTap.label("Decline")}
-              </Button>
-            ) : null}
-            {!item.requiresScopeReview && onAccept ? (
-              <Button
-                data-testid="one-stream-event-accept"
-                size="compact"
-                disabled={busy}
-                isLoading={busy}
-                onClick={() => onAccept(item)}
-              >
-                Accept
-              </Button>
-            ) : null}
-          </>
         ) : null}
       </div>
       </div>

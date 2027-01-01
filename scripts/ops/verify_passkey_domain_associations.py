@@ -206,11 +206,65 @@ def _verify_asset_links(
     raise RuntimeError("Digital Asset Links does not authorize the configured Android app")
 
 
-def main() -> int:
+def _expected_associations(args: argparse.Namespace) -> tuple[str, str, set[str]]:
+    explicit = (
+        args.ios_app_id,
+        args.android_package,
+        args.android_cert_fingerprints,
+    )
+    if any(value is not None for value in explicit):
+        if args.project is not None:
+            raise ValueError("Do not combine --project with explicit passkey association flags")
+        if not all(isinstance(value, str) and value.strip() for value in explicit):
+            raise ValueError(
+                "Pass all three of --ios-app-id, --android-package, and "
+                "--android-cert-fingerprints together"
+            )
+        ios_app_id = args.ios_app_id.strip()
+        team_id, sep, bundle_id = ios_app_id.partition(".")
+        if not sep or not team_id or not bundle_id:
+            raise ValueError("--ios-app-id must be <TEAM_ID>.<BUNDLE_ID>")
+        android_package = args.android_package.strip()
+        raw_fingerprints = args.android_cert_fingerprints
+    else:
+        if not args.project or not args.project.strip():
+            raise ValueError(
+                "Provide --project or all three explicit passkey association flags"
+            )
+        project = args.project.strip()
+        ios_app_id = f"{_secret(project, 'APPLE_TEAM_ID')}.{_secret(project, 'NEXT_PUBLIC_IOS_BUNDLE_ID')}"
+        android_package = _secret(project, "NEXT_PUBLIC_ANDROID_APP_ID")
+        raw_fingerprints = _secret(project, "ANDROID_SHA256_CERT_FINGERPRINTS")
+    fingerprints = {
+        item.strip().upper()
+        for item in raw_fingerprints.split(",")
+        if item.strip()
+    }
+    if not fingerprints:
+        raise RuntimeError("Configured Android certificate fingerprint list is empty")
+    return ios_app_id, android_package, fingerprints
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Verify public Apple/Android passkey domain associations."
     )
-    parser.add_argument("--project", required=True, help="GCP project holding association secrets")
+    parser.add_argument(
+        "--project",
+        help="GCP project holding association secrets (mutually exclusive with explicit public flags)",
+    )
+    parser.add_argument(
+        "--ios-app-id",
+        help="Expected public iOS <TEAM_ID>.<BUNDLE_ID> from reviewed config",
+    )
+    parser.add_argument(
+        "--android-package",
+        help="Expected public Android application ID from reviewed config",
+    )
+    parser.add_argument(
+        "--android-cert-fingerprints",
+        help="Comma-separated public Android SHA-256 certificate fingerprints from reviewed config",
+    )
     parser.add_argument(
         "--origin",
         action="append",
@@ -222,21 +276,15 @@ def main() -> int:
         help="Additional shared RP origin: verify credentials without app-link routes",
     )
     parser.add_argument("--timeout-seconds", type=int, default=15)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.timeout_seconds <= 0:
         parser.error("--timeout-seconds must be greater than zero")
 
     try:
-        expected_ios_app_id = f"{_secret(args.project, 'APPLE_TEAM_ID')}.{_secret(args.project, 'NEXT_PUBLIC_IOS_BUNDLE_ID')}"
-        expected_android_package = _secret(args.project, "NEXT_PUBLIC_ANDROID_APP_ID")
-        expected_fingerprints = {
-            item.strip().upper()
-            for item in _secret(args.project, "ANDROID_SHA256_CERT_FINGERPRINTS").split(",")
-            if item.strip()
-        }
-        if not expected_fingerprints:
-            raise RuntimeError("Configured Android certificate fingerprint list is empty")
+        expected_ios_app_id, expected_android_package, expected_fingerprints = (
+            _expected_associations(args)
+        )
 
         origins = [(value, True) for value in args.origin]
         origins.extend((value, False) for value in args.credentials_only_origin)

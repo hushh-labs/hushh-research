@@ -840,7 +840,9 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
             sharing_enabled: false,
           });
           void OneLocationService.stopBackgroundShare().catch(() => undefined);
-          invalidateState();
+          CacheSyncService.onOneLocationStateMutated(owner, ["workspace"], {
+            notificationType: "location_share_revoked",
+          });
         }
         return;
       }
@@ -878,8 +880,9 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
       if (
         refresh.includes("location_state") ||
         refresh.includes("location_map")
-      )
-        invalidateState();
+      ) {
+        CacheSyncService.onOneLocationStateMutated(owner, ["workspace"]);
+      }
       if (refresh.includes("location_settings")) {
         const token = tokenRef.current;
         if (token) {
@@ -892,7 +895,7 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
         LocationSetupProgressResource.invalidate(owner);
       }
     },
-    [invalidateState],
+    [],
   );
 
   // ---------------------------------------------------------------------
@@ -931,19 +934,30 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
           startedAt: new Date().toISOString(),
           ownerUserId: owner,
         });
-        invalidateState();
+        CacheSyncService.onOneLocationStateMutated(owner, ["workspace"], {
+          notificationType: "location_share_created",
+        });
         return;
       }
       if (SOS_REPORT_STATUSES.has(status)) {
-        invalidateState();
+        CacheSyncService.onOneLocationStateMutated(owner, ["workspace"]);
         return;
       }
       if (status === "sos_stopped" || status === "sos_partially_stopped") {
         const stoppedIds = extractStoppedSosGrantIds(result);
         if (stoppedIds.length) {
           removeSosIncidentGrants(owner, stoppedIds);
+          for (const id of stoppedIds) {
+            OneLocationStateResource.mergeOwnerGrant(owner, { id, status: "revoked" });
+          }
         } else if (status === "sos_stopped") {
           clearSosIncident();
+          const cached = OneLocationStateResource.readPresentation(owner);
+          for (const grant of cached?.ownerGrants ?? []) {
+            if (grant.status === "active" && isSmsTriggeredGrant(grant)) {
+              OneLocationStateResource.mergeOwnerGrant(owner, { id: grant.id, status: "revoked" });
+            }
+          }
         } else {
           const unresolved = stringList(result.unresolved_grant_ids);
           const existing = loadSosIncident(owner);
@@ -953,10 +967,12 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
             else clearSosIncident();
           }
         }
-        invalidateState();
+        CacheSyncService.onOneLocationStateMutated(owner, ["workspace"], {
+          notificationType: "location_share_revoked",
+        });
       }
     },
-    [invalidateState],
+    [],
   );
 
   // ---------------------------------------------------------------------

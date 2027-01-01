@@ -817,7 +817,7 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole("tab", { name: "Circles", exact: true }).click();
     const group = page.getByRole("region", { name: "Finance circles", exact: true });
     await expect(group.getByText("Investments", { exact: true })).toBeVisible();
-    await expect(group.getByRole("heading", { level: 3 })).toHaveCSS("font-size", "17px");
+    await expect(group.getByRole("heading", { level: 3 })).toHaveCSS("font-size", "14px");
     const owned = page.getByTestId("connect-circle-group-owned");
     const joined = page.getByTestId("connect-circle-group-joined");
     await expect(owned.getByRole("region", { name: "Family circles", exact: true })).toContainText("Weekend family");

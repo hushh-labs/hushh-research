@@ -521,7 +521,17 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       engagementMode: "owner_deferred",
       formatPreference: wire,
     }, { clientRequestId: expect.any(String), preventPendingDuplicate: true, isEffectCurrent: expect.any(Function) });
-    expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(formatAnswerRequestReference(UUID_V7_BUNDLE), expect.any(String));
+    expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(
+      formatAnswerRequestReference(UUID_V7_BUNDLE),
+      expect.any(String),
+      expect.objectContaining({
+        kind: "answer",
+        requestId: UUID_V7_BUNDLE,
+        role: "requester",
+        requestStatus: "awaiting_owner_engagement",
+        formatPreference: wire,
+      }),
+    );
   });
 
   it.each(["123456", "1234567", " 1234567 "])("blocks an undersized question (%s) before contacting the service", question => {

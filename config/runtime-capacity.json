@@ -96,6 +96,7 @@
       "services": {
         "consent-protocol": {
           "container": "consent-protocol",
+          "maintenance_notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
           "workers_per_instance": 2,
           "count_retained_revisions": false,
           "candidate": {"max_instances": 10, "workers_per_instance": 1, "asyncpg_pool_max": 4, "sqlalchemy_pool_size": 3, "sqlalchemy_max_overflow": 0}

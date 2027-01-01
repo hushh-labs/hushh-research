@@ -16,10 +16,10 @@ afterEach(() => { document.body.innerHTML = ""; });
 describe("page marks", () => {
   // Guards the screen's look: chrome is styled from these marks before each paint.
   it("follows screens, hidden tabs and open panes as the page changes", async () => {
-    document.body.innerHTML = '<div data-app-top-bar></div>';
+    document.body.innerHTML = '<div data-calendar-presentation></div>';
     new Function(PAGE_MARKS_SCRIPT)();
-    expect(marks()).toEqual(["top-bar"]);
-    expect(marksOn(document.body)).toEqual(["top-bar"]);
+    expect(marks()).toEqual(["calendar"]);
+    expect(marksOn(document.body)).toEqual(["calendar"]);
 
     const shell = document.createElement("div");
     shell.dataset.appInlineMeasure = "bottom-chrome";
@@ -27,26 +27,26 @@ describe("page marks", () => {
     shell.innerHTML = '<header class="agent-chat-header" data-agent-header-layout="portrait"></header>';
     document.body.append(shell);
     await settle();
-    expect(marks()).toEqual(["chat-active", "chat-dock", "chat-portrait", "top-bar"]);
-    expect(marksOn(document.body)).toEqual(["top-bar"]);
+    expect(marks()).toEqual(["calendar", "chat-active", "chat-dock", "chat-portrait"]);
+    expect(marksOn(document.body)).toEqual(["calendar"]);
     shell.remove();
 
     document.body.insertAdjacentHTML("beforeend",
       '<div data-retained-tab-pane><main data-feed-page data-profile-type-scale="page"></main></div><aside class="profile-pane-sheet" data-state="closed"><i class="profile-home-screen"></i></aside>');
     await settle();
-    expect(marks()).toEqual(["feed", "profile-type", "profile-type-page", "top-bar"]);
-    expect(marksOn(document.body)).toEqual(["profile-type", "top-bar"]);
+    expect(marks()).toEqual(["calendar", "feed", "profile-type", "profile-type-page"]);
+    expect(marksOn(document.body)).toEqual(["calendar", "profile-type"]);
 
     document.querySelector("[data-retained-tab-pane]")!.setAttribute("hidden", "");
     document.querySelector(".profile-pane-sheet")!.setAttribute("data-state", "open");
     await settle();
-    expect(marks()).toEqual(["profile-pane-open", "profile-type", "top-bar"]);
-    expect(marksOn(document.body)).toEqual(["profile-pane-open", "profile-type", "top-bar"]);
+    expect(marks()).toEqual(["calendar", "profile-pane-open", "profile-type"]);
+    expect(marksOn(document.body)).toEqual(["calendar", "profile-pane-open", "profile-type"]);
 
     document.querySelector("[data-retained-tab-pane]")!.remove();
     document.querySelector(".profile-pane-sheet")!.remove();
     await settle();
-    expect(marks()).toEqual(["top-bar"]);
+    expect(marks()).toEqual(["calendar"]);
   });
 
   // Guards speed: a button that changes its test name made the phone search every element, 7 ms on Send.

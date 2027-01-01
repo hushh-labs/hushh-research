@@ -3524,5 +3524,89 @@ describe("ConsentCenterPage requestId deep links", () => {
       fireEvent.change(input, { target: { value: "Ankitzqh" } });
       expect(input.value).toBe("Ankitzqh");
     });
+
+    it("renders Active Access modal with plain-English scope copy, clean Timeline, hidden $0 value, and Request ID inside collapsed Details", async () => {
+      const requestId = "one_person_4eaa1234567890abcdef";
+      const scope = "attr.financial.portfolio.account_summary.investment_gain_loss";
+      mocks.search = `tab=active&requestId=${requestId}`;
+      mocks.listEntries.mockResolvedValue({
+        ...emptyListResponse(),
+        surface: "active",
+        total: 1,
+        items: [
+          {
+            ...foodRequestEntry(),
+            id: requestId,
+            request_id: requestId,
+            kind: "active_grant",
+            status: "active",
+            action: "CONSENT_GRANTED",
+            scope,
+            scope_description: "Account summary investment gain loss",
+            counterpart_label: "Manish Kumar",
+            counterpart_email: "manish@hussh.si",
+            issued_at: Date.now() - 3_600_000,
+            expires_at: Date.now() + 86_400_000,
+            metadata: {
+              request_source: "one_person_profile",
+              upfront_price_reviewed: true,
+              request_price_coins: 0,
+            },
+            consent_chain: [
+              {
+                id: "evt_allow",
+                request_id: requestId,
+                action: "CONSENT_GRANTED",
+                status: "approved",
+                scope,
+                issued_at: Date.now() - 3_500_000,
+              },
+              {
+                id: "evt_req",
+                request_id: requestId,
+                action: "REQUESTED",
+                status: "pending",
+                scope,
+                issued_at: Date.now() - 3_600_000,
+              },
+            ],
+          },
+        ],
+      });
+
+      render(<ConsentCenterPage />);
+
+      const sheet = await screen.findByRole("dialog");
+      expect(
+        await within(sheet).findByText("Portfolio investment gain or loss"),
+      ).toBeInTheDocument();
+      expect(
+        within(sheet).getByTestId("consent-access-plain-explanation"),
+      ).toHaveTextContent(
+        "Your overall investment gain or loss from your portfolio account summary.",
+      );
+
+      // Raw humanized slug and repeated Title Case slug in Timeline are gone.
+      expect(sheet).not.toHaveTextContent(/Account summary investment gain loss/i);
+      expect(sheet).not.toHaveTextContent(
+        /Financial Portfolio Account Summary Investment Gain Loss/i,
+      );
+      expect(within(sheet).getByText("Timeline")).toBeInTheDocument();
+      expect(within(sheet).getByText("Allowed")).toBeInTheDocument();
+      expect(within(sheet).getByText("Requested")).toBeInTheDocument();
+
+      // $0 / 0 Hussh coins noise is hidden completely.
+      expect(sheet).not.toHaveTextContent(/0 Hussh coins/i);
+      expect(within(sheet).queryByText("Request value")).toBeNull();
+
+      // Raw Request ID lives inside collapsed Details disclosure, not the main summary <dl>.
+      const disclosure = within(sheet).getByTestId(
+        "consent-entry-details-disclosure",
+      ) as HTMLDetailsElement;
+      expect(disclosure.open).toBe(false);
+      expect(within(disclosure).getByText("Details")).toBeInTheDocument();
+      expect(within(disclosure).getByText("Request ID")).toBeInTheDocument();
+      expect(within(disclosure).getByText(requestId)).toBeInTheDocument();
+    });
   });
 });

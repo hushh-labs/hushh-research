@@ -10,18 +10,40 @@ why.
 
 from __future__ import annotations
 
-from hushh_mcp.services.actor_identity_service import resolve_firebase_email
+from hushh_mcp.services.actor_identity_service import (
+    resolve_firebase_display_name,
+    resolve_firebase_email,
+    resolve_firebase_photo_url,
+)
 
 
 class _Provider:
-    def __init__(self, provider_id: str, email: str | None = None):
+    def __init__(
+        self,
+        provider_id: str,
+        email: str | None = None,
+        display_name: str | None = None,
+        photo_url: str | None = None,
+    ):
         self.provider_id = provider_id
         self.email = email
+        self.display_name = display_name
+        self.photo_url = photo_url
 
 
 class _User:
-    def __init__(self, email=None, provider_data=None):
+    def __init__(
+        self,
+        email=None,
+        provider_data=None,
+        display_name=None,
+        photo_url=None,
+        uid="uid-123",
+    ):
+        self.uid = uid
         self.email = email
+        self.display_name = display_name
+        self.photo_url = photo_url
         self.provider_data = provider_data or []
 
 
@@ -95,3 +117,33 @@ class TestPhoneOnlyIsHonestlyUnreachable:
             email = None
 
         assert resolve_firebase_email(_Bare()) is None
+
+
+class TestDisplayNameAndPhotoResolution:
+    def test_uses_top_level_display_name_when_human(self):
+        user = _User(
+            display_name="Divya Rajendran",
+            provider_data=[_Provider("google.com", display_name="Other Name")],
+        )
+        assert resolve_firebase_display_name(user) == "Divya Rajendran"
+
+    def test_falls_back_to_google_or_apple_provider_display_name_and_photo(self):
+        user = _User(
+            uid="firebase-uid-123456789012345",
+            display_name="firebase-uid-123456789012345",
+            provider_data=[
+                _Provider(
+                    "apple.com", display_name="Apple Name", photo_url="https://apple.test/a.png"
+                ),
+                _Provider(
+                    "google.com", display_name="Google Name", photo_url="https://google.test/g.png"
+                ),
+            ],
+        )
+        assert resolve_firebase_display_name(user) == "Google Name"
+        assert resolve_firebase_photo_url(user) == "https://google.test/g.png"
+
+    def test_returns_none_for_phone_only_account_without_name(self):
+        user = _User(provider_data=[_Provider("phone")])
+        assert resolve_firebase_display_name(user) is None
+        assert resolve_firebase_photo_url(user) is None

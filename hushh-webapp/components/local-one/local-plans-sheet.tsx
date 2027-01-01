@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { Trash2 } from "@/components/icons";
+import { planTime } from "@/components/local-one/plan-time";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { LocalAgentBridge, LocalPlans, LocalRepeat } from "@/lib/desktop/agent";
@@ -16,14 +17,6 @@ const REPEATS: Record<LocalRepeat, string> = {
   weekdays: "Every weekday",
   weekly: "Every week",
 };
-
-function when(at: string) {
-  const timed = at.includes("T");
-  return new Date(timed ? at : `${at}T12:00`).toLocaleString(undefined, {
-    dateStyle: "medium",
-    ...(timed && { timeStyle: "short" }),
-  });
-}
 
 /** The person's tasks, and the prompts One runs by itself. */
 export function LocalPlansSheet({
@@ -72,7 +65,7 @@ export function LocalPlansSheet({
                 <Row
                   key={task.id}
                   title={task.title}
-                  detail={task.dueAt && when(task.dueAt)}
+                  detail={task.dueAt && planTime(task.dueAt)}
                   onRemove={() => remove(task.id)}
                 >
                   <Checkbox
@@ -91,7 +84,7 @@ export function LocalPlansSheet({
               <Row
                 key={schedule.id}
                 title={schedule.title}
-                detail={`${REPEATS[schedule.repeat]}, next ${when(schedule.nextAt)}`}
+                detail={`${REPEATS[schedule.repeat]}, next ${planTime(schedule.nextAt)}`}
                 onRemove={() => remove(schedule.id)}
               />
             ))}

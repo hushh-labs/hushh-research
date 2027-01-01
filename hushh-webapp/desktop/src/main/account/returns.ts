@@ -71,10 +71,18 @@ export function addReturns(desktop: Desktop) {
     void visit.popup.loadURL(DEFAULT_LOCAL_APP_ORIGIN + path).catch(() => {});
   }
 
+  /** Ends a visit that can't go on. Its popup can be gone already, or wait for a newer visit. */
+  function giveUp(visit: Waiting) {
+    if (!waiting.has(visit.key)) return;
+    end(visit);
+    if (visit.popup && !visit.popup.isDestroyed()) visit.popup.close();
+  }
+
   async function openInBrowser(visit: Waiting) {
-    if (!(await siteHas(OPEN_PAGE))) {
-      visit.popup?.close();
-      end(visit);
+    const found = await siteHas(OPEN_PAGE);
+    if (!waiting.has(visit.key)) return;
+    if (!found) {
+      giveUp(visit);
       const message = "Connect this in your browser for now. It then shows up here too.";
       return void dialog.showMessageBox({ message, buttons: ["OK"] });
     }
@@ -96,10 +104,7 @@ export function addReturns(desktop: Desktop) {
     const timer = setTimeout(() => end(visit), (details.minutes ?? 15) * 60_000);
     const visit: Waiting = { ...details, key: secret(), timer };
     waiting.set(visit.key, visit);
-    openInBrowser(visit).catch(() => {
-      visit.popup?.close();
-      end(visit);
-    });
+    openInBrowser(visit).catch(() => giveUp(visit));
     return () => end(visit);
   }
 
