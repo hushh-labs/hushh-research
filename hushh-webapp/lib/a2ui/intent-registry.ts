@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 "use client";
 
-import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
+import { connectorNeedsReauthentication, googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, recordGoogleReceipt } from "@/lib/connections/google-access-receipt";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import type { A2uiProgressiveEditorRequest } from "@/components/a2ui/a2ui-progressive-editor-sheet";
 import {
@@ -1025,6 +1025,25 @@ export async function dispatchA2uiSurfaceIntent(
     if (!isCurrentConnectorTap(ctx)) return handled;
     const label = CONNECTOR_LABELS[provider] ?? "connector";
     if (action === "refresh") {
+      if (GOOGLE_OAUTH_PROVIDERS.has(provider as GoogleConnector)) {
+        const connector = provider as GoogleConnector;
+        const owner = ctx.vaultAccess?.userId;
+        const pending = () => !owner || !ctx.vaultAccess?.vaultOwnerToken || googleVerificationPending(owner, connector);
+        const hold = () => {
+          if (!retired()) (ctx.notifyInfo ?? ctx.notifyError)?.(googleAccessRecheckMessage(label));
+          return handled;
+        };
+        if (pending() || connectorNeedsReauthentication(ctx.surface?.dataModel?.status)) return hold();
+        try {
+          const { privateGoogleStatus } = await import("@/lib/services/private-google-connections");
+          if (retired()) return handled;
+          const status = await privateGoogleStatus(connector, undefined, { force: true });
+          if (pending() || status.connectorId !== connector || status.status !== "connected" ||
+              !status.capabilities.read || (connector === "gmail" && !status.capabilities.manage)) return hold();
+        } catch {
+          return hold();
+        }
+      }
       emitConnectorContinuation(ctx, provider, `Refresh my ${label} status and continue.`);
       return handled;
     }
@@ -1075,11 +1094,13 @@ export async function dispatchA2uiSurfaceIntent(
         if (retired()) return handled;
         const outcome = await connectGoogleConnector(googleProvider, {
           isCurrent: ctx.isCurrent,
+          ...(action === "reconnect" ? { requireSignIn: true } : {}),
           ...(action === "add_account" ? { mailAccount: { mode: "add" } } : {}),
           ...(provider === "calendar" ? { includeCalendarList: true } : {}),
           vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,
         });
         if (retired()) return handled;
+        recordGoogleReceipt(ctx.vaultAccess.userId, googleProvider, outcome);
         if (googleAccessNeedsRecheck(outcome)) {
           (ctx.notifyInfo ?? ctx.notifyError)?.(googleAccessRecheckMessage(label));
           return handled;

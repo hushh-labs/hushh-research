@@ -347,12 +347,81 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
         expect(login).toHaveBeenCalledOnce();
         expect(resume).not.toHaveBeenCalled();
         expect(success).not.toHaveBeenCalled();
-        expect(notice).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Connectors"));
+        expect(notice).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("again to verify"));
       } finally {
         login.mockRestore();
       }
     },
   );
+
+  it("does not resume an unverified Gmail request through Refresh status", async () => {
+    const google = await import("@/lib/one/google-native-connect");
+    const sessions = await import("@/lib/vault/session-epoch");
+    const status = await import("@/lib/services/private-google-connections");
+    const read = vi.spyOn(status, "privateGoogleStatus").mockResolvedValue({
+      connectorId: "gmail", status: "connected", capabilities: { read: true, manage: true }, accessLevel: "manage",
+    });
+    const login = vi.spyOn(google, "connectGoogleConnector").mockResolvedValueOnce({
+      ok: true, status: "connected", legacyCleanup: "unconfirmed",
+    }).mockResolvedValueOnce({ ok: true, status: "connected" });
+    const resume = vi.fn();
+    const notify = vi.fn();
+    const tap = (action: string) => dispatchA2uiSurfaceIntent({
+      surfaceId: "mail", intent: `connector.${action}:gmail`,
+      vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+      onContinueConnector: resume, onFollowUpPrompt: resume, notifyError: notify,
+    });
+    try {
+      await tap("reconnect");
+      await tap("refresh");
+      expect(resume).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledTimes(2);
+      expect(login).toHaveBeenCalledWith("gmail", expect.objectContaining({ requireSignIn: true }));
+      sessions.advanceVaultSessionEpoch();
+      await dispatchA2uiSurfaceIntent({
+        surfaceId: "mail", intent: "connector.refresh:gmail",
+        surface: { dataModel: { status: "reconnect_required" } } as NonNullable<Parameters<typeof dispatchA2uiSurfaceIntent>[0]["surface"]>,
+        vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+        onContinueConnector: resume, onFollowUpPrompt: resume,
+      });
+      expect(resume).not.toHaveBeenCalled();
+      await tap("reconnect");
+      expect(resume).toHaveBeenCalledExactlyOnceWith("gmail");
+    } finally {
+      read.mockRestore();
+      login.mockRestore();
+      sessions.advanceVaultSessionEpoch();
+    }
+  });
+
+  it("requires a current Pod receipt before Refresh can continue a Google request", async () => {
+    const status = await import("@/lib/services/private-google-connections");
+    const read = vi.spyOn(status, "privateGoogleStatus");
+    const resume = vi.fn();
+    let current = true;
+    const tap = () => dispatchA2uiSurfaceIntent({
+      surfaceId: "mail", intent: "connector.refresh:gmail",
+      vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+      isCurrent: () => current, onContinueConnector: resume, onFollowUpPrompt: resume,
+    });
+    const ready = { connectorId: "gmail", status: "connected", capabilities: { read: true, manage: true }, accessLevel: "manage" } as const;
+    try {
+      read.mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce({ ...ready, status: "absent" })
+        .mockImplementationOnce(async () => { current = false; return ready; })
+        .mockResolvedValueOnce(ready);
+      await tap();
+      await tap();
+      await tap();
+      expect(resume).not.toHaveBeenCalled();
+      current = true;
+      await tap();
+      expect(resume).toHaveBeenCalledExactlyOnceWith("gmail");
+      expect(read).toHaveBeenLastCalledWith("gmail", undefined, { force: true });
+    } finally {
+      read.mockRestore();
+    }
+  });
 
   it("discards late Google results when the initiating card was cancelled or the chat changed", async () => {
     const mod = await import("@/lib/one/google-native-connect");

@@ -14,7 +14,7 @@
  * only a connector intent.
  */
 import { invalidatePrivateGoogleConnectorStatus } from "@/lib/cache/connector-status-cache";
-import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, recordGoogleReceipt } from "@/lib/connections/google-access-receipt";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import {
   snapshotValidatedAuthSessionPrincipal,
@@ -83,6 +83,8 @@ export type PhoneHandoff = { connector: GoogleConnector; deepLink: string };
 export type OpenAuthSession = (authorizationUrl: string, redirectUri: string) => Promise<string>;
 
 export type GoogleConnectorConnectOptions = {
+  /** An explicit Reconnect tap must produce a save receipt, even after reload. */
+  requireSignIn?: boolean;
   mailAccount?: MailAccountIntent;
   /** Bypass existing-grant reuse when upgrading a legacy hub-bridged grant onto Private Pod custody. */
   upgradeCustody?: boolean;
@@ -328,7 +330,8 @@ export async function connectGoogleConnector(
     if (browserSupported || (connector === "gmail" && !deps.mailAccount)) {
       const status = await ready.json().catch(() => null);
       if (!current()) return { ok: false, code: changedCode() };
-      if (connector === "gmail" && !deps.mailAccount && !deps.upgradeCustody && status?.connectorId === "gmail" && status.status === "connected" &&
+      if (connector === "gmail" && !deps.mailAccount && !deps.upgradeCustody && !deps.requireSignIn && status?.connectorId === "gmail" && status.status === "connected" &&
+          status.legacyCleanup !== "unconfirmed" && !googleVerificationPending(owner, connector) &&
           status.capabilities?.manage === true && status.capabilities?.read === true) {
         return { ok: true, status: "connected" };
       }
@@ -394,6 +397,7 @@ export async function connectGoogleConnector(
       ...(deps.mailAccount ? { mailAccount: deps.mailAccount } : {}),
       transition,
     }, firebaseUid, operationIsCurrent, allowNativePrincipalFallback);
+    if (ownerSessionCurrent() && owner) recordGoogleReceipt(owner, connector, delivered);
     if (!operationIsCurrent()) {
       // The Pod may have saved the login while the owner left this chat.
       // Drop stale reads without sending a sign-in event to another chat.

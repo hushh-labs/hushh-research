@@ -1,5 +1,7 @@
 "use client";
 
+import { connectorNeedsReauthentication } from "@/lib/connections/google-access-receipt";
+
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { isChatCardAnswered, markChatCardAnswered, subscribeChatCardLedger } from "@/lib/agent/chat-card-ledger";
@@ -301,12 +303,7 @@ export function A2uiConnectorSurfaceCard({
     typeof surface.dataModel?.status === "string"
       ? surface.dataModel.status.trim().toLowerCase()
       : "connect_required";
-  const backendNeedsReconnect =
-    rawStatus === "reconnect_required" ||
-    rawStatus === "reconnect_needed" ||
-    rawStatus === "needs_reauth" ||
-    rawStatus === "reauth_required" ||
-    rawStatus === "expired";
+  const backendNeedsReconnect = connectorNeedsReauthentication(rawStatus);
 
   const restricted = rawStatus === "owner_cloud_required" || rawStatus === "unsupported_custody";
   const { result, retry } = useAccountCheck(isGoogle && !restricted ? provider as GoogleConnector : null, rawStatus);

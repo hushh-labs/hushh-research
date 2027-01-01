@@ -33,7 +33,7 @@ import { GmailReceiptsService, type GmailConnectionStatus } from "@/lib/services
 import { calendarAccountStatus } from "@/lib/calendar/calendar-account-status";
 import { privateGoogleAccounts } from '@/lib/services/private-google-connections';
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
-import { googleAccessNeedsRecheck } from "@/lib/connections/google-access-receipt";
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
 import type { GoogleConnectorConnectOptions } from '@/lib/one/google-native-connect';
 
 /**
@@ -739,7 +739,7 @@ export function inPlaceConnectCopy(
   const copy: Record<InPlaceConnectKind, Record<typeof outcome, string>> = {
     gmail_read: {
       unlock_required: "Unlock your vault, then connect Gmail again.",
-      cleanup_unconfirmed: "Refresh Gmail in Connectors to verify your Google access.",
+      cleanup_unconfirmed: googleAccessRecheckMessage("Gmail"),
       window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
       phone_handoff: "Finish connecting Gmail on your phone, then ask One again.",
       connected: "Gmail connected. Ask One again to check your inbox.",
@@ -748,7 +748,7 @@ export function inPlaceConnectCopy(
     },
     gmail_send: {
       unlock_required: 'Unlock your vault, then connect Gmail again.',
-      cleanup_unconfirmed: 'Refresh Gmail in Connectors to verify your Google access.',
+      cleanup_unconfirmed: googleAccessRecheckMessage("Gmail"),
       window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
       phone_handoff: "Finish connecting Gmail on your phone, then return to review your message.",
       connected: "Gmail sending enabled. Review your message, then send.",
@@ -757,7 +757,7 @@ export function inPlaceConnectCopy(
     },
     gmail_modify: {
       unlock_required: 'Unlock your vault, then connect Gmail again.',
-      cleanup_unconfirmed: 'Refresh Gmail in Connectors to verify your Google access.',
+      cleanup_unconfirmed: googleAccessRecheckMessage("Gmail"),
       window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
       phone_handoff: "Finish connecting Gmail on your phone, then ask your private agent again.",
       connected: "Gmail changes allowed. Ask One again to organize your mailbox.",
@@ -766,7 +766,7 @@ export function inPlaceConnectCopy(
     },
     gmail_compose: {
       unlock_required: 'Unlock your vault, then connect Gmail again.',
-      cleanup_unconfirmed: 'Refresh Gmail in Connectors to verify your Google access.',
+      cleanup_unconfirmed: googleAccessRecheckMessage("Gmail"),
       window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
       phone_handoff: "Finish connecting Gmail on your phone, then ask your private agent again.",
       connected: "Gmail drafts allowed. Ask One again to create or update your draft.",
@@ -775,7 +775,7 @@ export function inPlaceConnectCopy(
     },
     gmail_settings: {
       unlock_required: 'Unlock your vault, then connect Gmail again.',
-      cleanup_unconfirmed: 'Refresh Gmail in Connectors to verify your Google access.',
+      cleanup_unconfirmed: googleAccessRecheckMessage("Gmail"),
       window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
       phone_handoff: "Finish connecting Gmail on your phone, then ask your private agent again.",
       connected: "Gmail settings access allowed. Ask One again to manage filters, signatures, or vacation responder.",
@@ -784,7 +784,7 @@ export function inPlaceConnectCopy(
     },
     calendar: {
       unlock_required: 'Unlock your vault, then connect Google Calendar again.',
-      cleanup_unconfirmed: 'Refresh Calendar in Connectors to verify your Google access.',
+      cleanup_unconfirmed: googleAccessRecheckMessage("Calendar"),
       window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
       phone_handoff: "Finish connecting Google Calendar on your phone, then ask your private agent again.",
       connected: "Google Calendar connected. Ask One again to continue.",
