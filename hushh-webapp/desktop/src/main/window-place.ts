@@ -25,7 +25,20 @@ export function lastPlace(): Partial<Place> {
   }
 }
 
+/** How far from the asked place the window opened. */
+let shift = { x: 0, y: 0 };
+
+/** Some Linux desktops leave room for their own frame, which would move the window at every start. */
+export function measureShift(window: BrowserWindow, { x, y }: Partial<Place>) {
+  if (process.platform !== "linux" || x === undefined || y === undefined) return;
+  window.webContents.once("did-finish-load", () => {
+    const opened = window.getNormalBounds();
+    shift = { x: opened.x - x, y: opened.y - y };
+  });
+}
+
 export function rememberPlace(window: BrowserWindow) {
-  const place: Place = { ...window.getNormalBounds(), maximized: window.isMaximized() };
+  const { x, y, ...size } = window.getNormalBounds();
+  const place: Place = { x: x - shift.x, y: y - shift.y, ...size, maximized: window.isMaximized() };
   fs.writeFileSync(file(), JSON.stringify(place));
 }

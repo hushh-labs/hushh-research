@@ -3,6 +3,10 @@
 import { useMemo, useState } from "react";
 import type { NativeDrawerActions } from "@/lib/capacitor/native-drawer-presentation";
 import type { NativeDrawerRow, NativeProfilePage } from "@/lib/capacitor/native-drawers";
+import {
+  desktopPlatformLabel,
+  isDesktopDevicePlatform,
+} from "@/lib/trusted-device/desktop-platform";
 import { deriveSyncDisplay } from "@/lib/trusted-device/sync-display";
 import { PUPPY_SETUP, UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
 
@@ -24,10 +28,14 @@ export function useNativeTrustedDevices(model: TrustedDevicesModel, owner: strin
     const id = handleFor(device.device_id);
     const unlinkable = device.status === "active" || model.pendingPodRevocations.includes(device.device_id);
     actions.set(id, () => model.choose(device.device_id));
-    const deviceRows: NativeDrawerRow[] = [{ id, label: device.device_name, detail: deriveSyncDisplay(device, Date.now()).label,
+    const syncLabel = deriveSyncDisplay(device, Date.now()).label;
+    const detail = isDesktopDevicePlatform(device.platform)
+      ? `${desktopPlatformLabel(device.platform)} · ${syncLabel}`
+      : syncLabel;
+    const deviceRows: NativeDrawerRow[] = [{ id, label: device.device_name, detail,
       artworkId: "devices", enabled: actionsEnabled && unlinkable,
       ...(unlinkable ? { chevron: true, ...(model.pendingPodRevocations.includes(device.device_id) ? { trailing: "Retry unlinking" } : {}) } : { readOnly: true }) }];
-    if (device.status === "active" && model.showPuppyAccess(device.device_id) && device.platform === "macos" && model.puppyAccess[device.device_id] !== undefined) {
+    if (device.status === "active" && model.showPuppyAccess(device.device_id) && isDesktopDevicePlatform(device.platform) && model.puppyAccess[device.device_id] !== undefined) {
       if (model.puppyReady && model.puppyAccess[device.device_id]) {
         const probe = `${id}-probe`;
         actions.set(probe, () => model.testPuppyRelay(device.device_id));
@@ -51,7 +59,7 @@ export function useNativeTrustedDevices(model: TrustedDevicesModel, owner: strin
     { id: "devices-status", rows: [
       ...(model.pendingPodRevocations.length ? [{ id: "devices-revocation-pending", label: "Device access is removed from your account.",
         detail: "Pod access revocation is still pending; reconnect to your pod and try again.", enabled: true, readOnly: true }] : []),
-      ...(model.puppyReady ? [{ id: "devices-puppy-setup", label: "Connect a Mac", detail: PUPPY_SETUP, enabled: true, readOnly: true }] : []),
+      ...(model.puppyReady ? [{ id: "devices-puppy-setup", label: "Connect a computer", detail: PUPPY_SETUP, enabled: true, readOnly: true }] : []),
       ...(model.puppyNotice ? [{ id: "devices-puppy-notice", label: model.puppyNotice, enabled: true, readOnly: true }] : []),
       ...(model.error ? [{ id: "devices-error", label: model.error, enabled: true, readOnly: true }] : []),
       { id: "devices-refresh", label: model.refreshing ? "Refreshing" : "Refresh", enabled: !model.busy && !model.refreshing, pending: model.refreshing },

@@ -22,6 +22,7 @@ export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
   | { engine: LocalEngineStatus }
+  | { server: number | null }
   | { [Name in keyof DesktopEvents]: { event: Name; message: DesktopEvents[Name] } }[keyof DesktopEvents];
 
 const [vaultFile, dataDir, engineDir] = process.argv.slice(2);
@@ -31,6 +32,7 @@ const engine = createLocalEngine({
   dataDir,
   engineDir,
   onStatus: (status) => post({ engine: status }),
+  onServer: (server) => post({ server }),
 });
 const vault = new LocalVault(vaultFile);
 const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }));
@@ -87,6 +89,9 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "vault:back-up": (file) => agent.inOrder(() => vault.backUp(text(file))),
   "vault:last-backup": () => vault.lastBackup(),
   "vault:restore": (file, given) => opening(vault.restore(text(file), proof(given))),
+  "vault:needs-recovery-key": () => vault.needsRecoveryKey,
+  "vault:renew-recovery-key": (password) => vault.renewRecoveryKey(text(password)),
+  "vault:confirm-recovery-key": () => vault.confirmRecoveryKey(),
   "vault:lock": async () => {
     planner.stop();
     await agent.stop();
@@ -108,6 +113,9 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     agent.rateReply(text(replyId), rating === "up" || rating === "down" ? rating : null),
   "agent:stop": () => agent.stop(),
   "agent:card-action": (messageId, intent) => agent.cardAction(text(messageId), text(intent)),
+  "agent:list-drafts": () => agent.listDrafts(),
+  "agent:save-draft": (chatId, draft) =>
+    agent.saveDraft(chatId === null ? null : text(chatId), text(draft)),
   "agent:list-files": () => agent.listFiles(),
   "agent:save-file": (name, content, version) =>
     agent.saveFile(text(name) as never, text(content), Number(version)),

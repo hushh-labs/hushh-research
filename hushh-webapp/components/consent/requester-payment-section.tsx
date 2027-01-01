@@ -15,6 +15,7 @@ import {
   type RequesterPriceView,
 } from "@/lib/consent/document-request-payment-view";
 import { Button } from "@hushh/morphy/ui/button";
+import { leaveForProvider } from "@/lib/desktop/provider-return";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { DriveRequestPaymentService, drivePaymentErrorMessage } from "@/lib/services/drive-request-payment-service";
 import { DriveSharingError, DriveSharingService } from "@/lib/services/drive-sharing-service";
@@ -172,7 +173,7 @@ export function RequesterPaymentSection({ requestId, revision, payment, packageD
       if (!idToken) throw new Error("Sign in to continue");
       const checkoutUrl = await DriveRequestPaymentService.checkout(idToken, requestId);
       if (!current()) return;
-      if (typeof checkoutUrl === "string") window.location.assign(checkoutUrl);
+      if (typeof checkoutUrl === "string") await leaveForProvider(checkoutUrl, `/one/feed?paymentRequestId=${requestId}`);
       else onChanged();
     } catch (cause) {
       if (current()) { setError(drivePaymentErrorMessage(cause)); onChanged(); }

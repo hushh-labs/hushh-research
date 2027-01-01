@@ -11,27 +11,37 @@ import { LocalPageHeader, type LocalPageProps } from "@/components/local-one/loc
 import { planTime } from "@/components/local-one/plan-time";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { LocalAgentBridge, LocalFeed as Feed, LocalPlans } from "@/lib/desktop/agent";
-import { notificationsTabLabel } from "@/lib/feed/for-you";
+import { countSaved } from "@/lib/desktop/local-memory";
+import { notificationsTabLabel, type ForYouMemory } from "@/lib/feed/for-you";
 import { ROUTES } from "@/lib/navigation/routes";
 
 const nothing = () => {};
 
-/** The web's Feed, with ideas made on this computer. */
+/** The web's Feed, made from what is on this computer. */
 export function LocalFeed({ agent, onAsk }: LocalPageProps) {
   const [tab, setTab] = useState("for-you");
-  const [feed, setFeed] = useState<Feed | "failed">();
+  const [memory, setMemory] = useState<ForYouMemory>();
   const [plans, setPlans] = useState<LocalPlans | "failed">();
+  const [feed, setFeed] = useState<Feed>();
 
   const read = useCallback(() => {
-    void agent.getFeed().then(setFeed, () => setFeed("failed"));
+    void agent.listFiles().then(
+      (files) =>
+        setMemory(
+          files.some(({ name, text }) => (name === "memory.md" || name === "identity.md") && countSaved(text))
+            ? "has-memory"
+            : "empty",
+        ),
+      () => setMemory("unknown"),
+    );
     void agent.listPlans().then(setPlans, () => setPlans("failed"));
+    void agent.getFeed().then(setFeed, () => setFeed(undefined));
   }, [agent]);
   useEffect(() => {
     read();
     return agent.onNotice(read);
   }, [agent, read]);
 
-  const ideas = feed && feed !== "failed" ? feed : null;
   const now = Date.now();
   const due =
     plans && plans !== "failed"
@@ -55,11 +65,11 @@ export function LocalFeed({ agent, onAsk }: LocalPageProps) {
       />
       {tab === "for-you" ? (
         <FeedForYouView
-          memory={!ideas ? "unknown" : ideas.status === "no_memory" ? "empty" : "has-memory"}
-          loading={!feed}
+          memory={memory ?? "unknown"}
+          loading={!memory}
           cards={[]}
-          suggestions={ideas?.cards}
-          picks={ideas}
+          suggestions={feed?.cards}
+          picks={feed ?? null}
           calendar="unknown"
           now={now}
           onAsk={onAsk}

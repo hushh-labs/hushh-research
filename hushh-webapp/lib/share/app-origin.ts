@@ -1,3 +1,4 @@
+import { desktopAccount } from "@/lib/desktop/account";
 import { oneInvitationOrigin } from "@/lib/one/app-origin";
 
 /**
@@ -52,7 +53,7 @@ export function resolveShareableAppOrigin(): string | null {
   const live =
     typeof window === "undefined"
       ? null
-      : normalizeWebOrigin(window.location?.origin);
+      : normalizeWebOrigin(desktopAccount()?.site ?? window.location?.origin);
   return live ?? normalizeWebOrigin(process.env.NEXT_PUBLIC_APP_URL);
 }
 

@@ -23,12 +23,9 @@ export const LOCAL_PAGE_TITLES: Record<Name, string> = {
   feed: "Feed",
   files: "Files",
 };
-const PAGES = {
-  dashboard: LocalDashboard,
-  connect: LocalConnect,
-  feed: LocalFeed,
-  files: LocalFiles,
-};
+const PAGES = { dashboard: LocalDashboard, connect: LocalConnect, feed: LocalFeed, files: LocalFiles };
+
+export type FilesTab = "files" | "you";
 
 export interface LocalPageProps {
   agent: LocalAgentBridge;
@@ -36,11 +33,13 @@ export interface LocalPageProps {
   onAsk: (prompt: string) => void;
   /** Puts a file into a new chat, to ask about it. */
   onAttach: (file: LocalAttachment) => void;
+  /** Opens the files, or what One knows about the person. */
+  onFiles: (tab: FilesTab) => void;
+  filesTab: FilesTab;
+  onTasks: () => void;
   /** Changes to the personal files that are not saved yet. They outlive the page. */
   drafts: PersonalDrafts;
   onDrafts: (drafts: PersonalDrafts) => void;
-  onFiles: () => void;
-  onTasks: () => void;
 }
 
 /** A page of One beside the chat, laid out like the web's. It asks the internet for nothing. */

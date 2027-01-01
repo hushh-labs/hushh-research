@@ -8,6 +8,9 @@ type ActivationPorts = {
   isCurrent: () => boolean;
   hub: (url: string, init: RequestInit) => Promise<Response>;
 };
+/** Refusals the owner can act on. Any other one is only "unavailable". */
+const NAMED_REFUSALS = new Set(["PUPPY_OWNER_APPROVAL_REQUIRED", "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"]);
+
 export async function activatePuppyWhenIdle(
   deviceId: string,
   vaultOwnerToken: string | undefined,
@@ -40,11 +43,10 @@ export async function activatePuppyWhenIdle(
   );
   assertCurrent();
   globalThis.performance?.mark?.("puppy.activation.responded");
-  if (response.status === 403) {
+  if (response.status === 403 || response.status === 409) {
     const refusal = await response.json().catch(() => null);
-    if (refusal?.detail?.code === "PUPPY_OWNER_APPROVAL_REQUIRED") {
-      throw new Error("PUPPY_OWNER_APPROVAL_REQUIRED");
-    }
+    const code = refusal?.detail?.code;
+    if (NAMED_REFUSALS.has(code)) throw new Error(code);
   }
   if (!response.ok)
     throw new Error(`PUPPY_ACTIVATION_UNAVAILABLE:${response.status}`);

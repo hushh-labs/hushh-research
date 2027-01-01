@@ -9,7 +9,7 @@ const shared = {
   bundle: true,
   platform: "node",
   target: "node24",
-  external: ["electron"],
+  external: ["electron", "koffi"],
   outdir: "out",
   define: { ONE_SITE: JSON.stringify(oneSite()) },
   logLevel: "warning",
