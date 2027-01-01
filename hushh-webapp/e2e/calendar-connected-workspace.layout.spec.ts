@@ -503,9 +503,11 @@ for (const width of [320, 390, 1440]) {
 
     const long = await openFixture(page, width, false, "long");
     const longTitle = page.getByText(privateLongTitle, { exact: true });
-    await expect(longTitle).toHaveCSS("white-space", "nowrap");
-    await expect(longTitle).toHaveCSS("text-overflow", "ellipsis");
-    await expect(page.getByText(privateLongLocation, { exact: true })).toHaveCSS("text-overflow", "ellipsis");
+    // Other people's text wraps in full; nothing is cut or ends in dots.
+    for (const text of [longTitle, page.getByText(privateLongLocation, { exact: true })]) {
+      await expect(text).toHaveCSS("white-space", "normal");
+      expect(await text.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    }
     await expect(page.getByRole("button", { name: new RegExp(`^${privateLongTitle}`) })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("button", { name: new RegExp(`^${privateLongTitle}`) }).click();
@@ -595,7 +597,7 @@ for (const width of [320, 390, 1440]) {
     await expect(page.getByTestId("calendar-action")).toHaveText("cancelled-without-event");
     await confirm.click();
     await expect(page.getByTestId("agent-calendar-proposal-confirm")).toBeDisabled();
-    await expect(page.getByTestId("agent-calendar-proposal-confirm")).toHaveText("Working…");
+    await expect(page.getByTestId("agent-calendar-proposal-confirm")).toHaveText("Working");
     await expect(page.getByRole("button", { name: "Change time" })).toBeDisabled();
   });
 }
