@@ -106,6 +106,9 @@ OWNER_SLOT_WAITERS_LIMIT = 4
 # Background reads answer in milliseconds from a running agent. A stuck agent must not hold
 # a slot for the 240 s chat stream deadline.
 BACKGROUND_READ_TIMEOUT_S = 20.0
+# Cloud Run does not tell an HTTP/1.1 container that the caller left, so a closed tab would hold
+# its slot until the request deadline (1000 s).
+CHAT_EVENTS_MAX_STREAM_S = 60.0
 SANDBOX_OWNER_BUSY_CODE = "SANDBOX_OWNER_BUSY"
 SANDBOX_NOT_RUNNING_CODE = "SANDBOX_NOT_RUNNING"
 ONE_HIGH_DEMAND_CODE = "ONE_HIGH_DEMAND"
@@ -135,11 +138,13 @@ class BackgroundRoute:
     It never starts or keeps awake a private agent: on a stopped agent the edge answers
     "not running" without claiming a pod, and on a running agent it does not reset the idle
     timer. ``read_timeout_s`` of ``None`` keeps the normal stream deadline.
+    ``max_stream_s`` ends a stream the app reopens by itself.
     """
 
     method: str
     path: re.Pattern[str]
     read_timeout_s: float | None
+    max_stream_s: float | None = None
 
 
 # The one explicit set, matched on method and the path under /u/{owner}/. Everything else is
@@ -151,6 +156,7 @@ class BackgroundRoute:
 #   followups/brief lib/services/mail-followups-service.ts, same explicit-wake reader; it
 #                   streams without a heartbeat, so it keeps the stream deadline
 #   read-only       Google queries use cached credentials on an already-running pod
+#   chat events     lib/services/pod-chat-live-mirror.ts, held open by every signed-in device
 BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
     BackgroundRoute("GET", re.compile(r"api/one/pod/live/readiness"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
@@ -161,6 +167,9 @@ BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
         BACKGROUND_READ_TIMEOUT_S,
     ),
     BackgroundRoute("POST", re.compile(r"api/one/pod/gmail/followups/brief"), None),
+    BackgroundRoute(
+        "GET", re.compile(r"api/one/pod/agent-chat/events"), None, CHAT_EVENTS_MAX_STREAM_S
+    ),
     BackgroundRoute(
         "POST",
         re.compile(r"api/one/pod/read-only/calendar/(?:events|schedule/(?:today|availability))"),
@@ -2723,7 +2732,11 @@ def create_sandbox_edge_gateway_app(
         gateway_slot = manager.try_acquire_gateway_slot(background=background is not None)
         if gateway_slot is None:
             return _high_demand_response(request)
-        slot = await manager.acquire_owner_slot(owner, background=background is not None)
+        # Every open device holds one live stream, so those are counted apart from requests.
+        live_stream = background is not None and background.max_stream_s is not None
+        slot = await manager.acquire_owner_slot(
+            f"{owner}/live" if live_stream else owner, background=background is not None
+        )
         if slot is None:
             gateway_slot.release()
             return _owner_busy_response(request)
@@ -2901,6 +2914,11 @@ def create_sandbox_edge_gateway_app(
                     active_lease: ActiveOwnerLease = lease,
                     watch: ChatStreamTerminalWatch | None = chat_watch,
                 ) -> AsyncIterator[bytes]:
+                    ends_at_s = (
+                        manager._clock_s() + background.max_stream_s
+                        if background is not None and background.max_stream_s is not None
+                        else None
+                    )
                     try:
                         async for chunk in upstream_resp.aiter_raw():
                             if keeps_awake:
@@ -2913,6 +2931,8 @@ def create_sandbox_edge_gateway_app(
                                 if watch is not None:
                                     watch.feed(chunk)
                                 yield chunk
+                            if ends_at_s is not None and manager._clock_s() >= ends_at_s:
+                                return
                         if watch is not None:
                             watch.upstream_closed()
                     finally:

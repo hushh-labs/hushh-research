@@ -22,6 +22,12 @@
         "mirrorUrls": []
       }
     ],
+    "visionFile": {
+      "bytes": 902822144,
+      "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+      "primaryUrl": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/mmproj-BF16.gguf",
+      "mirrorUrls": []
+    },
     "harness": {
       "certified": false,
       "suiteVersion": "none",
@@ -46,6 +52,12 @@
     "primaryUrl": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
     "mirrorUrls": [],
     "reasoningEffort": "low",
+    "visionFile": {
+      "bytes": 1664293760,
+      "sha256": "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+      "primaryUrl": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+      "mirrorUrls": []
+    },
     "harness": {
       "certified": false,
       "suiteVersion": "none",
@@ -70,6 +82,12 @@
     "primaryUrl": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
     "mirrorUrls": [],
     "activeBytes": 2600000000,
+    "visionFile": {
+      "bytes": 1194828256,
+      "sha256": "7b06953ccdbe8cf363f47841a7afaacd2b1c2ff9a8d6b426fdec7521a6878744",
+      "primaryUrl": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/mmproj-BF16.gguf",
+      "mirrorUrls": []
+    },
     "harness": {
       "certified": false,
       "suiteVersion": "none",
@@ -93,6 +111,12 @@
     "minVramBytes": 10737418240,
     "primaryUrl": "https://huggingface.co/lmstudio-community/gemma-4-12B-it-QAT-GGUF/resolve/aaec3dd9d1012557147a627142759994d1fd8d37/gemma-4-12B-it-QAT-Q4_0.gguf",
     "mirrorUrls": [],
+    "visionFile": {
+      "bytes": 175115328,
+      "sha256": "d027f45ce5522f0e4dd2f777049c9a0cd3abbfddf7f4efe5ade22610d9b9ab54",
+      "primaryUrl": "https://huggingface.co/lmstudio-community/gemma-4-12B-it-QAT-GGUF/resolve/aaec3dd9d1012557147a627142759994d1fd8d37/mmproj-gemma-4-12B-it-QAT-BF16.gguf",
+      "mirrorUrls": []
+    },
     "harness": {
       "certified": true,
       "suiteVersion": "one-desktop-1",
@@ -117,6 +141,12 @@
     "primaryUrl": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
     "mirrorUrls": [],
     "activeBytes": 2700000000,
+    "visionFile": {
+      "bytes": 991552320,
+      "sha256": "7c9bafa27f82d658eda805c1d82ef62bb0368e1ff75f64f77de58ad318beaaf9",
+      "primaryUrl": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mmproj-BF16.gguf",
+      "mirrorUrls": []
+    },
     "harness": {
       "certified": true,
       "suiteVersion": "one-desktop-2",

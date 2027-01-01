@@ -5,7 +5,9 @@
 import { useState } from "react";
 
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
+import { AgentFollowUpSuggestions, visibleFollowUps } from "@/components/agent/agent-follow-up-suggestions";
 import { chatMessageWidth, OneChatBubble } from "@/components/agent/chat-message-styles";
+import { PuppyThinkingTrail } from "@/components/agent/puppy-thinking-trail";
 import { ChatListExportBar } from "@/components/agent/workspace/chat-list-export-bar";
 import { MessageActionBar } from "@/components/agent/workspace/message-action-bar";
 import type { OneChatReplyMessageDetail } from "@/components/agent/workspace/message-action-bar";
@@ -17,8 +19,9 @@ import {
 } from "@/components/agent/workspace/muse-reply-blocks";
 import type { LongPressTarget } from "@/components/agent/workspace/muse-reply-blocks";
 import { FileText, X } from "@/components/icons";
+import { LocalPicture } from "@/components/local-one/local-pictures";
 import { applyA2uiMessage } from "@/lib/a2ui/surface-store";
-import type { LocalAttachment, LocalCard, LocalChatMessage, LocalRating } from "@/lib/desktop/agent";
+import type { LocalAgentBridge, LocalAttachment, LocalCard, LocalChatMessage, LocalRating } from "@/lib/desktop/agent";
 import { Button } from "@hushh/morphy/ui/morphy";
 
 const FAILURES: Record<string, string> = {
@@ -28,6 +31,7 @@ const FAILURES: Record<string, string> = {
   engine_stopped: "The model stopped while answering.",
   out_of_memory: "This computer ran out of memory. Close other apps, or choose a smaller model.",
   context_full: "This is too long for the model. Start a new chat, or ask something shorter.",
+  no_vision: "This model can't see pictures yet. Add the picture again to download what it needs.",
   too_long: "This answer got too long, so One stopped here.",
   no_answer: "The model stopped answering.",
   too_many_steps: "One needed too many steps for this.",
@@ -45,23 +49,29 @@ export interface LocalMessageActions {
 
 /** One message with the web chat's own bubbles and menus. */
 export function LocalMessage({
+  agent,
   message,
   actions: { onReply, onDelete, onRate },
   onIntent,
   onRetry,
   onRegenerate,
+  onAsk,
 }: {
+  agent: LocalAgentBridge;
   message: LocalChatMessage;
   actions: LocalMessageActions;
   onIntent: (intent: string) => Promise<void>;
   /** Asks again after a reply that failed or was stopped. */
   onRetry?: () => void;
   onRegenerate?: () => void;
+  /** Sends one of the suggested next steps. Only for the newest reply. */
+  onAsk?: (text: string) => void;
 }) {
   const [held, setHeld] = useState<LongPressTarget | null>(null);
   const { id, chatId, role, text, rating = null, status, activity, cards, errorCode } = message;
   const isUser = role === "user";
   const running = status === "running";
+  const followUps = visibleFollowUps({ ...message, status: status === "done" ? "done" : "error" }, id, false);
   const quoted = isUser ? QUOTED.exec(text) : null;
   const ended =
     status === "stopped"
@@ -107,7 +117,7 @@ export function LocalMessage({
         {message.attachments ? (
           <ul className="flex flex-wrap justify-end gap-2">
             {message.attachments.map((file, index) => (
-              <FileChip key={`${index}${file.name}`} file={file} />
+              <Attachment key={`${index}${file.name}`} agent={agent} file={file} />
             ))}
           </ul>
         ) : null}
@@ -147,6 +157,9 @@ export function LocalMessage({
     );
   return (
     <div data-message-role="assistant" data-message-id={id} data-message-status={status} className="space-y-2">
+      {message.thinking ? (
+        <PuppyThinkingTrail text={message.thinking} thoughtMs={running ? message.thinkingMs : (message.thinkingMs ?? 0)} />
+      ) : null}
       {text ? (
         <div className={chatMessageWidth(false)} aria-live={running ? "polite" : undefined}>
           <MuseReplyBlocks
@@ -185,13 +198,25 @@ export function LocalMessage({
         </p>
       ) : null}
       {status === "done" ? <ChatListExportBar text={text} besideCard={cards.length > 0} /> : null}
+      {onAsk && followUps.length ? (
+        <AgentFollowUpSuggestions suggestions={followUps} onSelect={onAsk} />
+      ) : null}
       {row}
       {sheet}
     </div>
   );
 }
 
-export function FileChip({ file, onRemove }: { file: LocalAttachment; onRemove?: () => void }) {
+export function Attachment({
+  agent,
+  file,
+  onRemove,
+}: {
+  agent: LocalAgentBridge;
+  file: LocalAttachment;
+  onRemove?: () => void;
+}) {
+  if (file.picture || file.pictureId) return <LocalPicture agent={agent} file={file} onRemove={onRemove} />;
   return (
     <li className="flex max-w-full items-center gap-2 rounded-xl border border-border/60 bg-foreground/5 px-3 py-2 text-sm">
       <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />

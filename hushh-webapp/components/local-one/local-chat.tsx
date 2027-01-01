@@ -5,10 +5,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
+import { LocalBackupDialog } from "@/components/local-one/local-backup-dialog";
 import { LocalConversation } from "@/components/local-one/local-conversation";
 import type { LocalConversationHandle } from "@/components/local-one/local-conversation";
-import { LocalFilesSheet } from "@/components/local-one/local-files-sheet";
-import { LocalPage } from "@/components/local-one/local-page";
+import { type FilesTab, LocalPage } from "@/components/local-one/local-page";
+import type { PersonalDrafts } from "@/components/local-one/local-personal-files";
 import { LocalPlansSheet } from "@/components/local-one/local-plans-sheet";
 import { LocalShell } from "@/components/local-one/local-shell";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
@@ -27,7 +28,9 @@ export function LocalChat({
 }) {
   const [chats, setChats] = useState<LocalChatSummary[]>();
   const [chatId, setChatId] = useState<string>();
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [drafts, setDrafts] = useState<PersonalDrafts>({});
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [filesTab, setFilesTab] = useState<FilesTab>("files");
   const [plansOpen, setPlansOpen] = useState(false);
   const page = localPageOf(usePathname()) ?? "chat";
   const conversation = useRef<LocalConversationHandle>(null);
@@ -46,6 +49,11 @@ export function LocalChat({
 
   async function change(work: Promise<void>) {
     await work.finally(refresh);
+  }
+
+  function openFiles(tab: FilesTab) {
+    setFilesTab(tab);
+    if (page !== "files") openLocalPage("files");
   }
 
   const sidebar = (close?: () => void) => {
@@ -76,8 +84,9 @@ export function LocalChat({
           if (chatId === id) conversation.current?.newChat();
         }}
         onTasks={go(() => setPlansOpen(true))}
-        onFiles={go(() => setFilesOpen(true))}
+        onFiles={go(() => openFiles("files"))}
         onChangeModel={onChangeModel}
+        onBackUp={go(() => setBackupOpen(true))}
         onLock={() => void conversation.current?.keepDraft().finally(onLock)}
       />
     );
@@ -101,13 +110,20 @@ export function LocalChat({
               openLocalPage("chat");
               void conversation.current?.ask(prompt);
             }}
-            onFiles={() => setFilesOpen(true)}
+            onAttach={(file) => {
+              openLocalPage("chat");
+              conversation.current?.attach(file);
+            }}
+            onFiles={openFiles}
+            filesTab={filesTab}
             onTasks={() => setPlansOpen(true)}
+            drafts={drafts}
+            onDrafts={setDrafts}
           />
         )}
       </main>
+      <LocalBackupDialog open={backupOpen} onOpenChange={setBackupOpen} />
       <LocalPlansSheet agent={agent} open={plansOpen} onOpenChange={setPlansOpen} />
-      <LocalFilesSheet agent={agent} open={filesOpen} onOpenChange={setFilesOpen} />
     </LocalShell>
   );
 }

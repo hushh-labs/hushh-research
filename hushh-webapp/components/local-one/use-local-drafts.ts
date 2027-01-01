@@ -11,6 +11,8 @@ const SAVE_AFTER = 400;
 /** One unsent message for each chat. The vault keeps them, so they are still there after a lock. */
 export function useLocalDrafts(agent: LocalAgentBridge) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** The same as `drafts`, for work that ends later. */
+  const latest = useRef(drafts);
   const waiting = useRef(new Map<string, LocalDraft>());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -27,14 +29,20 @@ export function useLocalDrafts(agent: LocalAgentBridge) {
   /** Reads what was kept. Says which chat the newest one belongs to, null for a new chat. */
   const loadDrafts = useCallback(async () => {
     const kept = await agent.listDrafts();
-    setDrafts((typed) => ({ ...Object.fromEntries(kept.map((draft) => [keyOf(draft.chatId), draft.text])), ...typed }));
+    latest.current = {
+      ...Object.fromEntries(kept.map((draft) => [keyOf(draft.chatId), draft.text])),
+      ...latest.current,
+    };
+    setDrafts(latest.current);
     return kept[0]?.chatId;
   }, [agent]);
 
   const setDraft = useCallback(
-    (chatId: string | undefined, text: string) => {
+    (chatId: string | undefined, next: string | ((now: string) => string)) => {
       const key = keyOf(chatId);
-      setDrafts((now) => ({ ...now, [key]: text }));
+      const text = typeof next === "string" ? next : next(latest.current[key] ?? "");
+      latest.current = { ...latest.current, [key]: text };
+      setDrafts(latest.current);
       waiting.current.set(key, { chatId: chatId ?? null, text });
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void keepDrafts(), SAVE_AFTER);
@@ -42,7 +50,18 @@ export function useLocalDrafts(agent: LocalAgentBridge) {
     [keepDrafts],
   );
 
-  return { draftOf: (chatId: string | undefined) => drafts[keyOf(chatId)] ?? "", setDraft, loadDrafts, keepDrafts };
+  /** What was typed for a new chat while its first message went out. */
+  const moveNewDraft = useCallback(
+    (chatId: string) => {
+      const text = latest.current.new;
+      if (!text) return;
+      setDraft(undefined, "");
+      setDraft(chatId, text);
+    },
+    [setDraft],
+  );
+
+  return { draftOf: (chatId: string | undefined) => drafts[keyOf(chatId)] ?? "", setDraft, moveNewDraft, loadDrafts, keepDrafts };
 }
 
 const keyOf = (chatId: string | null | undefined) => chatId ?? "new";

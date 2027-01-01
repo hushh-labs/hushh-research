@@ -10,6 +10,7 @@ import type {
   LocalEngineStatus,
   LocalGraphics,
   LocalModel,
+  LocalModelVision,
   LocalModelsStatus,
 } from "../../../../lib/desktop/models";
 import { hasRoomFor, rank, suits } from "./choose";
@@ -34,6 +35,7 @@ export interface LocalModelsOptions {
 
 interface Running {
   id: string;
+  vision: boolean;
   state: "downloading" | "checking";
   receivedBytes: number;
   stop: AbortController;
@@ -44,8 +46,8 @@ const filesOf = (entry: ModelManifestEntryV1): ModelFileV1[] => [
   entry,
   ...(entry.extraFiles ?? []),
 ];
-const sizeOfAll = (entry: ModelManifestEntryV1) =>
-  filesOf(entry).reduce((sum, { bytes }) => sum + bytes, 0);
+const visionOf = ({ visionFile }: ModelManifestEntryV1) => (visionFile ? [visionFile] : []);
+const sizeOf = (files: ModelFileV1[]) => files.reduce((sum, { bytes }) => sum + bytes, 0);
 
 /** The models on this computer: which ones suit it, which are here, and which one answers. */
 export class LocalModels {
@@ -64,6 +66,7 @@ export class LocalModels {
   private engine: LocalEngineStatus = { state: "off", processor: null };
   private running: Running | null = null;
   private readonly errors = new Map<string, LocalModel["error"]>();
+  private readonly visionErrors = new Map<string, LocalModel["error"]>();
   private toldAt = 0;
   private graphics: Promise<LocalGraphics | null>;
   private lookedAt = Date.now();
@@ -132,26 +135,39 @@ export class LocalModels {
 
   async download(id: unknown) {
     if (this.stale()) return this.tell();
+    this.start(this.find(id), false);
+  }
+
+  async downloadVision(id: unknown) {
+    if (this.stale()) return this.tell();
     const entry = this.find(id);
-    if (this.isReady(entry)) return;
+    if (!entry.visionFile || !this.isReady(entry)) throw new Error("This model can't see pictures.");
+    this.start(entry, true);
+  }
+
+  private start(entry: ModelManifestEntryV1, vision: boolean) {
+    const files = vision ? visionOf(entry) : filesOf(entry);
+    const errors = vision ? this.visionErrors : this.errors;
+    if (this.areHere(files)) return;
     if (this.running) {
       if (this.running.id === entry.id) return;
       throw new Error("Another model is still downloading.");
     }
-    this.errors.delete(entry.id);
-    if (!hasRoomFor(sizeOfAll(entry) - this.received(entry), freeDisk(this.options.dataDir))) {
-      this.errors.set(entry.id, "no_disk_space");
+    errors.delete(entry.id);
+    if (!hasRoomFor(sizeOf(files) - this.received(files), freeDisk(this.options.dataDir))) {
+      errors.set(entry.id, "no_disk_space");
       return this.tell();
     }
     const running: Running = {
       id: entry.id,
+      vision,
       state: "downloading",
-      receivedBytes: this.received(entry),
+      receivedBytes: this.received(files),
       stop: new AbortController(),
       done: Promise.resolve(),
     };
     this.running = running;
-    running.done = this.run(entry, running);
+    running.done = this.run(entry, files, errors, running);
     this.tell();
   }
 
@@ -170,12 +186,14 @@ export class LocalModels {
       await this.releaseEngine();
     }
     const others = this.options.catalog.filter((other) => other !== entry && this.isReady(other));
-    const kept = new Set(others.flatMap(filesOf).map(({ sha256 }) => sha256));
-    for (const file of filesOf(entry).filter(({ sha256 }) => !kept.has(sha256))) {
+    const all = (one: ModelManifestEntryV1) => [...filesOf(one), ...visionOf(one)];
+    const kept = new Set(others.flatMap(all).map(({ sha256 }) => sha256));
+    for (const file of all(entry).filter(({ sha256 }) => !kept.has(sha256))) {
       await rm(this.file(file), { force: true });
       await rm(this.part(file), { force: true });
     }
     this.errors.delete(entry.id);
+    this.visionErrors.delete(entry.id);
     this.tell();
   }
 
@@ -187,12 +205,17 @@ export class LocalModels {
     else this.tell();
   }
 
-  private async run(entry: ModelManifestEntryV1, running: Running) {
+  private async run(
+    entry: ModelManifestEntryV1,
+    files: ModelFileV1[],
+    errors: Map<string, LocalModel["error"]>,
+    running: Running,
+  ) {
     try {
-      for (const file of filesOf(entry)) {
+      for (const file of files) {
         if (existsSync(this.file(file))) continue;
         if (this.stale()) throw new DownloadError("download_failed");
-        const before = this.received(entry) - this.receivedOf(file);
+        const before = this.received(files) - this.receivedOf(file);
         await downloadModel({
           model: file,
           part: this.part(file),
@@ -213,7 +236,7 @@ export class LocalModels {
       if (!this.server && !this.selectedId()) this.write(entry);
     } catch (error) {
       if (!running.stop.signal.aborted) {
-        this.errors.set(entry.id, error instanceof DownloadError ? error.code : "download_failed");
+        errors.set(entry.id, error instanceof DownloadError ? error.code : "download_failed");
       }
     }
     this.running = null;
@@ -222,10 +245,7 @@ export class LocalModels {
 
   private describe(entry: ModelManifestEntryV1, computer: LocalModelsStatus["computer"]): LocalModel {
     const { id, displayName, summary = "", license } = entry;
-    const bytes = sizeOfAll(entry);
-    const running = this.running?.id === id ? this.running : null;
-    const ready = this.isReady(entry);
-    const receivedBytes = ready ? bytes : (running?.receivedBytes ?? this.received(entry));
+    const { bytes, state, receivedBytes } = this.progress(id, filesOf(entry), false);
     const suited = suits(entry, bytes - receivedBytes, computer);
     return {
       id,
@@ -237,9 +257,23 @@ export class LocalModels {
       // Once it runs, One's own model is what fills the memory.
       closeApps: suited.closeApps && this.engine.state === "off",
       tested: isHarnessEligibleForRecommendation(entry),
-      state: ready ? "ready" : (running?.state ?? "not_downloaded"),
+      state,
       receivedBytes,
       error: this.errors.get(id),
+      vision: entry.visionFile
+        ? { ...this.progress(id, visionOf(entry), true), error: this.visionErrors.get(id) }
+        : null,
+    };
+  }
+
+  private progress(id: string, files: ModelFileV1[], vision: boolean): LocalModelVision {
+    const bytes = sizeOf(files);
+    if (this.areHere(files)) return { bytes, state: "ready", receivedBytes: bytes };
+    const running = this.running?.id === id && this.running.vision === vision ? this.running : null;
+    return {
+      bytes,
+      state: running?.state ?? "not_downloaded",
+      receivedBytes: running?.receivedBytes ?? this.received(files),
     };
   }
 
@@ -261,21 +295,22 @@ export class LocalModels {
 
   private write(entry: ModelManifestEntryV1 | null) {
     if (!entry) return writeSelection(this.options.dataDir, null);
-    const { id, sha256, bytes, extraFiles, reasoningEffort } = entry;
+    const { id, sha256, bytes, extraFiles, visionFile, reasoningEffort } = entry;
     const extra = extraFiles?.map((file) => file.sha256);
-    writeSelection(this.options.dataDir, { id, sha256, bytes, extra, reasoningEffort });
+    const vision = visionFile?.sha256;
+    writeSelection(this.options.dataDir, { id, sha256, bytes, extra, vision, reasoningEffort });
   }
 
   private file = ({ sha256 }: ModelFileV1) => modelFile(this.options.dataDir, sha256);
   private part = (file: ModelFileV1) => `${this.file(file)}.part`;
-  private isReady = (entry: ModelManifestEntryV1) =>
-    filesOf(entry).every((file) => existsSync(this.file(file)));
+  private areHere = (files: ModelFileV1[]) => files.every((file) => existsSync(this.file(file)));
+  private isReady = (entry: ModelManifestEntryV1) => this.areHere(filesOf(entry));
   private receivedOf = (file: ModelFileV1) =>
     existsSync(this.file(file))
       ? file.bytes
       : (statSync(this.part(file), { throwIfNoEntry: false })?.size ?? 0);
-  private received = (entry: ModelManifestEntryV1) =>
-    filesOf(entry).reduce((sum, file) => sum + this.receivedOf(file), 0);
+  private received = (files: ModelFileV1[]) =>
+    files.reduce((sum, file) => sum + this.receivedOf(file), 0);
 
   private tell() {
     this.toldAt = Date.now();

@@ -43,6 +43,18 @@ area("no", () => {
     await expect(one.lastReply).toContainText(/kestrel/i);
   });
 
+  test("a message sent while One answers waits, and goes out next", ANSWERS, async ({ one }) => {
+    const { answer } = await one.send("Write a long story about a harbor.");
+    await expect(one.lastReply).toContainText(/\w+ \w+/);
+    await one.composer.fill("What is 17 times 6?");
+    await one.composer.press("Enter");
+    await expect(one.composer).toHaveValue("");
+    await one.button("Stop").first().click();
+    const { chatId } = await answer;
+    await expect.poll(async () => (await one.call("agent", "openChat", chatId)).at(-1)?.status).toBe("done");
+    expect((await one.call("agent", "openChat", chatId)).map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
+  });
+
   test("a long answer doesn't freeze the window", SCRIPTED, async ({ one, metric }) => {
     const answer = await one.ask("Write a long story about a harbor.");
     expect(answer.status).toBe("done");

@@ -9,12 +9,16 @@ import type { LocalAttachment } from "../../../../lib/desktop/agent";
 import type { DesktopCalls, DesktopEvents } from "../../../../lib/desktop/calls";
 import type { LocalEngineStatus } from "../../../../lib/desktop/models";
 import { OwnServer, serverSelection, type ServerSelection } from "../models/own-server";
+import type { LocalVaultProof } from "../../../../lib/desktop/vault";
 import { createLocalEngine } from "../models/engine";
 import { LocalVault } from "../vault/vault";
 import { LocalAgent } from "./agent";
+import { LocalLibrary } from "./library";
 import { Planner } from "./planner";
 
-export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`> | "engine:stop" | "engine:server";
+type PageCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}` | `library:${string}`>;
+/** The main process chooses the backup file, and puts it in front of the page's own arguments. */
+export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "engine:stop" | "engine:server";
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
@@ -34,6 +38,8 @@ const engine = createLocalEngine({
 const vault = new LocalVault(vaultFile);
 const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }));
 
+const library = new LocalLibrary(vault, (work) => agent.inOrder(work));
+
 const planner = new Planner(vault, agent, (message) => post({ event: "agent:notice", message }));
 
 const text = (value: unknown) => {
@@ -41,9 +47,29 @@ const text = (value: unknown) => {
   return value;
 };
 
+const folder = (value: unknown) => (value === null ? null : text(value));
+
+function newFile(value: unknown) {
+  const { name, mimeType, bytes, words, folderId } = value as Record<string, unknown>;
+  if (!(bytes instanceof Uint8Array)) throw new Error("ARGUMENT_INVALID");
+  return { name: text(name), mimeType: text(mimeType), bytes, words: text(words), folderId: folder(folderId) };
+}
+
+function proof(value: unknown): LocalVaultProof {
+  const { password, recoveryKey, newPassword } = value as Record<string, unknown>;
+  if (password !== undefined) return { password: text(password) };
+  return { recoveryKey: text(recoveryKey), newPassword: text(newPassword) };
+}
+
 function attachments(value: unknown): LocalAttachment[] {
   if (!Array.isArray(value)) throw new Error("ARGUMENT_INVALID");
-  return value.map(({ name, text: words, cut }) => ({ name: text(name), text: text(words), cut: cut === true }));
+  return value.map(({ name, text: words, cut, picture, pictureId }) => ({
+    name: text(name),
+    text: text(words),
+    ...(cut === true && { cut }),
+    ...(picture !== undefined && { picture: text(picture) }),
+    ...(pictureId !== undefined && { pictureId: text(pictureId) }),
+  }));
 }
 
 /** Tells the page when a call opened the vault, and gets the model ready. */
@@ -61,6 +87,9 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "vault:create": (password) => opening(vault.create(text(password))),
   "vault:unlock": (password) => opening(vault.unlock(text(password))),
   "vault:recover": (key, password) => opening(vault.recover(text(key), text(password))),
+  "vault:back-up": (file) => agent.inOrder(() => vault.backUp(text(file))),
+  "vault:last-backup": () => vault.lastBackup(),
+  "vault:restore": (file, given) => opening(vault.restore(text(file), proof(given))),
   "vault:needs-recovery-key": () => vault.needsRecoveryKey,
   "vault:renew-recovery-key": (password) => vault.renewRecoveryKey(text(password)),
   "vault:confirm-recovery-key": () => vault.confirmRecoveryKey(),
@@ -83,6 +112,7 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "agent:search-chats": (query) => agent.searchChats(text(query)),
   "agent:send": (message, chatId, files = []) =>
     agent.send(text(message), chatId === undefined ? undefined : text(chatId), attachments(files)),
+  "agent:read-picture": (pictureId) => agent.readPicture(text(pictureId)),
   "agent:regenerate": (replyId) => agent.regenerate(text(replyId)),
   "agent:delete-exchange": (messageId) => agent.deleteExchange(text(messageId)),
   "agent:rate-reply": (replyId, rating) =>
@@ -99,6 +129,19 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "agent:set-task-completed": (id, completed) =>
     agent.setTaskCompleted(text(id), completed === true),
   "agent:remove-plan": (id) => agent.removePlan(text(id)),
+  "agent:get-feed": () => agent.getFeed(),
+  "agent:hide-feed-card": (id) => agent.hideFeedCard(text(id)),
+  "library:list": () => library.list(),
+  "library:add": (file) => library.add(newFile(file)),
+  "library:create-folder": (name, folderId) => library.createFolder(text(name), folder(folderId)),
+  "library:read": (id) => library.read(text(id)),
+  "library:read-words": (id) => library.readWords(text(id)),
+  "library:rename": (id, name) => library.rename(text(id), text(name)),
+  "library:move": (id, folderId) => library.move(text(id), folder(folderId)),
+  "library:trash": (id) => library.trash(text(id)),
+  "library:restore": (id) => library.restore(text(id)),
+  "library:remove": (id) => library.remove(text(id)),
+  "library:search": (query) => library.search(text(query)),
 };
 
 process.parentPort.on("message", async ({ data }) => {
