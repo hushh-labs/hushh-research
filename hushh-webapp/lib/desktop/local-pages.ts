@@ -3,13 +3,14 @@
 
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 
-export type LocalPageName = "chat" | "dashboard" | "connect" | "feed";
+export type LocalPageName = "chat" | "dashboard" | "connect" | "feed" | "files";
 
 export const LOCAL_PAGES: Record<LocalPageName, string> = {
   chat: ROUTES.HOME,
   dashboard: ROUTES.ONE_HOME,
   connect: ROUTES.CONNECT,
   feed: ROUTES.ONE_FEED,
+  files: ROUTES.ONE_FILES,
 };
 
 /** The page an address opens without an account, or null for one that needs an account to exist. */

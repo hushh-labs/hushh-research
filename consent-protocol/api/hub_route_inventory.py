@@ -368,7 +368,7 @@ GET,POST /api/one/marketplace/opportunities
 POST /api/one/marketplace/opportunities/{signal_id}/dismiss
 POST /api/one/marketplace/opportunities/{signal_id}/publish
 POST /api/one/marketplace/opportunities/{signal_id}/snooze
-POST /api/one/marketplace/recipient-keys
+GET,POST /api/one/marketplace/recipient-keys
 GET,POST /api/one/marketplace/requests
 POST /api/one/marketplace/requests/{request_id}/approve
 POST /api/one/marketplace/requests/{request_id}/deny

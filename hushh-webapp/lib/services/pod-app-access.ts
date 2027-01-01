@@ -233,8 +233,8 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^agent-chat\/connectors\/[A-Za-z0-9_-]{1,128}\/mcp\/review$/,
   // Settings' tool refresh and connector login, for owner-registered connectors only.
   /^agent-chat\/connectors\/custom_[0-9a-f]{32}\/mcp\/(catalog|verify|oauth\/(begin|complete|cancel))$/,
-  // Messages typed while a reply runs, and stop.
-  /^agent-chat\/runs\/[A-Za-z0-9_-]{1,256}\/(queue|stop)$/,
+  // Messages typed while a reply runs, stop, and following it from another device.
+  /^agent-chat\/runs\/[A-Za-z0-9_-]{1,256}\/(queue|stop|stream)$/,
   /^agent-chat\/runs\/[A-Za-z0-9_-]{1,256}\/queue\/[A-Za-z0-9_-]{8,64}$/,
   // Voice and typed command proposals checkpointed in the agent.
   new RegExp(`^agent-chat/proposals/${UUID}(/(settle|dispatch))?$`),
@@ -244,6 +244,7 @@ const RECEIPT_CHAT_RESULT = "agent-chat/receipt-context";
 const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat",
   "agent-chat/capabilities",
+  "agent-chat/events",
   "agent-chat/portfolio-context",
   RECEIPT_CHAT_RESULT,
   "agent-chat/approvals",
