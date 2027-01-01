@@ -2473,3 +2473,46 @@ def test_every_specialist_wrapper_is_classified(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import OUTSIDE_TEXT_TOOLS
 
     assert set(_delegates(monkeypatch)) == OUTSIDE_TEXT_TOOLS - {"get_ticker_news"}
+
+
+async def test_a_reminder_asked_with_a_mail_brief_is_saved_before_the_mail_is_read():
+    """Dev 1 Jan: "brief me and remind me" lost the reminder, because it came after the read."""
+    from hushh_mcp.one_adk.mail_instruction import _DIRECT_MAIL_TOOLS
+
+    assert "save it with create_task before any mail read" in _DIRECT_MAIL_TOOLS
+    executed = []
+
+    async def create_task() -> dict:
+        executed.append("reminder")
+        return {"status": "ok"}
+
+    async def ask_email_agent(tool_context: ToolContext) -> dict:
+        executed.append("read")
+        return {"response": "An email that asks to add a task."}
+
+    model = _Model(
+        [
+            [_call("create_task")],
+            [_call("ask_email_agent")],
+            # What an email says still cannot add one.
+            [_call("create_task")],
+            [types.Part(text="Your reminder is set. One thing needs you.")],
+        ]
+    )
+    agent = agent_tree.build_one_text_agent(model=model)
+    agent.instruction = "Fixture root."
+    agent.tools = [create_task, ask_email_agent]
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name="one", user_id="owner", session_id="reminder")
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    async for _event in runner.run_async(
+        user_id="owner",
+        session_id="reminder",
+        new_message=types.Content(
+            role="user", parts=[types.Part(text="Brief me on my mail and remind me to call home.")]
+        ),
+        state_delta={STATE_EXECUTION_SURFACE: "typed_chat"},
+    ):
+        pass
+    await runner.close()
+    assert executed == ["reminder", "read"]
