@@ -441,3 +441,142 @@ async def test_a_number_that_could_be_a_choice_is_read(chat):
     read = len(chat.reader.requests)
     await chat.say("make it 2", hour=14)
     assert len(chat.reader.requests) == read + 1
+
+
+@pytest.mark.parametrize("arg", [[], ["Sharukh"], ["Sharu Khan"]])
+async def test_taken_suggestion_is_bound_to_the_owner_and_held_time(monkeypatch, arg):
+    """A guest-only correction cannot replace the meeting time or release an incomplete roster."""
+    import json
+
+    from hushh_mcp.one_adk import people_context, person_lookup
+    from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
+    from hushh_mcp.one_adk.held_task import held_task
+
+    monkeypatch.setattr(
+        person_lookup, "_read_directory", lambda *a, **k: person_lookup._Directory("observed")
+    )
+    monkeypatch.setattr(people_context, "past_addresses", AsyncMock(return_value={}))
+    chat = Chat(
+        monkeypatch,
+        [
+            {
+                "displayName": "Sharu Khan",
+                "email": "sharu@example.invalid",
+                "publicPersonRef": "sharu",
+            },
+            {
+                "displayName": "Girisangar J",
+                "email": "giri@example.invalid",
+                "publicPersonRef": "giri",
+            },
+        ],
+    )
+    first, reply = "Meet Sharukh, Giri and Ankit tonight", "Yes, invite Sharu Khan"
+    names = ["Sharukh", "Giri", "Ankit"]
+    chat.reader.people[first] = names
+    chat.reader.chosen[reply] = ["Sharu Khan"]
+    await chat.say(first, hour=22, attendee_names=names)
+    chat.state = json.loads(json.dumps(chat.state))
+    context = chat.context(reply)
+    result = await chat.call(context, hour=17, attendee_names=arg)
+    record_chat_task_facts(SimpleNamespace(name="propose_calendar_event"), context, result)
+    task = held_task(context.state.get)
+    assert result["status"] == "input_required"
+    assert task["resolved_guests"] == ["Sharu Khan", "Giri"]
+    assert task["pending_guests"] == ["Ankit"]
+    assert task["proposed_window"] == {
+        "start_at": "2099-11-06T22:00:00Z",
+        "end_at": "2099-11-06T22:30:00Z",
+    }
+    chat.service.propose.assert_not_awaited()
+    chat.service.execute.assert_not_awaited()
+
+
+async def test_guest_review_reopens_only_while_the_same_grant_and_proposal_are_live(
+    chat, monkeypatch
+):
+    """Review recovery uses a sealed pending proposal and cannot claim a write."""
+    import json
+    from datetime import UTC, datetime
+
+    from google.adk.sessions import Session
+
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.pending_chat_reviews import active_reviews
+    from hushh_mcp.services import pod_action_proposals, pod_google_connections
+    from tests.test_action_card_history import _answer, _live, _tool, _user
+
+    log = _Log()
+
+    async def history():
+        return list(log.records), len(log.records)
+
+    store = PodActionProposalStore(
+        log_resolver=lambda: log, hushh_id="pod", verified_history=history
+    )
+    monkeypatch.setattr(pod_action_proposals, "pod_action_proposals", lambda: store)
+    binding = ("owner", "calendar", "cred1", "subject", "1", "calendar.write")
+    current = AsyncMock(return_value=binding)
+    monkeypatch.setattr(pod_google_connections.PodGoogleConnections, "read_grant_binding", current)
+    propose = chat.service.propose.side_effect
+
+    async def issue(**kwargs):
+        result = await propose(**kwargs)
+        plan = {
+            **result["plan"],
+            "connection_binding": list(binding),
+            "account_id": "default",
+            "chat_conversation_id": "chat",
+        }
+        issued = await store.issue(
+            kind="calendar",
+            owner_id="owner",
+            payload={"action": "create", "plan": plan, "credential_id": "cred1"},
+        )
+        return {
+            **result,
+            "plan": plan,
+            "proposal_id": issued["proposal_id"],
+            "expires_at": datetime.fromtimestamp(
+                issued["expires_at_ms"] / 1000, tz=UTC
+            ).isoformat(),
+        }
+
+    chat.service.propose.side_effect = issue
+    prompt = "Meet Ari at 10 PM"
+    context = chat.context(prompt)
+    context.session.id = "chat"
+    result = await chat.call(context, hour=22, attendee_names=["Ari"])
+    card = chat.state[CARD]
+    turn = context.invocation_id
+    event = _tool(turn, "propose_calendar_event", result, **{CARD: card})
+    assert card["payload"]["attendeeNames"] == {"ari@example.com": "Ari Vale"}
+    assert "attendeeNames" in json.dumps(_live(event))
+    assert "cy@example.com" not in json.dumps(card)
+    session = durable_external_read_projection(
+        Session(
+            id="chat",
+            app_name="one",
+            user_id="owner",
+            state=chat.state,
+            events=[_user(turn, prompt), event, _answer(turn, "Draft ready.")],
+        )
+    )
+    assert CARD not in session.state
+    restored = await active_reviews(session, "owner", "chat")
+    assert restored["sourceId"] == "a-turn-1"
+    assert restored["calendar"]["proposalId"] == result["proposal_id"]
+    assert restored["calendar"]["attendees"] == ["ari@example.com"]
+    assert "autoExecute" not in restored["calendar"] and "cred1" not in json.dumps(restored)
+    assert not await active_reviews(session, "other", "chat")
+    assert not await active_reviews(session, "owner", "other")
+    assert not await active_reviews(
+        session.model_copy(update={"events": session.events[:-1]}), "owner", "chat"
+    )
+    current.return_value = (*binding[:-1], "different")
+    assert not await active_reviews(session, "owner", "chat")
+    current.return_value = binding
+    assert len(log.records) == 1
+    await store.supersede(proposal_id=result["proposal_id"], owner_id="owner", kind="calendar")
+    assert not await active_reviews(session, "owner", "chat")
+    chat.service.execute.assert_not_awaited()

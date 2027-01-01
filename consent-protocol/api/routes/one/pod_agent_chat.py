@@ -1064,6 +1064,7 @@ async def history(
     before: str | None = Query(default=None, max_length=160),
     owner: PodChatContext = Depends(context),
     transport: Literal["native-adk-v1"] | None = None,
+    restore_reviews: bool = False,
 ):
     pending_before_read = conversation_id in _ACTIVE_THREADS or turn_is_preparing(
         owner.owner, conversation_id
@@ -1152,6 +1153,17 @@ async def history(
         for value in native_reviews
         if value["reference"]["pendingHandle"] not in legacy_handles
     ]
+    if restore_reviews and not before and not result["turn"]["pending"]:
+        from hushh_mcp.one_adk.pending_chat_reviews import active_reviews
+
+        reviews = await active_reviews(session, owner.owner, conversation_id)
+        await owner.require_access()
+        if (
+            reviews
+            and conversation_id not in _ACTIVE_THREADS
+            and not turn_is_preparing(owner.owner, conversation_id)
+        ):
+            result["activeReviews"] = reviews
     return result
 
 
