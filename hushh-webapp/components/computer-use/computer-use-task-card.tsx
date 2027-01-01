@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Globe, Lock } from "@/components/icons";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -748,7 +749,7 @@ export function ComputerUseTaskCard({
     <section
       ref={cardRef}
       data-testid="browser-background-chip"
-      className="w-full min-w-0 space-y-2.5 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/70 bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(20,20,22,0.035),0_10px_28px_-16px_rgba(20,20,22,0.08)] dark:border-white/[0.08] dark:shadow-none"
+      className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} space-y-2.5 p-4`}
       aria-label="Browser task"
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">

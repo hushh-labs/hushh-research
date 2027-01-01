@@ -240,6 +240,7 @@ export function PersonProfilePreview() {
 
   const personRef = active?.personRef?.trim() || active?.resolvedRef || (resolved?.key === active?.key ? resolved?.personRef : null);
   const networkMode = active?.networkList;
+  const discovery = networkMode === "discovery";
   const calendar = active?.presentation === "calendar";
   const NetworkList = active?.listComponent ?? LazyNetworkList;
   const title = networkMode === "discovery" ? "Your network" : networkMode === "mutuals" ? "Mutual connections" : networkMode === "connections" ? "Connections" : "Profile";
@@ -247,7 +248,10 @@ export function PersonProfilePreview() {
     {active ? <DialogContent data-person-profile-preview data-connect-type-scale={calendar ? "page" : undefined} aria-label={networkMode ? title : "Person profile"} showCloseButton={false}
       className={cn(
         calendar && calendarPresentation.portal,
-        "max-h-[min(34rem,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] sm:max-w-xl gap-2.5 overflow-hidden p-4 sm:p-5 [--preview-gutter:0px]",
+        active.presentation === "connect" && connectTypography.surface,
+        discovery
+          ? "h-[min(35rem,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] max-h-[min(35rem,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] w-[calc(100%-1.5rem)] sm:max-w-[30rem] gap-3 overflow-hidden rounded-[24px] p-5 sm:p-6 [--preview-gutter:0px]"
+          : "max-h-[min(34rem,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] sm:max-w-xl gap-2.5 overflow-hidden p-4 sm:p-5 [--preview-gutter:0px]",
       )}
       onOpenAutoFocus={event => {
         if (!networkMode || !networkTitle.current) return;
@@ -259,7 +263,7 @@ export function PersonProfilePreview() {
         <DialogTitle
           ref={networkTitle}
           tabIndex={networkMode ? -1 : undefined}
-          className="outline-none"
+          className={cn("outline-none", discovery && "text-[20px] font-semibold tracking-tight leading-tight")}
         >
           {title}
         </DialogTitle>
@@ -269,7 +273,12 @@ export function PersonProfilePreview() {
         data-slot="dialog-close"
         aria-label="Back to previous screen"
         onClick={close}
-        className="ring-offset-background focus-visible:ring-ring absolute top-2.5 right-2.5 z-30 grid size-10 min-h-10 min-w-10 place-items-center rounded-full border border-transparent bg-transparent text-[color:var(--app-secondary-label)] transition-[color,background-color] duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden"
+        className={cn(
+          "ring-offset-background focus-visible:ring-ring absolute z-30 grid place-items-center rounded-full border border-transparent text-[color:var(--app-secondary-label)] transition-[color,background-color] duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden",
+          discovery
+            ? "top-4 right-4 sm:top-5 sm:right-5 size-9 min-h-9 min-w-9 bg-[color:var(--app-neutral-fill)] hover:bg-[color:var(--app-neutral-fill-strong)] after:absolute after:-inset-1 after:content-['']"
+            : "top-2.5 right-2.5 size-10 min-h-10 min-w-10 bg-transparent hover:bg-foreground/[0.05]",
+        )}
       >
         <X aria-hidden="true" className="size-4" />
       </button>
@@ -278,7 +287,7 @@ export function PersonProfilePreview() {
         data-network-scroll-owner
         className={cn(
           "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
-          !networkMode && "[scrollbar-gutter:stable]",
+          (!networkMode || discovery) && "[scrollbar-gutter:stable]",
         )}
       >
         {active.networkList ? <PreviewBoundary key={active.key} unavailable="This connection list is unavailable."><Suspense fallback={<p data-connect-role="description" role="status" className="text-sm text-muted-foreground">Loading connections</p>}><NetworkList key={active.key} mode={active.networkList} personRef={active.personRef ?? undefined} visitKey={`journey:${active.key}`} embedded retainedPages={active.listPages} onReady={restoreVisit} onDismiss={close} /></Suspense></PreviewBoundary>

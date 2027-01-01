@@ -249,6 +249,32 @@ async def test_a_forged_role_is_refused(tmp_path, hub_key):
     await _refused(world, device, widened, "bad_signature", signature=signature)
 
 
+async def test_pod_verifier_accepts_windows_and_linux_devices_and_refuses_forged_roles(
+    tmp_path, hub_key
+):
+    world = World(tmp_path)
+    await world.boot()
+    for subject_id, platform in (("tdv_win_1", "windows"), ("tdv_linux_1", "linux")):
+        device = Subject(subject_id, platform)
+        token, claims = await world.admit(device, _binding(device))
+        assert token.startswith(psa.SESSION_PREFIX)
+        assert claims["role"] == "device"
+        assert world.authority.verify_session(token, expected_role="device")["sid"] == claims["sid"]
+        await _refused(
+            world,
+            Subject(f"{subject_id}_forged", platform),
+            _binding(Subject(f"{subject_id}_forged", platform), role="app", subject_kind="app"),
+            "forged_role",
+        )
+    unknown = Subject("tdv_unknown_1", "solaris")
+    await _refused(
+        world,
+        unknown,
+        _binding(unknown, role="device", subject_kind="device", scopes=psa.DEVICE_INFERENCE_SCOPES),
+        "forged_role",
+    )
+
+
 async def test_an_unknown_key_id_is_refused(tmp_path, hub_key):
     world = World(tmp_path)
     await world.boot()

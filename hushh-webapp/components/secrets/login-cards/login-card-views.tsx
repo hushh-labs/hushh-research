@@ -29,10 +29,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { LOGIN_SHARE_TIMERS, LOGIN_SHARE_VISIBLE_SECONDS, timeLeftLabel } from "@/lib/secrets/login-share";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { LOGIN_SHARE_TIMERS, LOGIN_SHARE_VISIBLE_SECONDS, timeLeftLabel, websiteOriginFrom } from "@/lib/secrets/login-share";
 
-const SURFACE =
-  "w-full max-w-[34rem] rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 text-foreground";
+const SURFACE = `${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4 text-foreground`;
 const INSET = "overflow-hidden rounded-xl border border-[color:var(--app-card-border-standard)]";
 const FIELD =
   "h-11 w-full min-w-0 rounded-xl border border-[color:var(--app-card-border-standard)] bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 disabled:opacity-60";
@@ -142,6 +142,7 @@ export function VaultLoginSaveView({
   password,
   passwordShown,
   canSave,
+  saveBlocker = null,
   onWebsite,
   onUsername,
   onPassword,
@@ -160,6 +161,8 @@ export function VaultLoginSaveView({
   password: string;
   passwordShown: boolean;
   canSave: boolean;
+  /** Why Save is off and what to do; shown above the button. */
+  saveBlocker?: string | null;
   onWebsite: (value: string) => void;
   onUsername: (value: string) => void;
   onPassword: (value: string) => void;
@@ -173,6 +176,8 @@ export function VaultLoginSaveView({
   onSaveAgain: () => void;
 }) {
   const id = useId();
+  const showBlocker = Boolean(saveBlocker) && !canSave;
+  const websiteInvalid = Boolean(website.trim()) && !websiteOriginFrom(website);
   if (state.kind === "expired") {
     return (
       <CardShell testId="vault-login-save-card" icon={<KeyRound className="size-5" />} title="Save a login"
@@ -234,8 +239,9 @@ export function VaultLoginSaveView({
       >
         <div className="space-y-1.5">
           <label htmlFor={`${id}-site`} className={LABEL}>Website</label>
-          <input id={`${id}-site`} className={FIELD} inputMode="url" placeholder="netflix.com" value={website}
+          <input id={`${id}-site`} className={cn(FIELD, "aria-invalid:border-destructive")} inputMode="url" placeholder="netflix.com" value={website}
             autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={state.busy || state.editing}
+            aria-invalid={websiteInvalid || undefined} aria-describedby={showBlocker ? `${id}-why` : undefined}
             onChange={(event) => onWebsite(event.target.value)} />
         </div>
         <div className="space-y-1.5">
@@ -249,8 +255,15 @@ export function VaultLoginSaveView({
             onToggle={onTogglePassword} disabled={state.busy} autoComplete="new-password" />
         </div>
         <ErrorLine message={state.error} />
+        {showBlocker ? (
+          <p id={`${id}-why`} role="status" data-testid="vault-login-save-why"
+            className="text-[13px] leading-[18px] text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)]">
+            {saveBlocker}
+          </p>
+        ) : null}
         <Actions>
-          <Button type="submit" className={ACTION} disabled={!canSave || state.busy} isLoading={state.busy}>
+          <Button type="submit" className={ACTION} disabled={!canSave || state.busy} isLoading={state.busy}
+            aria-describedby={showBlocker ? `${id}-why` : undefined}>
             {state.editing ? "Save changes" : "Save to Vault"}
           </Button>
           {state.editing ? (

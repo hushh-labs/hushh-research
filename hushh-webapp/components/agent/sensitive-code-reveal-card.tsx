@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { Check, Copy, Eye, EyeOff, Loader2, Shield } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
@@ -167,7 +168,7 @@ function SensitiveCodeRevealCardInner({
     <section
       aria-label="Protected verification code"
       data-testid="sensitive-code-reveal-card"
-      className="w-full min-w-0 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))] p-4 text-sm"
+      className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4 text-sm`}
     >
       <div className="flex items-start gap-2.5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">

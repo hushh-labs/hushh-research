@@ -146,6 +146,7 @@ export function combinedMeetings(account_id: string, archive: unknown[] = [], ac
 export async function openFixture(page: Page, width: number, locked = false, variant: "standard" | "long" | "empty" | "busy" = "standard", replay: false | "future" | "today" = false, boardMode = false, options: {
   workPhoto?: "normal" | "broken" | "transparent";
   workMeetingTitle?: string;
+  coverage?: "fourth" | "over-limit" | "unsupported" | "unavailable";
   beforeOpen?: () => Promise<void>;
 } = {}) {
   const { workPhoto = "normal", workMeetingTitle, beforeOpen } = options;
@@ -367,7 +368,8 @@ export async function openFixture(page: Page, width: number, locked = false, var
     return route.fulfill({ status: 500, json: { detail: "Unexpected fixture request" } });
   });
   await beforeOpen?.();
-  const query = boardMode ? "?board=1" : replay ? "?providerReplay=1" : locked ? "?locked=1" : "";
+  const boardQuery = options.coverage ? `?board=1&coverage=${options.coverage}` : "?board=1";
+  const query = boardMode ? boardQuery : replay ? "?providerReplay=1" : locked ? "?locked=1" : "";
   await page.goto(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   expect(page.url()).toBe(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   await expect(page).toHaveTitle("Connected Calendar QA");

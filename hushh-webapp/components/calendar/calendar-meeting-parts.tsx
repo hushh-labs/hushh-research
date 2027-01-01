@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Calendar, Check, CheckCircle, ChevronDown, Clock, Copy, FileText, Users, X } from "@/components/icons";
+import { useId, useState, type ReactNode } from "react";
+import { Calendar, Check, CheckCircle, ChevronDown, Clock, Copy, Users, X } from "@/components/icons";
 import { DialogTitle } from "@/components/ui/dialog";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { CalendarGuestAvatar } from "./calendar-guest-avatar";
@@ -122,26 +122,6 @@ export function MeetingCalendar({ email }: { email?: string | null }) {
     <div className={styles.titleBlock}>
       <span className={styles.rowLabel}>Calendar</span>
       {email && <p className={styles.muted}>{calendarAccountKind(email)} · {email}</p>}
-    </div>
-  </div>;
-}
-
-/** Never mount the Calendar, Mail or Drive context until the person opens this disclosure. */
-export function MeetingBriefDisclosure({ open, onChange, label, children }: {
-  open: boolean; onChange: (open: boolean) => void; label: string; children: ReactNode;
-}) {
-  const id = useId();
-  const disclosure = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (open) disclosure.current?.scrollIntoView?.({ block: "nearest" });
-  }, [open]);
-  return <div ref={disclosure} className={styles.brief}>
-    <button type="button" className={styles.briefToggle} aria-expanded={open} aria-controls={id}
-      onClick={() => onChange(!open)}>
-      <FileText size={18} aria-hidden />Prep brief<ChevronDown size={17} aria-hidden />
-    </button>
-    <div id={id}>
-      {open ? <section aria-label={label} className={styles.briefCard}>{children}</section> : null}
     </div>
   </div>;
 }

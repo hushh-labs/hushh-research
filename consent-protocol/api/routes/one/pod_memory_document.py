@@ -63,6 +63,20 @@ class MemoryDocumentRequest(BaseModel):
     updated_at: str = Field(alias="updatedAt", min_length=1, max_length=64)
     #: Left out by apps that do not send it: what is stored then stays.
     provenance: Optional[MemoryProvenance] = Field(default=None, repr=False)
+    #: Separate versioned sensitivity map keyed by page slug or id (never inside Markdown markers).
+    page_sensitivity: Optional[dict[str, Literal["private", "standard"]]] = Field(
+        default=None, alias="pageSensitivity", max_length=64, repr=False
+    )
+
+
+@router.get("/memory/document/capabilities")
+async def get_memory_document_capabilities(
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Read-only capability advertisement (zero plaintext, zero store mutation)."""
+    await _admit_owner(x_consent_token, authorization, scope=SCOPE_POD_CONFIG, held=True)
+    return {"provenanceVersion": 1, "sensitivityVersion": 1}
 
 
 @router.put("/memory/document")
@@ -93,6 +107,7 @@ async def put_memory_document(
                 accept_pending=collect if pending_facts in ("0", "1") else None,
                 updated_at=payload.updated_at,
                 provenance=None if payload.provenance is None else payload.provenance.model_dump(),
+                page_sensitivity=payload.page_sensitivity,
             )
             if collect and stored:
                 document = await store.read_memory_document(
@@ -112,6 +127,6 @@ async def put_memory_document(
             from hushh_mcp.one_adk.chat_memory import cancel_pending_summaries_for_owner
 
             cancel_pending_summaries_for_owner(owner)
-    # Agents from before `provenance` refuse the field, so the app sends it only after reading this.
-    result = {"stored": stored, "provenanceVersion": 1}
+    # Agents from before `provenance`/`pageSensitivity` refuse unknown fields; advertise versions.
+    result = {"stored": stored, "provenanceVersion": 1, "sensitivityVersion": 1}
     return {**result, "pendingFacts": list(pending)} if pending else result

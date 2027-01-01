@@ -157,28 +157,38 @@ def _binding_matches_locked_owner(
 ) -> bool:
     """Recheck retained placement with the exact rows locked for publication."""
     from hushh_mcp.services.pod_binding_contract import (
+        ROLE_DEVICE,
         hosting_mode_for_row,
+        pod_supports_device_platform,
+        role_for_platform,
         wire_deployment_target_for_row,
         wire_hosting_mode_for_row,
     )
 
+    owner_dict = dict(owner)
     metadata = owner["backend_metadata"] or {}
     marker = hosting_mode_for_row(owner)
     wire_target = wire_deployment_target_for_row(owner)
     wire_mode = wire_hosting_mode_for_row(owner)
-    if not is_private_pod_row(dict(owner)) or binding.get("hosting_mode") != wire_mode:
+    if not is_private_pod_row(owner_dict) or binding.get("hosting_mode") != wire_mode:
         return False
     if marker is not None and binding.get("environment") != "dev":
         return False
+    if device is None:
+        return False
+    platform = str(device["platform"] or "").strip().lower()
+    if role_for_platform(platform) == ROLE_DEVICE and not pod_supports_device_platform(
+        owner_dict, platform
+    ):
+        return False
     return not (
-        device is None
-        or device["status"] != "active"
+        device["status"] != "active"
         or owner["status"] != "provisioned"
         or "erasure" in metadata
         or binding.get("user_id") != user_id
         or binding.get("subject_id") != device_id
         or binding.get("subject_public_key") != str(device["device_public_key"] or "").strip()
-        or binding.get("platform") != str(device["platform"] or "").strip().lower()
+        or binding.get("platform") != platform
         or binding.get("hushh_id") != str(owner["hushh_id"] or "").strip()
         or binding.get("deployment_target") != wire_target
         or binding.get("pod_key_id") != str(owner["pod_key_id"] or "").strip()

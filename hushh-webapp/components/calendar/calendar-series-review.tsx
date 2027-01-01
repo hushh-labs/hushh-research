@@ -29,6 +29,7 @@ import {
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarInvitationDetail, invitationPersonName } from "./calendar-invitation-detail";
 import { calendarDate } from "./calendar-schedule-presentation";
+import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-series-review.module.css";
 
 const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
@@ -226,7 +227,7 @@ function SignedReview({
       {pending.some((r) => r.canAct) && (
         <p className={styles.info}>
           {!busy && rows.every((r) => !r.result && r.event.response_status === "needsAction") && <strong>Nothing RSVPed yet. </strong>}
-          Tap a title to adjust your reply. Calendar notifies the organiser and may email other guests.
+          Tap a title to adjust your reply. Google will tell the organiser and may email other guests.
           Any note goes with your reply.
         </p>
       )}
@@ -324,7 +325,7 @@ function SignedReview({
         }}
       >
         <DialogContent
-          className={styles.dialog}
+          className={`${styles.dialog} ${presentationStyles.layer}`}
           srDescription="Check the guests and time, then choose your reply."
         >
           <DialogTitle>Invitation details</DialogTitle>

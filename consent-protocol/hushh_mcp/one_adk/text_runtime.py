@@ -49,7 +49,11 @@ from hushh_mcp.one_adk.agent_tree import (
     build_one_text_agent,
 )
 from hushh_mcp.one_adk.run_errors import CALL_LIMIT_CODE, CALL_LIMIT_RUN_ERROR
-from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+from hushh_mcp.one_adk.state_keys import (
+    STATE_MEMORY_END,
+    STATE_PAGE_SENSITIVITY,
+    STATE_SINGLE_MEMORY,
+)
 from hushh_mcp.runtime_providers import (
     ManagedGeminiRuntimeBinding,
     build_gemini_byok_adk_model,
@@ -58,7 +62,10 @@ from hushh_mcp.runtime_providers import (
 from hushh_mcp.runtime_providers.owner_openai import OWNER_HEADS, build_owner_adk_model
 from hushh_mcp.runtime_providers.vertex_failover import is_retryable_vertex_error
 from hushh_mcp.services.action_gateway import get_action_gateway_action
-from hushh_mcp.services.pod_memory_document import has_memory_document
+from hushh_mcp.services.pod_memory_document import (
+    has_memory_document,
+    read_memory_page_sensitivity,
+)
 
 if TYPE_CHECKING:
     # A TYPE ONLY. Importing `memory_review` at module scope would pull
@@ -657,6 +664,7 @@ async def _stream_one_text_turn_once(
     timezone: str | None,
     screen_context: dict[str, Any] | None,
     pkm_context: str | None,
+    pkm_memory_end: int | None = None,
     grounding_reason: str | None = None,
     runtime_provider: str,
     runtime_model: str,
@@ -837,6 +845,11 @@ async def _stream_one_text_turn_once(
     if single_memory:
         # Sent with the message: a new session drops keys that last one turn.
         turn_state[STATE_SINGLE_MEMORY] = True
+        page_sensitivity = await read_memory_page_sensitivity(clean_user_id)
+        if page_sensitivity is not None:
+            turn_state[STATE_PAGE_SENSITIVITY] = page_sensitivity
+        if isinstance(pkm_memory_end, int) and not isinstance(pkm_memory_end, bool):
+            turn_state[STATE_MEMORY_END] = pkm_memory_end
     is_puppy = str(runtime_provider or "").strip().lower() == "puppy"
     source = runner.run_async(
         state_delta=turn_state or None,
@@ -1095,6 +1108,7 @@ async def stream_one_text_turn(
     timezone: str | None,
     screen_context: dict[str, Any] | None,
     pkm_context: str | None,
+    pkm_memory_end: int | None = None,
     grounding_reason: str | None = None,
     runtime_provider: str,
     runtime_model: str,
@@ -1137,6 +1151,7 @@ async def stream_one_text_turn(
                 timezone=timezone,
                 screen_context=screen_context,
                 pkm_context=pkm_context,
+                pkm_memory_end=pkm_memory_end,
                 grounding_reason=grounding_reason,
                 runtime_provider=runtime_provider,
                 runtime_model=runtime_model,

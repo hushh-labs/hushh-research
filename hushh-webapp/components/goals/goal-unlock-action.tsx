@@ -25,10 +25,10 @@ export function GoalUnlockAction({
         </p>
         <HelperText as="p" data-profile-role="description">{message}</HelperText>
       </div>
-      <ul className="space-y-1.5 text-one-body text-[color:var(--app-secondary-label)]">
-        <li>• Review active goals, progress, and your next step.</li>
-        <li>• Create a new goal with a target date, outcome, and steps.</li>
-        <li>• Keep every goal step synced with your Tasks list.</li>
+      <ul className="list-disc space-y-1.5 pl-5 text-one-body text-[color:var(--app-secondary-label)]">
+        <li>Review active goals, progress, and your next step.</li>
+        <li>Create a new goal with a target date, outcome, and steps.</li>
+        <li>Keep every goal step synced with your Tasks list.</li>
       </ul>
       <div>
         <Button className="min-h-11 rounded-full px-5" disabled={!user} onClick={() => setOpen(true)}>

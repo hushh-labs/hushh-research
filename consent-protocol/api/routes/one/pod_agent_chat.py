@@ -311,6 +311,8 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         "podCommandCheckpointVersion": 1,
         # This pod accepts `singleMemory` turns and PUT /api/one/pod/memory/document.
         "singleMemoryVersion": 1,
+        # This pod accepts `pkmMemoryEnd` (Unicode code-point offset) and `pkmPageSensitivity`.
+        "memoryBoundaryVersion": 1,
         # This pod accepts `pendingEmailDraft` in forwardedProps so open mail
         # draft cards can be revised across native and AG-UI follow-up turns.
         "pendingEmailDraftVersion": 1,
@@ -437,6 +439,21 @@ def _trusted_turn_state(
     location_review = admit_location_chat_review(
         forwarded, owner_admitted=True, pod_environment=pod_environment
     )
+    raw_pkm_memory_end = forwarded.get("pkmMemoryEnd")
+    pkm_text = options.pkm_context or ""
+    pkm_memory_end = (
+        raw_pkm_memory_end
+        if type(raw_pkm_memory_end) is int and 0 <= raw_pkm_memory_end <= len(pkm_text)
+        else None
+    )
+    raw_turn_sens = forwarded.get("pkmPageSensitivity")
+    turn_page_sensitivity: dict[str, str] | None = None
+    if isinstance(raw_turn_sens, dict) and len(raw_turn_sens) <= 64:
+        cleaned_sens: dict[str, str] = {}
+        for k, v in raw_turn_sens.items():
+            if isinstance(k, str) and 1 <= len(k.strip()) <= 64 and v in ("private", "standard"):
+                cleaned_sens[k.strip().lower()] = v
+        turn_page_sensitivity = cleaned_sens
     state = {
         STATE_ACCOUNT_CONTEXT_ENABLED: account_enabled,
         STATE_PORTFOLIO_CONTEXT_ENABLED: portfolio_version,
@@ -486,6 +503,12 @@ def _trusted_turn_state(
         STATE_SPECIALIST_FOCUS: focus,
         "hussh:voice_context": screen,
         "hussh:pkm_context": store_request_secret(options.pkm_context or "", ttl_seconds=240),
+        **({"temp:hussh:memory_end": pkm_memory_end} if pkm_memory_end is not None else {}),
+        **(
+            {"temp:hussh:page_sensitivity": turn_page_sensitivity}
+            if turn_page_sensitivity is not None
+            else {}
+        ),
         STATE_NWS_REPORT: admit_nws_report(forwarded, owner_admitted=True),
         STATE_WIKI_HOT_DIGEST: wiki_hot_digest,
         STATE_WIKI_CLIENT_READY: wiki_client_ready,

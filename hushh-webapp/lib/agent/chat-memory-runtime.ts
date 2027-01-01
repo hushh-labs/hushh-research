@@ -11,7 +11,18 @@ import { hasExplicitMemoryAsk, hasWikiCredential, wikiChatSource } from "@/lib/f
 import { addsInvalidMemoryDate, INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
 import { forgetRequest } from "@/lib/pkm/forget-request";
 import { removesFromDraft } from "./action-lifecycle";
-import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
+import {
+  applyPendingMemoryConflictResolution,
+  emptyMemoryV2,
+  isMemoryV2Markdown,
+  memoryFactTombstoneId,
+  readMemoryV2Page,
+  refreshStalePendingConflict,
+  validateMemoryV2Rewrite,
+  type MemoryV2OwnerRequest,
+  type MemoryV2PendingConflict,
+  type MemoryV2UpdateMode,
+} from "@/lib/pkm/memory-v2";
 import { fitMemoryIndex } from "@/lib/pkm/memory-v3";
 
 export type ChatMemoryMessage = {
@@ -31,7 +42,12 @@ export type ChatMemoryRewriteInput = {
   mode?: Exclude<MemoryV2UpdateMode, "feed">;
 };
 export type ChatMemoryFormat = "v1" | "v2";
-export type ChatMemoryRewrite = { markdown: string; ownerRequests?: MemoryV2OwnerRequest[] };
+export type ChatMemoryRewrite = {
+  markdown: string;
+  ownerRequests?: MemoryV2OwnerRequest[];
+  pendingConflicts?: MemoryV2PendingConflict[];
+  pendingOverflowCount?: number;
+};
 /** Memory updates after this many tokens of new, not yet saved chat messages. */
 export const CHAT_MEMORY_TOKEN_THRESHOLD = 4_000;
 /** About four UTF-8 bytes per token; bytes keep non-Latin text from being undercounted. */
@@ -41,6 +57,10 @@ type Pending = {
   requests: Array<{ requestId: string; inputTokens: number }>;
   /** Source windows withdrawn by an owner edit cannot be reoffered by a snapshot. */
   withdrawn: string[];
+  /** Owner-scoped, revision-bound unconfirmed replacements/conflicts waiting for explicit answer. */
+  conflicts?: MemoryV2PendingConflict[];
+  /** Non-reversible tombstone hashes for statements forgotten while conflicts existed (zero plaintext). */
+  forgottenTombstones?: string[];
 };
 const RESOURCE = "one_chat_memory_pending.v1";
 const MAX_BATCH_CHARS = 192_000;
@@ -250,6 +270,13 @@ export function createChatMemoryRuntime(deps: {
   askBeforeSaving?: () => boolean;
   /** v2: show a held change and call `answer` once. Returns what takes the question away. */
   onV2Held?: (input: { previousMarkdown: string; markdown: string; answer: (save: boolean) => void }) => () => void;
+  /** v2: show a staged Pending replacement/conflict bound to its exact base revision. */
+  onV2Conflict?: (input: {
+    conflict: MemoryV2PendingConflict;
+    onResolve: (decision: "replace" | "keep_existing") => Promise<boolean>;
+  }) => () => void;
+  /** v2: tell the person how many extra pending changes were left out past the 24-question cap. */
+  onV2ConflictOverflow?: (leftOutCount: number) => void;
   /** v2: the owner asked One to forget something, and this is what became of it. */
   onV2Removal?: (result: MemoryRemovalResult) => Promise<void>;
   /** v2: a clear request to forget is being carried out in this chat. Returns what ends it. */
@@ -305,6 +332,167 @@ export function createChatMemoryRuntime(deps: {
   const promisedRetries = new Set<string>();
   /** Removals the chat shows as running, until the owner is told or nothing more will be said. */
   const shownRemovals = new Set<{ conversationId: string; end: () => void; reporting: boolean }>();
+  const shownConflicts = new Map<string, () => void>();
+  function dropShownConflicts(filter?: (id: string) => boolean): void {
+    for (const [id, dismiss] of [...shownConflicts.entries()]) {
+      if (!filter || filter(id)) {
+        shownConflicts.delete(id);
+        if (typeof dismiss === "function") dismiss();
+      }
+    }
+  }
+  function surfaceConflict(conflict: MemoryV2PendingConflict): void {
+    if (!deps.onV2Conflict || !current() || shownConflicts.has(conflict.id)) return;
+    const dismiss = deps.onV2Conflict({
+      conflict,
+      onResolve: async (decision) => {
+        const res = await resolvePendingConflict(conflict.id, decision);
+        return res.ok;
+      },
+    });
+    shownConflicts.set(conflict.id, dismiss);
+  }
+  async function stagePendingConflicts(
+    incoming: readonly MemoryV2PendingConflict[],
+    ownerUserId: string,
+    extraLeftOut = 0,
+  ): Promise<void> {
+    if (!incoming.length && extraLeftOut <= 0) return;
+    const normalized = incoming.map((c) => ({ ...c, ownerUserId: c.ownerUserId ?? ownerUserId }));
+    let totalLeftOut = Math.max(0, extraLeftOut);
+    let keptIncoming: MemoryV2PendingConflict[] = [];
+    if (normalized.length > 0) {
+      await enqueue(async () => {
+        const existing = pending.conflicts ?? [];
+        const byId = new Map(existing.map((c) => [c.id, c]));
+        for (const c of normalized) byId.set(c.id, c);
+        const all = [...byId.values()];
+        if (all.length > 24) {
+          totalLeftOut += all.length - 24;
+        }
+        pending.conflicts = all.slice(0, 24);
+        const keptIds = new Set(pending.conflicts.map((c) => c.id));
+        keptIncoming = normalized.filter((c) => keptIds.has(c.id));
+        await writePending();
+      });
+      for (const c of keptIncoming) surfaceConflict(c);
+    }
+    if (totalLeftOut > 0 && current()) {
+      deps.onV2ConflictOverflow?.(totalLeftOut);
+    }
+  }
+  function purgeConflictsOnForget(previousMarkdown: string, nextMarkdown: string): void {
+    const prevLines = new Set(previousMarkdown.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("<!--")));
+    const nextLines = new Set(nextMarkdown.split("\n").map((l) => l.trim()));
+    const goneTombstones = [...prevLines].filter((l) => !nextLines.has(l)).map((l) => memoryFactTombstoneId(l));
+    if (goneTombstones.length > 0) {
+      pending.forgottenTombstones = [...new Set([...(pending.forgottenTombstones ?? []), ...goneTombstones])].slice(-128);
+    }
+    const tombstoneSet = new Set(pending.forgottenTombstones ?? []);
+    const before = pending.conflicts ?? [];
+    // Purge ONLY when the conflict's own page was removed or its own existing/proposed statement was forgotten;
+    // forgetting an unrelated sibling statement on the same surviving page never drops unrelated Pending questions.
+    const kept = before.filter((c) => {
+      const pageRemoved = !readMemoryV2Page(nextMarkdown, c.page);
+      const drop =
+        pageRemoved ||
+        tombstoneSet.has(memoryFactTombstoneId(c.existing)) ||
+        tombstoneSet.has(memoryFactTombstoneId(c.proposed));
+      if (drop) dropShownConflicts((id) => id === c.id);
+      return !drop;
+    });
+    if (kept.length !== before.length) pending.conflicts = kept;
+  }
+  async function resolvePendingConflict(
+    conflictId: string,
+    decision: "replace" | "keep_existing",
+  ): Promise<{ ok: true; applied: boolean } | { ok: false; reason: string }> {
+    const session = activeSession();
+    if (!session) return { ok: false, reason: "no_session" };
+    await enqueue(initialize);
+    const conflict = (pending.conflicts ?? []).find((c) => c.id === conflictId);
+    if (!conflict) return { ok: false, reason: "conflict_not_found" };
+    if (conflict.ownerUserId && conflict.ownerUserId !== session.userId) {
+      return { ok: false, reason: "wrong_owner" };
+    }
+    const memory = await enqueue(() => loadMemory(true));
+    const resolved = applyPendingMemoryConflictResolution({
+      currentMarkdown: memory.markdown,
+      conflict,
+      decision,
+      ownerUserId: session.userId,
+      forgottenTombstones: pending.forgottenTombstones,
+    });
+    if (!resolved.ok) {
+      if (resolved.reason === "stale_revision" && decision === "replace") {
+        // Target statement changed in place: never overwrite silently; ask again with the current line when identifiable.
+        const refreshed = refreshStalePendingConflict({
+          currentMarkdown: memory.markdown,
+          conflict,
+          forgottenTombstones: pending.forgottenTombstones,
+        });
+        dropShownConflicts((id) => id === conflictId);
+        await enqueue(async () => {
+          const rest = (pending.conflicts ?? []).filter((c) => c.id !== conflictId);
+          pending.conflicts = refreshed ? [...rest.filter((c) => c.id !== refreshed.id), refreshed].slice(-24) : rest;
+          await writePending();
+        });
+        if (refreshed) surfaceConflict(refreshed);
+        return { ok: false, reason: resolved.reason };
+      }
+      // Remove only when permanently obsolete (forgotten, missing page, or obsolete stale keep_existing);
+      // never mutate memory and never discard a conflict due to transient save failures.
+      if (resolved.reason === "forgotten_statement" || resolved.reason === "page_missing" || resolved.reason === "stale_revision") {
+        dropShownConflicts((id) => id === conflictId);
+        await enqueue(async () => {
+          pending.conflicts = (pending.conflicts ?? []).filter((c) => c.id !== conflictId);
+          await writePending();
+        });
+      }
+      return { ok: false, reason: resolved.reason };
+    }
+    if (decision === "keep_existing" || resolved.markdown === memory.markdown) {
+      dropShownConflicts((id) => id === conflictId);
+      await enqueue(async () => {
+        pending.conflicts = (pending.conflicts ?? []).filter((c) => c.id !== conflictId);
+        await writePending();
+      });
+      return { ok: true, applied: false };
+    }
+    const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
+    const committed = await commitMemory("edit", 1, {
+      ...session,
+      markdown: resolved.markdown,
+      expectedMarkdown: memory.markdown,
+      expectedPersisted: memory.persisted,
+      expectedCheckpoint: checkpoint,
+      checkpoint,
+      revisionReason: "owner_pending_conflict_resolved",
+      forget: false,
+      confirmation: { confirmedByUser: true, surface: "web", source: "pkm_memory_edited_button" },
+      beforeEffect: assertCurrent,
+    });
+    if (!committed.success || committed.conflict) {
+      // Save failed or raced: KEEP the question in both in-memory and durable Pending so the answer is never lost!
+      return { ok: false, reason: committed.conflict ? "stale_revision" : (committed.message ?? "save_failed") };
+    }
+    // Remove Pending ONLY AFTER the save succeeded!
+    dropShownConflicts((id) => id === conflictId);
+    await enqueue(async () => {
+      pending.conflicts = (pending.conflicts ?? []).filter((c) => c.id !== conflictId);
+      await writePending();
+    });
+    await deps.onV2Saved?.({
+      previousMarkdown: memory.markdown,
+      markdown: resolved.markdown,
+      changedPages: [conflict.page],
+      surface: "chat",
+      reviewed: true,
+    }).catch(() => undefined);
+    return { ok: true, applied: true };
+  }
+  const peekPendingConflicts = (): readonly MemoryV2PendingConflict[] =>
+    (pending.conflicts ?? []).map((c) => ({ ...c }));
   let rewriteAbort: AbortController | null = null;
   let inFlightConversations = new Set<string>();
   let runningReason: ChatMemoryTrigger = "idle";
@@ -314,7 +502,17 @@ export function createChatMemoryRuntime(deps: {
   /** Deletion invalidates the current attempt even if the same words are registered again. */
   const deletedSources = new Set<string>();
   /** The change on screen waiting for the owner. Its messages stay in the encrypted queue. */
-  let held: { ids: Set<string>; base: string; markdown: string; changedPages: readonly string[]; approved: boolean; dismiss: () => void } | null = null;
+  let held: {
+    ids: Set<string>;
+    base: string;
+    markdown: string;
+    changedPages: readonly string[];
+    removalPages: readonly string[];
+    pendingConflicts: readonly MemoryV2PendingConflict[];
+    pendingOverflowCount: number;
+    approved: boolean;
+    dismiss: () => void;
+  } | null = null;
   const isHeld = (message: ChatMemoryMessage) => held !== null && !held.approved && held.ids.has(key(message));
   const dropHeld = () => { const { dismiss } = held ?? {}; held = null; dismiss?.(); };
 
@@ -376,6 +574,17 @@ export function createChatMemoryRuntime(deps: {
         !Array.isArray(value.withdrawn) || !Number.isSafeInteger(value.editGeneration))
         throw new Error("Encrypted memory checkpoint is invalid.");
       pending = value;
+      // Scrub any legacy verbatim forgottenStatements hydrated from earlier checkpoints into non-reversible tombstones.
+      const legacyRecord = pending as unknown as Record<string, unknown>;
+      if (Array.isArray(legacyRecord.forgottenStatements)) {
+        const migrated = legacyRecord.forgottenStatements
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => memoryFactTombstoneId(item));
+        if (migrated.length > 0) {
+          pending.forgottenTombstones = [...new Set([...(pending.forgottenTombstones ?? []), ...migrated])].slice(-128);
+        }
+        delete legacyRecord.forgottenStatements;
+      }
       if (withdrawnConversations.size > 0) {
         const removed = pending.messages.filter(m => withdrawnConversations.has(m.conversationId));
         if (removed.length > 0) {
@@ -386,6 +595,45 @@ export function createChatMemoryRuntime(deps: {
       version = { generation: stored.generation, revision: stored.revision };
     } else version = await SecureDurableResourceService.version(session.userId, RESOURCE);
     loaded = true;
+    // Validate durable Pending conflicts against the live memory document & editGeneration BEFORE
+    // surfacing any UI card: drop any stored question whose exact line/hash is gone.
+    if ((pending.conflicts ?? []).length > 0) {
+      const currentMem = await loadMemory(false).catch(() => null);
+      if (currentMem && isMemoryV2Markdown(currentMem.markdown)) {
+        const reconciledEdit = reconcile(currentMem.chatMemoryCheckpoint ?? emptyCheckpoint());
+        const nextConflicts: MemoryV2PendingConflict[] = [];
+        let conflictsChanged = false;
+        for (const conflict of pending.conflicts ?? []) {
+          if (conflict.ownerUserId && conflict.ownerUserId !== session.userId) {
+            nextConflicts.push(conflict);
+            continue;
+          }
+          const valid = applyPendingMemoryConflictResolution({
+            currentMarkdown: currentMem.markdown,
+            conflict,
+            decision: "keep_existing",
+            ownerUserId: session.userId,
+            forgottenTombstones: pending.forgottenTombstones,
+          });
+          if (valid.ok) {
+            nextConflicts.push(conflict);
+          } else {
+            conflictsChanged = true;
+          }
+        }
+        if (conflictsChanged) {
+          pending.conflicts = nextConflicts.slice(0, 24);
+        }
+        if (conflictsChanged || reconciledEdit) {
+          await writePending().catch(() => undefined);
+        }
+      }
+    }
+    for (const conflict of pending.conflicts ?? []) {
+      if (!conflict.ownerUserId || conflict.ownerUserId === session.userId) {
+        surfaceConflict(conflict);
+      }
+    }
     if (pending.messages.length > 0 && !timer && !running) {
       if (pending.messages.some(isImmediateMutation)) {
         void trigger("remember").catch(() => undefined);
@@ -582,7 +830,7 @@ export function createChatMemoryRuntime(deps: {
    * save as chat consolidation. No chat reply is produced.
    */
   async function applyOwnerInstruction(input: { mode: "edit" | "import"; text: string; fileName?: string; signal?: AbortSignal }):
-    Promise<{ ok: true; changedPages: string[]; restoredPages: string[] } | { ok: false; reason: string }> {
+    Promise<{ ok: true; changedPages: string[]; restoredPages: string[]; pendingConflicts?: MemoryV2PendingConflict[]; pendingOverflowCount?: number } | { ok: false; reason: string }> {
     if ((await resolveFormat()) !== "v2") return { ok: false, reason: "unsupported_memory_format" };
     if (hasWikiCredential(input.text) || (input.fileName && hasWikiCredential(input.fileName))) {
       recordMemoryCheck(input.mode, 1, "rejected");
@@ -612,22 +860,51 @@ export function createChatMemoryRuntime(deps: {
         return { ok: false, reason: INVALID_MEMORY_DATE };
       }
       const { restoredPages } = verdict;
-      if (!verdict.changedPages.length) return { ok: true, changedPages: [], restoredPages };
-      const { markdown, changedPages } = shortIndex(verdict, input.mode === "import" ? currentMarkdown : undefined);
+      const mergedConflicts: MemoryV2PendingConflict[] = [
+        ...(proposed?.pendingConflicts ?? []),
+        ...(verdict.pendingConflicts ?? []),
+      ];
+      const mergedOverflow = (proposed?.pendingOverflowCount ?? 0) + (verdict.pendingOverflowCount ?? 0);
       const session = activeSession();
       if (!session) throw new DOMException("Memory session changed.", "AbortError");
+      if (mergedConflicts.length > 0 || mergedOverflow > 0) {
+        await stagePendingConflicts(mergedConflicts, session.userId, mergedOverflow);
+      }
+      if (!verdict.changedPages.length) {
+        return {
+          ok: true,
+          changedPages: [],
+          restoredPages,
+          ...(mergedConflicts.length > 0 ? { pendingConflicts: mergedConflicts } : {}),
+          ...(mergedOverflow > 0 ? { pendingOverflowCount: mergedOverflow } : {}),
+        };
+      }
+      const { markdown, changedPages } = shortIndex(verdict, input.mode === "import" ? currentMarkdown : undefined);
       const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
       const result = await commitMemory(input.mode, 1, { ...session, markdown,
         ...(input.mode === "import" ? { upload: { name: input.fileName?.trim() || "Uploaded file", text } } : {}),
         expectedMarkdown: memory.markdown, expectedPersisted: memory.persisted,
         expectedCheckpoint: checkpoint, checkpoint, revisionReason: `owner_${input.mode}`,
+        forget: verdict.removalPages.length > 0,
         confirmation: { confirmedByUser: true, surface: "web", source: "pkm_memory_edited_button" },
         beforeEffect: assertCurrent });
       await assertCurrent();
       if (result.conflict) continue;
       if (!result.success) return { ok: false, reason: result.message ?? "save_failed" };
+      if (verdict.removalPages.length > 0) {
+        await enqueue(async () => {
+          purgeConflictsOnForget(currentMarkdown, markdown);
+          await writePending();
+        });
+      }
       await deps.onV2Saved?.({ previousMarkdown: currentMarkdown, markdown, changedPages, surface: "web" }).catch(() => undefined);
-      return { ok: true, changedPages, restoredPages };
+      return {
+        ok: true,
+        changedPages,
+        restoredPages,
+        ...(mergedConflicts.length > 0 ? { pendingConflicts: mergedConflicts } : {}),
+        ...(mergedOverflow > 0 ? { pendingOverflowCount: mergedOverflow } : {}),
+      };
     }
     return { ok: false, reason: "conflict" };
   }
@@ -675,9 +952,27 @@ export function createChatMemoryRuntime(deps: {
   }
 
   /** Set a change aside for the owner to answer. Nothing waits for it: chat and "remember" go on. */
-  function hold(messages: readonly ChatMemoryMessage[], base: string, markdown: string, changedPages: readonly string[]): void {
+  function hold(
+    messages: readonly ChatMemoryMessage[],
+    base: string,
+    markdown: string,
+    changedPages: readonly string[],
+    removalPages: readonly string[],
+    pendingConflicts: readonly MemoryV2PendingConflict[],
+    pendingOverflowCount = 0,
+  ): void {
     dropHeld();
-    const mine: NonNullable<typeof held> = { ids: new Set(messages.map(key)), base, markdown, changedPages, approved: false, dismiss: () => undefined };
+    const mine: NonNullable<typeof held> = {
+      ids: new Set(messages.map(key)),
+      base,
+      markdown,
+      changedPages,
+      removalPages,
+      pendingConflicts,
+      pendingOverflowCount,
+      approved: false,
+      dismiss: () => undefined,
+    };
     held = mine;
     mine.dismiss = deps.onV2Held!({ previousMarkdown: base, markdown, answer: (save) => {
       if (held !== mine || mine.approved || !current()) return;
@@ -809,8 +1104,15 @@ export function createChatMemoryRuntime(deps: {
       let nextMarkdown = proposed.markdown;
       let changedPages: readonly string[] = [];
       let removalPages: readonly string[] = [];
+      let stagedPendingConflicts: MemoryV2PendingConflict[] = [...(proposed.pendingConflicts ?? [])];
+      let stagedPendingOverflow = proposed.pendingOverflowCount ?? 0;
       let dropped: string | null = null;
-      if (agreed) changedPages = agreed.changedPages;
+      if (agreed) {
+        changedPages = agreed.changedPages;
+        removalPages = agreed.removalPages;
+        stagedPendingConflicts = [...agreed.pendingConflicts];
+        stagedPendingOverflow = agreed.pendingOverflowCount;
+      }
       else if (format === "v2") {
         const verdict = validateMemoryV2Rewrite({ previous: currentMarkdown, proposed: proposed.markdown, mode: "chat",
           ownerRequests: proposed.ownerRequests,
@@ -832,13 +1134,19 @@ export function createChatMemoryRuntime(deps: {
           nextMarkdown = currentMarkdown;
           dropped = "invalid_date";
         } else {
+          if (verdict.pendingConflicts?.length) {
+            stagedPendingConflicts = [...stagedPendingConflicts, ...verdict.pendingConflicts];
+          }
+          if (verdict.pendingOverflowCount) {
+            stagedPendingOverflow += verdict.pendingOverflowCount;
+          }
           ({ markdown: nextMarkdown, changedPages } = shortIndex(verdict, currentMarkdown));
           removalPages = verdict.removalPages;
           if (deps.onV2Held && deps.askBeforeSaving?.() && nextMarkdown.trim() !== currentMarkdown.trim() &&
             !snapshot.messages.every(asksExplicitly)) {
             // The owner answered the earlier question while this was being prepared; act on that first.
             if (snapshot.shown && (held !== snapshot.shown || snapshot.shown.approved)) continue;
-            hold(snapshot.messages, currentMarkdown, nextMarkdown, changedPages);
+            hold(snapshot.messages, currentMarkdown, nextMarkdown, changedPages, removalPages, stagedPendingConflicts, stagedPendingOverflow);
             recordMemoryCheck("chat", snapshot.messages.length, "held");
             return false;
           }
@@ -857,6 +1165,7 @@ export function createChatMemoryRuntime(deps: {
       const result = await commitMemory("chat", snapshot.messages.length, { ...session, markdown: nextMarkdown,
         expectedMarkdown: snapshot.memory.markdown, expectedPersisted: snapshot.memory.persisted,
         expectedCheckpoint: snapshot.checkpoint, checkpoint, revisionReason: `chat_${reason}`,
+        forget: String(reason).includes("forget") || removalPages.length > 0,
         confirmation: { authorizationMode: "product_default_auto_save_policy", surface: "chat",
           source: "agent_chat_product_default_auto_save", autoSavePolicyVersion: 1,
           productDefaultEffectiveAt: AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT },
@@ -909,9 +1218,15 @@ export function createChatMemoryRuntime(deps: {
           // Optional Personal Wiki mirror must never fail classic chat memory consolidation.
         }
       }
+      if (format === "v2" && (stagedPendingConflicts.length > 0 || stagedPendingOverflow > 0) && !dropped) {
+        await stagePendingConflicts(stagedPendingConflicts, session.userId, stagedPendingOverflow);
+      }
       await enqueue(async () => {
         const latest = await loadMemory(true);
         reconcile(latest.chatMemoryCheckpoint ?? emptyCheckpoint());
+        if (format === "v2" && (String(reason).includes("forget") || removalPages.length > 0)) {
+          purgeConflictsOnForget(currentMarkdown, nextMarkdown);
+        }
         await writePending();
       });
       // Bounded prefixes drain without another UI or timer trigger.
@@ -1065,6 +1380,7 @@ export function createChatMemoryRuntime(deps: {
   function clear(): void {
     disposed = true;
     dropHeld();
+    dropShownConflicts();
     endShownRemovals();
     rewriteAbort?.abort(); rewriteAbort = null;
     inFlightConversations = new Set();
@@ -1074,7 +1390,7 @@ export function createChatMemoryRuntime(deps: {
     cancelIdle();
     bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
-  return { registerSnapshot, trackRegistration, withdrawConversation, withdrawSources, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
+  return { registerSnapshot, trackRegistration, withdrawConversation, withdrawSources, peekPendingMessages, peekPendingConflicts, resolvePendingConflict, recordUsage, trigger, activity: () => scheduleIdle(), clear,
     // Edits and imports compile outside the chat writer. Register the whole
     // operation before its first async continuation, without serializing it
     // behind its own queue work.

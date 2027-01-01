@@ -48,14 +48,26 @@ function formatPendingChatTurns(
  * unconsolidated recent-chat turns from sibling chats, today's activity, then
  * the LIVE MIRROR FACTS block, which the backend requires to stay last.
  */
-export function composeAgentPkmContext(params: {
+/** Unicode code-point count matching Python `len(str)` (unlike UTF-16 `.length` on emoji). */
+function codePointLength(value: string): number {
+  let count = 0;
+  for (const _cp of value) count += 1;
+  return count;
+}
+
+export function composeAgentPkmContextWithBoundary(params: {
   receipt: string;
   memory: string;
   events: readonly LiveActivityEvent[];
   now: number;
   pendingTurns?: readonly PendingChatContextTurn[];
-}): string | undefined {
-  const { soul, mirror } = splitLiveMirror(params.memory);
+  /** Explicit Live Mirror packet kept structurally separate from raw memory text (never scanned via lastIndexOf). */
+  liveMirror?: string;
+}): { text: string | undefined; memoryEnd: number | undefined } {
+  const { soul, mirror } =
+    params.liveMirror !== undefined
+      ? { soul: params.memory.trimEnd(), mirror: params.liveMirror }
+      : splitLiveMirror(params.memory);
   const fixed = [params.receipt, soul, mirror].filter(Boolean);
   let room = CONSENTED_MEMORY_MAX_CHARS - fixed.join(SEPARATOR).length - (fixed.length ? SEPARATOR.length : 0);
   const pendingBlock = room > 0 ? formatPendingChatTurns(params.pendingTurns, room) : "";
@@ -63,5 +75,17 @@ export function composeAgentPkmContext(params: {
     room -= pendingBlock.length + SEPARATOR.length;
   }
   const activity = room > 0 ? liveActivityAgentPacket(params.events, params.now, { maxChars: room }) : "";
-  return [params.receipt, soul, pendingBlock, activity, mirror].filter(Boolean).join(SEPARATOR) || undefined;
+  const text = [params.receipt, soul, pendingBlock, activity, mirror].filter(Boolean).join(SEPARATOR) || undefined;
+  const memoryEnd = soul ? codePointLength([params.receipt, soul].filter(Boolean).join(SEPARATOR)) : undefined;
+  return { text, memoryEnd };
+}
+
+export function composeAgentPkmContext(params: {
+  receipt: string;
+  memory: string;
+  events: readonly LiveActivityEvent[];
+  now: number;
+  pendingTurns?: readonly PendingChatContextTurn[];
+}): string | undefined {
+  return composeAgentPkmContextWithBoundary(params).text;
 }

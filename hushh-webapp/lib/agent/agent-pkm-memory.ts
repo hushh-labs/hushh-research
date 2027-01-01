@@ -156,6 +156,10 @@ export type AgentPkmContext = {
   communicationPreferences?: OwnerStyleSettings;
   /** Live Mirror packet counts for debug and telemetry. Never its text. */
   liveMirror?: { shownFacts: number; omittedFacts: number };
+  /** Exact structured Live Mirror block appended to `text`, kept separate from untrusted memory pages. */
+  liveMirrorText?: string;
+  /** Page sensitivity snapshot captured atomically alongside `text`. */
+  pageSensitivity?: Record<string, "private" | "standard">;
 };
 
 export type AgentPkmSaveResult = {
@@ -1140,6 +1144,7 @@ function withLiveMirrorFacts(userId: string, vaultEpoch: number, context: AgentP
     ...context,
     text: appendLiveMirrorPacket(context.text, packet.text),
     liveMirror: { shownFacts: packet.shownFacts, omittedFacts: packet.omittedFacts },
+    ...(packet.text ? { liveMirrorText: packet.text } : {}),
   };
 }
 

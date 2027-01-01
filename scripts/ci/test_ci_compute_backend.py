@@ -1063,16 +1063,16 @@ class IdempotencyKey(unittest.TestCase):
     def test_only_env_shaping_needs_enter_the_key(self):
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["integration-check"]),
-            [("preflight-gate", "document")],
+            [("preflight-gate", "document"), ("preflight-gate", "queue_base")],
         )
         # The owner route widens the unit selection; Cloud Build lanes receive it too.
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["web-full-suite-check"]),
-            [("preflight-gate", "unit_selection")],
+            [("preflight-gate", "queue_base"), ("preflight-gate", "unit_selection")],
         )
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["web-core-check"]),
-            [("preflight-gate", "web_core_fast_dev_pr")],
+            [("preflight-gate", "queue_base"), ("preflight-gate", "web_core_fast_dev_pr")],
         )
 
     def test_tags_are_valid_and_carry_cancellation_handles(self):

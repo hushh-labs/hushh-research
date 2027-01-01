@@ -2,7 +2,7 @@ import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { canonicalJson, OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
-import { agentChatRequest, ownerPodRequest } from "@/lib/services/pod-app-access";
+import { agentChatRequest, isOwnerPodRoute, ownerPodRequest } from "@/lib/services/pod-app-access";
 import { requestPkmMemoryPreparation } from "@/lib/agent/agent-pkm-memory-preparation";
 import { canonical, openAsAgent } from "../lib/one/open-ai-selection";
 import { RECEIPT_TOOL_DECLARATIONS } from "@/lib/mail/receipt-analysis";
@@ -232,6 +232,22 @@ it("writes the memory copy only from the owner's app session", async () => {
   expect(fetch).toHaveBeenCalledOnce();
   await exchange("1");
   expect(fetch.mock.calls[1]?.[0]).toContain("memory/document?pending_facts=1");
+
+  // Read-only capability check: exact owner app GET with pod.config, no query, no body.
+  expect(isOwnerPodRoute("memory/document/capabilities")).toBe(true);
+  expect(isOwnerPodRoute("memory/document/capabilities/extra")).toBe(false);
+  await expect(ownerPodRequest("memory/document/capabilities/extra", { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+  await expect(ownerPodRequest("memory/document/capabilities?x=1", { method: "GET" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  await expect(ownerPodRequest("memory/document/capabilities", { method: "POST" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  await expect(ownerPodRequest("memory/document/capabilities", { method: "PUT", body: "{}" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  await expect(ownerPodRequest("memory/document/capabilities", { method: "GET", body: "{}" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  Object.assign(connection.session, { role: "device", scopes: ["pod.config"] });
+  await expect(ownerPodRequest("memory/document/capabilities", { method: "GET" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  Object.assign(connection.session, { role: "app", scopes: ["pkm.read"] });
+  await expect(ownerPodRequest("memory/document/capabilities", { method: "GET" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  Object.assign(connection.session, { role: "app", scopes: ["pod.config"] });
+  await ownerPodRequest("memory/document/capabilities", { method: "GET" }, ports);
+  expect(fetch.mock.calls.at(-1)?.[0]).toContain("memory/document/capabilities");
 });
 
 it("delivers a Plaid result only to the admitted Dev/UAT Chat Pod with the original app scope", async () => {

@@ -9,7 +9,14 @@ FROM eclipse-temurin:21-jdk-noble AS temurin
 FROM mirror.gcr.io/library/ubuntu:24.04
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 COPY cloudbuild-lane-bootstrap.sh /usr/local/bin/ci-bootstrap
-RUN bash /usr/local/bin/ci-bootstrap --install-base && rm -rf /var/lib/apt/lists/*
+RUN bash /usr/local/bin/ci-bootstrap --install-base && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+        postgresql-16 libpq-dev postgresql-16-pgvector=0.6.0-1 && \
+    if [[ -d /etc/postgresql/16/main ]]; then pg_dropcluster --stop 16 main; fi && \
+    if [[ ! -x /usr/lib/postgresql/16/bin/pg_config ]]; then \
+        ln -s "$(dpkg-divert --truename /usr/bin/pg_config)" /usr/lib/postgresql/16/bin/pg_config; \
+    fi && \
+    rm -rf /var/lib/apt/lists/*
 
 # Keep the lane's system Python (with PyYAML) and root entrypoint intact.
 WORKDIR /home/runner
@@ -21,6 +28,10 @@ COPY --from=uv --chown=runner:runner /uv /uvx hostedtoolcache/uv/0.10.10/
 COPY --from=temurin --chown=runner:runner /opt/java/openjdk/ hostedtoolcache/Java_Temurin-Hotspot_jdk/21/x64/
 COPY --chown=runner:runner gradle-wrapper.jar gradle-wrapper.properties /tmp/wrapper/
 USER runner
+RUN bin=/usr/lib/postgresql/16/bin && \
+    test "$("$bin/pg_config" --bindir)" = "$bin" && \
+    test -x "$bin/initdb" && test -x "$bin/pg_ctl" && \
+    test -f /usr/share/postgresql/16/extension/vector.control
 RUN ln -s uv/0.10.10 hostedtoolcache/uv-bootstrap && \
     UV_PYTHON_INSTALL_DIR="$PWD/hostedtoolcache/python" hostedtoolcache/uv-bootstrap/uv python install 3.13
 

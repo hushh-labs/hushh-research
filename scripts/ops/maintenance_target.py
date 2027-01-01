@@ -64,8 +64,17 @@ PRODUCTION = Target(
             "drive-work-sharing-prod",
         }
     ),
-    frozenset(),
-    frozenset(),
+    frozenset(
+        {
+            "drive-work-drain-prod",
+            "drive-work-suggestions-prod",
+            "drive-work-sharing-prod",
+            "account-deletion-cleanup-production",
+            "protected-configuration-health",
+            "gmail-personal-information-request-monitor-production",
+        }
+    ),
+    frozenset({"hussh-sandbox-schedules"}),
     None,
     "production",
     True,

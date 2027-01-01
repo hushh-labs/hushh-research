@@ -123,3 +123,26 @@ describe("formatting", () => {
     expect(websiteName("https://www.netflix.com")).toBe("netflix.com");
   });
 });
+
+describe("the save card's website", () => {
+  it("turns a bare site name into a real address, and keeps a full address", async () => {
+    const { suggestedWebsite } = await import("@/lib/secrets/login-share");
+    expect(suggestedWebsite("instagram")).toBe("instagram.com");
+    expect(suggestedWebsite("Instagram")).toBe("instagram.com");
+    expect(suggestedWebsite("netflix.com")).toBe("netflix.com");
+    expect(suggestedWebsite("https://accounts.google.com")).toBe("https://accounts.google.com");
+    expect(suggestedWebsite("my bank")).toBe("my bank");
+    expect(suggestedWebsite("")).toBe("");
+  });
+
+  it("says why a login can't be saved yet, and what to do", async () => {
+    const { loginSaveBlocker } = await import("@/lib/secrets/login-share");
+    const ok = { website: "instagram.com", username: "", password: "pw-1234" };
+    expect(loginSaveBlocker(ok)).toBeNull();
+    expect(loginSaveBlocker({ ...ok, website: "" })).toBe("Add the website, like netflix.com.");
+    expect(loginSaveBlocker({ ...ok, website: "instagram" })).toBe("Use the full website, like instagram.com.");
+    expect(loginSaveBlocker({ ...ok, website: "my bank" })).toBe("Use the full website, like netflix.com.");
+    expect(loginSaveBlocker({ ...ok, website: "http://instagram.com" })).toBe("Use the secure https:// address.");
+    expect(loginSaveBlocker({ ...ok, password: "" })).toBe("Add the password.");
+  });
+});
