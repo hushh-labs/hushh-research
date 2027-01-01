@@ -233,7 +233,7 @@ _TYPED_SHARE_FLOW = (
     "the app shows interactive Connections / Circle private sharing options AND accepts typed replies. "
     "For 'share with family' or 'share my location with family', immediately propose share_live "
     "with circles=['Family'] so the app resolves and reviews the private Family Circle first. "
-    "If Family is missing, empty, or ambiguous, ask privately — NEVER convert to or offer a "
+    "If Family is missing, empty, or ambiguous, ask privately; NEVER convert to or offer a "
     "public link as a fallback. "
     "Accept a connection or Circle name in Chat. "
     "For a recipient reply, including a bare name, propose share_live in that turn "
@@ -1037,43 +1037,15 @@ def _sibling_share_duration_hours(tool_context: Any) -> float | None:
     return None
 
 
-def _has_private_share_continuation(tool_context: Any) -> bool:
-    """Whether the active Location continuation belongs to a private share flow."""
-    state = getattr(tool_context, "state", None)
-    if state is None:
-        return False
-    card = state.get(STATE_LOCATION_CHAT_CONTINUATION)
-    if not isinstance(card, dict):
-        return False
-    if card.get("explicitPublicLinkRequested") is True:
-        return False
-    return card.get("action") in _PRIVATE_SHARE_FAMILY and card.get("step") in {
-        "visibility",
-        "audience",
-        "duration",
-        "review",
-    }
-
-
 def _resolve_location_proposal_affordances(
     intent: LocationChatIntent,
     *,
-    tool_context: Any,
     explicit_public_link_requested: bool | None,
 ) -> tuple[bool, dict[str, Any]]:
     """Compute typed card affordances for a Location proposal via Core Capability Contract."""
-    if intent.action == "share_public":
-        if explicit_public_link_requested is True:
-            explicit_public = True
-        elif explicit_public_link_requested is False:
-            explicit_public = False
-        else:
-            # A direct share_public call with no conflicting private-share continuation
-            # represents an explicit public-link request; continuing from a private share
-            # (such as Family) without explicit_public_link_requested=True fails closed.
-            explicit_public = not _has_private_share_continuation(tool_context)
-    else:
-        explicit_public = False
+    # Fail closed: a public location link is ONLY permitted when the caller explicitly
+    # affirms explicit_public_link_requested=True. Omitted (None) or False ALWAYS refuses.
+    explicit_public = intent.action == "share_public" and explicit_public_link_requested is True
 
     resolved: set[str] = set()
     if intent.people or intent.circles or (intent.action == "share_public" and explicit_public):
@@ -1089,16 +1061,20 @@ def _resolve_location_proposal_affordances(
         resolved.add("recipient")
 
     capability = resolve_tool_capability(TOOL_NAME, action=intent.action)
+    staged_dispatch_state = getattr(DispatchState, "NOT_ATTEMPTED", DispatchState.HELD)
     affordances = resolve_card_affordances(
         capability,
         SettledExecutionState(
-            dispatch_state=DispatchState.HELD,
+            dispatch_state=staged_dispatch_state,
             explicit_public_link_requested=explicit_public,
             resolved_clarifications=frozenset(resolved),
             executed=False,
         ),
     )
-    return affordances.allow_public_link, affordances.to_dict()
+    affordances_payload = affordances.to_dict()
+    if affordances_payload.get("status_message") is None:
+        affordances_payload.pop("status_message", None)
+    return affordances.allow_public_link, affordances_payload
 
 
 def propose_location_action(
@@ -1150,6 +1126,8 @@ def propose_location_action(
     check_in, nearby_check_in, checkout_nearby, view_self, sharing_history, forget_location_history,
     set_geofence, manage_geofences, block_location_peer, refer_location_share, and stop_viewing.
     People and Circles are names as given, not IDs. Supply duration_hours as a number only when stated.
+    Use share_public ONLY when the owner explicitly asks for a public link by name, and ALWAYS pass
+    explicit_public_link_requested=True (omitting it or passing False fails closed).
     For list direction use incoming, outgoing, or all. Use share_mode='static_pin' for a one-time
     static pin or 'task_bound' for driver/delivery/driving tasks (with auto_stop_on_arrival=True to
     auto-stop on destination arrival). Use precision='city'|'approximate'|'precise' for per-share
@@ -1427,7 +1405,6 @@ def propose_location_action(
         return {"status": "invalid_proposal", "message": hint}
     allow_public_link, affordances_payload = _resolve_location_proposal_affordances(
         intent,
-        tool_context=tool_context,
         explicit_public_link_requested=explicit_public_link_requested,
     )
     if intent.action == "share_public" and not allow_public_link:

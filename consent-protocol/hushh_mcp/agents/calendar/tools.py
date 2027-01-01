@@ -5295,7 +5295,7 @@ async def calendar_invitations(
             affordances = resolve_card_affordances(
                 resolve_tool_capability("open_calendar_invitation"),
                 SettledExecutionState(
-                    dispatch_state=DispatchState.HELD,
+                    dispatch_state=getattr(DispatchState, "NOT_ATTEMPTED", DispatchState.HELD),
                     resolved_clarifications=(
                         frozenset({"target_event", "response_status"}) if asked else frozenset()
                     ),

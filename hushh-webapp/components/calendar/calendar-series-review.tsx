@@ -99,7 +99,7 @@ function SignedReview({
     if ((Object.hasOwn(past, receipt.status) || receipt.status === "needsAction") &&
         receipt.attempt >= (known?.attempt ?? 0)) results[receipt.ref] = receipt;
   }
-  type RowDraft = { response?: Decision; scope?: Scope; note?: string };
+  type RowDraft = { response?: Decision | null; scope?: Scope; note?: string };
   const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
   const [focus, setFocus] = useState(review.focus);
   const [error, setError] = useState("");
@@ -137,7 +137,11 @@ function SignedReview({
     const isAskedRow = askedSet.has(row.ref) && Boolean(row.decision);
     const draft = drafts[row.ref];
     const selectedResponse: Decision | undefined =
-      draft?.response ?? (isAskedRow ? row.decision : undefined);
+      draft && "response" in draft
+        ? (draft.response ?? undefined)
+        : isAskedRow
+          ? row.decision
+          : undefined;
     // Never default a recurring invitation to whole-series: default to "instance" unless
     // explicitly bound in `asked` or explicitly tapped by the owner.
     const requestedScope: Scope | undefined = draft?.scope ?? (isAskedRow ? row.scope : undefined);
@@ -318,7 +322,13 @@ function SignedReview({
             ) : (
               r.canAct && (
                 <>
-                  <span className={styles.advice}>
+                  <span
+                    className={
+                      r.chosen && r.selectedResponse
+                        ? styles.advice
+                        : `${styles.suggested} text-foreground`
+                    }
+                  >
                     {r.chosen && r.selectedResponse
                       ? `${labels[r.selectedResponse]} · ${scopes[r.scope]}`
                       : r.advisoryDecision
@@ -458,7 +468,7 @@ function SignedReview({
                             aria-pressed={selected.selectedResponse === response}
                             onClick={() =>
                               updateDraft(selected.ref, {
-                                response: selected.selectedResponse === response ? undefined : response,
+                                response: selected.selectedResponse === response ? null : response,
                               })
                             }
                           >

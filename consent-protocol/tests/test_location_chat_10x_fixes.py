@@ -44,7 +44,14 @@ def test_checkout_nearby_is_first_class_action_and_prompt_separates_it_from_chec
             {"people": ["Neelesh"], "duration_hours": 1.0, "terms_check": "as_requested"},
         ),
         ("ask", {"people": ["Neelesh"], "terms_check": "as_requested"}),
-        ("share_public", {"duration_hours": 1.0, "terms_check": "as_requested"}),
+        (
+            "share_public",
+            {
+                "duration_hours": 1.0,
+                "explicit_public_link_requested": True,
+                "terms_check": "as_requested",
+            },
+        ),
         ("pause_updates", {"duration_hours": 1.0}),
         ("sos_test", {}),
         ("stop", {"stop_all": True, "terms_check": "as_requested"}),

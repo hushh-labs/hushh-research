@@ -660,11 +660,11 @@ export function DualModeChoicePills({
           asChild
           size="sm"
           variant="default"
-          className="min-h-11 gap-2 rounded-full px-4"
+          className="h-auto min-h-11 max-w-full whitespace-normal py-2 text-center gap-2 rounded-full px-4"
         >
           <Link href={`${ROUTES.ONE_LOCATION}?tab=people&action=circle&circleId=${encodeURIComponent(emptyCircle.id)}`}>
             <UsersThreeIcon className="size-4 shrink-0" aria-hidden="true" />
-            <span>Add members to {emptyCircle.name}</span>
+            <span className="break-words text-center">Add members to {emptyCircle.name}</span>
           </Link>
         </Button>
       ) : null}

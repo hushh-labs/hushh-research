@@ -62,7 +62,13 @@ function isUndoAllowedForExecution(result: CalendarExecution, undo: CalendarUndo
   // Once external guest mail leaves (or guest presence is unknown), Undo is never offered.
   if (undo.tellsGuests) return false;
   if (result.affordances?.allow_undo === false) return false;
-  if (result.dispatch_state === "sent" || result.dispatch_state === "unknown") return false;
+  if (
+    result.dispatch_state === "sent" ||
+    result.dispatch_state === "unknown" ||
+    result.dispatch_state === "not_attempted"
+  ) {
+    return false;
+  }
   const event = result.event;
   if (event?.attendees_omitted === true) return false;
   if (Array.isArray(event?.attendees) && event.attendees.some((attendee) => attendee && attendee.self !== true)) {

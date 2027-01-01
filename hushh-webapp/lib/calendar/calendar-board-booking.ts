@@ -7,7 +7,7 @@ export type CalendarExecution = {
   action: "create" | "reschedule" | "cancel";
   gmail_reply?: { status: "sent" | "not_sent" | "outcome_unknown"; message_id?: string };
   /** Server-settled dispatch state from the Core Capability Contract. */
-  dispatch_state?: "held" | "sent" | "unknown";
+  dispatch_state?: "held" | "sent" | "unknown" | "not_attempted";
   /** Server-settled card affordances computed from the Core Capability Contract. */
   affordances?: {
     allow_undo?: boolean;

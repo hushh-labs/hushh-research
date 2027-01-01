@@ -1189,7 +1189,11 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           return;
         }
         if (proposal.action === "share_options" && !conversational) { setStage("share-menu"); markInitialized(); return; }
-        if (proposal.action === "share_public") { setStage("public-share"); markInitialized(); return; }
+        if (proposal.action === "share_public") {
+          setStage(proposal.affordances?.allow_public_link === false ? "cancelled" : "public-share");
+          markInitialized();
+          return;
+        }
         if ((proposal.action === "share_private" && !conversational) ||
             ((proposal.action === "share_options" || proposal.action === "share_private" || isPublish(proposal.action) || proposal.action === "ask") && !proposal.people?.length && !proposal.circles?.length)) {
           setDualShareStep("mode");
@@ -2347,7 +2351,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
               (singleTier2
                 ? singleTier2.relationship === "pending_outgoing"
                   ? `You already sent a connection request to ${singleTier2.displayName} (waiting for them to accept). Once they accept, you can share privately right away.`
-                  : `${singleTier2.displayName} is on Hussh (not connected yet). Tap below to send a connection request — once they accept, you can share privately right away.`
+                  : `${singleTier2.displayName} is on Hussh (not connected yet). Tap below to send a connection request; once they accept, you can share privately right away.`
                 : openTierNote
                   ? `${displayMissing} isn’t in your connections yet. ${openTierNote}`
                 : intent.action === "share_live" || intent.action === "share_pin"
@@ -2761,23 +2765,35 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
               personUserId: person.userId,
               detail: person.maskedPhone ? `Connection · ${person.maskedPhone}` : "Connection",
             }));
-          const matchedShareableCircles = cachedDir.circles
-            .filter((circle) => isShareableLocationCircle(circle))
-            .filter((circle) => {
-              const norm = circle.name.normalize("NFKC").trim().toLocaleLowerCase();
-              const strippedNorm = norm.replace(/\s+circle$/u, "");
-              const strippedNeedle = needle.replace(/\s+circle$/u, "");
-              return (
-                norm === needle ||
-                strippedNorm === strippedNeedle ||
-                norm.startsWith(`${needle} `) ||
-                norm.split(" ").includes(needle)
-              );
-            });
+          const strippedNeedle = needle.replace(/\s+circle$/u, "");
+          const shareableCircles = cachedDir.circles.filter((circle) => isShareableLocationCircle(circle));
+          const exactNameCircles = shareableCircles.filter((circle) => {
+            const norm = circle.name.normalize("NFKC").trim().toLocaleLowerCase();
+            const strippedNorm = norm.replace(/\s+circle$/u, "");
+            return norm === needle || strippedNorm === strippedNeedle;
+          });
+          const familyKindCircles =
+            strippedNeedle === "family"
+              ? shareableCircles.filter((circle) => circle.kind === "family")
+              : [];
+          const fuzzyTextCircles = shareableCircles.filter((circle) => {
+            const norm = circle.name.normalize("NFKC").trim().toLocaleLowerCase();
+            return norm.startsWith(`${strippedNeedle} `) || norm.split(" ").includes(strippedNeedle);
+          });
+          const matchedShareableCircles = exactNameCircles.length
+            ? exactNameCircles
+            : familyKindCircles.length
+              ? familyKindCircles
+              : fuzzyTextCircles;
+          const explicitCircleOnly = quick.explicitCircle || dualShareStep === "circles";
           const emptyMatchedCircle = matchedShareableCircles.find(
             (circle) => typeof circle.memberCount === "number" && circle.memberCount <= 1,
           );
-          if (emptyMatchedCircle && !matchPeople.length && matchedShareableCircles.length === 1) {
+          if (
+            emptyMatchedCircle &&
+            matchedShareableCircles.length === 1 &&
+            (explicitCircleOnly || !matchPeople.length)
+          ) {
             setChoices([
               {
                 label: emptyMatchedCircle.name,
@@ -2807,8 +2823,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                 .filter(Boolean)
                 .join(" · "),
             }));
-          const candidates = quick.explicitCircle || dualShareStep === "circles"
-            ? (matchCircles.length ? matchCircles : matchPeople)
+          const candidates = explicitCircleOnly
+            ? matchCircles
             : dualShareStep === "connections"
               ? (matchPeople.length ? matchPeople : matchCircles)
               : [...matchPeople, ...matchCircles];
@@ -3675,7 +3691,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }
 
   const results = settled.map((plan) => renderRecord(plan));
-  const explicitPublicScope = proposal.action === "share_public" || proposal.action === "manage_links";
+  const explicitPublicScope =
+    (proposal.action === "share_public" && proposal.affordances?.allow_public_link !== false) ||
+    proposal.action === "manage_links";
   if (stage === "share-menu") return <LocationChatActionCard model={{
     phase: "recovery", title: "Share your location", description: "Choose people or a Circle to share your location privately.",
     actions: [{ id: "private", label: "Share privately", variant: "primary" }, { id: "cancel", label: "Cancel" }],

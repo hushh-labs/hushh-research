@@ -2363,7 +2363,7 @@ class GoogleCalendarService:
                         )
                     )
                     if (
-                        prior_clean.get("dispatch_state") in {"sent", "unknown"}
+                        prior_clean.get("dispatch_state") in {"sent", "unknown", "not_attempted"}
                         or (
                             isinstance(prior_clean.get("affordances"), dict)
                             and prior_clean["affordances"].get("allow_undo") is False
@@ -2446,9 +2446,6 @@ class GoogleCalendarService:
                     await booking.check_opening(self, user_id=user_id, plan=plan, binding=binding)
                 if plan.get("linked_gmail_reply"):
                     await self._preflight_linked_reply(user_id, plan)
-                sent_updates = guest_notice.send_updates(
-                    plan["send_updates"], self._event_payload(plan)
-                )
                 response = await booking.execute_create(
                     self,
                     user_id=user_id,
@@ -2456,6 +2453,9 @@ class GoogleCalendarService:
                     plan=plan,
                     binding=binding,
                     before_write=before_create,
+                )
+                sent_updates = guest_notice.send_updates(
+                    plan["send_updates"], self._event_payload(plan)
                 )
             else:
                 await self._check_secondary_event_target(user_id, plan, binding)

@@ -51,13 +51,19 @@ def test_row33_named_public_link_keeps_label_and_audience_private_from_public_vi
         duration_hours=2.0,
         task_label="Home",
         intended_audience="Ankit",
+        explicit_public_link_requested=True,
     )
     assert prop["status"] == "proposal_ready"
     assert prop["taskLabel"] == "Home"
     assert prop["intendedAudience"] == "Ankit"
 
     # Security invariant: named `people` stays forbidden on share_public.
-    bad = propose_location_action(action="share_public", people=["Ankit"], duration_hours=1.0)
+    bad = propose_location_action(
+        action="share_public",
+        people=["Ankit"],
+        duration_hours=1.0,
+        explicit_public_link_requested=True,
+    )
     assert bad["status"] == "invalid_proposal"
 
     row = {

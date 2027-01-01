@@ -19,6 +19,7 @@ import {
   sanitizeHistoricalLocationText,
   type LocationConversationReply,
 } from "@/lib/agent/main-chat-location-conversation";
+import { parseMainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 import {
   executeMainLocationPlan,
   prepareMainLocationPlan,
@@ -602,6 +603,28 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     expect(OneLocationService.createPublicInvite).not.toHaveBeenCalled();
     blockedPublic.unmount();
 
+    // 3b. A share_public proposal whose server affordances deny public links renders no public link action.
+    const deniedAffordancePublic = render(
+      <LocationChatActionPanel
+        proposal={{
+          id: "denied-public-1",
+          action: "share_public",
+          durationHours: 1,
+          conversation: true,
+          affordances: { allow_public_link: false },
+        }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Create public link/i })).toBeNull();
+    expect(OneLocationService.createPublicInvite).not.toHaveBeenCalled();
+    deniedAffordancePublic.unmount();
+
     // 4. Separate explicit "Create a public share link" proposal requires explicit tap confirmation.
     const future = new Date(Date.now() + 3_600_000).toISOString();
     vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValueOnce({
@@ -622,7 +645,14 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     } as never);
     render(
       <LocationChatActionPanel
-        proposal={{ id: "explicit-public-1", action: "share_public", durationHours: 1, conversation: true }}
+        proposal={{
+          id: "explicit-public-1",
+          action: "share_public",
+          durationHours: 1,
+          conversation: true,
+          explicitPublicLinkRequested: true,
+          affordances: { allow_public_link: true, requires_explicit_tap: true },
+        }}
         ownerId={ownerId}
         token="tok-1"
         allowReview
@@ -1071,6 +1101,108 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
       ),
     );
     expect(stopTranscript.mock.lastCall?.[1]).not.toMatch(/reply yes/i);
+  });
+
+  it("cached picker keeps explicit Circle requests strictly within Circles (prefers Family kind, never falls back to a same-name person) and parseMainLocationProposal preserves explicitPublicLinkRequested", async () => {
+    // 1. parseMainLocationProposal preserves explicitPublicLinkRequested (camelCase & snake_case) + affordances across live/restored paths.
+    const liveParsed = parseMainLocationProposal({
+      type: "location.chat_action",
+      status: "proposal_ready",
+      id: "11111111-1111-4111-8111-111111111111",
+      action: "share_public",
+      durationHours: 1,
+      explicitPublicLinkRequested: true,
+      affordances: { allow_public_link: true, requires_explicit_tap: true },
+    });
+    expect(liveParsed?.explicitPublicLinkRequested).toBe(true);
+    expect(liveParsed?.affordances?.allow_public_link).toBe(true);
+
+    const snakeParsed = parseMainLocationProposal({
+      type: "location.chat_action",
+      status: "proposal_ready",
+      id: "22222222-2222-4222-8222-222222222222",
+      action: "share_public",
+      durationHours: 1,
+      explicit_public_link_requested: true,
+    });
+    expect(snakeParsed?.explicitPublicLinkRequested).toBe(true);
+
+    // 2. parseQuickAudienceReply handles "my family circle".
+    expect(parseQuickAudienceReply("my family circle")).toEqual({
+      query: "family",
+      explicitCircle: true,
+      durationHours: undefined,
+      durationMode: undefined,
+    });
+
+    // 3. Cached picker: explicit "Family circle" with an empty Family circle + same-name person "Family Adams"
+    // stays in Circles (shows empty Family circle guidance, NEVER picks person "Family Adams").
+    vi.mocked(OneLocationService.listRecipients).mockResolvedValueOnce([
+      { userId: "person-family", displayName: "Family Adams", canReceiveLocation: true },
+    ] as never);
+    vi.mocked(OneLocationService.listCircles).mockResolvedValueOnce([
+      { id: "fam-empty", name: "Home Crew", kind: "family", role: "owner", memberCount: 1 },
+    ] as never);
+    await loadLocationChatDirectory(ownerId, "tok-1");
+    expect(peekLocationChatDirectory(ownerId)?.circles).toHaveLength(1);
+
+    let replyHandler: LocationConversationReply | null = null;
+    const panelTranscript = vi.fn();
+    const { unmount } = render(
+      <LocationChatActionPanel
+        proposal={{ id: "cached-circle-empty", action: "share_options", conversation: true }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationReply={(_id, h) => {
+          replyHandler = h;
+        }}
+        onConversationText={panelTranscript}
+      />,
+    );
+    await waitFor(() => expect(replyHandler).not.toBeNull());
+    await act(async () => {
+      expect(replyHandler?.("my family circle")).toBe(true);
+    });
+    const addLink = await screen.findByRole("link", { name: /Add members to Home Crew/i });
+    expect(addLink).toBeVisible();
+    expect(addLink.className).toContain("whitespace-normal");
+    expect(prepareMainLocationPlan).not.toHaveBeenCalled();
+    unmount();
+
+    // 4. Cached picker: explicit "Family circle" when NO Family circle exists but a same-name person exists
+    // MUST NOT silently target the person connection.
+    discardLocationChatDirectory(ownerId);
+    vi.mocked(OneLocationService.listRecipients).mockResolvedValueOnce([
+      { userId: "person-family", displayName: "Family Adams", canReceiveLocation: true },
+    ] as never);
+    vi.mocked(OneLocationService.listCircles).mockResolvedValueOnce([] as never);
+    await loadLocationChatDirectory(ownerId, "tok-1");
+
+    let replyHandler2: LocationConversationReply | null = null;
+    render(
+      <LocationChatActionPanel
+        proposal={{ id: "cached-circle-missing", action: "share_options", conversation: true }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationReply={(_id, h) => {
+          replyHandler2 = h;
+        }}
+        onConversationText={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(replyHandler2).not.toBeNull());
+    let handled: unknown = null;
+    await act(async () => {
+      handled = replyHandler2?.("Family circle");
+    });
+    expect(handled).toBe(false);
+    expect(prepareMainLocationPlan).not.toHaveBeenCalled();
   });
 
   it("sms_contacts confirmation aligns copy 1-to-1 with clickable Add contact button", async () => {

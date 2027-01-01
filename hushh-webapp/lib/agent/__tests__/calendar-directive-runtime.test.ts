@@ -229,8 +229,23 @@ describe("runCalendarDirective", () => {
     expect(guestMoved.status).toBe("completed");
     expect(guestMoved.calendarUndo).toBeUndefined();
 
-    // Case 2: Defense-in-depth — even if a stale backend attaches undo for guests/unknown, strip it.
+    // Case 2: Defense-in-depth: even if a stale backend attaches undo for guests/unknown, strip it.
     for (const staleResult of [
+      {
+        action: "reschedule" as const,
+        dispatch_state: "not_attempted" as const,
+        affordances: { allow_undo: false, rendered_actions: [] },
+        undo: futureUndo,
+        event: {
+          id: "event-guest-quiet",
+          title: "Planning",
+          is_organizer: true,
+          attendees: [
+            { email: "me@example.com", self: true },
+            { email: "person@example.com", self: false },
+          ],
+        },
+      },
       {
         action: "reschedule" as const,
         dispatch_state: "unknown" as const,

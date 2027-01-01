@@ -880,6 +880,121 @@ it("requires a final selection before including Maybe in a mixed batch", async (
   ]);
 });
 
+it("lets the owner deselect a preselected multi-RSVP row so it is excluded from Apply and uses text-foreground for suggested labels", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const events = ["Standup", "Budget Review", "Optional Sync"].map((title, i) => ({
+    ...pending,
+    title,
+    review_ref: String(i + 1).repeat(64),
+    review_revision: "a".repeat(64),
+    response_status: "needsAction" as const,
+    series_available: true,
+  }));
+  const rows = [
+    {
+      ref: events[0]!.review_ref,
+      revision: events[0]!.review_revision,
+      proof: "b".repeat(64),
+      decision: "accepted" as const,
+      scope: "instance" as const,
+      reason: "Asked",
+    },
+    {
+      ref: events[1]!.review_ref,
+      revision: events[1]!.review_revision,
+      proof: "b".repeat(64),
+      decision: "accepted" as const,
+      scope: "instance" as const,
+      reason: "Asked",
+    },
+    {
+      ref: events[2]!.review_ref,
+      revision: events[2]!.review_revision,
+      proof: "b".repeat(64),
+      suggested_decision: "declined" as const,
+      suggested_scope: "instance" as const,
+      reason: "Advisory",
+    },
+  ];
+  const review = {
+    card: Math.floor(Date.now() / 1000) + "." + "d".repeat(24),
+    chat: "chat",
+    total: 3,
+    asked: [events[0]!.review_ref, events[1]!.review_ref],
+    rows,
+  };
+  const session = {
+    owner: "owner",
+    account: "default",
+    start: "2030-10-01",
+    end: "2030-11-01",
+    zone: "UTC",
+    review,
+    current: () => true,
+  };
+  mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
+    const { items } = JSON.parse(String(init.body));
+    return Response.json({
+      results: items.map((item: { response: string }) => ({ ...item, status: item.response })),
+    });
+  });
+
+  // 1. Advisory suggestion label on unasked row uses high-contrast text-foreground.
+  const advisoryOnly = render(
+    <CalendarSeriesReview
+      session={{ ...session, review: { ...review, asked: undefined } }}
+      events={events}
+      complete
+      getIdToken={async () => "test"}
+      onBusyChange={() => undefined}
+    />,
+  );
+  const suggestedLabel = advisoryOnly.getByText(/Suggested: Decline/i);
+  expect(suggestedLabel.className).toContain("text-foreground");
+  advisoryOnly.unmount();
+
+  // 2. Deselecting a preselected asked row removes it from the Apply batch instead of reselecting the original.
+  const threeAsked = {
+    ...session,
+    review: {
+      ...review,
+      asked: events.map((e) => e.review_ref),
+      rows: events.map((e) => ({
+        ref: e.review_ref,
+        revision: e.review_revision,
+        proof: "b".repeat(64),
+        decision: "accepted" as const,
+        scope: "instance" as const,
+        reason: "Asked",
+      })),
+    },
+  };
+  render(
+    <CalendarSeriesReview
+      session={threeAsked}
+      events={events}
+      complete
+      getIdToken={async () => "test"}
+      onBusyChange={() => undefined}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Apply 3 replies" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Open invitation: Standup" }));
+  const choices = within(screen.getByRole("group", { name: "Change batch choice" }));
+  const acceptBtn = choices.getByRole("button", { name: "Accept" });
+  expect(acceptBtn).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(acceptBtn);
+  expect(acceptBtn).toHaveAttribute("aria-pressed", "false");
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Apply 3 replies" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Apply 2 replies" }));
+  expect(await screen.findByText("2 replies confirmed")).toBeVisible();
+  const submittedRefs = JSON.parse(mock.pod.mock.calls[0]![1].body).items.map(
+    (item: { ref: string }) => item.ref,
+  );
+  expect(submittedRefs).toEqual([events[1]!.review_ref, events[2]!.review_ref]);
+});
+
 it("guards the shared batch transport against expired sessions, stale revisions and invalid results",async()=>{
   const {submitInvitations,readReview}=await import("@/lib/calendar/invitation-review");
   const ref="d".repeat(64),revision="e".repeat(64),proof="a".repeat(64);

@@ -13,6 +13,7 @@ from google.genai import types
 
 from hushh_mcp.agents.calendar import invitation_advice, tools
 from hushh_mcp.one_adk import location_chat_proposal as loc
+from hushh_mcp.one_adk.capability_contract import DispatchState
 from hushh_mcp.services import calendar_guest_notice as guest_notice
 from hushh_mcp.services import calendar_proposal_options as proposal_options
 from hushh_mcp.services import calendar_undo
@@ -134,8 +135,11 @@ async def test_p0_1_claude_point_b_unknown_guests_or_google_returned_guests_forb
     )
     done2 = await run(calendar, review2["proposal_id"])
     assert "undo" not in done2
-    assert done2["dispatch_state"] == "unknown"
+    assert done2["dispatch_state"] != DispatchState.UNKNOWN.value
+    assert done2["dispatch_state"] != DispatchState.SENT.value
     assert done2["affordances"]["allow_undo"] is False
+    assert done2["affordances"]["primary_action_label"] != "Checking status"
+    assert done2["affordances"]["primary_action_label"] is None
 
     # Case 3: Google returns attendeesOmitted=True on a reschedule response.
     calendar._request = orig_request
@@ -153,8 +157,87 @@ async def test_p0_1_claude_point_b_unknown_guests_or_google_returned_guests_forb
     )
     assert review3["undoable"] is True
     assert "undo" not in done3
-    assert done3["dispatch_state"] == "unknown"
+    assert done3["dispatch_state"] != DispatchState.UNKNOWN.value
+    assert done3["dispatch_state"] != DispatchState.SENT.value
     assert done3["affordances"]["allow_undo"] is False
+    assert done3["affordances"]["primary_action_label"] != "Checking status"
+    assert done3["affordances"]["primary_action_label"] is None
+
+
+async def test_p0_1_saved_guest_event_without_email_dispatch_never_uses_unknown_or_checking_status(
+    calendar,
+):
+    """Combined-tree contract: saved guest event with no email sent keeps allow_undo=False,
+    NEVER settles as DispatchState.UNKNOWN, and NEVER produces 'Checking status'."""
+    calendar.proposals = _ReceiptReviews()
+    gym(calendar, attendees=[ME, ARI])
+
+    # 1. Direct contract check across create, reschedule, and cancel when saved with guests
+    # and sendUpdates="none" (dispatched_to_guests=False).
+    guest_event = dict(calendar.google.events["gym"])
+    for action in ("create", "reschedule", "cancel"):
+        affordances, dispatch_state = calendar_undo.settled_execution_affordances(
+            action=action,
+            plan={"offer_undo": True, "send_updates": False},
+            before=None if action == "create" else guest_event,
+            after=guest_event,
+            dispatched_to_guests=False,
+        )
+        assert affordances.allow_undo is False, action
+        assert affordances.rendered_actions == (), action
+        assert dispatch_state is not DispatchState.UNKNOWN, action
+        assert dispatch_state is not DispatchState.SENT, action
+        assert affordances.primary_action_label != "Checking status", action
+        assert affordances.primary_action_label is None, action
+        if hasattr(DispatchState, "NOT_ATTEMPTED"):
+            assert dispatch_state is DispatchState.NOT_ATTEMPTED, action
+
+    # 2. End-to-end quiet reschedule on a guest event (send_updates=False -> sendUpdates="none").
+    quiet_review, quiet_done = await change(
+        calendar,
+        "reschedule",
+        event_id="gym",
+        time_zone="Asia/Kolkata",
+        send_updates=False,
+        **FIVE,
+    )
+    assert "undoable" not in quiet_review
+    assert calendar.google.mailed == []
+    assert quiet_done["status"] == "confirmed"
+    assert "undo" not in quiet_done
+    assert quiet_done["dispatch_state"] != DispatchState.UNKNOWN.value
+    assert quiet_done["dispatch_state"] != DispatchState.SENT.value
+    assert quiet_done["affordances"]["allow_undo"] is False
+    assert quiet_done["affordances"]["rendered_actions"] == []
+    assert quiet_done["affordances"]["primary_action_label"] != "Checking status"
+    assert quiet_done["affordances"]["primary_action_label"] is None
+    if hasattr(DispatchState, "NOT_ATTEMPTED"):
+        assert quiet_done["dispatch_state"] == DispatchState.NOT_ATTEMPTED.value
+
+    # Reloading the receipt preserves the exact non-UNKNOWN settled state and zero Undo.
+    reloaded = await run(calendar, quiet_review["proposal_id"])
+    assert reloaded["alreadyConfirmed"] is True
+    assert "undo" not in reloaded
+    assert reloaded["dispatch_state"] != DispatchState.UNKNOWN.value
+    assert reloaded["affordances"]["allow_undo"] is False
+    assert reloaded["affordances"]["primary_action_label"] != "Checking status"
+
+    # 3. Owner-only reminder edit on a guest event also sends no email and never uses UNKNOWN.
+    _, reminder_done = await change(
+        calendar,
+        "reschedule",
+        event_id="gym",
+        time_zone="Asia/Kolkata",
+        add_reminder_minutes=[30],
+    )
+    assert calendar.google.mailed == []
+    assert reminder_done["status"] == "confirmed"
+    assert "undo" not in reminder_done
+    assert reminder_done["dispatch_state"] != DispatchState.UNKNOWN.value
+    assert reminder_done["dispatch_state"] != DispatchState.SENT.value
+    assert reminder_done["affordances"]["allow_undo"] is False
+    assert reminder_done["affordances"]["primary_action_label"] != "Checking status"
+    assert reminder_done["affordances"]["primary_action_label"] is None
 
 
 async def test_p0_1_stale_guest_reversal_proposals_rejected_before_writing(calendar):
@@ -416,6 +499,33 @@ def test_p0_9_share_with_family_stays_private_and_blocks_implicit_public_link():
     assert options["status"] == loc.PROPOSAL_READY
     assert options["affordances"]["allow_public_link"] is False
 
+    # Fresh turn: share_public with explicit_public_link_requested omitted MUST fail closed.
+    fresh_ctx = SimpleNamespace(state={loc.STATE_LOCATION_CHAT_CONVERSATION: True})
+    omitted_plain = loc.propose_location_action(
+        action="share_public",
+        duration_hours=1.0,
+        terms_check="as_requested",
+        tool_context=fresh_ctx,
+    )
+    assert omitted_plain["status"] == "invalid_proposal"
+
+    # Non-conversational / bare call with explicit_public_link_requested omitted ALSO fails closed.
+    omitted_bare = loc.propose_location_action(
+        action="share_public",
+        duration_hours=1.0,
+    )
+    assert omitted_bare["status"] == "invalid_proposal"
+
+    # Fresh turn: share_public with intended_audience="Family" and flag omitted MUST fail closed.
+    omitted_family = loc.propose_location_action(
+        action="share_public",
+        intended_audience="Family",
+        duration_hours=1.0,
+        terms_check="as_requested",
+        tool_context=SimpleNamespace(state={loc.STATE_LOCATION_CHAT_CONVERSATION: True}),
+    )
+    assert omitted_family["status"] == "invalid_proposal"
+
     # Continuing from a private Family share card cannot silently escalate to share_public.
     ctx.state[loc.STATE_LOCATION_CHAT_CONTINUATION] = {
         "step": "audience",
@@ -447,7 +557,7 @@ def test_p0_9_share_with_family_stays_private_and_blocks_implicit_public_link():
         duration_hours=1.0,
         explicit_public_link_requested=True,
         terms_check="as_requested",
-        tool_context=ctx,
+        tool_context=SimpleNamespace(state={loc.STATE_LOCATION_CHAT_CONVERSATION: True}),
     )
     assert explicit_public["status"] == loc.PROPOSAL_READY
     assert explicit_public["action"] == "share_public"
@@ -456,6 +566,47 @@ def test_p0_9_share_with_family_stays_private_and_blocks_implicit_public_link():
     assert explicit_public["affordances"]["requires_explicit_tap"] is True
     assert explicit_public["affordances"]["rendered_actions"] == ["create_public_link"]
     assert loc.location_chat_proposal_from_result(explicit_public) is not None
+
+
+async def test_p0_9_voice_propose_location_action_share_public_fails_closed_without_explicit_flag():
+    from hushh_mcp.one_voice.tools.base import EntityContext, ScreenContext, ToolContext
+    from hushh_mcp.one_voice.tools.executor import ToolExecutor
+
+    ctx = ToolContext(
+        user_id="owner",
+        conversation_id="c" * 36,
+        entities=EntityContext(),
+        screen=ScreenContext(),
+        vault_owner_token="vault-token",  # noqa: S106 - test fixture, not a secret
+    )
+    ctx.services[loc.VOICE_LOCATION_CHAT_FEATURE] = True
+    executor = ToolExecutor()
+
+    omitted = await executor.call(
+        ctx, "propose_location_action", {"action": "share_public", "durationHours": 1.0}
+    )
+    assert omitted.result.reason_code == "explicit_public_link_required"
+
+    omitted_family = await executor.call(
+        ctx,
+        "propose_location_action",
+        {"action": "share_public", "intendedAudience": "Family", "durationHours": 1.0},
+    )
+    assert omitted_family.result.reason_code == "explicit_public_link_required"
+
+    explicit = await executor.call(
+        ctx,
+        "propose_location_action",
+        {
+            "action": "share_public",
+            "durationHours": 1.0,
+            "explicitPublicLinkRequested": True,
+        },
+    )
+    proposal = explicit.result.public()["proposal"]
+    assert proposal["action"] == "share_public"
+    assert proposal["explicitPublicLinkRequested"] is True
+    assert proposal["affordances"]["allow_public_link"] is True
 
 
 def test_p0_9_skill_and_instructions_forbid_implicit_public_link_fallback():

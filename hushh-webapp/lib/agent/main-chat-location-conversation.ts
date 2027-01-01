@@ -231,7 +231,10 @@ export function parseQuickAudienceReply(text: string): {
 
   if (!body) return null;
   const explicitCircle = /\bcircle$/i.test(body);
-  const query = body.replace(/\s+circle$/i, "").trim();
+  const query = body
+    .replace(/\s+circle$/i, "")
+    .replace(/^(?:my|the)\s+/i, "")
+    .trim();
   if (!query) return null;
   return { query, explicitCircle, durationHours, durationMode };
 }

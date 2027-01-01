@@ -132,13 +132,26 @@ def can_be_undone(action: str, plan: dict[str, Any], event: dict[str, Any] | Non
         # A Meet link cannot be taken off again, and an event with no title has none to restore.
         return not plan.get("add_meet_link") and bool(event.get("summary") or "title" not in plan)
     return (
-        _mapping(event.get("organizer")).get("self") is True
+        (plan.get("calendar_id") or "primary") == "primary"
+        and _mapping(event.get("organizer")).get("self") is True
         and event.get("eventType") in (None, "default")
         and not event.get("recurrence")
         and not event.get("attachments")
         and not event.get("attendeesOmitted")
         and _conference_kind(event) in (None, "hangoutsMeet")
     )
+
+
+def _settled_without_dispatch_state() -> DispatchState:
+    """Return the non-UNKNOWN settled state for a confirmed save that sent no guest email.
+
+    Uses ``DispatchState.NOT_ATTEMPTED`` when present in the Core Capability Contract so
+    ``allow_undo`` stays ``False`` without ever triggering ``"Checking status"``. Falls
+    back to ``DispatchState.HELD`` (paired with a ``NOT_REVERSIBLE`` capability) on the
+    3-state enum before Lane 1 merges. ``DispatchState.UNKNOWN`` is reserved strictly for
+    a write with no answer / indeterminate outcome.
+    """
+    return getattr(DispatchState, "NOT_ATTEMPTED", DispatchState.HELD)
 
 
 def settled_execution_affordances(
@@ -152,15 +165,32 @@ def settled_execution_affordances(
     """Derive post-execution card affordances strictly via the Core Capability Contract.
 
     A proven guestless private self-save resolves with ``NONE`` + ``ALWAYS`` so Undo stays
-    allowed. Any guest or unknown guest presence on the Google-returned event resolves through
-    the external tool capability with ``SENT`` / ``UNKNOWN`` so ``allow_undo`` is ``False``.
+    allowed. A guest event where mail was dispatched resolves with ``DispatchState.SENT``.
+    A confirmed save with guests (or unproven guest presence) that did NOT dispatch guest
+    mail resolves as non-reversible with a settled non-``UNKNOWN`` state (never
+    ``DispatchState.UNKNOWN``), keeping ``allow_undo=False`` and reserving
+    ``DispatchState.UNKNOWN`` strictly for writes with no answer.
     """
     proven_guestless = not dispatched_to_guests and is_proven_guestless_outcome(
         action, before=before, after=after
     )
     if not proven_guestless:
-        capability = resolve_tool_capability(_ACTION_TOOL_NAMES.get(action, ""))
-        dispatch_state = DispatchState.SENT if dispatched_to_guests else DispatchState.UNKNOWN
+        base_capability = resolve_tool_capability(_ACTION_TOOL_NAMES.get(action, ""))
+        if dispatched_to_guests:
+            capability = base_capability
+            dispatch_state = DispatchState.SENT
+        else:
+            # The write succeeded and Google returned a settled event, so this is NOT an
+            # indeterminate outcome. Reserve DispatchState.UNKNOWN for writes with no answer;
+            # forbid Undo via NOT_REVERSIBLE + a settled non-UNKNOWN dispatch state.
+            capability = ToolCapability(
+                external_dispatch_class=base_capability.external_dispatch_class,
+                reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+                default_privacy_scope=base_capability.default_privacy_scope,
+                required_clarifications=base_capability.required_clarifications,
+                confirmation_policy=base_capability.confirmation_policy,
+            )
+            dispatch_state = _settled_without_dispatch_state()
         return (
             resolve_card_affordances(
                 capability,
