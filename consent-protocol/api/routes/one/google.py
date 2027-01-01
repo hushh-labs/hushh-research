@@ -202,12 +202,13 @@ async def _prior_mail_or_calendar(owner_id: str, pod_id: str, service: str) -> d
             subject = str(row.get("google_sub") or "").strip()
             if not subject:
                 raise HTTPException(409, detail={"code": "ACCOUNT_UNVERIFIED"})
-            return google_login_constraints(
+            constraints: dict[str, Any] = google_login_constraints(
                 pod_id,
                 service,
                 hashlib.sha256(subject.encode()).hexdigest(),
                 str(row.get("scope_csv") or "").replace(",", " ").split(),
             )
+            return constraints
     inventory = await get_google_connection_service().calendar_accounts_status(
         user_id=owner_id, include_pictures=False
     )
@@ -234,7 +235,8 @@ async def _prior_mail_or_calendar(owner_id: str, pod_id: str, service: str) -> d
         if service == "calendar"
         else list(GoogleConnectionService.scopes("gmail", "read"))
     )
-    return google_login_constraints(pod_id, service, proof, scopes)
+    constraints = google_login_constraints(pod_id, service, proof, scopes)
+    return constraints
 
 
 @router.post("/pod-access-token")
@@ -698,13 +700,13 @@ async def broker_pod_google_access_token(
     if payload.action == "sign_in_check":
         from hushh_mcp.services.pod_connector_connect import google_login_constraints
 
-        result = google_login_constraints(
+        drive_constraints: dict[str, Any] = google_login_constraints(
             principal.hushh_id, "drive", hashlib.sha256(subject.encode()).hexdigest(), scopes
         )
         # A Picker-only grant proves the account but grants no account-wide level.
         if dcred.get("profile", "selected") == "selected":
-            result["status"] = "selected"
-        return result
+            drive_constraints["status"] = "selected"
+        return drive_constraints
     email = str(dcred.get("email") or "")
     base = {
         "status": "connected",
