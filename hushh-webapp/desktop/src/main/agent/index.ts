@@ -172,6 +172,8 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalMod
       for (const call of waiting.values()) call.reject(new Error("AGENT_STOPPED"));
       waiting.clear();
       desktop.tell("vault:state", "locked");
+      // After a crash nothing else ends the model server, or clears what it remembers of the chats.
+      locking ??= modelHost.releaseForVaultLock().catch(() => {}).finally(() => (locking = null));
     });
     return agent;
   }
