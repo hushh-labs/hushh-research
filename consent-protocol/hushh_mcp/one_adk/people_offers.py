@@ -29,7 +29,7 @@ from dataclasses import replace
 from typing import Any
 
 from hushh_mcp.one_adk.approval_policy import always_allowed
-from hushh_mcp.one_adk.choice_answer import Offer, Open, names_one, owner_answer
+from hushh_mcp.one_adk.choice_answer import Offer, Open, choice_buttons, names_one, owner_answer
 from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.person_lookup import PersonLookup, search_scope
@@ -91,6 +91,7 @@ def note_people(context: Any, owner: str, people: list[PersonLookup]) -> None:
                 rows.append(
                     {
                         **earlier.get(same, {}),
+                        "needs_review": person.needs_review,
                         "id": same,
                         "name": row["name"],
                         "relationship": row["relationship"],
@@ -271,6 +272,8 @@ async def offer_cards(
         for row in view.get(key) or ()
     }
     cards, missing = [], []
+    choices: list[Offer] = []
+    needs_review = False
     for view in views:
         matches = view.get("directory_matches") or []
         known = held["found"].get(normalize_spoken_name(view["name"]), {})
@@ -287,6 +290,7 @@ async def offer_cards(
                     one["turn"] = turn
                 used.add(one["number"])
                 match["number"] = one["number"]
+                choices.append(_offer(one, view["name"]))
                 if one["card"].get("role"):
                     match["role"] = one["card"]["role"]
             continue
@@ -297,6 +301,7 @@ async def offer_cards(
         elif row["card"].get("ref") and row["relationship"] in _CARD_STATES:
             row["shown_ref"] = row["card"]["ref"]
             cards.append(_shown(row))
+            needs_review |= bool(row.get("needs_review"))
         elif row["relationship"] in _CARD_STATES:
             missing.append(row["name"])
         if any(
@@ -321,6 +326,32 @@ async def offer_cards(
             "name in one line, and that no request was sent. Never say you opened or showed it.",
         }
     if not cards:
+        if (
+            not resume
+            and not missing
+            and len(views) == 1
+            and (steps := choice_buttons(context, choices))
+        ):
+            result["next_steps"] = steps
+            result["next_step"] = (
+                "Ask which person the owner means. Let the app list choices. "
+                "On their answer, call list_my_connections again with the same query."
+            )
+        # Keep an existing numbered recipient question intact. Generic
+        # connection recovery would displace the remaining person's choices.
+        elif (missing and not (resume and used)) or (
+            asked
+            and not resume
+            and any(
+                v.get("status") not in {"matched_unique", "discoverable_unconnected"} for v in views
+            )
+        ):
+            from hushh_mcp.one_adk.address_review import DIRECTIVE
+
+            if not context.state.get(DIRECTIVE):
+                from hushh_mcp.one_adk.follow_up_suggestions import connection_retry_steps
+
+                result["next_steps"] = connection_retry_steps()
         if missing:
             context.state[CONNECT_DIRECTIVE] = {
                 "kind": "action",
@@ -340,6 +371,7 @@ async def offer_cards(
         asked
         and not resume
         and not other_question
+        and not needs_review
         and not missing
         and any(card["relationship"] == "none" for card in cards)
         # A model can repeat an earlier lookup after a bare reply.

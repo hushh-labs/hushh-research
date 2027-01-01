@@ -203,8 +203,14 @@ def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
 
 
 def _shown_buttons(result: Any) -> dict[str, Any]:
+    from hushh_mcp.one_adk.people_reply import card_status
+
     steps = tool_next_steps(result.name, result.response)
-    return {"next_steps": steps} if steps else {}
+    card = card_status(result.response)
+    return {
+        **({"next_steps": steps} if steps else {}),
+        **({"connection_card": card} if card else {}),
+    }
 
 
 def _redacted_draft(response: Any) -> dict[str, Any]:

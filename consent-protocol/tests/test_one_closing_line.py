@@ -189,3 +189,27 @@ def test_the_models_own_connect_card_is_not_repeated():
         _response(types.Part(text=f"{ANSWER}\n[[connect: gmail]]"), own), missing=("gmail",)
     )
     assert _calls(response) == [("manage_connector", {"provider": "gmail"})]
+
+
+def test_a_private_connection_answer_cannot_stream_an_unsupported_control():
+    """Claims about actions cannot outlive the receipt that allowed them."""
+    from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
+
+    state = {
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        "hussh:user_id": "owner",
+        "hussh:conversation_id": "one",
+    }
+    ctx = SimpleNamespace(state=state, invocation_id="request")
+    record_chat_task_facts(
+        SimpleNamespace(name="list_my_connections"),
+        ctx,
+        {"status": "ok", "people": [{"name": "Ankit", "status": "address_from_history"}]},
+    )
+    for chunk in ("Tap Re", "view address", " to reveal it."):
+        response = _response(types.Part(text=chunk), partial=True)
+        closing_line_after_model(ctx, response)
+        assert not _words(response)
+    response = _response(types.Part(text="Tap Review address to reveal it."))
+    closing_line_after_model(ctx, response)
+    assert "Ankit" in _words(response) and "Review address" not in _words(response)

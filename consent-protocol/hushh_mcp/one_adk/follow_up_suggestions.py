@@ -229,6 +229,8 @@ _TOOLS_WITH_NEXT_STEPS = frozenset(
         "calendar_free_slots",
         "calendar_summary",
         "open_gmail_email_draft",
+        "list_my_connections",
+        "propose_send_message",
         "propose_calendar_event",
         "propose_calendar_reschedule",
     }
@@ -240,10 +242,30 @@ _MAIL_LISTS = frozenset({"ask_email_agent", "gmail_search_mail"})
 _MORE_MAIL = ("Show more emails", "Find all the unread ones")
 
 
+def connection_retry_steps() -> list[dict[str, str]]:
+    return normalize_next_steps(("Show my connections", "Try another name"))
+
+
 def tool_next_steps(name: str, response: Any) -> list[dict[str, str]]:
     """The buttons one of our own tools built. Every tap sends the words on the button."""
     if not isinstance(response, Mapping):
         return []
+    if name in {
+        "run_app_action",
+        "list_my_connections",
+        "calendar_availability",
+        "calendar_free_slots",
+    }:
+        from hushh_mcp.one_adk.people_reply import card_status
+
+        if card_status(response) == "missing":
+            return connection_retry_steps()
+        if (
+            name == "run_app_action"
+            and response.get("action_id") == "connect.send_request"
+            and response.get("status") == "ok"
+        ):
+            return normalize_next_steps(response.get("next_steps"), label_is_message=True)
     if name in _MAIL_LISTS:
         return normalize_next_steps(_MORE_MAIL) if response.get("more_mail") is True else []
     if name not in _TOOLS_WITH_NEXT_STEPS:

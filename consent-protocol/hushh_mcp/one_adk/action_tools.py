@@ -3257,8 +3257,8 @@ async def list_my_connections(
                 p.get("status") == "address_from_history" for p in result["people"]
             ):
                 result["next_step"] = (
-                    "Use one short line: I found NAME in SOURCE. Tap Review address. "
-                    "Review only reveals the address. Never offer or imply sending."
+                    "State which source found a possible match. Nothing has been sent. "
+                    "Keep action labels and instructions out of prose."
                 )
             if any(
                 len(matches) > 1 and matches[0].get("number")
@@ -6384,6 +6384,8 @@ async def run_app_action(
         apply_people_scope(tool_context, people_scope)
         card = await _connect_card(tool_context, clean_slots["person"])
         if card is not None:
+            if card.get("next_steps"):
+                return {**card, "action_id": clean_id}
             return card
 
     context = _agent_context(tool_context)
