@@ -142,7 +142,10 @@ async def test_what_is_missing_or_lost_is_said_and_never_read(day):
 async def test_every_mailbox_answers_from_what_mail_already_found(day, monkeypatch):
     from hushh_mcp.one_adk.request_secrets import store_request_secret
     from hushh_mcp.services import pod_gmail_local, pod_owner_cloud
+    from hushh_mcp.services.mail_source_identity import seal_source_id
     from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
+
+    key = b"k" * 32
 
     def box(name, *titles):
         cards = [
@@ -153,7 +156,14 @@ async def test_every_mailbox_answers_from_what_mail_already_found(day, monkeypat
                 "reason": "Asked for an answer",
                 "actor": "owner",
                 "on": NOW.date().isoformat(),
-                "action": {"source_id": f"{name}-{title}"},
+                "action": {
+                    "source_id": seal_source_id(
+                        key=key,
+                        owner_user_id="owner",
+                        account=name,
+                        message_id=title.replace(" ", "-"),
+                    )
+                },
                 "due": {"date": NOW.date().isoformat()},
             }
             for title in titles
@@ -169,7 +179,7 @@ async def test_every_mailbox_answers_from_what_mail_already_found(day, monkeypat
         self.require_owner_session()
         await asked["require_access"]()
         seen.update(asked)
-        return boxes, b"key"
+        return boxes, key
 
     monkeypatch.setattr(pod_gmail_local.PodLocalEmailReadPort, "saved_mailboxes", saved)
     monkeypatch.setattr(pod_owner_cloud, "personal_sandbox_workspace_runtime", lambda: True)
