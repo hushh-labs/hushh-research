@@ -183,6 +183,18 @@ describe("owner pod endpoint", () => {
     }
   });
 
+  it("shares a disabled hosting refusal across background reads and rechecks on explicit retry", async () => {
+    const hub = vi.fn(async () => json({ detail: { code: "PERSONAL_AGENT_DISABLED" } }, 404));
+    const transport = { ...world.transport(), hub };
+    const refusal = "ENDPOINT_UNAVAILABLE:PERSONAL_AGENT_DISABLED";
+    for (let i = 0; i < 5; i++) {
+      await expect(ownerPod.refreshEndpointFromHub(USER, transport, "if-missing")).rejects.toThrow(refusal);
+    }
+    expect(hub).toHaveBeenCalledTimes(1);
+    await expect(ownerPod.refreshEndpointFromHub(USER, transport)).rejects.toThrow(refusal);
+    expect(hub).toHaveBeenCalledTimes(2);
+  });
+
   it("applies bounded exponential backoff (10s -> 20s -> 40s -> 60s) on if-missing POD_DIRECT_NOT_READY and 404 refusals", async () => {
     world.now = 1_000_000;
     const hub = vi.fn(async () =>

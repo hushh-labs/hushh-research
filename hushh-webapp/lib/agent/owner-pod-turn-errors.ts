@@ -56,6 +56,8 @@ const CHAT_GRANTS_REFUSAL = /^POD_CHAT_AUTHORITY_UNAVAILABLE:\d{3}(?::([A-Z][A-Z
 
 const FIXED_MESSAGES: Readonly<Record<string, string>> = {
   "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY": NOT_READY,
+  "ENDPOINT_UNAVAILABLE:PERSONAL_AGENT_DISABLED":
+    "Private chat is disabled here. Your message was not sent. Check Hosting in Profile.",
   POD_CHAT_BUSY: "Agent One is finishing active work. Try again shortly.",
   POD_CHAT_UPDATING: "Agent One is updating. Check Agent updates in Profile before trying again.",
   POD_CHAT_RECOVERY_FAILED: "This answer could not be saved safely. Reconnect to Agent One before continuing.",
@@ -151,6 +153,7 @@ const SOFTWARE_UPDATE_RECOVERY_MESSAGES = new Set<string>([
 const HOSTING_RECOVERY_MESSAGES = new Set<string>([
   NOT_READY,
   NOT_ESTABLISHED,
+  FIXED_MESSAGES["ENDPOINT_UNAVAILABLE:PERSONAL_AGENT_DISABLED"]!,
   MOVED,
   NOT_READY_TO_CHAT,
   FIXED_MESSAGES[POD_WAKE_TIMEOUT]!,

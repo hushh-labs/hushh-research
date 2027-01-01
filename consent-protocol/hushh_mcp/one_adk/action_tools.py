@@ -68,6 +68,7 @@ from hushh_mcp.one_adk.approval_policy import (
 )
 from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
 from hushh_mcp.one_adk.people_offers import offer_connection
+from hushh_mcp.one_adk.person_lookup import PeopleScope, apply_people_scope, connections_only
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.shared_with_me_card import (
     SHARED_WITH_ME_CARD_KIND,
@@ -3100,7 +3101,7 @@ async def _connection_query_people(
         if "@" not in name
     ]
     people = await lookup_people(
-        user_id, names, rows=connections, **reach(tool_context, user_id, names)
+        user_id, names, rows=connections, **reach(tool_context, user_id, names, relationship=True)
     )
     from hushh_mcp.one_adk.address_review import offer
 
@@ -3114,13 +3115,15 @@ async def list_my_connections(
     tool_context: ToolContext,
     query: str = "",
     request_connection: bool = False,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
-    """Look up connections by name in query. A request to connect with someone new
+    """Pass source limits as people_scope. Only lift with explicit consent. A request to connect with someone new
     also starts here, never with ask_consent_agent. For explicit "Connect with X first"
     or send requests set request_connection=true. Their card with Send request appears
     or the app sends if allowed. Never set for lookups, meetings or unclear choices.
     Cancel, accept or decline a pending connection via run_app_action. Never guess.
     """
+    apply_people_scope(tool_context, people_scope)
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -3165,6 +3168,10 @@ async def list_my_connections(
             )
             if any(person.get("status") != "matched_unique" for person in result["people"]):
                 result["next_step"] = PLAIN_REPLY
+            elif result["people"] and not result.get("next_step"):
+                result["next_step"] = (
+                    "Answer in one short line. Give names only unless asked for details."
+                )
             from hushh_mcp.one_adk.address_review import DIRECTIVE
 
             if tool_context.state.get(DIRECTIVE) and any(
@@ -3294,6 +3301,7 @@ async def discover_person_information(
     selection_handle: str = "",
     page: int = 1,
     catalog_revision: str = "",
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Resolve a connected person and list the exact information they expose for requests.
 
@@ -3302,6 +3310,7 @@ async def discover_person_information(
     reads a granted value. Requests use the existing proposal and explicit
     browser confirmation, in Chat or Profile.
     """
+    apply_people_scope(tool_context, people_scope)
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -3454,6 +3463,7 @@ async def discover_person_information(
 async def list_information_shared_with_me(
     tool_context: ToolContext,
     person: str = "",
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Show what connections have already shared with this person, as a secure card.
 
@@ -3464,6 +3474,7 @@ async def list_information_shared_with_me(
     field names and dates only, never a value. Reply in one short line such as
     "Here's what Manish shared with you:" and let the card show the rest.
     """
+    apply_people_scope(tool_context, people_scope)
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -3737,6 +3748,15 @@ def _resolve_person_for_information(
         # `choice` is a dict here: the branch above either raised or cleared the
         # handle when it was not one.
         if selection_handle and isinstance(choice, dict):
+            # A directory pick made before a narrower search must not bypass it.
+            # Check the precise identity, never substitute another person with the same name.
+            if connections_only(tool_context) and not any(
+                row.get("publicPersonRef") == choice["personRef"]
+                for row in connections_service.list_connections(user_id=user_id)
+            ):
+                raise ConsentLifecycleError(
+                    "PERSON_NOT_FOUND", "That person isn't in your connections."
+                )
             # The handle fixes identity; the profile service rechecks current authority.
             previous = tool_context.state.get(_STATE_SELECTED_INFORMATION_PERSON)
             tool_context.state[_STATE_SELECTED_INFORMATION_PERSON] = {
@@ -3779,7 +3799,7 @@ def _resolve_person_for_information(
         if unresolved.kind == "ambiguous":
             raise InformationPersonAmbiguous(list(unresolved.matches))
         from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said, search_scope
+        from hushh_mcp.one_adk.person_lookup import owner_said, search_scope
 
         if connections_only(tool_context):
             raise ConsentLifecycleError(
@@ -4504,6 +4524,7 @@ async def propose_information_request(
     selection_handle: str = "",
     question: str = "",
     offered_amount_usd: float = 0.0,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Prepare a request to one named person for what was asked about, ready to confirm.
 
@@ -4521,6 +4542,7 @@ async def propose_information_request(
     ready and nothing can be asked for yet; tell them to unlock their private agent and
     try again.
     """
+    apply_people_scope(tool_context, people_scope)
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -5208,6 +5230,7 @@ async def propose_document_request(
     period_end: str = "",
     selection_handle: str = "",
     date_evidence: str = "",
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Assess the requested document period and prepare an editable review card.
 
@@ -5219,6 +5242,7 @@ async def propose_document_request(
     Return one focused clarification when needed; no request is sent here.
     date_evidence is retained for older callers and supplies no date authority.
     """
+    apply_people_scope(tool_context, people_scope)
     from hushh_mcp.one_adk.document_period_assessment import (
         HostClockReceipt,
         PendingPeriodContext,
@@ -5440,6 +5464,7 @@ async def propose_drive_share(
     person: str = "",
     trusted_circle: bool = False,
     selection_handle: str = "",
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Stage sharing the owner's own Drive files with one connected person,
     or with their Trusted circle (trusted_circle=true, person left empty).
@@ -5449,6 +5474,7 @@ async def propose_drive_share(
     for the circle, exactly who can receive them), and shares only what the
     owner then picks and confirms, as Viewer.
     """
+    apply_people_scope(tool_context, people_scope)
     user_id, blocked = await _read_tool_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -6066,7 +6092,10 @@ async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any
 
 
 async def run_app_action(
-    action_id: str, slots: dict[str, Any], tool_context: ToolContext
+    action_id: str,
+    slots: dict[str, Any],
+    tool_context: ToolContext,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Run a governed app action by its exact action id.
 
@@ -6170,6 +6199,7 @@ async def run_app_action(
         }
 
     if clean_id == "connect.send_request" and clean_slots:
+        apply_people_scope(tool_context, people_scope)
         card = await _connect_card(tool_context, clean_slots["person"])
         if card is not None:
             return card

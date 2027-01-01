@@ -462,11 +462,25 @@ async def manage_connector(
     screen_state = _screen_state(tool_context)
 
     def _finish(payload: dict[str, Any]) -> dict[str, Any]:
-        if (
+        asks_owner = (
             normalized_op in {"connect", "add_account"}
             and payload.get("connected") is not True
             and payload.get("status") in _CARD_ASKS_THE_OWNER
-        ):
+        )
+        # A model may ask again after a silent first call. Keep both posture
+        # checks, but only offer the same action once in this invocation.
+        # Only provider, operation and status enums enter temporary state.
+        state = getattr(tool_context, "state", None)
+        if state is not None and state.get(STATE_EXECUTION_SURFACE) == "typed_chat":
+            key = f"temp:one_connector_offer:{normalized_provider}"
+            if asks_owner and not account_id and not payload.get("accounts"):
+                offer = f"{normalized_op}:{payload['status']}"
+                if state.get(key) == offer:
+                    payload = {**payload, "card_already_shown": True}
+                state[key] = offer
+            elif state.get(key):
+                state[key] = None
+        if asks_owner:
             if normalized_provider == "drive":
                 note_card_shown(tool_context, connecting=normalized_op == "connect")
             if ends_turn_on_connect_card(tool_context):
