@@ -1471,3 +1471,98 @@ def test_manual_update_without_a_name_is_matched_by_the_generation_it_produced(m
             history.service_completion_generation_filter(
                 "hushh-pda", "consent-protocol", scope["start"], scope["until"], invalid
             )
+
+
+def _maintenance_notice_case():
+    run = "53129257477"
+    notice = {
+        "metadata": {
+            "name": f"consent-protocol-notice-{run}",
+            "creationTimestamp": "2027-01-01T11:21:06Z",
+            "labels": {
+                "maintenance-notice": run,
+                "serving.knative.dev/service": "consent-protocol",
+            },
+        },
+        "spec": {
+            "serviceAccountName": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+            "containers": [
+                {
+                    "image": "gcr.io/hushh-pda/maintenance-responder@sha256:" + "7" * 64,
+                    "env": [{"name": "MAINTENANCE_TARGET", "value": "production"}],
+                }
+            ],
+        },
+    }
+    template = copy.deepcopy(notice)
+    # Cloud Run does not record container env in the audit request.
+    del template["spec"]["containers"][0]["env"]
+    event = {
+        "timestamp": "2027-01-01T11:21:05Z",
+        "resource": {"labels": {"service_name": "consent-protocol"}},
+        "logName": "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Factivity",
+        "protoPayload": {
+            "serviceName": "run.googleapis.com",
+            "methodName": "google.cloud.run.v1.Services.ReplaceService",
+            "request": {"service": {"spec": {"template": template}}},
+        },
+    }
+    return notice, event
+
+
+def test_leftover_maintenance_notice_does_not_block_the_next_release(closed_workos):
+    notice, event = _maintenance_notice_case()
+    rows = closed_workos.revision_inventory([notice], project="hushh-pda")
+    assert rows == {}
+    arguments = {"project": "hushh-pda", "until": "2027-01-01T12:00:00Z"}
+    assert closed_workos.review_history([event], rows, **arguments) == 1
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["image", "identity", "label", "source", "command", "env", "volume", "name", "sidecar"],
+)
+def test_lookalike_maintenance_notice_is_still_refused(closed_workos, defect):
+    notice, event = _maintenance_notice_case()
+    template = event["protoPayload"]["request"]["service"]["spec"]["template"]
+    for row in (notice, template):
+        (container,) = row["spec"]["containers"]
+        if defect == "image":
+            container["image"] = "gcr.io/hushh-pda/consent-protocol@sha256:" + "7" * 64
+        elif defect == "identity":
+            row["spec"]["serviceAccountName"] = "app@hushh-pda.iam.gserviceaccount.com"
+        elif defect == "label":
+            row["metadata"]["labels"]["maintenance-notice"] = "1"
+        elif defect == "source":
+            row["metadata"]["labels"]["deploy-sha"] = "unknown"
+        elif defect == "command":
+            container["command"] = ["python"]
+        elif defect == "env":
+            container["env"] = [{"name": "WORKOS_SSO_ENABLED", "value": "true"}]
+        elif defect == "volume":
+            row["spec"]["volumes"] = [{"name": "secret"}]
+        elif defect == "name":
+            row["metadata"]["name"] = "consent-protocol-00600-abc"
+        else:
+            row["spec"]["containers"].append({"image": "other"})
+    with pytest.raises(ValueError):
+        closed_workos.revision_inventory([notice], check=_known_source, project="hushh-pda")
+    with pytest.raises(ValueError):
+        closed_workos.review_history(
+            [event], {}, project="hushh-pda", until="2027-01-01T12:00:00Z", check=_known_source
+        )
+
+
+def _known_source(sha):
+    if sha != "a" * 40:
+        raise ValueError("workos_history_source_unknown")
+    return True
+
+
+def test_live_maintenance_notice_must_show_its_env_and_stay_in_production(closed_workos):
+    notice, _event = _maintenance_notice_case()
+    with pytest.raises(ValueError, match="workos_history_source_unknown"):
+        closed_workos.revision_inventory([notice], check=_known_source, project="hushh-pda-uat")
+    del notice["spec"]["containers"][0]["env"]
+    with pytest.raises(ValueError, match="workos_history_source_unknown"):
+        closed_workos.revision_inventory([notice], check=_known_source, project="hushh-pda")
