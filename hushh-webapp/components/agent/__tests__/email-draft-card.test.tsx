@@ -1535,4 +1535,142 @@ describe("EmailDraftCard", () => {
     await screen.findByRole("alert");
     expect(EmailDeliveryService.scheduleSend).not.toHaveBeenCalled();
   });
+
+  describe("P0 #7 draft-only affordance enforcement", () => {
+    it("omits Send, Schedule, and send-setup controls for 'Draft a reply to the second email, but don't send it.' and allows edit + Save draft only", async () => {
+      const replySend = vi.fn().mockResolvedValue({ outcomeUnknown: false });
+      vi.mocked(EmailDeliveryService.saveGmailDraft).mockResolvedValueOnce(undefined);
+      const onEnableGmailSend = vi.fn();
+      const onSendStarted = vi.fn();
+
+      render(
+        <EmailDraftCard
+          initialInstruction="Draft a reply to the second email, but don't send it."
+          initialDraft={{
+            to: "priya@example.com",
+            cc: "",
+            bcc: "",
+            subject: "Re: Vendor agreement",
+            body: "Hi Priya, I will review and get back to you tomorrow.",
+            sourceMailRef: "rs1." + "b".repeat(40),
+          }}
+          sourceBoundReply={{ send: replySend, reportsSendStart: true }}
+          sourceBoundEnvelope={{
+            to: "priya@example.com",
+            subject: "Re: Vendor agreement",
+          }}
+          draftOnly
+          allowSend={false}
+          primaryAction="save_draft"
+          gmailSend="connect_required"
+          onEnableGmailSend={onEnableGmailSend}
+          onSendStarted={onSendStarted}
+          getAuth={getAuth}
+          onRequireVault={vi.fn()}
+          onDismiss={vi.fn()}
+          onSent={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByTestId("one-email-draft-card")).toHaveAttribute("data-draft-only", "true");
+      expect(screen.queryByTestId("one-email-draft-send")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /\bsend\b/i })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-toggle")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-picker")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-confirm")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-unavailable")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-gmail-readiness")).not.toBeInTheDocument();
+
+      const editor = screen.getByTestId("one-email-draft-message");
+      editor.innerHTML = "Hi Priya, I will review this by Friday.";
+      fireEvent.input(editor);
+
+      const saveBtn = screen.getByTestId("one-email-draft-save-gmail");
+      expect(saveBtn).toBeEnabled();
+      fireEvent.click(saveBtn);
+
+      await waitFor(() => expect(EmailDeliveryService.saveGmailDraft).toHaveBeenCalledTimes(1));
+      expect(replySend).not.toHaveBeenCalled();
+      expect(onSendStarted).not.toHaveBeenCalled();
+      expect(onEnableGmailSend).not.toHaveBeenCalled();
+      expect(EmailDeliveryService.prepare).not.toHaveBeenCalled();
+      expect(EmailDeliveryService.send).not.toHaveBeenCalled();
+      expect(EmailDeliveryService.scheduleSend).not.toHaveBeenCalled();
+    });
+
+    it("enforces allowSend=false even if primaryAction or initialScheduledSendAt are present", () => {
+      render(
+        <EmailDraftCard
+          initialInstruction="Draft only"
+          initialDraft={{
+            to: "pat@example.com",
+            cc: "",
+            bcc: "",
+            subject: "Update",
+            body: "Here is the draft.",
+          }}
+          allowSend={false}
+          primaryAction="schedule"
+          initialScheduledSendAt="2027-01-05T09:00:00Z"
+          initialScheduledSendDisplay="5 Jan, 9:00 AM"
+          getAuth={getAuth}
+          onRequireVault={vi.fn()}
+          onDismiss={vi.fn()}
+          onSent={vi.fn()}
+        />,
+      );
+
+      expect(screen.queryByTestId("one-email-draft-send")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-toggle")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-picker")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-unavailable")).not.toBeInTheDocument();
+      expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+    });
+
+    it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", async () => {
+      const { getGmailEmailDraftPayload } = await import(
+        "@/components/agent/workspace/agent-message-transforms"
+      );
+
+      const payload = getGmailEmailDraftPayload({
+        callId: "call-draft-only",
+        actionId: "gmail.draft",
+        slots: { request: "Draft a note to Pat without sending", draft_only: true },
+        raw: {
+          toolName: "open_gmail_email_draft",
+          result: {
+            status: "draft_opened",
+            draft_only: true,
+            allow_send: false,
+            primary_action: "save_draft",
+            affordances: {
+              allow_send: false,
+              allow_save_draft: true,
+              rendered_actions: ["save_draft"],
+            },
+            envelope: { to: "pat@example.com", cc: "", bcc: "" },
+            draft: {
+              instruction: "Draft a note to Pat without sending",
+              to: "pat@example.com",
+              cc: "",
+              bcc: "",
+              subject: "Draft check",
+              body: "Hello Pat,",
+              proposalId: "gmod_should_be_stripped_12345678",
+            },
+            gmail_send: "connect_required",
+            scheduled_send_at: "2027-01-05T09:00:00Z",
+          },
+        },
+      });
+
+      expect(payload).not.toBeNull();
+      expect(payload!.draftOnly).toBe(true);
+      expect(payload!.allowSend).toBe(false);
+      expect(payload!.primaryAction).toBe("save_draft");
+      expect(payload!.gmailSend).toBeNull();
+      expect(payload!.scheduledSendAt).toBeUndefined();
+      expect(payload!.initialDraft?.proposalId).toBeUndefined();
+    });
+  });
 });

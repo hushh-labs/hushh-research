@@ -1,8 +1,9 @@
 """One's mail brief, written by code from the findings the Mail page shows.
 
-It counts as the Mail page does (`splitAttention` in `mail-followup-model.ts`). The page also folds two
-rows that say one thing in different words (`mail-repeats.ts`), which this does not. The owner's dismissals and follow-ups are encrypted on their device, which
-sends them with the turn. They can only hide a row or list a follow-up. They grant no access.
+Both the Mail page projection and Chat brief share one canonical grouping rule (`mail_repeats.py`),
+one owner-action rule (`mail_priority.py`), and identical dismissals/follow-ups so lists and counts
+agree 1:1. The owner's dismissals and follow-ups are encrypted on their device, which sends them
+with the turn. They can only hide a row or list a follow-up. They grant no access.
 """
 
 from __future__ import annotations
@@ -14,7 +15,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.services.email_mail_brief import _display_name, _mail_text
-from hushh_mcp.services.mail_priority import attention_key, owner_acts
+from hushh_mcp.services.mail_priority import attention_key, card_is_open, owner_acts
+from hushh_mcp.services.mail_repeats import merge_repeats, merge_update_repeats
 from hushh_mcp.services.mail_search_answer import email_line
 from hushh_mcp.services.mail_source_identity import open_source_id
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
@@ -150,9 +152,21 @@ def _rows(
 ) -> tuple[list[_Row], list[_Row], list[_Row]]:
     """What needs the owner, what waits on somebody else, and what is only news."""
     today = now.date()
+    active_boxes = {
+        conn: box
+        for conn, box in boxes.items()
+        if box.picture and not getattr(box, "refresh_failed", False)
+    }
+    projected: dict[str, dict[str, list[dict[str, Any]]]] = {
+        conn: {
+            "attention": merge_repeats(list(box.picture.get("attention") or ())),
+            "updates": merge_update_repeats(list(box.picture.get("updates") or ())),
+        }
+        for conn, box in active_boxes.items()
+    }
     came: dict[tuple[str, str], date] = {}
-    for box in boxes.values():
-        for card in (*box.picture["attention"], *box.picture["updates"]):
+    for conn, box in active_boxes.items():
+        for card in (*projected[conn]["attention"], *projected[conn]["updates"]):
             if day := _came(card, now):
                 for proof in ({"source_id": _source(card)}, *(card.get("evidence") or ())):
                     mail = (box.connection, str(proof.get("source_id")))
@@ -162,12 +176,15 @@ def _rows(
         on = _came(card, now) or today
         due = _day((card.get("due") or {}).get("date"))
         person, title = card.get("person"), card.get("title")
-        return _Row(box, _source(card), title, person, card.get(detail), due, on, reply)
+        # Withhold unverified reply actions while mailbox history reconciliation is unfinished.
+        can_reply = bool(reply) and bool(getattr(box, "reconciled", True))
+        return _Row(box, _source(card), title, person, card.get(detail), due, on, can_reply)
 
     def followup(item: OpenFollowup) -> _Row:
-        box = boxes[item.connection]
+        box = active_boxes[item.connection]
         on = came.get((item.connection, item.source), date.min)
-        return _Row(box, item.source, item.title, item.person, "", _day(item.due), on, item.owed)
+        can_reply = bool(item.owed) and bool(getattr(box, "reconciled", True))
+        return _Row(box, item.source, item.title, item.person, "", _day(item.due), on, can_reply)
 
     hidden = {(item.connection, item.item, item.stamp) for item in choices.hidden}
     followed = {(item.connection, item.source) for item in choices.followed}
@@ -179,20 +196,21 @@ def _rows(
     def shown(kind: str) -> list[tuple[SavedMailbox, dict[str, Any]]]:
         return [
             (box, card)
-            for box in boxes.values()
-            for card in box.picture[kind]
+            for conn, box in active_boxes.items()
+            for card in projected[conn][kind]
             if (box.connection, str(card.get("id")), _source(card)) not in hidden
         ]
 
     cards = [
         (box, card, asks)
         for box, card in shown("attention")
-        if (box.connection, _source(card)) not in followed
+        if card_is_open(card)
+        and (box.connection, _source(card)) not in followed
         and not ((asks := _open_asks(box, card)) and asks <= settled)
     ]
-    if len(boxes) > 1:
+    if len(active_boxes) > 1:
         cards.sort(key=lambda found: attention_key(found[1], today))
-    board = [item for item in choices.followups if item.connection in boxes]
+    board = [item for item in choices.followups if item.connection in active_boxes]
     owed = [item for item in board if item.owed]
     held = {ask for item in owed if item.holds for ask in _followup_asks(item)}
     replies = {ask for item in owed for ask in _followup_asks(item)}
@@ -221,7 +239,8 @@ def _notes(
 ) -> tuple[list[str], bool]:
     """What the answer could not cover, and whether it covered everything."""
     notes: list[str] = []
-    read = [box for box in boxes if box.picture]
+    read = [box for box in boxes if box.picture and not getattr(box, "refresh_failed", False)]
+    failed = [box for box in boxes if getattr(box, "refresh_failed", False)]
     first = [box for box in read if not box.picture["coverage"]["initial_bootstrap_completed"]]
     if first:
         notes.append("I'm still going through your mail, so there may be more.")
@@ -240,6 +259,14 @@ def _notes(
             if all(late)
             else "I haven't read your newest mail yet."
         )
+    unreconciled = [
+        box for box in read if not getattr(box, "reconciled", True) and box not in first
+    ]
+    if unreconciled and not late:
+        notes.append(
+            "I haven't finished checking your latest mailbox changes yet, so some items may "
+            "already be handled or there may be newer mail."
+        )
     # Mail that only waits for the next read is what the note above already says.
     unsure = any(box.picture["coverage"]["unverified"] for box in read if box.current)
     if unsure:
@@ -248,12 +275,78 @@ def _notes(
         name = box.address or "One mailbox"
         if box.needs_reconnect:
             notes.append(f"{name} is not included. Reconnect it in Connections.")
+        elif getattr(box, "refresh_failed", False):
+            notes.append(f"{name} could not be checked just now.")
         elif not box.picture:
             notes.append(f"{name} is not included. Open Mail to start checking it.")
     if choices is None:
         notes.append("I couldn't check what you already put away, so some of this may be done.")
     unread = any(box.new for box in read)
-    return notes, not (first or late or unsure or unread) and len(read) == len(boxes)
+    return (
+        notes,
+        not (first or late or unreconciled or unsure or unread or failed)
+        and len(read) == len(boxes),
+    )
+
+
+@dataclass(frozen=True)
+class _ValidatedRow:
+    row: _Row
+    message_id: str
+
+
+@dataclass(frozen=True)
+class _EmailGroup:
+    box: SavedMailbox
+    message_id: str
+    asks: list[_Row]
+
+
+def _validate_rows(rows: list[_Row], *, owner_user_id: str, key: bytes) -> list[_ValidatedRow]:
+    """Validate sealed source ownership and mailbox binding before limits, totals, or offers."""
+    valid: list[_ValidatedRow] = []
+    for item in rows:
+        try:
+            found = open_source_id(item.source, key=key, owner_user_id=owner_user_id)
+        except ValueError:
+            continue
+        if found.account != item.box.mailbox_id:
+            continue
+        valid.append(_ValidatedRow(item, found.message_id))
+    return valid
+
+
+def _ambiguous_cross_account_ids(
+    groups: tuple[list[_ValidatedRow], ...], boxes: list[SavedMailbox]
+) -> set[str]:
+    """Detect any raw message_id appearing across multiple distinct mailboxes/slots."""
+    seen: dict[str, set[tuple[str, str]]] = {}
+    for rows in groups:
+        for entry in rows:
+            acct = (entry.row.box.mailbox_id, entry.row.box.slot)
+            seen.setdefault(entry.message_id, set()).add(acct)
+    for box in boxes:
+        if not box.picture or getattr(box, "refresh_failed", False):
+            continue
+        acct = (box.mailbox_id, box.slot)
+        for item in box.new or ():
+            mid = str(item.get("message_id") or "").strip()
+            if mid:
+                seen.setdefault(mid, set()).add(acct)
+    return {mid for mid, accts in seen.items() if len(accts) > 1}
+
+
+def _group_by_email(rows: list[_ValidatedRow]) -> list[_EmailGroup]:
+    """Group validated asks by unique email within its mailbox, keeping every distinct ask."""
+    grouped: dict[tuple[str, str, str], _EmailGroup] = {}
+    order: list[tuple[str, str, str]] = []
+    for entry in rows:
+        email_key = (entry.row.box.connection, entry.row.box.mailbox_id, entry.message_id)
+        if email_key not in grouped:
+            grouped[email_key] = _EmailGroup(entry.row.box, entry.message_id, [])
+            order.append(email_key)
+        grouped[email_key].asks.append(entry.row)
+    return [grouped[email_key] for email_key in order]
 
 
 def saved_brief(
@@ -271,81 +364,106 @@ def saved_brief(
     if scope == "followups" and choices is None:
         text = f"I couldn't get your follow-ups just now. They are in {_FOLLOWUPS}."
         return SavedAnswer(text, [], [], False)
-    needs, waiting, news = _rows(
-        {box.connection: box for box in boxes if box.picture},
+    active_boxes = {
+        box.connection: box
+        for box in boxes
+        if box.picture and not getattr(box, "refresh_failed", False)
+    }
+    raw_needs, raw_waiting, raw_news = _rows(
+        active_boxes,
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
     )
-    owed = len(needs)
+    # Validate sealed source + mailbox ownership BEFORE totals, limits, numbering, or offers.
+    valid_needs = _validate_rows(raw_needs, owner_user_id=owner_user_id, key=key)
+    valid_waiting = _validate_rows(raw_waiting, owner_user_id=owner_user_id, key=key)
+    valid_news = _validate_rows(raw_news, owner_user_id=owner_user_id, key=key)
+    ambiguous = _ambiguous_cross_account_ids((valid_needs, valid_waiting, valid_news), boxes)
+    if ambiguous:
+        valid_needs = [entry for entry in valid_needs if entry.message_id not in ambiguous]
+        valid_waiting = [entry for entry in valid_waiting if entry.message_id not in ambiguous]
+        valid_news = [entry for entry in valid_news if entry.message_id not in ambiguous]
+
+    all_needs_emails = _group_by_email(valid_needs)
+    owed = len(all_needs_emails)
     if since:
-        needs, waiting, news = (
-            [row for row in rows if row.on >= since] for rows in (needs, waiting, news)
-        )
+        valid_needs = [entry for entry in valid_needs if entry.row.on >= since]
+        valid_waiting = [entry for entry in valid_waiting if entry.row.on >= since]
+        valid_news = [entry for entry in valid_news if entry.row.on >= since]
+
+    needs_emails = _group_by_email(valid_needs)
+    waiting_emails = _group_by_email(valid_waiting)
+    news_emails = _group_by_email(valid_news)
+
     notes, complete = _notes(boxes, choices, now)
-    other = owed - len(needs)
+    if ambiguous:
+        complete = False
+        notes.append(
+            "Some emails had matching IDs across mailboxes and were left unnumbered. "
+            "Open [Mail](/one/gmail) to review them."
+        )
+    other = owed - len(needs_emails)
     others = (
         f"{_count(other, 'other thing still needs', 'other things still need')} you"
         " in [Mail](/one/gmail)."
     )
     when = f"since {_day_label(since, today)}" if since and since != today else "from today"
-    if needs:
-        lead = f"{_count(len(needs), 'thing needs', 'things need')} you."
+    if not active_boxes and any(getattr(box, "refresh_failed", False) for box in boxes):
+        lead = "I couldn't finish checking your mail just now."
+    elif needs_emails:
+        lead = f"{_count(len(needs_emails), 'thing needs', 'things need')} you."
     elif owed:
         # One sentence, so the brief never says nothing needs the owner and then that something does.
         so_far = "" if complete else " so far"
         lead = f"Nothing {when} needs you{so_far}, but {others}"
     elif complete:
         lead = "Nothing in your mail needs you right now."
-    elif scope != "followups" and any(box.new for box in boxes):
+    elif scope != "followups" and any(box.new for box in active_boxes.values()):
         lead = "Nothing in the mail I've read needs you."
     else:
         lead = "Nothing needs you in the mail checked so far."
     sections = {
         "brief": [
-            ("Needs your attention", needs, min(limit or 10, 10)),
-            ("Waiting on others", waiting, 3),
-            ("Recent updates", news, 3),
+            ("Needs your attention", needs_emails, min(limit or 10, 10)),
+            ("Waiting on others", waiting_emails, 3),
+            ("Recent updates", news_emails, 3),
         ],
-        "needs_you": [("Needs your attention", needs, min(limit or 25, 25))],
-        "followups": [("Needs your attention", needs, 25), ("Waiting on others", waiting, 25)],
+        "needs_you": [("Needs your attention", needs_emails, min(limit or 25, 25))],
+        "followups": [
+            ("Needs your attention", needs_emails, 25),
+            ("Waiting on others", waiting_emails, 25),
+        ],
     }[scope]
     parts = [lead]
     numbers: dict[str, int] = {}
     slots: list[str] = []
-    for title, rows, most in sections:
-        lines: dict[int, str] = {}
-        people: dict[int, str | None] = {}
-        drawn = 0
-        for row in rows[:most]:
-            try:
-                found = open_source_id(row.source, key=key, owner_user_id=owner_user_id)
-            except ValueError:
-                continue
-            if found.account != row.box.mailbox_id:
-                continue
-            drawn += 1
-            new = found.message_id not in numbers
-            number = numbers.setdefault(found.message_id, len(numbers) + 1)
+    for title, groups, most in sections:
+        lines: list[str] = []
+        shown_groups = groups[:most]
+        for group in shown_groups:
+            new = group.message_id not in numbers
+            number = numbers.setdefault(group.message_id, len(numbers) + 1)
             if new:
-                slots.append(row.box.slot)
-            # One number for each email, so "do the first one" can only mean one email.
-            # Its other requests go on lines of their own inside that item, by a Markdown break.
-            if number in lines:
-                named = row.person != people[number]
-                lines[number] += f"  \n   {_line(row, number, today, named)}"
-            else:
-                lines[number] = f"{number}. " if new else "- "
-                lines[number] += _line(row, number, today)
-            people[number] = row.person
-        if drawn:
-            more = len(rows) - drawn
-            listed = list(lines.values())
+                slots.append(group.box.slot)
+            # One number for each unique email; retain all distinct asks under that email.
+            first_row = group.asks[0]
+            rendered = (f"{number}. " if new else "- ") + _line(first_row, number, today)
+            prev_person = first_row.person
+            for extra_row in group.asks[1:]:
+                named = extra_row.person != prev_person
+                rendered += f"  \n   {_line(extra_row, number, today, named)}"
+                prev_person = extra_row.person
+            lines.append(rendered)
+        if lines:
+            more = len(groups) - len(shown_groups)
             if more:
-                listed.append(f"\n{more} more in [Mail](/one/gmail).")
-            parts.append("\n".join([f"**{title}**", *listed]))
-    if scope != "followups" and (fresh := _new_lines(boxes, numbers, slots, now)):
+                lines.append(f"\n{more} more in [Mail](/one/gmail).")
+            parts.append("\n".join([f"**{title}**", *lines]))
+    if scope != "followups" and (
+        fresh := _new_lines(list(active_boxes.values()), numbers, slots, now, exclude=ambiguous)
+    ):
         parts.append("\n".join(["**New, not read yet**", *fresh]))
-    if other and needs:
+    if other and needs_emails:
         parts.append(others)
     if notes:
         parts.append(" ".join(notes))
@@ -353,16 +471,27 @@ def saved_brief(
 
 
 def _new_lines(
-    boxes: list[SavedMailbox], numbers: dict[str, int], slots: list[str], now: datetime
+    boxes: list[SavedMailbox],
+    numbers: dict[str, int],
+    slots: list[str],
+    now: datetime,
+    *,
+    exclude: set[str] = frozenset(),
 ) -> list[str]:
     """Mail newer than what One has read, numbered after the rest. Only who and what about."""
-    came = [(row, box) for box in boxes if box.picture for row in box.new or ()]
+    came = [
+        (row, box)
+        for box in boxes
+        if box.picture and not getattr(box, "refresh_failed", False)
+        for row in box.new or ()
+    ]
     came.sort(key=lambda found: str(found[0].get("received_at") or ""), reverse=True)
     lines = []
     for row, box in came:
-        if row["message_id"] in numbers:
+        mid = str(row.get("message_id") or "").strip()
+        if not mid or mid in numbers or mid in exclude:
             continue
-        number = numbers[row["message_id"]] = len(numbers) + 1
+        number = numbers[mid] = len(numbers) + 1
         slots.append(box.slot)
         lines.append(f"{number}. {email_line(row, number, now.tzinfo, here=True)}")
     if any(box.more_new for box in boxes):
@@ -374,11 +503,18 @@ def day_mail(
     boxes: list[SavedMailbox], choices: OwnerChoices | None, now: datetime, limit: int
 ) -> tuple[list[dict[str, Any]], int]:
     """What the Mail page holds for the owner, as facts for a day brief, and how many need them."""
+    active_boxes = {
+        box.connection: box
+        for box in boxes
+        if box.picture and not getattr(box, "refresh_failed", False)
+    }
     needs, waiting, _news = _rows(
-        {box.connection: box for box in boxes if box.picture},
+        active_boxes,
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
     )
+    # Count unique emails needing the owner so Mail page, Chat brief, and Day brief agree 1:1.
+    needing = len({(row.box.connection, row.source) for row in needs})
     # A third of the room is for what the owner is waiting on, when there is any.
     room = limit - min(len(waiting), limit // 3)
     found = [("needs the owner", row) for row in needs[:room]]
@@ -394,7 +530,7 @@ def day_mail(
             "can_draft_reply": row.reply or None,
         }
         items.append({"state": state, **{key: value for key, value in facts.items() if value}})
-    return items, len(needs)
+    return items, needing
 
 
 def _line(row: _Row, number: int, today: date, named: bool = True) -> str:

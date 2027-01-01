@@ -217,9 +217,10 @@ describe("what Recent updates shows", () => {
   const g2 = news("g2", "Google Account access granted", "Google reports that Muse and Hushh were allowed access to some of your Google Account data.");
   const sbi = { ...news("s1", "SBI debit card cash withdrawal", "SBI reports an ATM cash withdrawal of INR 15000.00 on Dec 09, 2026."), person: "SBI" };
 
-  it("folds a notice that came several times into one row", () => {
-    const rows = visibleUpdates([g1, sbi, g2], [], box);
-    expect(rows.map((row) => row.id)).toEqual(["g1", "s1"]);
+  it("preserves server-grouped update rows and repeat counts without divergent client-side re-folding", () => {
+    const foldedOnServer = { ...g1, repeatCount: 2 };
+    const rows = visibleUpdates([foldedOnServer, sbi, g2], [], box);
+    expect(rows.map((row) => row.id)).toEqual(["g1", "s1", "g2"]);
     expect(rows[0]!.repeatCount).toBe(2);
   });
 
