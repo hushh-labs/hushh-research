@@ -40,16 +40,38 @@ function resolveFirebaseAuthFrameOrigins(): string[] {
   return origins;
 }
 
+export const CSP_NONCE_HEADER = "x-nonce";
+
+export function generateCspNonce(): string {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return globalThis.btoa(binary);
+}
+
+export function isHttpsRequest(request: NextRequest): boolean {
+  const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
+    .split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  return request.nextUrl.protocol === "https:" || forwardedProto === "https";
+}
+
 export function buildWebContentSecurityPolicy({
   isProduction,
   isHttps,
+  nonce,
 }: {
   isProduction: boolean;
   isHttps: boolean;
+  nonce?: string;
 }): string {
   const scriptSrc = [
     "'self'",
-    "'unsafe-inline'",
+    ...(nonce ? [`'nonce-${nonce}'`] : []),
     "'wasm-unsafe-eval'",
     ...(isProduction ? [] : ["'unsafe-eval'"]),
     "https://accounts.google.com",
@@ -145,15 +167,11 @@ export function buildWebContentSecurityPolicy({
 export function applyWebSecurityHeaders(
   request: NextRequest,
   response: NextResponse,
+  options?: { nonce?: string },
 ): void {
   const pathname = request.nextUrl.pathname;
   const isProduction = process.env.NODE_ENV === "production";
-  const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
-    .split(",")[0]
-    ?.trim()
-    .toLowerCase();
-  const isHttps =
-    request.nextUrl.protocol === "https:" || forwardedProto === "https";
+  const isHttps = isHttpsRequest(request);
 
   if (!response.headers.has("X-Content-Type-Options")) {
     response.headers.set("X-Content-Type-Options", "nosniff");
@@ -175,7 +193,7 @@ export function applyWebSecurityHeaders(
     } else {
       response.headers.set(
         "Content-Security-Policy",
-        buildWebContentSecurityPolicy({ isProduction, isHttps }),
+        buildWebContentSecurityPolicy({ isProduction, isHttps, nonce: options?.nonce }),
       );
     }
   }
