@@ -77,15 +77,49 @@ _INPUT_COMPONENTS = frozenset(
         "PasswordField",
     }
 )
-_MAIL_PROPOSAL_ID_RE = re.compile(r"^gmod_[A-Za-z0-9_-]{16,64}$")
-_MAIL_RECIPIENT_EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
+_MAIL_PROPOSAL_ID_ALLOWED = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+)
 _MAIL_PLACEHOLDER_RECIPIENTS = frozenset(
     {"recipient", "(no recipient)", "no recipient", "unknown", "none", "n/a", "tbd"}
 )
 _MAIL_PLACEHOLDER_SUBJECTS = frozenset(
     {"(no subject)", "no subject", "subject", "none", "n/a", "tbd"}
 )
-_MAIL_DRAFT_TITLE_RE = re.compile(r"^review (?:email|reply|forwarded?) draft$", re.IGNORECASE)
+_MAIL_DRAFT_TITLES = frozenset(
+    {
+        "review email draft",
+        "review reply draft",
+        "review forward draft",
+        "review forwarded draft",
+    }
+)
+
+
+def _is_valid_mail_proposal_id(value: str) -> bool:
+    if not value.startswith("gmod_"):
+        return False
+    suffix = value[5:]
+    return 16 <= len(suffix) <= 64 and all(ch in _MAIL_PROPOSAL_ID_ALLOWED for ch in suffix)
+
+
+def _has_valid_recipient_email(value: str) -> bool:
+    for part in value.replace(";", ",").split(","):
+        token = part.strip()
+        if "<" in token and ">" in token:
+            token = token.split("<", 1)[1].split(">", 1)[0].strip()
+        if not token or any(ch.isspace() for ch in token) or token.count("@") != 1:
+            continue
+        local, domain = token.split("@", 1)
+        if (
+            local
+            and domain
+            and "." in domain
+            and not domain.startswith(".")
+            and not domain.endswith(".")
+        ):
+            return True
+    return False
 
 
 def _validate_sendable_mail_draft_surface(
@@ -119,19 +153,19 @@ def _validate_sendable_mail_draft_surface(
         or (
             root.get("component") == "SurfaceCard"
             and root.get("capabilityAccent") == "mail"
-            and bool(_MAIL_DRAFT_TITLE_RE.fullmatch(root_title))
+            and root_title.lower() in _MAIL_DRAFT_TITLES
         )
     )
     if not is_mail_draft:
         return
 
     dm_pid = str(data_model.get("proposalId") or "").strip()
-    if not _MAIL_PROPOSAL_ID_RE.fullmatch(dm_pid):
+    if not _is_valid_mail_proposal_id(dm_pid):
         raise ValueError(
             "Sendable email draft surface requires a server-sealed proposalId (gmod_...)"
         )
     for target_pid in review_send_targets:
-        if not _MAIL_PROPOSAL_ID_RE.fullmatch(target_pid):
+        if not _is_valid_mail_proposal_id(target_pid):
             raise ValueError(
                 "mail.review_send action requires a server-sealed proposalId (gmod_...)"
             )
@@ -177,7 +211,7 @@ def _validate_sendable_mail_draft_surface(
 
     if any(val.lower() in _MAIL_PLACEHOLDER_RECIPIENTS for val in to_candidates):
         raise ValueError("Sendable email draft surface cannot use a placeholder recipient")
-    if not any(_MAIL_RECIPIENT_EMAIL_RE.search(val) for val in to_candidates):
+    if not any(_has_valid_recipient_email(val) for val in to_candidates):
         raise ValueError("Sendable email draft surface requires a valid recipient email address")
     if any(val.lower() in _MAIL_PLACEHOLDER_SUBJECTS for val in subject_candidates):
         raise ValueError("Sendable email draft surface cannot use a placeholder subject")
@@ -2812,7 +2846,7 @@ def build_mail_draft_review_surface(
     if (
         not clean_to
         or clean_to.lower() in _MAIL_PLACEHOLDER_RECIPIENTS
-        or not _MAIL_RECIPIENT_EMAIL_RE.search(clean_to)
+        or not _has_valid_recipient_email(clean_to)
     ):
         raise ValueError("Sendable email draft review surface requires a valid recipient email")
     clean_subject = (subject or "").strip()
@@ -2824,9 +2858,9 @@ def build_mail_draft_review_surface(
 
     clean_draft_id = (draft_id or "").strip()
     clean_proposal_id = (proposal_id or "").strip()
-    if not clean_proposal_id and _MAIL_PROPOSAL_ID_RE.fullmatch(clean_draft_id):
+    if not clean_proposal_id and _is_valid_mail_proposal_id(clean_draft_id):
         clean_proposal_id = clean_draft_id
-    if not _MAIL_PROPOSAL_ID_RE.fullmatch(clean_proposal_id):
+    if not _is_valid_mail_proposal_id(clean_proposal_id):
         raise ValueError(
             "Sendable email draft review surface requires a server-sealed proposal_id (gmod_...)"
         )

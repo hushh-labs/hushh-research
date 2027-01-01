@@ -1959,6 +1959,7 @@ export function OpenEndedOwnerFulfillmentCard({
       onEngaged,
       launchOneCheck,
       onLaunchBrowserPrompt,
+      paidFlowsEnabled,
       recipientKey,
       refreshLocalVaultInspection,
       request,
