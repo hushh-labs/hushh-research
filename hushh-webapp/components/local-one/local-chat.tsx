@@ -67,7 +67,7 @@ export function LocalChat({
         chatId={chatId}
         page={page}
         onPage={(name) => go(() => openLocalPage(name))()}
-        onToggleSidebar={close ? undefined : () => setSidebarOpen(false)}
+        onToggleSidebar={close ?? (() => setSidebarOpen(false))}
         onNewChat={go(() => {
           conversation.current?.newChat();
           openLocalPage("chat");
@@ -158,13 +158,26 @@ function SidePanels({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  // A wider window shows the sidebar beside the page again, so the one over it must not stay behind.
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 768px)");
+    const onChange = () => onOpenChange(false);
+    wide.addEventListener("change", onChange);
+    return () => wide.removeEventListener("change", onChange);
+  }, [onOpenChange]);
+
   return (
     <>
       {desktopOpen ? (
-        <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
+        <div className="hidden w-56 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
       ) : null}
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
+        {/* The same panel as beside the page: as wide, with square corners. */}
+        <SheetContent
+          side="left"
+          showCloseButton={false}
+          className="w-56 gap-0 rounded-none border-border/60 p-0 md:hidden"
+        >
           <SheetTitle className="sr-only">Menu</SheetTitle>
           <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
           {sidebar(() => onOpenChange(false))}

@@ -13,6 +13,7 @@ import {
   FileText,
   Lock,
   PanelLeftCloseIcon,
+  Plus,
   UserRound,
 } from "@/components/icons";
 import { BOTTOM_NAVIGATION_ICONS } from "@/components/icons/bottom-navigation-icons";
@@ -114,8 +115,9 @@ export function LocalSidebar({
           type="button"
           data-chat-new-button
           onClick={onNewChat}
-          className="inline-flex h-7 items-center justify-center rounded-[8px] border border-[color:color-mix(in_oklab,var(--foreground)_12%,transparent)] bg-[color:var(--app-card-surface-default-solid,var(--background))] px-2.5 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+          className="inline-flex h-7 items-center justify-center gap-1 rounded-[8px] border border-[color:color-mix(in_oklab,var(--foreground)_12%,transparent)] bg-[color:var(--app-card-surface-default-solid,var(--background))] px-2.5 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
         >
+          <Plus aria-hidden className="size-3.5" />
           New
         </button>
       </div>
