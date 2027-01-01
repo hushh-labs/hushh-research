@@ -77,6 +77,116 @@ _INPUT_COMPONENTS = frozenset(
         "PasswordField",
     }
 )
+_MAIL_PROPOSAL_ID_RE = re.compile(r"^gmod_[A-Za-z0-9_-]{16,64}$")
+_MAIL_RECIPIENT_EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
+_MAIL_PLACEHOLDER_RECIPIENTS = frozenset(
+    {"recipient", "(no recipient)", "no recipient", "unknown", "none", "n/a", "tbd"}
+)
+_MAIL_PLACEHOLDER_SUBJECTS = frozenset(
+    {"(no subject)", "no subject", "subject", "none", "n/a", "tbd"}
+)
+_MAIL_DRAFT_TITLE_RE = re.compile(r"^review (?:email|reply|forwarded?) draft$", re.IGNORECASE)
+
+
+def _validate_sendable_mail_draft_surface(
+    surface: Mapping[str, Any], nodes_by_id: Mapping[str, dict[str, Any]]
+) -> None:
+    """Reject empty or unsealed sendable email draft cards before rendering."""
+    raw_dm = surface.get("dataModel")
+    data_model: Mapping[str, Any] = raw_dm if isinstance(raw_dm, Mapping) else {}
+    settled_status = str(data_model.get("settledStatus") or "").strip().lower()
+    if settled_status in {"confirmed", "dismissed"}:
+        return
+
+    review_send_targets: list[str] = []
+    has_review_send = False
+    for node in nodes_by_id.values():
+        if node.get("component") in {"ActionRow", "ButtonGroupRow"}:
+            for act in node.get("actions") or []:
+                if not isinstance(act, Mapping):
+                    continue
+                intent = str(act.get("intent") or "").strip()
+                if intent == "mail.review_send" or intent.startswith("mail.review_send:"):
+                    has_review_send = True
+                    _, _, raw_target = intent.partition(":")
+                    review_send_targets.append(raw_target.strip())
+
+    root = nodes_by_id.get("root") or {}
+    root_title = str(root.get("title") or "").strip()
+    is_mail_draft = (
+        str(data_model.get("surfaceKind") or "").strip().lower() == "mail_draft"
+        or has_review_send
+        or (
+            root.get("component") == "SurfaceCard"
+            and root.get("capabilityAccent") == "mail"
+            and bool(_MAIL_DRAFT_TITLE_RE.fullmatch(root_title))
+        )
+    )
+    if not is_mail_draft:
+        return
+
+    dm_pid = str(data_model.get("proposalId") or "").strip()
+    if not _MAIL_PROPOSAL_ID_RE.fullmatch(dm_pid):
+        raise ValueError(
+            "Sendable email draft surface requires a server-sealed proposalId (gmod_...)"
+        )
+    for target_pid in review_send_targets:
+        if not _MAIL_PROPOSAL_ID_RE.fullmatch(target_pid):
+            raise ValueError(
+                "mail.review_send action requires a server-sealed proposalId (gmod_...)"
+            )
+        if target_pid != dm_pid:
+            raise ValueError("mail.review_send proposalId must match dataModel.proposalId")
+
+    to_candidates: list[str] = []
+    subject_candidates: list[str] = []
+    body_candidates: list[str] = []
+    if isinstance(data_model.get("to"), str) and data_model["to"].strip():
+        to_candidates.append(data_model["to"].strip())
+    if isinstance(data_model.get("subject"), str) and data_model["subject"].strip():
+        subject_candidates.append(data_model["subject"].strip())
+    for key in ("body", "bodyPreview"):
+        if isinstance(data_model.get(key), str) and data_model[key].strip():
+            body_candidates.append(data_model[key].strip())
+
+    for node in nodes_by_id.values():
+        comp = node.get("component")
+        if comp == "KeyValueList":
+            for row in node.get("rows") or []:
+                if not isinstance(row, Mapping):
+                    continue
+                lbl = str(row.get("label") or "").strip().lower()
+                val = str(row.get("value") or "").strip()
+                if lbl == "to":
+                    if not val or val.lower() in _MAIL_PLACEHOLDER_RECIPIENTS:
+                        raise ValueError(
+                            "Sendable email draft surface cannot use an empty or placeholder recipient"
+                        )
+                    to_candidates.append(val)
+                elif lbl == "subject":
+                    if val.lower() in _MAIL_PLACEHOLDER_SUBJECTS:
+                        raise ValueError(
+                            "Sendable email draft surface cannot use a placeholder subject"
+                        )
+                    if val:
+                        subject_candidates.append(val)
+        elif comp == "TextBlock":
+            txt = str(node.get("text") or "").strip()
+            if txt:
+                body_candidates.append(txt)
+
+    if any(val.lower() in _MAIL_PLACEHOLDER_RECIPIENTS for val in to_candidates):
+        raise ValueError("Sendable email draft surface cannot use a placeholder recipient")
+    if not any(_MAIL_RECIPIENT_EMAIL_RE.search(val) for val in to_candidates):
+        raise ValueError("Sendable email draft surface requires a valid recipient email address")
+    if any(val.lower() in _MAIL_PLACEHOLDER_SUBJECTS for val in subject_candidates):
+        raise ValueError("Sendable email draft surface cannot use a placeholder subject")
+    has_valid_subject = any(
+        val and val.lower() not in _MAIL_PLACEHOLDER_SUBJECTS for val in subject_candidates
+    )
+    has_valid_body = any(bool(val) for val in body_candidates)
+    if not has_valid_subject and not has_valid_body:
+        raise ValueError("Sendable email draft surface requires a subject or message body")
 
 
 def _catalog_property_enum(
@@ -375,6 +485,7 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
         if _subtree_has_action_row(cid) and not child_has_input:
             seen_action_row = True
 
+    _validate_sendable_mail_draft_surface(surface, nodes_by_id)
     return message
 
 
@@ -2687,9 +2798,39 @@ def build_mail_draft_review_surface(
     mode: Literal["compose", "reply", "forward"] = "compose",
     scheduled_for: str | None = None,
     draft_id: str | None = None,
+    proposal_id: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose an inline Mail Draft Review A2UI v1.0 card (never auto-sends without confirmation)."""
+    """Compose a server-sealed inline Mail Draft Review A2UI v1.0 card.
+
+    Fail-closed: requires a valid recipient email address, a real subject or
+    message body, and a server-sealed ``proposal_id`` (``gmod_...``). Never
+    falls back to placeholder ``"Recipient"`` or ``"(No subject)"`` strings
+    and never auto-sends without confirmation.
+    """
+    clean_to = (to_Summary or "").strip()
+    if (
+        not clean_to
+        or clean_to.lower() in _MAIL_PLACEHOLDER_RECIPIENTS
+        or not _MAIL_RECIPIENT_EMAIL_RE.search(clean_to)
+    ):
+        raise ValueError("Sendable email draft review surface requires a valid recipient email")
+    clean_subject = (subject or "").strip()
+    if clean_subject.lower() in _MAIL_PLACEHOLDER_SUBJECTS:
+        raise ValueError("Sendable email draft review surface cannot use a placeholder subject")
+    clean_body = (body_preview or "").strip()
+    if not clean_subject and not clean_body:
+        raise ValueError("Sendable email draft review surface requires a subject or body")
+
+    clean_draft_id = (draft_id or "").strip()
+    clean_proposal_id = (proposal_id or "").strip()
+    if not clean_proposal_id and _MAIL_PROPOSAL_ID_RE.fullmatch(clean_draft_id):
+        clean_proposal_id = clean_draft_id
+    if not _MAIL_PROPOSAL_ID_RE.fullmatch(clean_proposal_id):
+        raise ValueError(
+            "Sendable email draft review surface requires a server-sealed proposal_id (gmod_...)"
+        )
+
     sid = surface_id or f"mail_draft_{uuid4().hex[:12]}"
     mode_title = (
         "Review reply draft"
@@ -2698,11 +2839,13 @@ def build_mail_draft_review_surface(
         if mode == "forward"
         else "Review email draft"
     )
+    clean_account = (account_email or "").strip()
     kv_rows: list[dict[str, Any]] = []
-    if account_email and account_email.strip():
-        kv_rows.append({"label": "From", "value": account_email.strip()[:200]})
-    kv_rows.append({"label": "To", "value": (to_Summary or "Recipient").strip()[:300]})
-    kv_rows.append({"label": "Subject", "value": (subject or "(No subject)").strip()[:300]})
+    if clean_account:
+        kv_rows.append({"label": "From", "value": clean_account[:200]})
+    kv_rows.append({"label": "To", "value": clean_to[:300]})
+    if clean_subject:
+        kv_rows.append({"label": "Subject", "value": clean_subject[:300]})
     if scheduled_for and scheduled_for.strip():
         kv_rows.append(
             {
@@ -2719,17 +2862,17 @@ def build_mail_draft_review_surface(
             "rows": kv_rows,
         }
     ]
-    if body_preview and body_preview.strip():
+    if clean_body:
         body_ids.append("draft_body")
         components.append(
             {
                 "id": "draft_body",
                 "component": "TextBlock",
-                "text": body_preview.strip()[:1200],
+                "text": clean_body[:1200],
                 "emphasis": "body",
             }
         )
-    intent_suffix = f":{draft_id}" if draft_id and draft_id.strip() else ""
+    intent_suffix = f":{clean_proposal_id}"
     return _compose_card_surface(
         surface_id=sid,
         title=mode_title,
@@ -2755,7 +2898,12 @@ def build_mail_draft_review_surface(
         data_model={
             "surfaceKind": "mail_draft",
             "mode": mode,
-            **({"draftId": draft_id.strip()} if draft_id and draft_id.strip() else {}),
+            "proposalId": clean_proposal_id,
+            "to": clean_to[:300],
+            **({"subject": clean_subject[:300]} if clean_subject else {}),
+            **({"body": clean_body[:1200], "bodyPreview": clean_body[:1200]} if clean_body else {}),
+            **({"accountEmail": clean_account[:200]} if clean_account else {}),
+            **({"draftId": clean_draft_id[:128]} if clean_draft_id else {}),
         },
     )
 

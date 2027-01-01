@@ -696,3 +696,54 @@ async def test_new_routes_and_vault_artifact_checkout_without_composer(monkeypat
     with pytest.raises(HTTPException) as exc:
         await routes.pay_answer_request_with_escrow(req_id, Response(), "req_u")
     assert exc.value.status_code == 503
+
+    # Payments kill switch also blocks priced counter-offers and priced releases with Coming soon,
+    # while allowing $0 free direct replies to succeed.
+    with pytest.raises(HTTPException) as counter_exc:
+        await routes.counter_offer_answer_request(
+            req_id, Response(), {"amountCents": 500}, "owner_u"
+        )
+    assert counter_exc.value.status_code == 503
+    assert "coming soon" in str(counter_exc.value.detail).lower()
+
+    with pytest.raises(HTTPException) as priced_release_exc:
+        await routes.release_vault_blob_for_answer_request(
+            req_id,
+            Response(),
+            {
+                "vaultBlobRef": {
+                    "fileId": "reply_1",
+                    "fileName": "reply.txt",
+                    "sha256": "a" * 64,
+                    "bytes": 12,
+                },
+                "releasePriceCents": 500,
+                "sourceKind": "unified_reply",
+                "envelope": {},
+            },
+            "owner_u",
+        )
+    assert priced_release_exc.value.status_code == 503
+    assert "coming soon" in str(priced_release_exc.value.detail).lower()
+
+    svc.stage_vault_blob_release = AsyncMock(
+        return_value={"requestId": str(req_id), "status": "answered", "amountCents": 0}
+    )
+    free_reply = await routes.release_vault_blob_for_answer_request(
+        req_id,
+        Response(),
+        {
+            "vaultBlobRef": {
+                "fileId": "reply_1",
+                "fileName": "reply.txt",
+                "sha256": "a" * 64,
+                "bytes": 12,
+            },
+            "releasePriceCents": 0,
+            "sourceKind": "unified_reply",
+            "envelope": {},
+        },
+        "owner_u",
+    )
+    assert free_reply["status"] == "answered"
+    assert free_reply["amountCents"] == 0

@@ -83,6 +83,16 @@ export type RetainedSidePaneProps = {
   side: SidePaneSide;
   /** Keep the pane portalled in DOM while closed so opening only flips a GPU transform. */
   keepMounted?: boolean;
+  /** Temporarily yield modal/focus/backdrop ownership to an external modal (e.g. OAuth/Picker). */
+  externalModalOpen?: boolean;
+  /** Emit explicit string aria-hidden ("true" / "false") for legacy DOM/native selectors. */
+  explicitAriaHidden?: boolean;
+  /** Disable built-in open/close autofocus when the caller owns animation-aware focus handoff. */
+  manageFocus?: boolean;
+  /** Disable built-in Escape/Tab trap when the caller supplies custom keyboard handling. */
+  manageKeyboard?: boolean;
+  /** Control whether RetainedSidePane registers its own native navigation overlay observer. */
+  nativeOverlayEnabled?: boolean;
   /** Semantic accessible name for the dialog region. */
   ariaLabel?: string;
   ariaLabelledBy?: string;
@@ -94,6 +104,9 @@ export type RetainedSidePaneProps = {
   overlayClassName?: string;
   contentRef?: Ref<HTMLDivElement>;
   overlayRef?: Ref<HTMLDivElement>;
+  panelAttributes?: Record<string, string | boolean | undefined>;
+  scrimAttributes?: Record<string, string | boolean | undefined>;
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   onOpenAutoFocus?: (event: Event) => void;
   onCloseAutoFocus?: (event: Event) => void;
   onEscapeKeyDown?: (event: KeyboardEvent | globalThis.KeyboardEvent) => void;
@@ -102,7 +115,7 @@ export type RetainedSidePaneProps = {
 
 /**
  * Unified GPU-retained Left/Right Side Pane shared across ProfilePane,
- * OneAgentProfileSheet, and mirrored token-for-token with AgentConnectionsDrawer.
+ * OneAgentProfileSheet, and AgentConnectionsDrawer.
  *
  * Eliminates Radix modal full-tree `aria-hidden` walks, `react-remove-scroll`
  * body scroll-lock reflows, and synchronous DOM mount/reparenting stalls so
@@ -113,6 +126,11 @@ export const RetainedSidePane = memo(function RetainedSidePane({
   onOpenChange,
   side,
   keepMounted = true,
+  externalModalOpen = false,
+  explicitAriaHidden = false,
+  manageFocus = true,
+  manageKeyboard = true,
+  nativeOverlayEnabled = true,
   ariaLabel,
   ariaLabelledBy,
   ariaDescribedBy,
@@ -123,6 +141,9 @@ export const RetainedSidePane = memo(function RetainedSidePane({
   overlayClassName,
   contentRef,
   overlayRef,
+  panelAttributes,
+  scrimAttributes,
+  onKeyDown,
   onOpenAutoFocus,
   onCloseAutoFocus,
   onEscapeKeyDown,
@@ -157,7 +178,11 @@ export const RetainedSidePane = memo(function RetainedSidePane({
     setHasBeenOpened(true);
   }
 
-  const nativeOverlayRef = useNativeNavigationOverlayRef(overlayRef, true, nativeLayer);
+  const nativeOverlayRef = useNativeNavigationOverlayRef(
+    overlayRef,
+    nativeOverlayEnabled,
+    nativeLayer,
+  );
   const attachPanelBase = useCallback(
     (node: HTMLDivElement | null) => {
       panelNodeRef.current = node;
@@ -165,13 +190,18 @@ export const RetainedSidePane = memo(function RetainedSidePane({
     },
     [contentRef],
   );
-  const attachPanel = useNativeNavigationOverlayRef(attachPanelBase, true, nativeLayer);
+  const attachPanel = useNativeNavigationOverlayRef(
+    attachPanelBase,
+    nativeOverlayEnabled,
+    nativeLayer,
+  );
 
   // Focus handoff on open / close transitions without stealing focus from a
   // nested Radix transient menu or dialog.
   useEffect(() => {
     const wasOpen = previousOpenRef.current;
     previousOpenRef.current = open;
+    if (!manageFocus) return;
     if (!wasOpen && open) {
       openerRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -192,12 +222,12 @@ export const RetainedSidePane = memo(function RetainedSidePane({
       }
       openerRef.current = null;
     }
-  }, [open]);
+  }, [manageFocus, open]);
 
   // Document-level Escape handling while open, yielding cleanly to any higher
   // tier dialog/sheet/select/popover portal stacked above the pane.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !manageKeyboard || externalModalOpen) return;
     const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target;
@@ -222,11 +252,12 @@ export const RetainedSidePane = memo(function RetainedSidePane({
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [open, onOpenChange]);
+  }, [externalModalOpen, manageKeyboard, open, onOpenChange]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (!open || event.defaultPrevented) return;
+      onKeyDown?.(event);
+      if (!manageKeyboard || !open || externalModalOpen || event.defaultPrevented) return;
       if (event.key === "Escape") {
         const target = event.target;
         if (
@@ -258,11 +289,15 @@ export const RetainedSidePane = memo(function RetainedSidePane({
         first.focus({ preventScroll: true });
       }
     },
-    [onOpenChange, open],
+    [externalModalOpen, manageKeyboard, onKeyDown, onOpenChange, open],
   );
 
   if (!open && !keepMounted && !hasBeenOpened) return null;
   if (typeof document === "undefined") return null;
+
+  const ariaHiddenValue = explicitAriaHidden
+    ? !open || externalModalOpen
+    : (!open || externalModalOpen) || undefined;
 
   return createPortal(
     <>
@@ -272,6 +307,7 @@ export const RetainedSidePane = memo(function RetainedSidePane({
         data-slot="sheet-overlay"
         data-retained-side-pane-scrim=""
         data-state={open ? "open" : "closed"}
+        {...scrimAttributes}
         className={cn(
           "fixed inset-0 z-(--z-sheet-overlay) touch-none bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)] [-webkit-backdrop-filter:var(--app-scrim-filter)]",
           "transition-[opacity,visibility] motion-reduce:transition-none",
@@ -283,6 +319,7 @@ export const RetainedSidePane = memo(function RetainedSidePane({
         onPointerDown={(event) => {
           if (
             !open ||
+            externalModalOpen ||
             !isPrimarySidePanePointerDown(event) ||
             isOpeningScrimSameGesture(openedAtRef.current)
           ) {
@@ -294,7 +331,7 @@ export const RetainedSidePane = memo(function RetainedSidePane({
           onOpenChange(false);
         }}
         onClick={(event) => {
-          if (!open) return;
+          if (!open || externalModalOpen) return;
           if (
             isDuplicateSidePaneClick(event, scrimPointerActivationRef.current) ||
             isOpeningScrimGhostClick(
@@ -313,12 +350,12 @@ export const RetainedSidePane = memo(function RetainedSidePane({
         ref={attachPanel}
         role="dialog"
         tabIndex={-1}
-        aria-modal={open ? true : undefined}
+        aria-modal={open && !externalModalOpen ? true : undefined}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
-        aria-hidden={!open || undefined}
-        inert={!open || undefined}
+        aria-hidden={ariaHiddenValue}
+        inert={!open || externalModalOpen || undefined}
         data-testid={testId}
         data-slot="sheet-content"
         data-retained-side-pane={side}
@@ -327,6 +364,7 @@ export const RetainedSidePane = memo(function RetainedSidePane({
         data-app-side-pane=""
         data-native-panel-group={panelGroup}
         data-state={open ? "open" : "closed"}
+        {...panelAttributes}
         // Closed, it has no use for the keyboard: its own value ends the restyle here.
         style={open ? undefined : ({ "--kb-height": "0px" } as CSSProperties)}
         onKeyDown={handleKeyDown}
