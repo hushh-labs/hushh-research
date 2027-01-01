@@ -16,6 +16,10 @@ import {
   deviceSignInHref,
   useDeviceAuthorizationReadiness,
 } from "@/lib/trusted-device/authorization-readiness";
+import {
+  defaultDesktopDeviceName,
+  UPDATE_AGENT_FIRST,
+} from "@/lib/trusted-device/desktop-platform";
 import { ROUTES } from "@/lib/navigation/routes";
 import { ApiService } from "@/lib/services/api-service";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
@@ -46,6 +50,7 @@ function authorizationErrorMessage(payload: unknown): string {
   if (code === "TRUSTED_DEVICE_DISABLED") {
     return "Device approval is not available right now.";
   }
+  if (code === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM") return UPDATE_AGENT_FIRST;
   return "We couldn’t approve this device. Try again.";
 }
 
@@ -221,7 +226,8 @@ export default function TrustedDeviceAuthorizePage() {
           Connect this Puppy One computer
         </h1>
         <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          Approve this computer to use One. Your password stays on your Mac.
+          Approve this computer to use One. Your password stays on{" "}
+          {defaultDesktopDeviceName(request.platform)}.
         </p>
 
         <dl className="mt-6 space-y-2.5 rounded-2xl bg-muted/50 p-4 text-sm">

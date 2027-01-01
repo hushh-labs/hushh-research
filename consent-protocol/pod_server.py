@@ -105,6 +105,9 @@ from db.db_client import DatabaseExecutionError  # noqa: E402
 from hushh_mcp.runtime_providers.azure_openai import model_probe  # noqa: E402
 from hushh_mcp.runtime_settings import pod_heartbeat_interval_seconds, pod_mode  # noqa: E402
 from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS  # noqa: E402
+from hushh_mcp.services.pod_binding_contract import (  # noqa: E402
+    POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS,
+)
 from hushh_mcp.services.pod_hub_client import (  # noqa: E402
     PodHubClient,
     PodHubUnavailable,
@@ -843,7 +846,11 @@ _APPLIED_TOMBSTONES: list[str] = []
 
 async def _heartbeat_once(client: Any) -> bool:
     """Send one beat. Returns whether the hub recorded it. Never raises."""
-    body = {**_self_report(), "aiSelection": ai_selection_capability()}
+    body = {
+        **_self_report(),
+        "aiSelection": ai_selection_capability(),
+        "podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: True},
+    }
     connectors = connectors_capability()
     if connectors is not None:
         body["connectors"] = connectors

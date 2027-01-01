@@ -668,7 +668,7 @@ class TrustedDeviceAuthorizationRequest(BaseModel):
     code_challenge_method: Literal["S256"] = "S256"
     device_public_key: str = Field(min_length=80, max_length=2048)
     device_name: str = Field(min_length=1, max_length=100)
-    platform: Literal["macos"]
+    platform: Literal["macos", "windows", "linux"]
     state: str = Field(min_length=16, max_length=512)
     replaces_device_id: str | None = Field(default=None, min_length=24, max_length=96)
     vault_handoff_public_key: str | None = Field(default=None, min_length=40, max_length=64)
@@ -925,6 +925,13 @@ async def create_trusted_device_authorization(
     browser_uid = await _verify_browser_enrollment_identity(authorization, approves_device=True)
     if browser_uid != firebase_uid:
         raise HTTPException(status_code=401, detail="Invalid Firebase ID token")
+    from hushh_mcp.services.pod_binding_contract import CROSS_PLATFORM_DESKTOP_PLATFORMS
+
+    pod_row = None
+    if payload.platform in CROSS_PLATFORM_DESKTOP_PLATFORMS:
+        from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+
+        pod_row = await PersonalAgentRegistryRepo().get(firebase_uid)
     try:
         device_authorization = await run_in_threadpool(
             TrustedDeviceService().create_authorization,
@@ -936,6 +943,7 @@ async def create_trusted_device_authorization(
             platform=payload.platform,
             state=payload.state,
             replaces_device_id=payload.replaces_device_id,
+            pod_row=pod_row,
         )
     except TrustedDeviceError as exc:
         _raise_trusted_device_error(exc)

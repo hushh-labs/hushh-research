@@ -29,9 +29,12 @@ class _Client:
     def __init__(self, outcome) -> None:
         self._outcome = outcome
         self.calls: list[str] = []
+        self.bodies: list[dict] = []
 
-    def post(self, path: str, **_kwargs):
+    def post(self, path: str, **kwargs):
         self.calls.append(path)
+        if "json" in kwargs:
+            self.bodies.append(kwargs["json"])
         if isinstance(self._outcome, Exception):
             raise self._outcome
         return self._outcome
@@ -41,6 +44,7 @@ async def test_a_beat_posts_to_the_heartbeat_route():
     client = _Client(_Response(200))
     assert await pod_server._heartbeat_once(client) is True
     assert client.calls == ["/api/one/pod/heartbeat"]
+    assert client.bodies[0]["podCapabilities"] == {"desktop_device_platforms_v1": True}
 
 
 async def test_an_unreachable_hub_is_swallowed():
