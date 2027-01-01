@@ -66,6 +66,13 @@ from hushh_mcp.one_adk.approval_policy import (
     runs_note,
     runs_when_asked,
 )
+from hushh_mcp.one_adk.capability_contract import (
+    ConfirmationPolicy,
+    ExternalDispatchClass,
+    PrivacyScope,
+    ReversibleUntil,
+    tool_capability,
+)
 from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
 from hushh_mcp.one_adk.people_offers import offer_connection
 from hushh_mcp.one_adk.person_lookup import PeopleScope, apply_people_scope, connections_only
@@ -1993,6 +2000,12 @@ def _fresh_public_links_summary(raw_links: list[dict[str, Any]]) -> dict[str, An
     return {"activeCount": len(links), "links": links}
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_my_location_circles(
     tool_context: ToolContext,
     query: str | None = None,
@@ -2108,6 +2121,12 @@ async def list_my_location_circles(
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_eligible_location_recipients(tool_context: ToolContext) -> dict[str, Any]:
     """List the owner's Connections and Circles eligible for private Location sharing (LOC-045).
 
@@ -2154,6 +2173,12 @@ async def list_eligible_location_recipients(tool_context: ToolContext) -> dict[s
     return {"status": "ok", **summary}
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def get_location_sharing_history(
     tool_context: ToolContext,
     days: int = 7,
@@ -2269,6 +2294,12 @@ def _fresh_active_checkin(raw_active: Any) -> dict[str, Any] | None:
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def get_location_checkin_history(
     tool_context: ToolContext,
     days: int = 30,
@@ -2333,6 +2364,12 @@ async def get_location_checkin_history(
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
     """Read a metadata-only audit summary of the owner's most recent SOS / Save My Soul share (LOC-057).
 
@@ -2370,6 +2407,12 @@ async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
     return {"status": "ok", **summary}
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, Any]:
     """List the owner's active public location links with human-friendly remaining time (LOC-062 / LOC-065).
 
@@ -2405,6 +2448,12 @@ async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, 
     return {"status": "ok", **summary}
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]:
     """Answer a status question about Location setup, precision, sharing, pause or OS permission.
 
@@ -2555,6 +2604,12 @@ def _sanitize_request_summary(req: dict[str, Any], *, incoming: bool = False) ->
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, Any]:
     """Unified zero-coordinate read of ALL live Location state across all 4 sharing buckets.
 
@@ -2803,6 +2858,12 @@ async def _active_location_shares(user_id: str) -> dict[str, Any]:
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
     """List who the person is currently sharing their live location with."""
     user_id, blocked = await _information_read_user_id(tool_context)
@@ -2829,6 +2890,12 @@ async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_location_shared_with_me(
     tool_context: ToolContext,
     include_expired: bool = False,
@@ -2928,6 +2995,12 @@ async def list_location_shared_with_me(
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_pending_location_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List location access requests waiting on this person's approve/decline."""
     user_id, blocked = await _information_read_user_id(tool_context)
@@ -3111,6 +3184,12 @@ async def _connection_query_people(
     return [without_addresses(p) if p.history else p.public() for p in people]
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_my_connections(
     tool_context: ToolContext,
     query: str = "",
@@ -3223,6 +3302,12 @@ _PKM_READABLE_DOMAIN_KEYS = tuple(
 )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def read_my_pkm_domain_summary(domain: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read the owner's redacted discovery index for a PKM domain such as financial,
     health, travel or identity. It can be partial or empty even for saved domains.
@@ -3294,6 +3379,12 @@ async def read_my_pkm_domain_summary(domain: str, tool_context: ToolContext) -> 
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def discover_person_information(
     person: str,
     tool_context: ToolContext,
@@ -3460,6 +3551,12 @@ async def discover_person_information(
         }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_information_shared_with_me(
     tool_context: ToolContext,
     person: str = "",
@@ -4134,6 +4231,12 @@ _REQUESTS_ARE_NOT_MAIL = (
 )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_pending_information_requests(
     tool_context: ToolContext,
     requester_query: str = "",
@@ -4252,6 +4355,12 @@ async def list_pending_information_requests(
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
     """List what this person is currently sharing and with whom, ready to end.
 
@@ -4421,6 +4530,12 @@ async def _list_outgoing_information_requests_only(
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_my_outgoing_information_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List sent information bundles, Drive file requests and Drive questions.
 
@@ -4515,6 +4630,13 @@ async def list_my_outgoing_information_requests(tool_context: ToolContext) -> di
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("recipient", "requested_fields"),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def propose_information_request(
     person: str,
     fields: str,
@@ -4930,6 +5052,13 @@ def _match_owner_open_ended_requests(
     ]
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("request_id",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def propose_request_counter_offer(
     amount_usd: float,
     tool_context: ToolContext,
@@ -5013,6 +5142,13 @@ async def propose_request_counter_offer(
         }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("grant_id",),
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def propose_request_revocation(
     tool_context: ToolContext,
     person: str = "",
@@ -5222,6 +5358,13 @@ def document_period_before_model(callback_context: Any, llm_request: Any) -> Llm
     )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("recipient", "requested_fields"),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def propose_document_request(
     person: str,
     purpose: str,
@@ -5458,6 +5601,13 @@ async def propose_document_request(
         return {"status": "failed", "message": "The document request cannot be prepared right now."}
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("target_file", "recipient"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def propose_drive_share(
     files_request: str,
     tool_context: ToolContext,
@@ -5565,6 +5715,13 @@ async def propose_drive_share(
         return {"status": "failed", "message": "Drive sharing cannot be prepared right now."}
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("recipient",),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def propose_drive_bulk_share(tool_context: ToolContext) -> dict[str, Any]:
     """Stage review of one complete saved search; never grant Drive access.
 
@@ -5645,6 +5802,12 @@ async def propose_drive_bulk_share(tool_context: ToolContext) -> dict[str, Any]:
         }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_pending_connection_requests(
     tool_context: ToolContext,
     direction: Literal["incoming", "outgoing"] = "incoming",
@@ -5704,6 +5867,12 @@ async def list_pending_connection_requests(
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_my_outgoing_location_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List this person's own asks for someone else's location still waiting
     on that person's approve/decline -- the mirror of
@@ -5754,6 +5923,12 @@ async def list_my_outgoing_location_requests(tool_context: ToolContext) -> dict[
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def get_location_circle_members(circle: str, tool_context: ToolContext) -> dict[str, Any]:
     """List who is actually in a named Location circle, by name and role.
 
@@ -6091,6 +6266,13 @@ async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any
     )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("action_id",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def run_app_action(
     action_id: str,
     slots: dict[str, Any],
@@ -7036,6 +7218,13 @@ async def _start_settled_journey(
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("action_id",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def start_app_goal(
     action_id: str, slots: dict[str, Any], tool_context: ToolContext
 ) -> dict[str, Any]:
@@ -7268,6 +7457,12 @@ async def _continue_settled_journey(
     return await run_app_action(deferred_action_id, {}, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def continue_app_goal(tool_context: ToolContext) -> dict[str, Any]:
     """Continue an authored goal only after fresh route context has settled."""
     run = tool_context.state.get(_STATE_GOAL_RUN)
@@ -7553,6 +7748,12 @@ def journey_for_specialist_request(agent_id: str, request: str) -> dict[str, Any
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_app_actions(query: str, tool_context: ToolContext) -> dict[str, Any]:
     """List generated actions One can reach from the active app context.
 
@@ -7756,6 +7957,13 @@ async def list_app_actions(query: str, tool_context: ToolContext) -> dict[str, A
     return payload
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("action_id",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def propose_app_action(
     action_id: str,
     slots: dict[str, Any] | None = None,
@@ -7886,6 +8094,12 @@ def _normalize_boundaries_str(value: Any) -> str | None:
     return s or None
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_available_models(tool_context: ToolContext) -> dict[str, Any]:
     """List the models this agent can run on, which one the owner picked, and which is running.
 
@@ -7920,6 +8134,12 @@ async def list_available_models(tool_context: ToolContext) -> dict[str, Any]:
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def set_preferred_model(model_id: str, tool_context: ToolContext) -> dict[str, Any]:
     """Set the model this owner's agent runs on. Pass an empty string to follow the default again.
 
@@ -7951,6 +8171,12 @@ async def set_preferred_model(model_id: str, tool_context: ToolContext) -> dict[
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def add_to_pkm(
     memory_text: str,
     reason: str,
@@ -8012,6 +8238,12 @@ def _resolve_timezone(tool_context: ToolContext) -> str:
     return value
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> dict[str, Any]:
     """Get the current date and time for a clock question or a required time anchor.
 
@@ -8089,6 +8321,12 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def report_no_app_action(reason: str, spoken_reply: str) -> dict[str, Any]:
     """Declare that no app action matches what the person asked for.
 
@@ -8119,6 +8357,12 @@ async def report_no_app_action(reason: str, spoken_reply: str) -> dict[str, Any]
     }
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def read_my_profile_status(tool_context: ToolContext) -> dict[str, Any]:
     """Read the person's own Profile status: verification, consents, marketplace.
 

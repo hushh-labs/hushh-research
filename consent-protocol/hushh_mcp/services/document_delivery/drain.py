@@ -52,3 +52,19 @@ async def run_sharing(workers, run_worker):
             if name in {"bulk_removals", "notifications", "refunds", "packet_orders"}
         )
     )
+
+
+async def run_removals(workers, run_worker):
+    """Drain only Drive access removals and expired share revocations.
+
+    Bulk removals run first so expired requests receive access_stop_requested_at
+    before legacy permission revocation materialization and execution. Grants,
+    bulk_shares, checkouts, refunds, payouts, packet_orders, deliveries, and
+    notifications are never invoked in this stage.
+    """
+    for name, worker in workers:
+        if name == "bulk_removals":
+            await run_worker(name, worker)
+    for name, worker in workers:
+        if name == "permissions":
+            await run_worker(name, worker)

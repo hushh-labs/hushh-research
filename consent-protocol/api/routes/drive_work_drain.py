@@ -45,6 +45,7 @@ _PRODUCTION_SCHEDULER_AUDIENCES = frozenset({"https://api.hushh.ai"})
 _DRAIN_DEADLINE_SECONDS = 205
 _DRAIN_STAGES = frozenset({"documents", "suggestions", "sharing", "groups"})
 _V1_DRAIN_STAGE = "v1"
+_REMOVALS_DRAIN_STAGE = "removals"
 _MAX_DRAIN_BODY_BYTES = 64
 
 
@@ -54,20 +55,28 @@ def _admitted_stages() -> frozenset[str]:
     worker = os.getenv("DRIVE_WORKER_MODE", "false").strip().lower()
     drain = os.getenv("DRIVE_WORK_DRAIN_ENABLED", "").strip().lower()
     v1 = os.getenv("DRIVE_WORKER_V1_ONLY", "false").strip().lower()
+    removals_worker = os.getenv("DRIVE_WORKER_REMOVALS_ONLY", "false").strip().lower()
     issued = os.getenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "false").strip().lower()
+    if issued not in {"true", "false"}:
+        return frozenset()
     if issued == "true":
         if (
             environment in {"production", "uat"}
             and os.getenv("K_SERVICE") == "consent-protocol"
-            and worker == drain == v1 == "false"
+            and worker == drain == v1 == removals_worker == "false"
         ):
             return frozenset({"issued"})
         return frozenset()
     if (
-        issued == "false"
-        and environment in {"production", "uat", "test", "local", "development"}
+        environment in {"production", "uat", "test", "local", "development"}
         and worker == drain == "true"
+        and v1 in {"true", "false"}
+        and removals_worker in {"true", "false"}
     ):
+        if v1 == "true" and removals_worker == "true":
+            return frozenset()
+        if removals_worker == "true":
+            return frozenset({_REMOVALS_DRAIN_STAGE})
         return frozenset({_V1_DRAIN_STAGE, "groups"}) if v1 == "true" else _DRAIN_STAGES
     return frozenset()
 
@@ -229,7 +238,7 @@ async def drain_drive_work(
         ) from None
     try:
         retention = {}
-        if stage != "issued":
+        if stage not in {"issued", _REMOVALS_DRAIN_STAGE}:
             retention = safe_retention_result(await ConnectorAttemptRetention().purge_batch())
             # Independent metadata cleanup; migration-first rollout and collection
             # failures must never prevent domain work from draining.
