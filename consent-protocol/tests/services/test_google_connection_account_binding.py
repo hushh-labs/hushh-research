@@ -28,11 +28,11 @@ from tests.helpers.google_connection_binding import _Db, _service, _store
 
 
 @pytest.mark.parametrize("service", ["gmail", "contacts", "drive"])
-def test_non_calendar_google_scope_fallback_is_unchanged(service):
+def test_requested_scopes_do_not_prove_a_google_grant(service):
     scopes, granted, guest_photos = selected_grant_scopes(
         "", ("synthetic.required", "synthetic.optional"), service
     )
-    assert scopes == "synthetic.required synthetic.optional"
+    assert scopes == ""
     assert granted == set()
     assert guest_photos is False
 
