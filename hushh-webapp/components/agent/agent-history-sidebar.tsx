@@ -842,7 +842,8 @@ export function AgentHistorySidebar({
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
         maxLength={128}
-        disabled={disabled}
+        // The desktop sidebar stays on screen while One answers, and searching then is fine.
+        disabled={disabled && !compactRows}
         onKeyDown={(event) => { if (event.key === "Escape" && searchQuery) { event.stopPropagation(); setSearchQuery(""); } }}
         // Short, as in the reference: "Search chats" was cut to "Search ch"
         // in the narrower column. The accessible name keeps the full phrase.
