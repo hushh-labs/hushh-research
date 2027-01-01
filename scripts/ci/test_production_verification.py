@@ -1700,6 +1700,93 @@ class ProductionVerificationTests(unittest.TestCase):
             self.assertEqual(states["q"], "RUNNING")
             self.assertIn("7/resumed", objects)
 
+    def test_resume_keeps_drive_jobs_paused_only_when_the_release_turned_drive_off(self):
+        # Guards account deletion cleanup: it must resume without waking Drive jobs on an old worker.
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as revisions
+            import production_maintenance as engine
+
+        target = engine.cfg.PRODUCTION
+        cleanup, bucket = target.cleanup, "maintenance-state"
+        plan = {
+            "bucket": bucket, "project": target.project, "run": "7", "sha": SHA,
+            "candidate_api": "cand-api", "candidate_web": "cand-web",
+            "notices": {name: name + "-notice-7" for name in revisions.SERVICES},
+            "image": "image", "notice_account": "account", "fence": "true",
+            "jobs": sorted(target.jobs), "queues": ["q"],
+            "tags": {engine.API: {}, engine.WEB_SERVICE: {}},
+            "prior": {**{"jobs/" + n: "ENABLED" for n in target.jobs}, "queues/q": "RUNNING"},
+        }
+
+        def resume(value, before=None):
+            objects = {"replaying": json.dumps(plan)}
+            states = {**dict.fromkeys(target.jobs, "PAUSED"), "q": "PAUSED", **(before or {})}
+
+            def cloud(group, kind, action, *args):
+                if action == "list":
+                    return [{"name": n, "state": states[n]} for n in plan[kind]]
+                self.assertEqual(action, "resume")
+                states[args[0]] = "RUNNING" if kind == "queues" else "ENABLED"
+
+            def activate(command, **_kwargs):
+                states[cleanup] = "ENABLED"
+                (Path(directory) / "maintenance-account-deletion-activation.json").write_text(
+                    '{"status":"activated"}'
+                )
+
+            env = [] if value is None else [{"name": "DRIVE_WORK_DRAIN_ENABLED", "value": value}]
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch.dict(
+                    engine.os.environ, RUNNER_TEMP=directory, GITHUB_RUN_ID="8",
+                    MAINTENANCE_RUN="7", MAINTENANCE_BUCKET=bucket, PROTOCOL_PYTHON="python",
+                    ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID="account-deletion-cleanup",
+                ),
+                mock.patch.object(engine.cfg, "current", target),
+                mock.patch.object(engine.cfg, "check_runner"),
+                mock.patch.multiple(
+                    engine, valid=mock.DEFAULT, review=mock.DEFAULT, poll_open=mock.DEFAULT,
+                    verify_unrestored=mock.DEFAULT, verify_overdue=mock.DEFAULT,
+                    paused_queue=mock.DEFAULT,
+                ),
+                mock.patch.object(engine, "retarget_drive") as retarget,
+                mock.patch.object(engine, "read", side_effect=lambda _, key: objects[key]),
+                mock.patch.object(engine, "candidate_receipt", side_effect=lambda lock: lock),
+                mock.patch.object(
+                    engine, "record",
+                    side_effect=lambda v, phase: objects.update({"7/" + phase: json.dumps(v)}),
+                ),
+                mock.patch.object(engine, "cloud", side_effect=cloud),
+                mock.patch.object(
+                    engine.subprocess, "check_output",
+                    side_effect=lambda *_a, **_k: "\n".join(engine.prefix(bucket) + k for k in objects),
+                ),
+                mock.patch.object(engine.subprocess, "run", side_effect=activate) as activated,
+                mock.patch.object(revisions, "verify"),
+                mock.patch.object(
+                    revisions, "revision", return_value={"spec": {"containers": [{"env": env}]}}
+                ),
+            ):
+                try:
+                    engine.main("resume")
+                except SystemExit:
+                    self.assertNotIn("7/resumed", objects)
+                    return None, states, activated.call_count
+            self.assertEqual(json.loads(objects["7/resumed"])["prior"], plan["prior"])
+            return retarget.call_count, states, activated.call_count
+
+        calls, states, _ = resume("false")
+        self.assertEqual(calls, 0)
+        self.assertEqual({n for n in target.jobs if states[n] == "PAUSED"}, set(target.drive))
+        self.assertEqual((states[cleanup], states["q"]), ("ENABLED", "RUNNING"))
+        calls, states, _ = resume("true")
+        self.assertEqual(calls, 1)
+        self.assertNotIn("PAUSED", states.values())
+        for value, before in ((None, None), ("", None), ("false", {"drive-work-sharing-prod": "ENABLED"})):
+            self.assertEqual(resume(value, before)[::2], (None, 0))
+
     def test_uat_open_passes_reviewed_public_passkey_config_without_secret_manager(self):
         import sys
 
