@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 SKEW_S = 90
 NOT_CONNECTED = "NOT_CONNECTED"
 NEEDS_REAUTH = "NEEDS_REAUTH"
+CALENDAR_CONNECTION_CHANGED = "CALENDAR_CONNECTION_CHANGED"
 SCOPE_NOT_GRANTED = "SCOPE_NOT_GRANTED"
 LEVEL_UNSUPPORTED = "LEVEL_UNSUPPORTED"
 CREDENTIALS_UNAVAILABLE = "CREDENTIALS_UNAVAILABLE"
@@ -70,9 +71,15 @@ async def brokered_access_token(
             account_id=credential.account_id or "default",
         )
     except PodHubUnavailable as exc:
+        if (
+            credential.connector_id == "calendar"
+            and exc.reason_code == "calendar_connection_changed"
+        ):
+            raise ConnectorTokenError(CALENDAR_CONNECTION_CHANGED) from None
         if exc.reason_code in {
             "SCOPE_NOT_GRANTED",
             "google_permission_required",
+            "calendar_list_permission_required",
             "GMAIL_READ_PERMISSION_REQUIRED",
         }:
             raise ConnectorTokenError(SCOPE_NOT_GRANTED) from None
@@ -95,15 +102,24 @@ async def brokered_access_token(
     ttl = result.get("expiresInS", 1)
     if (
         status != store.STATUS_CONNECTED
-        or result.get("credentialId") != credential.credential_id
-        or result.get("generation") != credential.generation
-        or result.get("accountSubject") != credential.account_subject
         or not isinstance(token, str)
         or not token.strip()
         or type(ttl) is not int
         or ttl <= 0
     ):
         raise ConnectorTokenError(PROVIDER_UNREACHABLE)
+    # The broker validates the grant shape. A different valid grant can arrive
+    # if the owner reconnects between our discovery and this token request.
+    if (
+        result.get("credentialId") != credential.credential_id
+        or result.get("generation") != credential.generation
+        or result.get("accountSubject") != credential.account_subject
+    ):
+        raise ConnectorTokenError(
+            CALENDAR_CONNECTION_CHANGED
+            if credential.connector_id == "calendar"
+            else PROVIDER_UNREACHABLE
+        )
     return token.strip(), ttl
 
 
@@ -408,6 +424,7 @@ def google_token_source() -> PodGoogleTokenSource:
 
 
 __all__ = [
+    "CALENDAR_CONNECTION_CHANGED",
     "CREDENTIALS_UNAVAILABLE",
     "LEVEL_UNSUPPORTED",
     "NEEDS_REAUTH",

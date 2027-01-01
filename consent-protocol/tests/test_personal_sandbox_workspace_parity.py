@@ -334,6 +334,7 @@ async def test_personal_sandbox_multi_account_calendar_and_inline_mail_directive
             "grantedScopes": [
                 "https://www.googleapis.com/auth/calendar.events",
                 "https://www.googleapis.com/auth/calendar.freebusy",
+                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
                 "https://www.googleapis.com/auth/gmail.readonly",
             ],
             "connectedAtMs": 1,
@@ -356,6 +357,11 @@ async def test_personal_sandbox_multi_account_calendar_and_inline_mail_directive
         user_id="user_sandbox_1", service="calendar", access_level="read"
     )
     assert work_tok == "ya29.acct-work-2.read"
+
+    assert (
+        await work_conn.calendar_list_access_token(user_id="user_sandbox_1")
+        == "ya29.acct-work-2.read_calendar_list"
+    )
 
     ctx = SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"})
     err = _error_payload("connect_required", ctx)  # type: ignore[arg-type]
@@ -383,8 +389,28 @@ def _connected_grant():
     ("status", "body", "mail", "calendar"),
     [
         (401, {"detail": {"code": "POD_IDENTITY_REQUIRED"}}, "retryable", None),
+        (
+            409,
+            {"detail": {"code": "calendar_connection_changed"}},
+            "retryable",
+            "calendar_connection_changed",
+        ),
         (503, {"detail": {"code": "unknown_reauth_state"}}, "retryable", None),
         (200, _connected_grant(), "retryable", None),
+        (200, {**_connected_grant(), "generation": 2}, "retryable", None),
+        *[
+            (
+                200,
+                {**_connected_grant(), "accessToken": "superseded", field: replacement},
+                "retryable",
+                "calendar_connection_changed",
+            )
+            for field, replacement in (
+                ("credentialId", "grant-2"),
+                ("generation", 2),
+                ("accountSubject", "subject-2"),
+            )
+        ],
         (200, {"status": "needs_reauth"}, "reconnect_required", "google_reauthorization_required"),
         (200, {"status": "absent"}, "connect_required", "google_not_connected"),
         (
@@ -430,6 +456,8 @@ async def test_broker_read_recovery_requires_a_grant_outcome(
     assert cal.value.reason_code == calendar
     if calendar is None:
         assert cal.value.status_code >= 500
+    elif calendar == "calendar_connection_changed":
+        assert cal.value.status_code == 409
 
 
 @pytest.mark.asyncio
@@ -532,8 +560,13 @@ async def test_broker_token_is_bound_to_the_observed_grant(monkeypatch, change):
     connection = PodGoogleConnections(owner_user_id=OWNER_UID, token_source=PodGoogleTokenSource())
     with pytest.raises(GoogleConnectionError) as error:
         await connection.calendar_list_access_token(user_id=OWNER_UID)
-    assert error.value.status_code == 502
-    assert not error.value.reason_code
+    if change is None:
+        # A bare broker refusal says nothing about the owner's grant.
+        assert error.value.status_code == 502
+        assert not error.value.reason_code
+    else:
+        assert error.value.status_code == 409
+        assert error.value.reason_code == "calendar_connection_changed"
     assert await connection.calendar_list_access_token(user_id=OWNER_UID) == "owner"
     assert calls == ["default", "default"]
 
