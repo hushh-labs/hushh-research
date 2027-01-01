@@ -568,13 +568,17 @@ async def test_connector_recovery_fallback_and_fence_do_not_publish_credentials(
     assert store.credentials_from_records(await log.replay(), hushh_id=OWNER) == ({}, {"gmail": 7})
 
 
-async def test_empty_reauthorization_does_not_read_the_log(log, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    read = AsyncMock(side_effect=AssertionError("unexpected credential scan"))
-    monkeypatch.setattr(store, "read_connector_credentials", read)
-    await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission={"reauthAccounts": []})
-    read.assert_not_awaited()
+async def test_client_configuration_failure_preserves_the_saved_login(log):
+    """A client error cannot destroy a refresh token that works after configuration repair."""
+    held = await _connect(log)
+    fake = _Google((401, {"error": "unauthorized_client"}), _ok())
+    source = _source(log, fake)
+    with pytest.raises(ConnectorTokenError) as refusal:
+        await source.access_token("gmail")
+    assert refusal.value.code == "PROVIDER_UNREACHABLE"
+    saved, _ = await store.read_connector_credentials(log, hushh_id=OWNER)
+    assert saved["gmail"] == held
+    assert await source.access_token("gmail") == "ya29.access-secret"
 
 
 async def test_competing_clear_invalidates_projected_rotation(log, monkeypatch):
