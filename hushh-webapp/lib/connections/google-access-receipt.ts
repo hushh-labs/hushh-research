@@ -1,7 +1,14 @@
 import type { GoogleConnector } from "@/lib/one/connector-credential-seal";
 import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { PrivateGoogleAccount } from "@/lib/services/private-google-connections";
-import type { ConnectOutcome } from "@/lib/one/google-native-connect";
+
+// Shared service code must not depend on the browser OAuth adapter.
+export type ConnectOutcome =
+  | { ok: true; status: "connected"; legacyCleanup?: 'unconfirmed'; accountId?: string }
+  | { ok: false; code: string; accountId?: string }
+  | { ok: false; code: "PHONE_HANDOFF_REQUIRED"; handoff: PhoneHandoff };
+
+export type PhoneHandoff = { connector: GoogleConnector; deepLink: string };
 
 /** A saved login can still require verification on older Pods. */
 export function googleAccessNeedsRecheck(outcome: ConnectOutcome): boolean {

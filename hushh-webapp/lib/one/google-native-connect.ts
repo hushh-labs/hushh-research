@@ -14,7 +14,7 @@
  * only a connector intent.
  */
 import { invalidatePrivateGoogleConnectorStatus } from "@/lib/cache/connector-status-cache";
-import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, recordGoogleReceipt } from "@/lib/connections/google-access-receipt";
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, recordGoogleReceipt, type ConnectOutcome, type PhoneHandoff } from "@/lib/connections/google-access-receipt";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import {
   snapshotValidatedAuthSessionPrincipal,
@@ -72,12 +72,7 @@ function connectorScopes(connector: GoogleConnector, includeOtherContacts?: bool
 
 export type NativeGoogleClient = { profile: GoogleClientProfile; clientId: string; redirectUri: string };
 
-export type ConnectOutcome =
-  | { ok: true; status: "connected"; legacyCleanup?: 'unconfirmed'; accountId?: string }
-  | { ok: false; code: string; accountId?: string }
-  | { ok: false; code: "PHONE_HANDOFF_REQUIRED"; handoff: PhoneHandoff };
-
-export type PhoneHandoff = { connector: GoogleConnector; deepLink: string };
+export type { ConnectOutcome, PhoneHandoff } from "@/lib/connections/google-access-receipt";
 
 /** The injected native glue: open Google's sign-in sheet, resolve with the final redirect URL. */
 export type OpenAuthSession = (authorizationUrl: string, redirectUri: string) => Promise<string>;
