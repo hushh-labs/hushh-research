@@ -681,7 +681,7 @@ class ProductionVerificationTests(unittest.TestCase):
         deployer = connect(target.deployer_account)
         cleared = {"principal": outside, "cleared_at": now - 60}
         window = dict(
-            main=SHA, sha=SHA, expires=now + 3600, drain_seconds=1200, api="api", web="web",
+            main=SHA, sha=SHA, expires=now + 3600, drain_seconds=3900, api="api", web="web",
             jobs=sorted(target.jobs), queues=sorted(target.queues), image=DIGEST,
             notice_account="notice", settings={}, cleared_clients=[cleared],
         )
@@ -812,10 +812,10 @@ class ProductionVerificationTests(unittest.TestCase):
                     controls["switch"].assert_not_called()
 
         for wait, argument, clears_at, expected in (
-            (drain.drain, window, None, 420),
-            (drain.drain, window, 500, 560),
-            (drain.idle_database, 1200, None, 180),
-            (drain.idle_database, 1200, 175, 235),
+            (drain.drain, window, None, 1440),
+            (drain.drain, window, 900, 960),
+            (drain.idle_database, 3900, None, 1200),
+            (drain.idle_database, 3900, 900, 960),
         ):
             clock = 0
 
@@ -850,6 +850,51 @@ class ProductionVerificationTests(unittest.TestCase):
                     ):
                         wait(argument)
                 self.assertEqual(clock, expected)
+
+    def test_vault_watch_tolerates_cold_stage_copy_only_while_switching(self):
+        # Guards reopening Production: a hidden copy's 75 to 86 second cold start must not reclose it.
+        from scripts.ops import maintenance_checks as checks
+
+        for state, cold, unsafe, passes in (
+            ((), 90, False, True),
+            (("closed", "opening"), 90, False, True),
+            (("closed",), 90, False, False),
+            ((), 300, False, False),
+            ((), 0, True, False),
+        ):
+            clock = 0
+
+            def advance(seconds):
+                nonlocal clock
+                clock += seconds
+
+            with self.subTest(state=state, cold=cold, unsafe=unsafe), tempfile.TemporaryDirectory() as root:
+                directory = Path(root)
+                for name in state:
+                    (directory / name).touch()
+
+                def vault_round(deadline, **_):
+                    if unsafe:
+                        raise SystemExit("Unsafe vault response during maintenance")
+                    if clock >= cold + 20:
+                        (directory / "stop").touch()
+                    if 10 <= clock < 10 + cold:
+                        advance(10)
+                        return False
+                    return True
+
+                with (
+                    mock.patch.object(checks.time, "monotonic", side_effect=lambda: clock),
+                    mock.patch.object(checks.time, "sleep", side_effect=advance),
+                    mock.patch.object(checks, "vault_round", side_effect=vault_round),
+                ):
+                    if passes:
+                        checks.watch_vault(directory)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            checks.watch_vault(directory)
+                self.assertEqual((directory / "done").exists(), passes)
+                self.assertEqual((directory / "failed").exists(), not passes)
 
     def test_maintenance_drain_monitoring_filter_uses_one_of_not_mixed_or(self):
         # Guards Cloud Monitoring v3 timeSeries filter syntax during the 26.12.19 drain.
