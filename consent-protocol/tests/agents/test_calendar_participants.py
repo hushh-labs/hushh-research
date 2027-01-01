@@ -819,10 +819,10 @@ async def test_a_new_contacts_search_cannot_relabel_a_choice_in_flight(chat, con
     contacts(("Juno", "juno@private.example"))
     active = guest_review.active_connections
 
-    async def search_again(owner):
+    async def search_again(owner, *, fresh=False):
         # A parallel search replaces the offer while this call is waiting.
         contacts(("Quinn", "quinn@private.example"))
-        return await active(owner)
+        return await active(owner, fresh=fresh)
 
     monkeypatch.setattr(guest_review, "active_connections", search_again)
     done = await chat.say("meet Juno", contact_ordinals=[1])

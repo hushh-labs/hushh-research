@@ -248,6 +248,8 @@ subagents:
       - only_time: true when the message says nothing but when: a new time, day or length,
         with or without an "ok" in front. False when it holds anything else, above all a
         person, a place or a title.
+      - changes_time: true only if the owner asks for a different date, time or duration,
+        including a change alongside a guest choice. A guest choice alone is false.
       - separate: true when the owner asks for one more meeting besides the one in
         preparation, so that both take place. False for a change to it, and when the new one
         takes its place ("drop that, do Friday instead").
