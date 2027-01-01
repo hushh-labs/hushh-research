@@ -283,9 +283,9 @@ it("keeps the ... popover alive under StrictMode and tears down its portal when 
     </StrictMode>
   );
   const { rerender } = render(chat("visible"));
-  const more = screen.getByRole("button", { name: "More actions for section 1" });
+  const more = screen.getByRole("button", { name: "More actions for this answer" });
   fireEvent.click(more);
-  expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Actions for this answer" })).toBeInTheDocument();
   expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(1);
 
   rerender(chat("hidden"));
