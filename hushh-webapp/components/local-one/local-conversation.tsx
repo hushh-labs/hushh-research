@@ -7,6 +7,7 @@ import type { ClipboardEvent, Ref } from "react";
 
 import { AgentPromptSuggestions } from "@/components/agent/agent-welcome-panel";
 import { AgentQueuedStack } from "@/components/agent/agent-queued-stack";
+import { OnePresenceAvatar } from "@/components/agent/one-presence-avatar";
 import { CHAT_JUMP_CLASSNAME, OneChatTimeSeparator } from "@/components/agent/chat-message-styles";
 import type { OneChatReplyMessageDetail } from "@/components/agent/workspace/message-action-bar";
 import { useExchangeDeleteReview } from "@/components/agent/workspace/use-exchange-delete-review";
@@ -389,7 +390,8 @@ export function LocalConversation({
             );
           })}
           {messages.length ? null : (
-            <div className="space-y-2 py-16">
+            <div className="space-y-2 py-10 text-center">
+              <OnePresenceAvatar state="connected" presentation="profile" className="mx-auto mb-5 size-44" />
               <h1 className="text-2xl font-semibold tracking-tight">What can I do for you?</h1>
               <p className="text-[15px] leading-6 text-muted-foreground">
                 I run on this computer, without the internet. I can remember things, keep your

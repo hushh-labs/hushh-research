@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import { OnePresenceAvatar } from "@/components/agent/one-presence-avatar";
 import { cn } from "@/lib/utils";
 
 /**
@@ -32,6 +33,11 @@ export const ONE_TURN_PHASE_LABELS: Readonly<Record<OneTurnPendingPhase, string>
 export const ONE_PERSONA_THINKING_PHRASES = [
   ONE_TURN_PHASE_LABELS.thinking,
 ] as const;
+
+/** One beside the dots, for a chat that has no header with the mascot. */
+export function OneThinkingMascot({ phase = "thinking" }: { phase?: OneTurnPendingPhase }) {
+  return <OnePresenceAvatar state={phase === "working" ? "working" : "thinking"} className="size-9 shrink-0" />;
+}
 
 /**
  * The chat shows only three dots while a turn loads. What One is doing is

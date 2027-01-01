@@ -7,6 +7,7 @@ import { useState } from "react";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { AgentFollowUpSuggestions, visibleFollowUps } from "@/components/agent/agent-follow-up-suggestions";
 import { chatMessageWidth, OneChatBubble } from "@/components/agent/chat-message-styles";
+import { OneThinkingIndicator, OneThinkingMascot } from "@/components/agent/one-thinking-indicator";
 import { PuppyThinkingTrail } from "@/components/agent/puppy-thinking-trail";
 import { ChatListExportBar } from "@/components/agent/workspace/chat-list-export-bar";
 import { MessageActionBar } from "@/components/agent/workspace/message-action-bar";
@@ -177,9 +178,16 @@ export function LocalMessage({
         <Card key={card.id} card={card} onIntent={onIntent} />
       ))}
       {running && (activity || !text) ? (
-        <p role="status" className="text-sm text-muted-foreground motion-safe:animate-pulse">
-          {activity ?? "Thinking"}
-        </p>
+        <div className="flex items-center gap-2">
+          <OneThinkingMascot phase={activity ? "working" : "thinking"} />
+          {activity ? (
+            <p role="status" className="text-sm text-muted-foreground motion-safe:animate-pulse">
+              {activity}
+            </p>
+          ) : (
+            <OneThinkingIndicator />
+          )}
+        </div>
       ) : null}
       {ended ? (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
