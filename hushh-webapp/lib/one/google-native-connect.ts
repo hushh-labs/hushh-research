@@ -24,7 +24,7 @@ import { Capacitor } from "@capacitor/core";
 import { preloadGoogleIdentityServices } from "@/lib/contacts/google-contacts-token";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from '@/lib/services/auth-service';
-import { notifyPrivateGoogleConnectorChanged, ownerPodConnectorGetWithWake } from '@/lib/services/private-google-connections';
+import { invalidatePrivateGoogleConnectionCache, notifyPrivateGoogleConnectorChanged, ownerPodConnectorGetWithWake } from '@/lib/services/private-google-connections';
 import { isHostedWebOAuthOrigin, requestHostedBrowserGoogleCode } from './google-mail-browser-connect';
 import { openGoogleConnectorAuth } from './google-connector-auth';
 import { base64UrlEncode } from "./ai-selection-seal";
@@ -392,7 +392,12 @@ export async function connectGoogleConnector(
       ...(deps.mailAccount ? { mailAccount: deps.mailAccount } : {}),
       transition,
     }, firebaseUid, operationIsCurrent, allowNativePrincipalFallback);
-    if (!operationIsCurrent()) return { ok: false, code: changedCode() };
+    if (!operationIsCurrent()) {
+      // The Pod may have saved the login while the owner left this chat.
+      // Drop stale reads without sending a sign-in event to another chat.
+      if (ownerSessionCurrent()) invalidatePrivateGoogleConnectionCache(connector);
+      return { ok: false, code: changedCode() };
+    }
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
       const confirmed = delivered.ok && delivered.legacyCleanup !== 'unconfirmed';
       notifyPrivateGoogleConnectorChanged(connector, confirmed ? 'signed_in' : 'recheck');

@@ -19,6 +19,7 @@ import {
   googleAuthorizationUrl,
   nativeGoogleClient,
 } from "@/lib/one/google-native-connect";
+import { privateGoogleAccounts } from "@/lib/services/private-google-connections";
 import { openGoogleConnectorAuth } from "@/lib/one/google-connector-auth";
 import { googleConnectorIntent, parseGoogleConnectorIntent, googleConnectorWantsCalendarList, googleConnectorWantsOtherContacts } from '@/lib/one/google-connector-intent';
 import { base64UrlEncode } from "@/lib/one/ai-selection-seal";
@@ -195,6 +196,39 @@ describe("google native connect", () => {
       ]);
     } finally {
       window.removeEventListener('one:private-google-connector-changed', changed);
+    }
+  });
+
+  it("drops cached accounts after a late save without resuming another chat", async () => {
+    let current = true;
+    const changed = vi.fn();
+    const accounts = () => privateGoogleAccounts("calendar", undefined, { cacheTtlMs: 60_000 });
+    const before = { connectorId: "calendar", status: "absent" };
+    const saved = { connectorId: "calendar", status: "connected" };
+    ownerPodRequest
+      .mockResolvedValueOnce(Response.json({ accounts: [] }))
+      .mockResolvedValueOnce(Response.json(before))
+      .mockImplementationOnce(async () => {
+        current = false;
+        return Response.json(saved);
+      })
+      .mockResolvedValueOnce(Response.json({ accounts: [] }));
+    window.addEventListener("one:private-google-connector-changed", changed);
+    try {
+      await accounts();
+      await accounts();
+      expect(ownerPodRequest).toHaveBeenCalledOnce();
+      const result = await connectGoogleConnector("calendar", {
+        platform: "ios", vaultOwnerCapability: CAPABILITY, isCurrent: () => current,
+        openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
+      });
+      expect(result.ok).toBe(false);
+      expect(changed).not.toHaveBeenCalled();
+      await accounts();
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+      expect(ownerPodRequest.mock.calls[3][0]).toBe("connectors/calendar/accounts");
+    } finally {
+      window.removeEventListener("one:private-google-connector-changed", changed);
     }
   });
 
