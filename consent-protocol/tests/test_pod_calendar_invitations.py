@@ -617,6 +617,8 @@ async def test_an_open_meeting_uses_the_same_reply_rules_and_sends_no_email(day_
         )
     )
 
+    # The owner is checked again right before the write.
+    assert callable(day_door.replies[0].pop("before_write"))
     assert day_door.replies == [
         {
             "user_id": OWNER,
@@ -758,20 +760,24 @@ async def test_batch_only_retries_confirmed_failures_and_rechecks_series_and_own
             )
 
     writes = []
+    answered = {}
 
     async def provider(**kw):
         target = kw["path"].split("/")[-1]
         assert kw["expected_binding"] == binding
-        person = {"email": email, "responseStatus": "needsAction"}
+        if target == "events":  # The series alone: no date was ever answered on its own.
+            return {"items": [{"id": kw["params"]["iCalUID"]}]}
+        series = target if target.startswith("s") else "s" + target[1]
+        person = {"email": email, "responseStatus": answered.get(series, "needsAction")}
         if kw["method"] == "GET":
             return {
                 "id": target,
                 "attendees": [person],
                 "etag": "v1",
                 **(
-                    {"recurrence": ["RRULE:FREQ=DAILY"]}
-                    if target.startswith("s")
-                    else {"recurringEventId": "s" + target[1]}
+                    {"recurrence": ["RRULE:FREQ=DAILY"], "iCalUID": target}
+                    if target == series
+                    else {"recurringEventId": series}
                 ),
             }
         assert kw["headers"] == {"If-Match": "v1"}
@@ -781,6 +787,7 @@ async def test_batch_only_retries_confirmed_failures_and_rechecks_series_and_own
         writes.append(target)
         if target == "s3" and writes.count(target) == 1:
             raise GoogleConnectionError("Busy", status_code=429)
+        answered[target] = kw["payload"]["attendees"][0]["responseStatus"]
         return {"id": target, "attendees": kw["payload"]["attendees"]}
 
     log = Log()
@@ -870,6 +877,8 @@ async def test_batch_only_retries_confirmed_failures_and_rechecks_series_and_own
     view.review_chat = "elsewhere"
     assert not await batch.restore_receipts(log, owner, view, [])
 
+    answered.clear()  # The rest starts again from an unanswered meeting.
+
     async def refused(**kw):
         if kw["method"] == "GET":
             return await provider(**kw)
@@ -923,6 +932,7 @@ async def test_batch_only_retries_confirmed_failures_and_rechecks_series_and_own
         ("different_response", "unknown"),
     ]:
         sent = []
+        answered.clear()
 
         async def uncertain_patch(sent=sent, landed=landed, **kw):
             if kw["method"] == "GET":
@@ -1026,10 +1036,30 @@ def test_tool_to_pod_series_reply_and_sealed_receipt_across_new_requests(monkeyp
         organizer={"email": "host@example.test"},
     )
     item = dict(common, id="instance", recurringEventId="series", originalStartTime=common["start"])
-    master = dict(common, id="series", recurrence=["RRULE:FREQ=DAILY"])
-    app.google.on("GET", url, {"items": [item], "timeZone": "UTC"})
-    app.google.on("GET", url + "/instance", item)
+    master = dict(common, id="series", recurrence=["RRULE:FREQ=DAILY"], iCalUID="series@google")
+
+    def listing(req):
+        # Asked for one series, Google lists it and the dates that differ from it. Here, none do.
+        return {"items": [master if "iCalUID" in h.query(req) else item], "timeZone": "UTC"}
+
+    app.google.on("GET", url, listing)
     app.google.on("GET", url + "/series", master)
+    # Google answers every date with its series, so the date itself is never written.
+    app.google.on(
+        "GET",
+        url + "/instance",
+        lambda req: (
+            {
+                **item,
+                "attendees": [
+                    {**item["attendees"][0], "responseStatus": "accepted"},
+                    item["attendees"][1],
+                ],
+            }
+            if app.google.calls("PATCH", url + "/series")
+            else item
+        ),
+    )
     app.google.on(
         "PATCH", url + "/series", lambda req: {**master, "attendees": h.body(req)["attendees"]}
     )

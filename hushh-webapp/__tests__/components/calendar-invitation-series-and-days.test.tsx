@@ -42,7 +42,7 @@ const single = (over: Partial<CalendarInvitation> = {}): CalendarInvitation => (
   response_status: "needsAction", can_respond: true, conflicts: [], organizer: { email: "maya@example.test", displayName: "Maya Desai" }, ...over,
 });
 const series = (over: Partial<CalendarInvitation> = {}) => single({
-  recurring_event_id: "s1", series_available: true, review_ref: REF, review_revision: REVISION,
+  recurring_event_id: "s1", series_available: true, following_available: true, review_ref: REF, review_revision: REVISION,
   recurrence_summary: "Weekdays", instance_count: 12, next_time: "Mon, Oct 14 · 10:00 AM - 10:30 AM UTC", conflict_summary: "No conflicts", ...over,
 });
 const signed = (seconds = NOW / 1000) => ({ card: `${seconds}.${"e".repeat(24)}`, chat: "calendar-invitations", total: 1, rows: [{ ref: REF, revision: REVISION, proof: "f".repeat(64) }] });
@@ -63,7 +63,8 @@ beforeEach(() => {
   mock.readEmailMeetings.mockResolvedValue([]);
   mock.answerPrivately.mockResolvedValue({ calendar: "accepted", email: "not_sent", calendar_error: null, email_error: null });
   mock.declineWithoutEmail.mockResolvedValue({ calendar: "declined", email: "not_sent", calendar_error: null, email_error: null });
-  mock.submit.mockImplementation(async (_session, [item]) => [{ ref: REF, status: item.choice.response, response: item.choice.response, scope: "series", attempt: 0 }]);
+  mock.submit.mockImplementation(async (_session, [item]) => [{ ref: REF, status: item.choice.response, response: item.choice.response, scope: item.choice.scope, attempt: 0,
+    dates: item.choice.scope === "series" ? { scope: "series", settled: true } : { scope: "following", saved: 12, failed: 0, through: "2030-10-29T10:00:00Z" } }]);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -74,11 +75,11 @@ describe("a repeating invitation on the Invitations tab", () => {
     expect(screen.queryByText(/upcoming/)).toBeNull();
     expect(screen.getAllByRole("heading", { name: "Standup" })).toHaveLength(1);
     const dialog = await open("Decline Standup");
-    expect(within(dialog).getByRole("radio", { name: "Whole series" })).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "All events" })).toBeChecked();
     // An email answers one date, so it is not offered for the series.
     expect(within(dialog).queryByRole("button", { name: "Draft email" })).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Decline whole series" }));
-    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Whole series declined.", expect.anything()));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("No saved for all events.", expect.anything()));
     expect(sent()[0]).toMatchObject({ owner: "owner", custody: "private", account: "default", zone: "UTC", start: "2030-10-14T00:00:00Z", end: "2030-10-20T00:00:00Z", review: { chat: "calendar-invitations" } });
     expect(sent()[1]).toMatchObject([{ choice: { response: "declined", scope: "series", note: "" }, attempt: 0 }]);
     expect(mock.declineWithoutEmail).not.toHaveBeenCalled();
@@ -88,7 +89,7 @@ describe("a repeating invitation on the Invitations tab", () => {
   it("answers only the next date when that is what the owner picked", async () => {
     load(series(), { review: signed() });
     const dialog = await open("Decline Standup");
-    fireEvent.click(within(dialog).getByRole("radio", { name: "Only Mon, Oct 14" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "This event" }));
     expect(within(dialog).getByRole("button", { name: "Draft email" })).toBeEnabled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
     await waitFor(() => expect(mock.declineWithoutEmail).toHaveBeenCalledTimes(1));
@@ -100,17 +101,33 @@ describe("a repeating invitation on the Invitations tab", () => {
     load(series(), { review: signed() });
     const dialog = await open("Accept");
     expect(mock.submit).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Accept whole series" }));
-    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Whole series accepted.", expect.anything()));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Yes saved for all events.", expect.anything()));
     expect(sent()[1]).toMatchObject([{ choice: { response: "accepted", scope: "series" } }]);
     expect(mock.answerPrivately).not.toHaveBeenCalled();
+  });
+
+  it("answers this and the following dates, and says how far that went", async () => {
+    load(series(), { review: signed() });
+    const dialog = await open("Accept");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "This and following" }));
+    expect(mock.submit).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Yes saved for 12 dates, up to Oct 29, 2030.", expect.anything()));
+    expect(sent()[1]).toMatchObject([{ choice: { response: "accepted", scope: "following" } }]);
+  });
+
+  it("does not offer the later dates on a server that cannot answer them", async () => {
+    load(series({ following_available: undefined }), { review: signed() });
+    const names = within(await open("Accept")).getAllByRole("radio").map(option => option.textContent);
+    expect(names).toEqual(["This event", "All events"]);
   });
 
   it("does not accept a series while some calendars are unread, but still takes the one date", async () => {
     load(series(), { review: signed(), complete: false });
     const dialog = await open("Accept");
-    expect(within(dialog).getByRole("radio", { name: "Whole series" })).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Accept this date" }));
+    expect(within(dialog).getByRole("radio", { name: "All events" })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalled());
     expect(mock.submit).not.toHaveBeenCalled();
   });
@@ -118,12 +135,12 @@ describe("a repeating invitation on the Invitations tab", () => {
   it("claims nothing Calendar did not confirm, and sends nothing from an old list", async () => {
     mock.submit.mockResolvedValue([{ ref: REF, status: "unknown", response: "declined", scope: "series", attempt: 0 }]);
     const view = load(series(), { review: signed() });
-    fireEvent.click(within(await open("Decline Standup")).getByRole("button", { name: "Decline whole series" }));
+    fireEvent.click(within(await open("Decline Standup")).getByRole("button", { name: "Decline" }));
     await waitFor(() => expect(mock.toast.error).toHaveBeenCalledWith("Calendar didn’t confirm your reply. Check the invitation before trying again.", expect.anything()));
     expect(mock.toast.success).not.toHaveBeenCalled();
     view.unmount(); CacheService.getInstance().clear(); mock.submit.mockClear();
     load(series(), { review: signed(NOW / 1000 - 26 * 60) });
-    fireEvent.click(within(await open("Decline Standup")).getByRole("button", { name: "Decline whole series" }));
+    fireEvent.click(within(await open("Decline Standup")).getByRole("button", { name: "Decline" }));
     await waitFor(() => expect(mock.toast.error).toHaveBeenLastCalledWith("This list was out of date, so nothing was sent. Reply again.", expect.anything()));
     expect(mock.submit).not.toHaveBeenCalled();
   });

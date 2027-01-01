@@ -23,6 +23,7 @@ import { MeetingBinIcon } from "./calendar-meeting-icons";
 import {
   MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader, MeetingReplyRow,
 } from "./calendar-meeting-parts";
+import { nextDate } from "@/lib/calendar/invitation-series";
 import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import meeting from "./calendar-meeting-dialog.module.css";
@@ -347,7 +348,8 @@ export function DeclineInvitationDialog({
           <span className={styles.declineAccount}>{acctLabel}</span>
         </div>
 
-        {series ? <SeriesScope event={event} scope={scope} started={started} busy={busy} onScope={setScope} /> : null}
+        {series ? <SeriesScope scope={scope} date={nextDate(event)} busy={busy} onScope={setScope}
+          following={event.following_available === true} off={started ? ["instance", "following"] : []} /> : null}
 
         <div className={styles.reasonCard}>
           <label htmlFor={inputId} className={styles.reasonLabel}>
@@ -383,7 +385,7 @@ export function DeclineInvitationDialog({
         {notice ? <p className={styles.notice} role="alert">{notice}</p> : null}
 
         <button type="submit" className={styles.draftBtn} disabled={busy}>
-          {busy ? "Declining" : scope === "series" ? "Decline whole series" : "Decline"}
+          {busy ? "Declining" : "Decline"}
         </button>
         {scope === "instance" ? (
           <button type="button" className={styles.quickPill} disabled={busy} onClick={() => onDraftEmail(trimmed || DEFAULT_DECLINE_REASON)}>

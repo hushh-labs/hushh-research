@@ -412,8 +412,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const review = useMemo(() => seriesReview(data?.review), [data?.review]);
   const isSeries = (event: CalendarInvitation) => canAnswerSeries(event, review);
   const hasStarted = (event: CalendarInvitation) => { const span = intervalOf(event.start, event.end); return Boolean(span && span.start <= now); };
-  /** Answer every date of a repeating invitation at once. The list is read again after any outcome. */
-  const answerAll = (event: CalendarInvitation, response: Decision, note = "") => run(async () => {
+  /** Answer more than one date of a repeating invitation at once. The list is read again after any outcome. */
+  const answerAll = (event: CalendarInvitation, response: Decision, scope: "following" | "series", note = "") => run(async () => {
     if (!data || !review) return;
     const owner = snapshotValidatedAuthSessionOwner();
     let notice: { ok: boolean; text: string };
@@ -424,9 +424,9 @@ export function CalendarInvitationsBoard(props: Props) {
         const result = await answerSeries({
           owner: userId, custody: data.custody, getIdToken: () => tokenGetter.current(), account: accountId, zone: data.time_zone, start: data.start_at, end: data.end_at,
           review, current: () => !owner || isValidatedAuthSessionOwnerCurrent(owner),
-        }, event, response, note);
+        }, event, response, note, scope);
         refreshed = true;
-        notice = seriesNotice(result.status);
+        notice = seriesNotice(result.status, result.dates, data.time_zone);
       } catch (failure) { notice = { ok: false, text: seriesFailure(failure) }; }
     }
     (notice.ok ? morphyToast.success : morphyToast.error)(notice.text, { className: presentationStyles.toast });
@@ -559,9 +559,9 @@ export function CalendarInvitationsBoard(props: Props) {
       case "overlaps": return <OverlapSheet title={event.title} when={when} clashes={active?.check?.clashes ?? []} zone={zone} onClose={close} />;
       case "accept": return <AcceptSheet clashes={sheet.clashes} unchecked={sheet.unchecked} zone={zone} busy={held} onConfirm={() => void accept(event, sheet.review || sheet.clashes.length || sheet.unchecked ? { review: sheet.review } : undefined)} onClose={close} />;
       case "series": return <SeriesReplySheet event={event} response={sheet.response} incomplete={!data?.complete} started={hasStarted(event)} busy={held} onClose={close}
-        onConfirm={scope => { if (scope === "series") void answerAll(event, sheet.response); else void (sheet.response === "accepted" ? accept(event) : maybe(event)); }} />;
+        onConfirm={scope => { if (scope !== "instance") void answerAll(event, sheet.response, scope); else void (sheet.response === "accepted" ? accept(event) : maybe(event)); }} />;
       case "decline": return <DeclineInvitationDialog event={event} organizer={name} accountEmail={emailOf} initial={sheet.reason} series={isSeries(event)} started={hasStarted(event)} busy={held} notice={notice}
-        onDecline={(reason, scope) => void (scope === "series" ? answerAll(event, "declined", reason) : decline(event, reason))}
+        onDecline={(reason, scope) => void (scope !== "instance" ? answerAll(event, "declined", scope, reason) : decline(event, reason))}
         onDraftEmail={reason => void draft(event, reason)} onClose={close} />;
       case "mail_connector": return <CalendarConnectorRequiredDialog open connector="mail" secondaryLabel="Decline on Calendar only" secondaryBusy={held}
         onSecondaryAction={() => void decline(event, sheet.reason)} onClose={close} />;

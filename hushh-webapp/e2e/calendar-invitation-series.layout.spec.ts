@@ -13,7 +13,7 @@ function invitations(page: Page, answers: Record<string, unknown>[]) {
     await page.route("**/api/one/calendar/invitations", route => route.fulfill({ json: {
       events: [
         { ...first, title: "QA Standup", response_status: "needsAction", can_respond: true, conflicts: [], organizer: organizer("Priya Mehta", 0), attendees: [],
-          recurring_event_id: "series", series_available: true, review_ref: ref("a"), review_revision: ref("b"),
+          recurring_event_id: "series", series_available: true, following_available: true, review_ref: ref("a"), review_revision: ref("b"),
           recurrence_summary: "Weekdays", instance_count: 65, next_time: "Wed, Oct 14 · 10:00 AM - 10:30 AM IST", conflict_summary: "No conflicts" },
         { ...first, id: "all-day", title: "QA Offsite", start: { date: "2026-10-14" }, end: { date: "2026-10-15" }, conference_url: null, conference_name: null,
           response_status: "needsAction", can_respond: true, conflicts: [], organizer: organizer("Rohan Kapoor", 1), attendees: [] },
@@ -90,7 +90,7 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
 
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const accept = page.getByRole("dialog");
-    await expect(accept.getByRole("button", { name: "Accept whole series", exact: true })).toBeEnabled();
+    await expect(accept.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await shot("series-accept");
     await measured(accept, width);
     await accept.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -107,18 +107,19 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
 
     await page.getByRole("button", { name: "Decline QA Standup", exact: true }).click();
     const decline = page.getByRole("dialog", { name: "Decline invitation" });
-    await expect(decline.getByRole("radio", { name: "Whole series", exact: true })).toBeChecked();
+    await expect(decline.getByRole("radio", { name: "All events", exact: true })).toBeChecked();
     await shot("series-decline");
     const controls = await measured(decline, width);
     const before = (await decline.boundingBox())!;
-    const [series, single] = controls;
-    expect(Math.abs(series!.left - single!.right)).toBeLessThanOrEqual(1);
-    await decline.getByRole("radio", { name: "Only Wed, Oct 14", exact: true }).click();
+    const [single, following, series] = controls;
+    expect(Math.abs(single!.left - series!.right)).toBeLessThanOrEqual(1);
+    expect(following!.name).toBe("This and following");
+    await decline.getByRole("radio", { name: "This event", exact: true }).click();
     await expect(decline.getByRole("button", { name: "Draft email", exact: true })).toBeVisible();
     await shot("single-decline");
     expect((await decline.boundingBox())!.width).toBe(before.width);
-    await decline.getByRole("radio", { name: "Whole series", exact: true }).click();
-    await decline.getByRole("button", { name: "Decline whole series", exact: true }).click();
+    await decline.getByRole("radio", { name: "All events", exact: true }).click();
+    await decline.getByRole("button", { name: "Decline", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(answers).toHaveLength(1);
     expect(answers[0]).toMatchObject({ response: "declined", scope: "series", note: "", ref: ref("a"), proof: ref("d") });
