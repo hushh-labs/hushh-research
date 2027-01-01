@@ -1,11 +1,11 @@
 name: Deploy to Production
-run-name: ${{ inputs.operation == 'reconcile_sandbox_261219' && 'Reconcile Production sandbox 26.12.19 (a654071b)' || inputs.operation == 'reconcile_fence_49081022416' && 'Reconcile Production deletion fence 49081022416' || inputs.operation == 'verify_current' && 'VERIFY CURRENT PRODUCTION — read only' || format('Production · source main · app {0} · scope {1}', inputs.sha || 'unselected', inputs.scope || 'all') }}
+run-name: ${{ inputs.operation == 'rollback_sandbox_261219' && 'Rollback Production sandbox 26.12.19 -> 26.12.5' || inputs.operation == 'reconcile_sandbox_261219' && 'Reconcile Production sandbox 26.12.19 (a654071b)' || inputs.operation == 'reconcile_fence_49081022416' && 'Reconcile Production deletion fence 49081022416' || inputs.operation == 'verify_current' && 'VERIFY CURRENT PRODUCTION — read only' || format('Production · source main · app {0} · scope {1}', inputs.sha || 'unselected', inputs.scope || 'all') }}
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Deploy, verify current Production, reconcile the 26.12.19 sandbox, or reconcile the recorded release fence"
+        description: "Deploy, verify current Production, reconcile or roll back the 26.12.19 sandbox, or reconcile the recorded release fence"
         required: true
         default: deploy
         type: choice
@@ -22,6 +22,7 @@ on:
           - verify_current
           - reconcile_fence_49081022416
           - reconcile_sandbox_261219
+          - rollback_sandbox_261219
       sha:
         description: "Exact green main application SHA to deploy; leave blank for verification or fence reconciliation"
         required: false
@@ -258,7 +259,7 @@ jobs:
   deployment-security:
     needs: validate-dispatch
     name: Deployment security
-    if: startsWith(needs.validate-dispatch.outputs.operation, 'maintenance_') || needs.validate-dispatch.outputs.operation == 'deploy' || needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416' || needs.validate-dispatch.outputs.operation == 'reconcile_sandbox_261219'
+    if: startsWith(needs.validate-dispatch.outputs.operation, 'maintenance_') || needs.validate-dispatch.outputs.operation == 'deploy' || needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416' || needs.validate-dispatch.outputs.operation == 'reconcile_sandbox_261219' || needs.validate-dispatch.outputs.operation == 'rollback_sandbox_261219'
     uses: ./.github/workflows/deployment-security.yml
     secrets:
       GH_SECURITY_ALERTS_TOKEN: ${{ secrets.GH_SECURITY_ALERTS_TOKEN }}
@@ -5804,6 +5805,22 @@ jobs:
           test "$(gcloud config get-value project 2>/dev/null)" = hushh-pda
           python3 scripts/ci/verify-current-production.py verify-sandbox-261219 \
             --output "$RUNNER_TEMP/prod-sandbox-reconcile-261219.json"
+      - name: Preserve immutable Main verifier and capture sanitized pre-reconcile sandbox snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-tools"
+          cp scripts/ci/verify-current-production.py "$RUNNER_TEMP/release-tools/verify-current-production.py"
+          python3 "$RUNNER_TEMP/release-tools/verify-current-production.py" snapshot-sandbox-261219 \
+            --output "$RUNNER_TEMP/prod-sandbox-261219-pre-reconcile.json"
+      - name: Upload sanitized pre-reconcile sandbox snapshot
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: prod-sandbox-261219-pre-reconcile-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prod-sandbox-261219-pre-reconcile.json
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Checkout pinned 26.12.19 application source
         uses: actions/checkout@v6
         with:
@@ -5817,12 +5834,207 @@ jobs:
           test "$(git rev-parse HEAD)" = "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
           HUSSH_EXPECTED_POD_TAG="prod-a654071b0ca0bc48a19446cc2ccde48ae0ddbf52-53180473492-1" \
             bash scripts/deploy/reconcile-sandbox-cluster.sh
-      - name: Upload sandbox reconcile preflight evidence
+      - name: Verify post-reconcile Production sandbox state (26.12.19)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/release-tools/verify-current-production.py" verify-sandbox-261219-after \
+            --timeout-seconds 300 \
+            --interval-seconds 10 \
+            --output "$RUNNER_TEMP/prod-sandbox-reconcile-261219-after.json"
+      - name: Upload sandbox reconcile preflight and post-reconcile evidence
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: prod-sandbox-reconcile-261219-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/prod-sandbox-reconcile-261219.json
+          path: |
+            ${{ runner.temp }}/prod-sandbox-reconcile-261219.json
+            ${{ runner.temp }}/prod-sandbox-reconcile-261219-after.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  rollback-sandbox-261219:
+    name: Rollback Production sandbox 26.12.19
+    needs: [validate-dispatch, deployment-security]
+    if: needs.validate-dispatch.outputs.operation == 'rollback_sandbox_261219' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sha == 'a654071b0ca0bc48a19446cc2ccde48ae0ddbf52'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+      id-token: write
+    steps:
+      - name: Require current-attempt deployment security
+        env:
+          SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
+          SECURITY_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+          EXPECTED_SHA: a654071b0ca0bc48a19446cc2ccde48ae0ddbf52
+        run: |
+          set -euo pipefail
+          test "$SECURITY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$SECURITY_SHA" = "$EXPECTED_SHA"
+      - name: Checkout immutable Main governance tooling
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Validate production incident boundary
+        id: dispatch-authority
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/production_emergency.py dispatch
+      - name: Require ordinary dispatch and current authorized operators
+        env:
+          MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}
+          RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+        run: |
+          set -euo pipefail
+          test "$MODE" = ordinary
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_ACTOR"
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_TRIGGERING_ACTOR"
+      - name: Validate production WIF configuration
+        shell: bash
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "$WIF_PROVIDER" || { echo "Missing production WIF provider." >&2; exit 1; }
+          test -n "$DEPLOY_SERVICE_ACCOUNT" || { echo "Missing production WIF service account." >&2; exit 1; }
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: hushh-pda
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Capture sanitized pre-rollback sandbox snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud config set project "${{ env.GCP_PROJECT_ID }}"
+          test "$(gcloud config get-value project 2>/dev/null)" = hushh-pda
+          python3 scripts/ci/verify-current-production.py snapshot-sandbox-261219 \
+            --output "$RUNNER_TEMP/prod-sandbox-261219-pre-rollback.json"
+      - name: Verify pinned 26.12.5 rollback target before traffic shift
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/verify-current-production.py verify-sandbox-261219-rollback-before \
+            --output "$RUNNER_TEMP/prod-sandbox-261219-rollback-before.json"
+      - name: Rollback Production sandbox-edge-gateway and GKE sandbox cluster to 26.12.5
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROLLBACK_EDGE_REV="sandbox-edge-gateway-00044-tfq"
+          ROLLBACK_POD_IMAGE="us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod@sha256:a854d4bc6c6bdb84b566629533f5735a4e138c951a7e41b391f367e7adcc93b5"
+
+          echo "Routing 100% traffic on sandbox-edge-gateway back to ${ROLLBACK_EDGE_REV}..."
+          gcloud run services update-traffic sandbox-edge-gateway \
+            --project=hushh-pda \
+            --region=us-central1 \
+            --to-revisions="${ROLLBACK_EDGE_REV}=100" \
+            --quiet
+
+          EDGE_URL="$(gcloud run services describe sandbox-edge-gateway \
+            --project=hushh-pda \
+            --region=us-central1 \
+            --format='value(status.url)')"
+          test -n "${EDGE_URL}"
+          curl -fsS --max-time 20 "${EDGE_URL}/health" >/dev/null
+
+          if ! command -v kubectl >/dev/null 2>&1; then
+            gcloud components install kubectl --quiet >/dev/null 2>&1 || true
+          fi
+          command -v kubectl >/dev/null 2>&1
+
+          WORK_DIR="$(mktemp -d /tmp/hussh-sandbox-rollback.XXXXXX)"
+          chmod 700 "${WORK_DIR}"
+          trap 'rm -rf "${WORK_DIR}"' EXIT
+
+          ENDPOINT="$(gcloud container clusters describe hussh-one-sandbox-prod \
+            --region=us-central1 --project=hushh-pda --format='value(endpoint)')"
+          CA_B64="$(gcloud container clusters describe hussh-one-sandbox-prod \
+            --region=us-central1 --project=hushh-pda --format='value(masterAuth.clusterCaCertificate)')"
+          test -n "${ENDPOINT}" && test -n "${CA_B64}"
+
+          CA_FILE="${WORK_DIR}/ca.crt"
+          TOKEN_FILE="${WORK_DIR}/token"
+          touch "${CA_FILE}" "${TOKEN_FILE}"
+          chmod 600 "${CA_FILE}" "${TOKEN_FILE}"
+          printf '%s' "${CA_B64}" | base64 -d > "${CA_FILE}"
+          gcloud auth print-access-token > "${TOKEN_FILE}"
+
+          kctl() {
+            kubectl --server="https://${ENDPOINT}" --certificate-authority="${CA_FILE}" --token="$(< "${TOKEN_FILE}")" "$@"
+          }
+
+          SANDBOX_CONTAINER_INDEX="$(kctl -n hussh-agents get sandboxtemplate hussh-one-sandbox-v1 -o json | python3 -c '
+          import json, sys
+          containers = json.load(sys.stdin)["spec"]["podTemplate"]["spec"]["containers"]
+          indices = [i for i, c in enumerate(containers) if c.get("name") == "sandbox"]
+          if len(indices) != 1:
+              raise SystemExit("Expected exactly one sandbox container in SandboxTemplate.")
+          print(indices[0])
+          ')"
+          kctl -n hussh-agents patch sandboxtemplate hussh-one-sandbox-v1 \
+            --type=json \
+            -p "[{\"op\":\"replace\",\"path\":\"/spec/podTemplate/spec/containers/${SANDBOX_CONTAINER_INDEX}/image\",\"value\":\"${ROLLBACK_POD_IMAGE}\"}]" \
+            >/dev/null
+
+          # 00044-tfq does not set HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1: restore 2-replica sentinel posture.
+          kctl -n hussh-sandbox-system delete horizontalpodautoscaler sentinel-egress-proxy --ignore-not-found >/dev/null
+          kctl -n hussh-sandbox-system delete poddisruptionbudget sentinel-egress-proxy --ignore-not-found >/dev/null
+          kctl -n hussh-sandbox-system patch service sentinel-egress-proxy \
+            --type=merge \
+            -p '{"metadata":{"annotations":{"hussh.ai/sentinel-discovery-replicas":null}}}' \
+            >/dev/null
+
+          SENTINEL_PATCH="$(python3 -c '
+          import json, sys
+          print(json.dumps({
+              "spec": {
+                  "replicas": 2,
+                  "template": {
+                      "spec": {
+                          "containers": [
+                              {"name": "sentinel", "image": sys.argv[1]}
+                          ]
+                      }
+                  }
+              }
+          }))
+          ' "${ROLLBACK_POD_IMAGE}")"
+          kctl -n hussh-sandbox-system patch deployment sentinel-egress-proxy \
+            --type=strategic \
+            -p "${SENTINEL_PATCH}" \
+            >/dev/null
+          kctl -n hussh-sandbox-system rollout status deployment/sentinel-egress-proxy --timeout=300s
+      - name: Verify post-rollback Production sandbox state (26.12.5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/verify-current-production.py verify-sandbox-261219-rollback-after \
+            --timeout-seconds 300 \
+            --interval-seconds 10 \
+            --output "$RUNNER_TEMP/prod-sandbox-261219-rollback-after.json"
+      - name: Upload sandbox rollback evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: prod-sandbox-261219-rollback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/prod-sandbox-261219-pre-rollback.json
+            ${{ runner.temp }}/prod-sandbox-261219-rollback-before.json
+            ${{ runner.temp }}/prod-sandbox-261219-rollback-after.json
           if-no-files-found: ignore
           retention-days: 30
 
@@ -5837,6 +6049,7 @@ jobs:
       - complete-restoration-activation
       - reconcile-fence-49081022416
       - reconcile-sandbox-261219
+      - rollback-sandbox-261219
     if: always()
     permissions:
       contents: read

@@ -4001,6 +4001,819 @@ class ProductionVerificationTests(unittest.TestCase):
                 verify.verify_sandbox_reconcile_261219()
             ar_run.assert_not_called()
 
+    def test_service_revision_accepts_live_tag_only_traffic_row_without_percent_and_rejects_bad_percent(
+        self,
+    ):
+        pinned_sha = verify.SANDBOX_RECONCILE_261219_SHA
+        source = documents()
+        # Exact live Cloud Run consent-protocol traffic shape: stage tag row omits "percent".
+        api_rev = "consent-protocol-00515-vax"
+        source[("services", "consent-protocol")]["status"]["traffic"] = [
+            {
+                "revisionName": "consent-protocol-00503-rap",
+                "tag": "stage",
+                "url": "https://stage---consent-protocol-rpphvsc3tq-uc.a.run.app",
+            },
+            {
+                "percent": 100,
+                "revisionName": api_rev,
+            },
+        ]
+        rev_doc = copy.deepcopy(source.pop(("revisions", "consent-protocol-serving1")))
+        rev_doc["metadata"]["name"] = api_rev
+        rev_doc["metadata"]["labels"]["deploy-sha"] = pinned_sha
+        for entry in rev_doc["spec"]["containers"][0]["env"]:
+            if entry["name"] == "HUSHH_DEPLOY_SHA":
+                entry["value"] = pinned_sha
+        source[("revisions", api_rev)] = rev_doc
+
+        # Both verify_current (capture_snapshot) AND verify_sandbox_reconcile_261219 pass.
+        with mock.patch.object(
+            verify,
+            "_read_gcloud_json",
+            side_effect=lambda resource, name: read_document(source, resource, name),
+        ):
+            snapshot = verify.capture_snapshot()
+            self.assertEqual(snapshot["services"][0]["serving_revision"], api_rev)
+            self.assertEqual(snapshot["services"][0]["traffic_percent"], 100)
+
+            with mock.patch.object(
+                verify,
+                "_read_artifact_image_digest",
+                return_value=verify.SANDBOX_RECONCILE_261219_POD_DIGEST,
+            ):
+                receipt = verify.verify_sandbox_reconcile_261219()
+            self.assertEqual(receipt["live_backend_revision"], api_rev)
+            self.assertEqual(receipt["live_backend_sha"], pinned_sha)
+
+        # Explicit non-int / bool / None / out-of-range "percent" values still fail closed.
+        for bad_percent in (None, True, False, "0", "100", -1, 101):
+            with self.subTest(bad_percent=bad_percent):
+                bad_service = copy.deepcopy(source[("services", "consent-protocol")])
+                bad_service["status"]["traffic"][0]["percent"] = bad_percent
+                with self.assertRaisesRegex(
+                    verify.VerificationError, "serving_traffic_invalid"
+                ):
+                    verify._service_revision("consent-protocol", bad_service)
+
+        # All tag-only rows (no 100% active revision) still fail closed.
+        no_active = copy.deepcopy(source[("services", "consent-protocol")])
+        no_active["status"]["traffic"] = [
+            {
+                "revisionName": "consent-protocol-00503-rap",
+                "tag": "stage",
+                "url": "https://stage---consent-protocol-rpphvsc3tq-uc.a.run.app",
+            }
+        ]
+        with self.assertRaisesRegex(
+            verify.VerificationError, "serving_traffic_not_exclusive"
+        ):
+            verify._service_revision("consent-protocol", no_active)
+
+    def _sandbox_cluster_fixtures(
+        self,
+        *,
+        pod_digest: str,
+        edge_digest: str,
+        edge_revision: str,
+        dynamic_discovery: bool,
+        sentinel_replicas: int,
+        sentinel_ready: int | None = None,
+        sentinel_updated: int | None = None,
+        include_hpa: bool = True,
+        include_discovery_annotation: bool = True,
+        standby_pod_digests: tuple[str, ...] | None = None,
+        claimed_pod_digests: tuple[str, ...] = (),
+    ):
+        repo = verify.SANDBOX_RECONCILE_261219_POD_REPO
+        pod_image = f"{repo}@{pod_digest}"
+        edge_image = f"{repo}@{edge_digest}"
+        if sentinel_ready is None:
+            sentinel_ready = sentinel_replicas
+        if sentinel_updated is None:
+            sentinel_updated = sentinel_replicas
+        if standby_pod_digests is None:
+            standby_pod_digests = (pod_digest, pod_digest)
+
+        edge_env = [
+            {"name": "HUSHH_DEPLOY_ENV", "value": "production"},
+            {"name": "HUSSH_SANDBOX_POOL", "value": "hussh-one-warm-pool"},
+            {
+                "name": "HUSSH_EDGE_ADMIN_TOKEN",
+                "valueFrom": {
+                    "secretKeyRef": {"name": "sandbox-edge-admin-token", "key": "latest"}
+                },
+            },
+        ]
+        if dynamic_discovery:
+            edge_env.extend(
+                [
+                    {"name": "HUSSH_SENTINEL_DYNAMIC_DISCOVERY", "value": "1"},
+                    {
+                        "name": "HUSSH_SENTINEL_EXPECTED_REPLICAS",
+                        "value": str(sentinel_replicas),
+                    },
+                ]
+            )
+        edge_service = {
+            "metadata": {
+                "name": "sandbox-edge-gateway",
+                "uid": "svc-edge-1",
+                "generation": 12,
+            },
+            "status": {
+                "url": "https://sandbox-edge-gateway-rpphvsc3tq-uc.a.run.app",
+                "latestReadyRevisionName": edge_revision,
+                "latestCreatedRevisionName": edge_revision,
+                "traffic": [
+                    {"percent": 100, "revisionName": edge_revision},
+                    {
+                        "revisionName": "sandbox-edge-gateway-dark-53092292654-1",
+                        "tag": "dark-53092292654-1",
+                        "url": "https://dark-53092292654-1---sandbox-edge-gateway-rpphvsc3tq-uc.a.run.app",
+                    },
+                ],
+            },
+        }
+        edge_rev = {
+            "metadata": {
+                "name": edge_revision,
+                "uid": "rev-edge-1",
+                "labels": {"serving.knative.dev/service": "sandbox-edge-gateway"},
+            },
+            "spec": {
+                "serviceAccountName": "hussh-sandbox-edge-prod@hushh-pda.iam.gserviceaccount.com",
+                "containers": [{"name": "edge", "image": edge_image, "env": edge_env}],
+            },
+            "status": {
+                "conditions": [{"type": "Ready", "status": "True"}],
+                "imageDigest": edge_image,
+            },
+        }
+        pods: list[dict] = []
+        for idx, digest in enumerate(standby_pod_digests):
+            img = f"{repo}@{digest}"
+            pods.append(
+                {
+                    "metadata": {
+                        "name": f"hussh-one-warm-pool-standby-{idx}",
+                        "labels": {
+                            "app": "hussh-one-sandbox",
+                            "hussh.ai/pool": "hussh-one-sandbox-v1",
+                            "agents.x-k8s.io/warm-pool-sandbox": "7f5019da",
+                        },
+                    },
+                    "spec": {"containers": [{"name": "sandbox", "image": img}]},
+                    "status": {
+                        "phase": "Running",
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "containerStatuses": [
+                            {"name": "sandbox", "ready": True, "imageID": img}
+                        ],
+                    },
+                }
+            )
+        # Include an unrelated dark-stage warm pod to prove pool filtering ignores it.
+        pods.append(
+            {
+                "metadata": {
+                    "name": "dark-stage-standby-0",
+                    "labels": {
+                        "app": "hussh-one-sandbox",
+                        "hussh.ai/pool": "pod-dark-53092292654-1",
+                        "agents.x-k8s.io/warm-pool-sandbox": "50b0ce36",
+                    },
+                },
+                "spec": {
+                    "containers": [
+                        {"name": "sandbox", "image": f"{repo}@sha256:" + "9" * 64}
+                    ]
+                },
+                "status": {
+                    "phase": "Running",
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                    "containerStatuses": [
+                        {
+                            "name": "sandbox",
+                            "ready": True,
+                            "imageID": f"{repo}@sha256:" + "9" * 64,
+                        }
+                    ],
+                },
+            }
+        )
+        for idx, digest in enumerate(claimed_pod_digests):
+            img = f"{repo}@{digest}"
+            pods.append(
+                {
+                    "metadata": {
+                        "name": f"private-owner-pod-secret-name-{idx}",
+                        "labels": {
+                            "app": "hussh-one-sandbox",
+                            "hussh.ai/pool": "hussh-one-sandbox-v1",
+                            "agents.x-k8s.io/claim-uid": f"claim-owner-secret-uid-{idx}",
+                            "sandbox.users.io/billing-space": f"ha1_owner_billing_{idx}",
+                        },
+                    },
+                    "spec": {"containers": [{"name": "sandbox", "image": img}]},
+                    "status": {
+                        "phase": "Running",
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "containerStatuses": [
+                            {"name": "sandbox", "ready": True, "imageID": img}
+                        ],
+                    },
+                }
+            )
+
+        svc_annotations = {"cloud.google.com/neg": '{"ingress":true}'}
+        if include_discovery_annotation:
+            svc_annotations["hussh.ai/sentinel-discovery-replicas"] = str(
+                sentinel_replicas
+            )
+
+        k8s = {
+            verify.K8S_SANDBOX_TEMPLATE_PATH: {
+                "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+                "kind": "SandboxTemplate",
+                "metadata": {
+                    "name": "hussh-one-sandbox-v1",
+                    "namespace": "hussh-agents",
+                    "generation": 4,
+                },
+                "spec": {
+                    "podTemplate": {
+                        "spec": {
+                            "containers": [{"name": "sandbox", "image": pod_image}]
+                        }
+                    }
+                },
+            },
+            verify.K8S_SANDBOX_WARM_POOL_PATH: {
+                "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+                "kind": "SandboxWarmPool",
+                "metadata": {
+                    "name": "hussh-one-warm-pool",
+                    "namespace": "hussh-agents",
+                    "generation": 21,
+                },
+                "spec": {
+                    "replicas": 2,
+                    "sandboxTemplateRef": {"name": "hussh-one-sandbox-v1"},
+                },
+                "status": {
+                    "observedGeneration": 21,
+                    "replicas": len(standby_pod_digests),
+                    "readyReplicas": len(standby_pod_digests),
+                    "selector": "agents.x-k8s.io/warm-pool-sandbox=7f5019da",
+                },
+            },
+            verify.K8S_AGENTS_PODS_PATH: {"items": pods},
+            verify.K8S_SENTINEL_DEPLOYMENT_PATH: {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {
+                    "name": "sentinel-egress-proxy",
+                    "namespace": "hussh-sandbox-system",
+                    "generation": 29,
+                },
+                "spec": {
+                    "replicas": sentinel_replicas,
+                    "template": {
+                        "spec": {
+                            "containers": [{"name": "sentinel", "image": pod_image}]
+                        }
+                    },
+                },
+                "status": {
+                    "observedGeneration": 29,
+                    "replicas": sentinel_replicas,
+                    "readyReplicas": sentinel_ready,
+                    "updatedReplicas": sentinel_updated,
+                },
+            },
+            verify.K8S_SENTINEL_SERVICE_PATH: {
+                "apiVersion": "v1",
+                "kind": "Service",
+                "metadata": {
+                    "name": "sentinel-egress-proxy",
+                    "namespace": "hussh-sandbox-system",
+                    "annotations": svc_annotations,
+                },
+                "spec": {"clusterIP": "34.118.227.191"},
+            },
+            verify.K8S_SENTINEL_HPA_PATH: (
+                {
+                    "apiVersion": "autoscaling/v2",
+                    "kind": "HorizontalPodAutoscaler",
+                    "metadata": {
+                        "name": "sentinel-egress-proxy",
+                        "namespace": "hussh-sandbox-system",
+                    },
+                    "spec": {"minReplicas": 3, "maxReplicas": 12},
+                }
+                if include_hpa
+                else None
+            ),
+            verify.K8S_SENTINEL_PDB_PATH: None,
+        }
+        cloud_run = {
+            ("services", "sandbox-edge-gateway"): edge_service,
+            ("revisions", edge_revision): edge_rev,
+        }
+        return k8s, cloud_run
+
+    def test_verify_sandbox_261219_after_proves_convergence_blocks_silent_skip_and_counts_claimed_agents(
+        self,
+    ):
+        pod_261219 = verify.SANDBOX_RECONCILE_261219_POD_DIGEST
+        edge_261219 = verify.SANDBOX_RECONCILE_261219_EDGE_DIGEST
+        pod_26125 = verify.SANDBOX_ROLLBACK_26125_POD_DIGEST
+        edge_26125 = verify.SANDBOX_ROLLBACK_26125_EDGE_DIGEST
+
+        # 1. Converged 26.12.19 state with 1 claimed agent on 26.12.5 + 1 on 26.12.19 passes and leaks zero owner IDs.
+        k8s, cloud_run = self._sandbox_cluster_fixtures(
+            pod_digest=pod_261219,
+            edge_digest=edge_261219,
+            edge_revision="sandbox-edge-gateway-00050-abc",
+            dynamic_discovery=True,
+            sentinel_replicas=3,
+            claimed_pod_digests=(pod_26125, pod_261219),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "after.json"
+            summary_path = Path(tmp) / "summary.md"
+            stdout, stderr = StringIO(), StringIO()
+            with (
+                mock.patch.object(
+                    verify,
+                    "_gke_cluster_connection",
+                    return_value=("192.0.2.1", "PEM", "tok"),
+                ),
+                mock.patch.object(
+                    verify,
+                    "_read_k8s_json",
+                    side_effect=lambda _c, path, **_kw: k8s[path],
+                ),
+                mock.patch.object(
+                    verify,
+                    "_read_sandbox_edge_gcloud_json",
+                    side_effect=lambda res, name: cloud_run[(res, name)],
+                ),
+                mock.patch.dict(
+                    "os.environ", {"GITHUB_STEP_SUMMARY": str(summary_path)}
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                rc = verify.main(
+                    [
+                        "verify-sandbox-261219-after",
+                        "--timeout-seconds",
+                        "0",
+                        "--output",
+                        str(receipt_path),
+                    ]
+                )
+            self.assertEqual(rc, 0, stderr.getvalue())
+            receipt_text = receipt_path.read_text(encoding="utf-8")
+            receipt = json.loads(receipt_text)
+            self.assertEqual(
+                receipt["sandbox_edge_gateway"]["image_digest"], edge_261219
+            )
+            self.assertEqual(receipt["sandbox_template"]["image_digest"], pod_261219)
+            self.assertEqual(receipt["sentinel_deployment"]["ready_replicas"], 3)
+            self.assertEqual(
+                receipt["warm_pool"]["ready_standby_pods_on_target_image"], 2
+            )
+            self.assertEqual(
+                receipt["claimed_agents"],
+                {"running_total": 2, "on_target_image": 1, "on_prior_image": 1},
+            )
+            combined = stdout.getvalue() + summary_path.read_text(encoding="utf-8") + receipt_text
+            self.assertIn(
+                "claimed_agents_on_prior_image=1 (claimed pods keep their image until sleep/wake)",
+                combined,
+            )
+            for forbidden_pii in (
+                "private-owner-pod-secret-name",
+                "claim-owner-secret-uid",
+                "ha1_owner_billing",
+            ):
+                self.assertNotIn(forbidden_pii, combined)
+
+        # 2. Bounded polling succeeds once standby warm pool finishes recreating onto 26.12.19.
+        k8s_warming, cloud_run_warming = self._sandbox_cluster_fixtures(
+            pod_digest=pod_261219,
+            edge_digest=edge_261219,
+            edge_revision="sandbox-edge-gateway-00050-abc",
+            dynamic_discovery=True,
+            sentinel_replicas=3,
+            standby_pod_digests=(pod_261219, pod_26125),
+        )
+        attempts = {"count": 0}
+
+        def evolving_k8s(_c, path, **_kw):
+            if path == verify.K8S_AGENTS_PODS_PATH:
+                attempts["count"] += 1
+                if attempts["count"] >= 2:
+                    return k8s[path]
+            return k8s_warming[path]
+
+        with (
+            mock.patch.object(
+                verify, "_gke_cluster_connection", return_value=("192.0.2.1", "PEM", "tok")
+            ),
+            mock.patch.object(verify, "_read_k8s_json", side_effect=evolving_k8s),
+            mock.patch.object(
+                verify,
+                "_read_sandbox_edge_gcloud_json",
+                side_effect=lambda res, name: cloud_run_warming[(res, name)],
+            ),
+            mock.patch.object(verify.time, "sleep") as sleep_mock,
+        ):
+            polled = verify.verify_sandbox_261219_after(
+                timeout_seconds=30, interval_seconds=5
+            )
+        self.assertEqual(attempts["count"], 2)
+        sleep_mock.assert_called_once()
+        self.assertEqual(polled["warm_pool"]["ready_standby_pods_on_target_image"], 2)
+
+        # 3. Silent-skip / partial-rollout defects MUST fail closed (never exit 0).
+        negative_cases = [
+            (
+                "silent_skip_all_26125",
+                dict(
+                    pod_digest=pod_26125,
+                    edge_digest=edge_26125,
+                    edge_revision=verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+                    dynamic_discovery=False,
+                    sentinel_replicas=2,
+                ),
+                "sandbox_edge_image_mismatch",
+            ),
+            (
+                "edge_missing_discovery",
+                dict(
+                    pod_digest=pod_261219,
+                    edge_digest=edge_261219,
+                    edge_revision="sandbox-edge-gateway-00050-abc",
+                    dynamic_discovery=False,
+                    sentinel_replicas=3,
+                ),
+                "sandbox_edge_sentinel_discovery_mismatch",
+            ),
+            (
+                "sentinel_only_2_ready",
+                dict(
+                    pod_digest=pod_261219,
+                    edge_digest=edge_261219,
+                    edge_revision="sandbox-edge-gateway-00050-abc",
+                    dynamic_discovery=True,
+                    sentinel_replicas=3,
+                    sentinel_ready=2,
+                ),
+                "sentinel_replicas_not_ready",
+            ),
+            (
+                "warm_pool_still_on_old_image",
+                dict(
+                    pod_digest=pod_261219,
+                    edge_digest=edge_261219,
+                    edge_revision="sandbox-edge-gateway-00050-abc",
+                    dynamic_discovery=True,
+                    sentinel_replicas=3,
+                    standby_pod_digests=(pod_26125, pod_26125),
+                ),
+                "warm_pool_standby_pods_not_ready",
+            ),
+        ]
+        for label, kwargs, expected_code in negative_cases:
+            with self.subTest(defect=label):
+                bad_k8s, bad_cr = self._sandbox_cluster_fixtures(**kwargs)
+                with (
+                    mock.patch.object(
+                        verify,
+                        "_gke_cluster_connection",
+                        return_value=("192.0.2.1", "PEM", "tok"),
+                    ),
+                    mock.patch.object(
+                        verify,
+                        "_read_k8s_json",
+                        side_effect=lambda _c, path, **_kw: bad_k8s[path],
+                    ),
+                    mock.patch.object(
+                        verify,
+                        "_read_sandbox_edge_gcloud_json",
+                        side_effect=lambda res, name: bad_cr[(res, name)],
+                    ),
+                ):
+                    with self.assertRaisesRegex(verify.VerificationError, expected_code):
+                        verify.verify_sandbox_261219_after(
+                            timeout_seconds=0, interval_seconds=1
+                        )
+
+    def test_snapshot_sandbox_261219_sanitizes_secrets_and_never_reads_secrets_or_claims(
+        self,
+    ):
+        k8s, cloud_run = self._sandbox_cluster_fixtures(
+            pod_digest=verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+            edge_digest=verify.SANDBOX_ROLLBACK_26125_EDGE_DIGEST,
+            edge_revision=verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+            dynamic_discovery=False,
+            sentinel_replicas=2,
+            include_hpa=False,
+            include_discovery_annotation=False,
+        )
+        # Plant leak canaries across env, valueFrom, envFrom, annotations, volumes, and managedFields.
+        canaries = [
+            "CANARY_SECRET_VALUE_1",
+            "CANARY_TOKEN_VALUE_2",
+            "CANARY_KEY_VALUE_3",
+            "CANARY_PASSWORD_VALUE_4",
+            "CANARY_DSN_VALUE_5",
+            "CANARY_AUTH_VALUE_6",
+            "CANARY_COOKIE_VALUE_7",
+            "CANARY_CRED_VALUE_8",
+            "canary-k8s-secret-ref-name",
+            "canary-envfrom-secret",
+            "canary-last-applied-secret",
+            "canary-annotation-secret",
+            "canary-volume-secret",
+            "canary-managed-fields",
+        ]
+        k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["metadata"]["annotations"] = {
+            "kubectl.kubernetes.io/last-applied-configuration": '{"secret":"canary-last-applied-secret"}',
+            "example.io/auth-header": "canary-annotation-secret",
+            "cluster-autoscaler.kubernetes.io/safe-to-evict": "false",
+        }
+        k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["metadata"]["managedFields"] = [
+            {"manager": "canary-managed-fields"}
+        ]
+        k8s[verify.K8S_SANDBOX_TEMPLATE_PATH]["spec"]["podTemplate"]["spec"]["volumes"] = [
+            {"name": "secret-vol", "secret": {"secretName": "canary-volume-secret"}},
+            {"name": "runtime-tmp", "emptyDir": {"medium": "Memory"}},
+        ]
+        k8s[verify.K8S_SENTINEL_DEPLOYMENT_PATH]["spec"]["template"]["spec"]["containers"][
+            0
+        ]["envFrom"] = [{"secretRef": {"name": "canary-envfrom-secret"}}]
+        k8s[verify.K8S_SENTINEL_DEPLOYMENT_PATH]["spec"]["template"]["spec"]["containers"][
+            0
+        ]["env"] = [
+            {"name": "ENVIRONMENT", "value": "production"},
+            {"name": "API_SECRET", "value": "CANARY_SECRET_VALUE_1"},
+            {"name": "CONTROL_TOKEN", "value": "CANARY_TOKEN_VALUE_2"},
+            {"name": "HMAC_KEY", "value": "CANARY_KEY_VALUE_3"},
+            {"name": "DB_PASSWORD", "value": "CANARY_PASSWORD_VALUE_4"},
+            {"name": "SENTRY_DSN", "value": "CANARY_DSN_VALUE_5"},
+            {"name": "OAUTH_CLIENT", "value": "CANARY_AUTH_VALUE_6"},
+            {"name": "SESSION_COOKIE", "value": "CANARY_COOKIE_VALUE_7"},
+            {"name": "GCP_CRED", "value": "CANARY_CRED_VALUE_8"},
+            {
+                "name": "PLAID_CLIENT_ID",
+                "valueFrom": {
+                    "secretKeyRef": {"name": "canary-k8s-secret-ref-name", "key": "id"}
+                },
+            },
+        ]
+        edge_rev = cloud_run[("revisions", verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION)]
+        edge_rev["spec"]["containers"][0]["env"].append(
+            {"name": "HUSSH_SANDBOX_TASK_WORKER_EMAIL"}
+        )
+
+        read_paths: list[str] = []
+
+        def fake_k8s(_c, path, *, allow_not_found=False):
+            read_paths.append(path)
+            return k8s[path]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "pre-reconcile.json"
+            with (
+                mock.patch.object(
+                    verify,
+                    "_gke_cluster_connection",
+                    return_value=("192.0.2.1", "PEM", "tok"),
+                ),
+                mock.patch.object(verify, "_read_k8s_json", side_effect=fake_k8s),
+                mock.patch.object(
+                    verify,
+                    "_read_sandbox_edge_gcloud_json",
+                    side_effect=lambda res, name: cloud_run[(res, name)],
+                ),
+                redirect_stdout(StringIO()),
+            ):
+                rc = verify.main(["snapshot-sandbox-261219", "--output", str(out_path)])
+            self.assertEqual(rc, 0)
+            raw = out_path.read_text(encoding="utf-8")
+            snapshot = json.loads(raw)
+
+        # Zero reads of Secret, SandboxClaim, or Pod objects.
+        for path in read_paths:
+            self.assertNotIn("secrets", path)
+            self.assertNotIn("sandboxclaims", path)
+            self.assertNotIn("/pods", path)
+        self.assertIsNone(snapshot["sentinel_hpa"])
+        for canary in canaries:
+            self.assertNotIn(canary, raw)
+        self.assertNotIn("valueFrom", raw)
+        self.assertNotIn("secretKeyRef", raw)
+        self.assertNotIn("last-applied-configuration", raw)
+
+        sentinel_env = {
+            row["name"]: row["value"]
+            for row in snapshot["sentinel_deployment"]["spec"]["template"]["spec"][
+                "containers"
+            ][0]["env"]
+        }
+        self.assertEqual(sentinel_env["ENVIRONMENT"], "production")
+        for sensitive_name in (
+            "API_SECRET",
+            "CONTROL_TOKEN",
+            "HMAC_KEY",
+            "DB_PASSWORD",
+            "SENTRY_DSN",
+            "OAUTH_CLIENT",
+            "SESSION_COOKIE",
+            "GCP_CRED",
+            "PLAID_CLIENT_ID",
+        ):
+            self.assertEqual(sentinel_env[sensitive_name], "<redacted>")
+
+        # Allowlist boundary rejects Secret and SandboxClaim reads & sanitization.
+        for forbidden_path in (
+            "/api/v1/namespaces/hussh-sandbox-system/secrets",
+            "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/hussh-agents/sandboxclaims",
+        ):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "unapproved_k8s_resource"
+            ):
+                verify._read_k8s_json(("192.0.2.1", "PEM", "tok"), forbidden_path)
+        for forbidden_kind in ("Secret", "SandboxClaim"):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "forbidden_snapshot_kind"
+            ):
+                verify._sanitize_k8s_resource({"kind": forbidden_kind, "metadata": {}})
+
+    def test_rollback_sandbox_261219_dispatch_before_after_and_workflow_isolation(self):
+        pinned_sha = verify.SANDBOX_RECONCILE_261219_SHA
+        valid_inputs = {
+            **verify_inputs("rollback_sandbox_261219"),
+            "sha": pinned_sha,
+        }
+        self.assertEqual(
+            validate_dispatch(valid_inputs, hold_active=True),
+            "rollback_sandbox_261219",
+        )
+        self.assertEqual(
+            validate_dispatch(valid_inputs, hold_active=False),
+            "rollback_sandbox_261219",
+        )
+        for bad_context in (
+            {"event_name": "push"},
+            {"ref": "refs/heads/dev"},
+            {"repository": "other/repo"},
+        ):
+            with self.subTest(bad_context=bad_context):
+                with self.assertRaises(verify.VerificationError):
+                    validate_dispatch(valid_inputs, **bad_context)
+        for bad_sha in ("", SHA, "deadbeef"):
+            with self.subTest(bad_sha=bad_sha):
+                with self.assertRaisesRegex(
+                    verify.VerificationError, "sandbox_rollback_sha_invalid"
+                ):
+                    validate_dispatch({**valid_inputs, "sha": bad_sha})
+        for field, value in (
+            ("scope", "all"),
+            ("traffic_posture", "live"),
+            ("promote_dark_train", "true"),
+        ):
+            with self.subTest(mutated=field):
+                with self.assertRaisesRegex(
+                    verify.VerificationError, "sandbox_rollback_inputs_invalid"
+                ):
+                    validate_dispatch({**valid_inputs, field: value})
+
+        # Pre-rollback verification passes on pinned 00044-tfq (2e963f22) + AR a854d4bc, and blocks drift.
+        k8s_rb, cr_rb = self._sandbox_cluster_fixtures(
+            pod_digest=verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+            edge_digest=verify.SANDBOX_ROLLBACK_26125_EDGE_DIGEST,
+            edge_revision=verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+            dynamic_discovery=False,
+            sentinel_replicas=2,
+            include_hpa=False,
+            include_discovery_annotation=False,
+        )
+        with (
+            mock.patch.object(
+                verify,
+                "_read_sandbox_edge_gcloud_json",
+                side_effect=lambda res, name: cr_rb[(res, name)],
+            ),
+            mock.patch.object(
+                verify,
+                "_read_artifact_image_digest",
+                return_value=verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+            ),
+        ):
+            before = verify.verify_sandbox_261219_rollback_before()
+        self.assertEqual(
+            before["rollback_edge_revision"],
+            verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+        )
+        self.assertFalse(before["rollback_edge_sentinel_dynamic_discovery"])
+
+        # Wrong image on 00044-tfq MUST fail pre-rollback check before traffic shift.
+        bad_rev = copy.deepcopy(
+            cr_rb[("revisions", verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION)]
+        )
+        bad_rev["status"]["imageDigest"] = (
+            f"{verify.SANDBOX_RECONCILE_261219_POD_REPO}@sha256:" + "0" * 64
+        )
+        with mock.patch.object(
+            verify, "_read_sandbox_edge_gcloud_json", return_value=bad_rev
+        ):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "sandbox_rollback_edge_image_mismatch"
+            ):
+                verify.verify_sandbox_261219_rollback_before()
+
+        # Post-rollback verification passes on clean 26.12.5 posture and rejects lingering HPA or annotation.
+        with (
+            mock.patch.object(
+                verify,
+                "_gke_cluster_connection",
+                return_value=("192.0.2.1", "PEM", "tok"),
+            ),
+            mock.patch.object(
+                verify,
+                "_read_k8s_json",
+                side_effect=lambda _c, path, **_kw: k8s_rb[path],
+            ),
+            mock.patch.object(
+                verify,
+                "_read_sandbox_edge_gcloud_json",
+                side_effect=lambda res, name: cr_rb[(res, name)],
+            ),
+        ):
+            after_rb = verify.verify_sandbox_261219_rollback_after(
+                timeout_seconds=0, interval_seconds=1
+            )
+        self.assertEqual(
+            after_rb["sandbox_edge_gateway"]["serving_revision"],
+            verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+        )
+        self.assertEqual(after_rb["sentinel_deployment"]["ready_replicas"], 2)
+
+        for label, extra, expected_err in (
+            ("hpa_left_behind", {"include_hpa": True}, "sentinel_hpa_still_present"),
+            (
+                "discovery_annotation_left_behind",
+                {"include_discovery_annotation": True},
+                "sentinel_discovery_annotation_still_present",
+            ),
+            (
+                "gateway_not_00044",
+                {"edge_revision": "sandbox-edge-gateway-00050-abc"},
+                "sandbox_edge_revision_mismatch",
+            ),
+        ):
+            with self.subTest(rollback_defect=label):
+                bad_k8s, bad_cr = self._sandbox_cluster_fixtures(
+                    pod_digest=verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+                    edge_digest=verify.SANDBOX_ROLLBACK_26125_EDGE_DIGEST,
+                    edge_revision=extra.get(
+                        "edge_revision", verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION
+                    ),
+                    dynamic_discovery=False,
+                    sentinel_replicas=2,
+                    include_hpa=extra.get("include_hpa", False),
+                    include_discovery_annotation=extra.get(
+                        "include_discovery_annotation", False
+                    ),
+                )
+                with (
+                    mock.patch.object(
+                        verify,
+                        "_gke_cluster_connection",
+                        return_value=("192.0.2.1", "PEM", "tok"),
+                    ),
+                    mock.patch.object(
+                        verify,
+                        "_read_k8s_json",
+                        side_effect=lambda _c, path, **_kw: bad_k8s[path],
+                    ),
+                    mock.patch.object(
+                        verify,
+                        "_read_sandbox_edge_gcloud_json",
+                        side_effect=lambda res, name: bad_cr[(res, name)],
+                    ),
+                ):
+                    with self.assertRaisesRegex(verify.VerificationError, expected_err):
+                        verify.verify_sandbox_261219_rollback_after(
+                            timeout_seconds=0, interval_seconds=1
+                        )
+
     def test_reconcile_sandbox_261219_workflow_job_isolation_and_pinning(self):
         import re
 
@@ -4011,6 +4824,7 @@ class ProductionVerificationTests(unittest.TestCase):
             "\npermissions:", 1
         )[0]
         self.assertIn("- reconcile_sandbox_261219", input_source)
+        self.assertIn("- rollback_sandbox_261219", input_source)
 
         jobs_section = workflow.split("jobs:\n", 1)[1]
 
@@ -4028,6 +4842,14 @@ class ProductionVerificationTests(unittest.TestCase):
             "needs.validate-dispatch.outputs.operation == 'reconcile_sandbox_261219'",
             security,
         )
+        self.assertIn(
+            "needs.validate-dispatch.outputs.operation == 'rollback_sandbox_261219'",
+            security,
+        )
+
+        rcc = job_block("release-control-center")
+        self.assertIn("- reconcile-sandbox-261219", rcc)
+        self.assertIn("- rollback-sandbox-261219", rcc)
 
         job = job_block("reconcile-sandbox-261219")
         for required in (
@@ -4040,35 +4862,77 @@ class ProductionVerificationTests(unittest.TestCase):
             '--actor "$GITHUB_ACTOR"',
             '--actor "$GITHUB_TRIGGERING_ACTOR"',
             "verify-current-production.py verify-sandbox-261219",
+            "snapshot-sandbox-261219",
+            "prod-sandbox-261219-pre-reconcile-${{ github.run_id }}-${{ github.run_attempt }}",
             f"ref: {verify.SANDBOX_RECONCILE_261219_SHA}",
             f'HUSSH_EXPECTED_POD_TAG="{verify.SANDBOX_RECONCILE_261219_POD_TAG}"',
             "bash scripts/deploy/reconcile-sandbox-cluster.sh",
+            "verify-sandbox-261219-after",
         ):
             self.assertIn(required, job)
 
-        # Must run preflight verification BEFORE checking out pinned app commit and reconciling.
+        # Must run preflight + pre-reconcile snapshot BEFORE checking out pinned app commit & reconciling,
+        # and post-reconcile proof AFTER reconciling.
         self.assertLess(
             job.index("verify-current-production.py verify-sandbox-261219"),
+            job.index("snapshot-sandbox-261219"),
+        )
+        self.assertLess(
+            job.index("snapshot-sandbox-261219"),
             job.index(f"ref: {verify.SANDBOX_RECONCILE_261219_SHA}"),
         )
         self.assertLess(
             job.index(f"ref: {verify.SANDBOX_RECONCILE_261219_SHA}"),
             job.index("bash scripts/deploy/reconcile-sandbox-cluster.sh"),
         )
+        self.assertLess(
+            job.index("bash scripts/deploy/reconcile-sandbox-cluster.sh"),
+            job.index("verify-sandbox-261219-after"),
+        )
 
-        # Must not touch API deploy, web deploy, DB migrations, or maintenance scripts.
-        for forbidden in (
-            "backend.cloudbuild.yaml",
-            "frontend.cloudbuild.yaml",
-            "db/migrate.py",
-            "cloud-sql-proxy",
-            "production_maintenance.py",
-            "gcloud scheduler",
-            "activate_release.py",
+        # Rollback job pinning, ordering, and isolation.
+        rollback_job = job_block("rollback-sandbox-261219")
+        for required in (
+            "needs: [validate-dispatch, deployment-security]",
+            "environment: production",
+            "needs.validate-dispatch.outputs.operation == 'rollback_sandbox_261219'",
+            f"inputs.sha == '{verify.SANDBOX_RECONCILE_261219_SHA}'",
+            "id: dispatch-authority",
+            "production_emergency.py dispatch",
+            '--actor "$GITHUB_ACTOR"',
+            '--actor "$GITHUB_TRIGGERING_ACTOR"',
+            "snapshot-sandbox-261219",
+            "verify-sandbox-261219-rollback-before",
+            verify.SANDBOX_ROLLBACK_26125_EDGE_REVISION,
+            verify.SANDBOX_ROLLBACK_26125_POD_DIGEST,
+            "delete horizontalpodautoscaler sentinel-egress-proxy",
+            "hussh.ai/sentinel-discovery-replicas",
+            "verify-sandbox-261219-rollback-after",
         ):
-            self.assertNotIn(forbidden, job)
+            self.assertIn(required, rollback_job)
+        self.assertLess(
+            rollback_job.index("verify-sandbox-261219-rollback-before"),
+            rollback_job.index("update-traffic sandbox-edge-gateway"),
+        )
+        self.assertLess(
+            rollback_job.index("update-traffic sandbox-edge-gateway"),
+            rollback_job.index("verify-sandbox-261219-rollback-after"),
+        )
 
-        # Existing deploy, verify, fence, and maintenance jobs remain gated away from reconcile_sandbox_261219.
+        # Neither sandbox job may touch API deploy, web deploy, DB migrations, or maintenance scripts.
+        for candidate in (job, rollback_job):
+            for forbidden in (
+                "backend.cloudbuild.yaml",
+                "frontend.cloudbuild.yaml",
+                "db/migrate.py",
+                "cloud-sql-proxy",
+                "production_maintenance.py",
+                "gcloud scheduler",
+                "activate_release.py",
+            ):
+                self.assertNotIn(forbidden, candidate)
+
+        # Existing deploy, verify, fence, and maintenance jobs remain gated away from both sandbox ops.
         for other_job in (
             "verify-current-production",
             "deploy",
@@ -4083,6 +4947,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 line for line in block.splitlines() if line.startswith("    if:")
             )
             self.assertNotIn("reconcile_sandbox_261219", job_if)
+            self.assertNotIn("rollback_sandbox_261219", job_if)
 
 
 if __name__ == "__main__":
