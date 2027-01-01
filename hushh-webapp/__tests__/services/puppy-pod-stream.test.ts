@@ -104,3 +104,59 @@ it("sends a saved revision without browser history or vault material and returns
     runtimeProvider: "puppy", message: "continue",
   });
 });
+
+it("rejoins after the last complete frame without resending the question", async () => {
+  const { streamDirectPuppyTurn } = await import("@/lib/services/puppy-pod-stream");
+  const first = heldStream();
+  const second = heldStream();
+  const open = vi.fn(async (_body: string, _signal: AbortSignal, _id: string, dispatch: () => void) => {
+    dispatch();
+    return first.response;
+  });
+  const rejoin = vi.fn(async () => second.response);
+  const onToken = vi.fn();
+  const result = streamDirectPuppyTurn({
+    hushhId: "pod", puppyDeviceId: "computer", conversationId: "thread", message: "hello",
+    history: [], onToken,
+  }, { open, rejoin, stop: async () => false });
+  first.push(frame("thinking", { text: "thinking" }));
+  first.push(frame("token", { text: "one" }));
+  first.push(frame("token", { text: "two" }).slice(0, 10));
+  first.end();
+  second.push(frame("token", { text: "two" }));
+  second.push(frame("done", { model: "local", modelReported: true }));
+  await expect(result).resolves.toMatchObject({ model: "local" });
+  expect(open).toHaveBeenCalledOnce();
+  expect(rejoin).toHaveBeenCalledWith(open.mock.calls[0][2], 2, expect.anything());
+  expect(onToken.mock.calls).toEqual([["one"], ["two"]]);
+});
+
+it("detaches a closed view without sending Stop", async () => {
+  const { PUPPY_VIEW_CLOSED } = await import("@/lib/services/puppy-pod-stream");
+  const controller = new AbortController();
+  const cancel = vi.fn(async () => true);
+  const pending = consumePuppyPodStream({
+    signal: controller.signal, open: async () => heldStream().response, onToken: vi.fn(), cancel,
+  });
+  await flush();
+  controller.abort(PUPPY_VIEW_CLOSED);
+  await expect(pending).rejects.toBe(PUPPY_VIEW_CLOSED);
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it("resumes a silent phone stream on foreground without another model call", async () => {
+  const first = heldStream();
+  const second = heldStream();
+  const open = vi.fn(async (_signal: AbortSignal, dispatch: () => void) => {
+    dispatch();
+    return first.response;
+  });
+  const rejoin = vi.fn(async () => second.response);
+  const pending = consumePuppyPodStream({ open, rejoin, onToken: vi.fn() });
+  await flush();
+  document.dispatchEvent(new Event("visibilitychange"));
+  second.push(frame("done", { model: "local", modelReported: true }));
+  await expect(pending).resolves.toMatchObject({ model: "local" });
+  expect(open).toHaveBeenCalledOnce();
+  expect(rejoin).toHaveBeenCalledWith(0, expect.anything());
+});

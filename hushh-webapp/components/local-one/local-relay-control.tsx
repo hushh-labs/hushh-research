@@ -102,8 +102,13 @@ export function LocalRelayControl({
       void run(() => onPair(bridge));
       return;
     }
-    setHighlighted(true);
-    setPairNotice("Sign in to pair this computer with your private agent.");
+    void run(async () => {
+      setPairNotice("Approve in your browser. Then open Trusted devices on your phone and choose Enable Puppy.");
+      const next = await bridge.pair(process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "");
+      setPairNotice(null);
+      setHighlighted(false);
+      return next;
+    });
   };
 
   const showOpenAtLoginPrompt =

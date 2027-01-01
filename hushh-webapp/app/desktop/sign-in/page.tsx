@@ -16,6 +16,7 @@ import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppr
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { requestHostedBrowserGoogleCode } from "@/lib/one/google-mail-browser-connect";
 import { DESKTOP_SIGN_IN_PATH, ROUTES } from "@/lib/navigation/routes";
+import { desktopPlatformLabel, isDesktopDevicePlatform } from "@/lib/trusted-device/desktop-platform";
 import { ApiService } from "@/lib/services/api-service";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
 
@@ -72,7 +73,10 @@ function DesktopSignInContent() {
     `${DESKTOP_SIGN_IN_PATH}?${searchParams}`,
   )}`;
 
-  if (!request) {
+  const pair = searchParams.get("pair");
+  const platform = searchParams.get("platform");
+  if (!request || (pair !== null && (!isDesktopDevicePlatform(platform) ||
+      !/^[A-Za-z0-9+/]{122}==$/.test(pair) || googleRequest))) {
     return (
       <Frame title="Link not valid">
         <p className="mt-2 text-sm text-muted-foreground">
@@ -100,6 +104,26 @@ function DesktopSignInContent() {
     setApproving(true);
     setError("");
     try {
+      if (pair) {
+        const response = await ApiService.authorizeTrustedDevice({
+          redirect_uri: `http://127.0.0.1:${request.port}/done`,
+          code_challenge: request.challenge,
+          code_challenge_method: "S256",
+          device_public_key: pair,
+          device_name: `One on ${desktopPlatformLabel(platform)}`,
+          platform: platform!,
+          state: request.state,
+        });
+        const payload = await response.json();
+        if (!response.ok || typeof payload.redirect_url !== "string")
+          throw new Error("Couldn’t pair this computer. Check your private agent and try again.");
+        const callback = new URL(payload.redirect_url);
+        const code = callback.searchParams.get("code");
+        if (!code?.startsWith("tdc_") || callback.searchParams.get("state") !== request.state)
+          throw new Error("This pairing request has expired.");
+        assignWindowLocation(desktopCallbackUrl(request, code));
+        return;
+      }
       const code = await ApiService.approveDesktopSignIn(request.challenge);
       assignWindowLocation(desktopCallbackUrl(request, code));
     } catch (cause) {
@@ -109,19 +133,22 @@ function DesktopSignInContent() {
   };
 
   return (
-    <Frame title="Authorize the One desktop app?">
-      <p className="mt-4 text-sm text-muted-foreground">One on this computer will be signed in as</p>
+    <Frame title={pair ? `Pair One on ${desktopPlatformLabel(platform)}?` : "Authorize the One desktop app?"}>
+      <p className="mt-4 text-sm text-muted-foreground">{pair ? "This computer will link to" : "One on this computer will be signed in as"}</p>
       <p className="mt-1 font-medium break-words">{user.email || user.displayName || "Your One account"}</p>
       <p className="mt-4 text-sm text-muted-foreground">
         Continue only if you just started this from the app on this computer.
       </p>
+      {pair ? <p className="mt-4 text-sm text-muted-foreground">
+        Then open Trusted devices on your phone and choose Enable Puppy for this computer.
+      </p> : null}
       {error ? (
         <p role="alert" className="mt-4 text-sm text-destructive">
           {error}
         </p>
       ) : null}
       <Button className="mt-6 min-h-11 w-full" disabled={approving} onClick={() => void approve()}>
-        Authorize
+        {pair ? "Pair computer" : "Authorize"}
       </Button>
       <Button
         variant="ghost"

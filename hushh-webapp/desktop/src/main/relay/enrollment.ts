@@ -572,13 +572,6 @@ export async function enrollAndPairDevice(
   },
 ): Promise<RelayPairInput> {
   const platform = input.platform ?? "macos";
-  if (platform !== "macos") {
-    throw new RelayEnrollmentError(
-      "PLATFORM_NOT_ENABLED_ON_HUB",
-      `Phone relay device enrollment on ${platform} is not enabled on this server yet.`,
-      409,
-    );
-  }
   const keyPair = input.existingKeyPair ?? generateDeviceP256KeyPair();
   if (input.vaultOwnerToken) {
     await enablePuppyAccess(deps, {
@@ -590,6 +583,11 @@ export async function enrollAndPairDevice(
     deviceId: input.deviceId,
     idToken: input.idToken,
   });
+  if (envelope.binding.subject_id !== input.deviceId ||
+      envelope.binding.platform !== platform ||
+      envelope.binding.subject_public_key !== keyPair.publicKeySpkiB64) {
+    throw new RelayEnrollmentError("POD_BINDING_MISMATCH", "The binding belongs to a different computer.");
+  }
   const admitted = await admitDevicePodSession(deps, {
     envelope,
     deviceId: input.deviceId,
@@ -622,4 +620,31 @@ export async function deleteTrustedDevice(
     method: "DELETE",
     headers: { Authorization: `Bearer ${input.idToken}` },
   }).catch(() => {});
+}
+
+/** Redeem the browser's approval in the main process. No account session enters the local page. */
+export async function exchangePairApproval(
+  deps: EnrollmentDeps,
+  answer: { code: string; verifier: string; signal: AbortSignal },
+  apiKey: string,
+): Promise<{ deviceId: string; idToken: string }> {
+  const post = (url: string, data: object) => fetchJson(deps, url, {
+    method: "POST", redirect: "error", credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.any([answer.signal, AbortSignal.timeout(DEFAULT_TIMEOUT_MS)]),
+    body: JSON.stringify(data),
+  });
+  const grant = await post(`${cleanHubOrigin(deps.hubOrigin)}/api/account/trusted-device-authorizations/exchange`, {
+    code: answer.code, code_verifier: answer.verifier,
+  });
+  const device = grant.body as { device_id?: string; firebase_custom_token?: string } | null;
+  if (!grant.response.ok || !device?.device_id || !device.firebase_custom_token)
+    throw new Error("Pairing expired. Start again from One.");
+  const session = await post(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(apiKey)}`,
+    { token: device.firebase_custom_token, returnSecureToken: true },
+  );
+  const identity = session.body as { idToken?: string } | null;
+  if (!session.response.ok || !identity?.idToken) throw new Error("Could not verify this computer.");
+  return { idToken: identity.idToken, deviceId: device.device_id };
 }

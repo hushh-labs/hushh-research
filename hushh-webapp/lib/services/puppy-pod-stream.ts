@@ -1,3 +1,4 @@
+import { NATIVE_REJOIN_DELAYS_MS, NATIVE_REJOIN_IDLE_MS, waitToRejoin } from "./stream-rejoin-timing";
 import type { PuppyConversation, PuppyOwner } from "./puppy-history";
 import { Capacitor } from "@capacitor/core";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
@@ -35,9 +36,13 @@ export type PuppyPodTurnInput = {
   onThinking?: (text: string) => void;
 };
 
+/** Closing a view detaches its reader. Only Stop or the deadline cancels the turn. */
+export const PUPPY_VIEW_CLOSED = Symbol("Puppy view closed");
+
 /** One request identity ties the admitted stream to its explicit stop. */
 export function streamDirectPuppyTurn(input: PuppyPodTurnInput, transport: {
   open: (body: string, signal: AbortSignal, requestId: string, dispatched: () => void) => Promise<Response | null>;
+  rejoin?: (requestId: string, after: number, signal: AbortSignal) => Promise<Response>;
   stop: (requestId: string) => Promise<boolean>;
 }): Promise<PuppyPodStreamResult> {
   const requestId = getOrCreateRequestId(null);
@@ -46,6 +51,7 @@ export function streamDirectPuppyTurn(input: PuppyPodTurnInput, transport: {
     signal: input.signal,
     onToken: input.onToken,
     onThinking: input.onThinking,
+    rejoin: transport.rejoin && ((after, signal) => transport.rejoin!(requestId, after, signal)),
     cancel: () => dispatched ? transport.stop(requestId) : Promise.resolve(true),
     open: (signal, startInference) => transport.open(JSON.stringify({
       message: input.message, conversationId: input.conversationId,
@@ -130,6 +136,7 @@ export async function consumePuppyPodStream(input: {
   open: (signal: AbortSignal, startInference: () => void) => Promise<Response | null>;
   onToken: (text: string) => void;
   onThinking?: (text: string) => void;
+  rejoin?: (after: number, signal: AbortSignal) => Promise<Response>;
   cancel?: () => Promise<boolean>;
 }): Promise<PuppyPodStreamResult> {
   const controller = new AbortController();
@@ -149,33 +156,74 @@ export async function consumePuppyPodStream(input: {
     deadline = setTimeout(abortAtDeadline, PUPPY_INFERENCE_DEADLINE_MS);
   };
   try {
-    const response = await openWhileActive(
-      (signal) => input.open(signal, startInference), controller.signal,
-    );
-    if (!response?.body) throw new Error("PUPPY_DIRECT_BYOC_REQUIRED");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
+    const { signal } = controller;
     const totals = { text: 0, thinking: 0 };
-    let remainder = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const parsed = parseSSEBlocks(decoder.decode(value, { stream: true }), remainder);
-        remainder = parsed.remainder;
-        if (remainder.length > 131_072) throw new Error("PUPPY_STREAM_INVALID");
-        for (const event of parsed.events) {
-          const result = readStreamEvent(event, totals, input);
-          if (result) return result;
+    let after = 0;
+    let attempt = 0;
+    const reconnect = async () => {
+      const rejoin = input.rejoin;
+      if (!rejoin || !inferenceStarted) throw new Error("PUPPY_STREAM_INTERRUPTED");
+      while (attempt < NATIVE_REJOIN_DELAYS_MS.length) {
+        await waitToRejoin(NATIVE_REJOIN_DELAYS_MS[attempt++], signal);
+        signal.throwIfAborted();
+        try {
+          const next = await openWhileActive((signal) => rejoin(after, signal), signal);
+          if (next?.ok && next.body) return next;
+          void next?.body?.cancel().catch(() => undefined);
+          if (!next || next.status < 500) break;
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
         }
       }
       throw new Error("PUPPY_STREAM_INTERRUPTED");
-    } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
+    };
+    let response = await openWhileActive(
+      (signal) => input.open(signal, startInference), signal,
+    ).catch((error) => {
+      if (!signal.aborted && input.rejoin && inferenceStarted && error instanceof TypeError)
+        return reconnect();
+      throw error;
+    });
+    for (;;) {
+      if (!response?.body || !response.ok) throw new Error("PUPPY_DIRECT_BYOC_REQUIRED");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let remainder = "";
+      const cancelReader = () => { void reader.cancel().catch(() => undefined); };
+      // A suspended WebView may retain a socket that will never read again.
+      const documentView = input.rejoin && typeof document !== "undefined" ? document : null;
+      const resume = () => {
+        if (documentView?.visibilityState === "visible") cancelReader();
+      };
+      documentView?.addEventListener("visibilitychange", resume);
+      signal.addEventListener("abort", cancelReader, { once: true });
+      try {
+        signal.throwIfAborted();
+        while (true) {
+          // Several missed heartbeats can mean a suspended phone has a stale socket.
+          const idle = input.rejoin && after > 0 ? setTimeout(cancelReader, NATIVE_REJOIN_IDLE_MS) : undefined;
+          const chunk = await reader.read().catch(() => null).finally(() => clearTimeout(idle));
+          signal.throwIfAborted();
+          if (!chunk || chunk.done) break;
+          const parsed = parseSSEBlocks(decoder.decode(chunk.value, { stream: true }), remainder);
+          remainder = parsed.remainder;
+          if (remainder.length > 131_072) throw new Error("PUPPY_STREAM_INVALID");
+          for (const event of parsed.events) {
+            const result = readStreamEvent(event, totals, input);
+            if (result) return result;
+            if (event.event === "token" || event.event === "thinking") after++;
+          }
+        }
+      } finally {
+        documentView?.removeEventListener("visibilitychange", resume);
+        signal.removeEventListener("abort", cancelReader);
+        cancelReader();
+        reader.releaseLock();
+      }
+      response = await reconnect();
     }
   } catch (error) {
-    if (controller.signal.aborted && input.cancel) {
+    if (controller.signal.aborted && controller.signal.reason !== PUPPY_VIEW_CLOSED && input.cancel) {
       // HTTP edges may retain the upstream request after browser abort.
       // A local reader stop alone cannot advertise authoritative cancellation.
       let stopTimer: ReturnType<typeof setTimeout> | undefined;

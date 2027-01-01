@@ -239,8 +239,9 @@ async def test_disconnect_stop_receipt_is_exact_bounded_and_expiring(monkeypatch
     )
     await stream.__anext__()
     await stream.aclose()
-    assert settled.is_set()
+    assert not settled.is_set()
     assert await pod_turn_stream.cancel_stream_turn(key)
+    assert settled.is_set()
     for index in range(len(key)):
         other = tuple("other" if position == index else value for position, value in enumerate(key))
         assert not await pod_turn_stream.cancel_stream_turn(other)
@@ -256,3 +257,38 @@ async def test_disconnect_stop_receipt_is_exact_bounded_and_expiring(monkeypatch
         pod_turn_stream, "monotonic", lambda: now + pod_turn_stream.CANCEL_RECEIPT_TTL_SECONDS + 1
     )
     assert not await pod_turn_stream.cancel_stream_turn(key)
+
+
+async def test_rejoin_replays_only_missing_frames_for_the_same_owner_and_key():
+    key = ("owner", "pod", "epoch", "phone", "computer", "once")
+    calls = 0
+    resume = asyncio.Event()
+
+    async def turn(on_token):
+        nonlocal calls
+        calls += 1
+        await on_token("first")
+        await resume.wait()
+        for _ in range(12):
+            await on_token("next")
+        return {"model": "local", "modelReported": True}
+
+    stream = pod_turn_stream.stream_turn_events(
+        turn, public_error=lambda _: {}, cancellation_key=key, vault_binding=b"key"
+    )
+    assert "first" in await anext(stream)
+    await stream.aclose()
+    for index in range(len(key)):
+        other = tuple("other" if i == index else value for i, value in enumerate(key))
+        assert pod_turn_stream.rejoin_stream_turn(other, 0, b"key") is None
+    assert pod_turn_stream.rejoin_stream_turn(key, 0, None) is None
+    assert pod_turn_stream.rejoin_stream_turn(key, 0, b"wrong") is None
+    assert pod_turn_stream.rejoin_stream_turn(key, 2, b"key") is None
+    joined = pod_turn_stream.rejoin_stream_turn(key, 1, b"key")
+    resume.set()
+    events = _events([frame async for frame in joined])
+    assert [kind for kind, _ in events] == ["token"] * 12 + ["done"]
+    assert all(data["text"] == "next" for _, data in events[:-1])
+    finished = pod_turn_stream.rejoin_stream_turn(key, 13, b"key")
+    assert len([frame async for frame in finished]) == 1
+    assert calls == 1

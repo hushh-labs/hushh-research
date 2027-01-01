@@ -5,7 +5,6 @@ import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inferen
 import type { LocalModelsStatus } from "../../../../lib/desktop/models";
 import type {
   RelayConnectionState,
-  RelayEnrollInput,
   RelayPairInput,
   RelayStatus,
   RelayTrayAvailability,
@@ -13,7 +12,6 @@ import type {
 import { evaluateRelayEligibility } from "./eligibility";
 import {
   deleteTrustedDevice,
-  enrollAndPairDevice,
   fetchTrustedDeviceStatus,
   renewOrReAdmitSession,
   type EnrollmentDeps,
@@ -118,39 +116,6 @@ export class RelayController {
     this.authToken = typeof token === "string" && token.trim() ? token.trim() : null;
   }
 
-  async enroll(input: RelayEnrollInput): Promise<RelayStatus> {
-    this.options.pairing.assertSecureKeyring();
-    const deps = this.enrollmentDeps();
-    if (!deps) {
-      throw new Error("Hub origin is not configured for phone relay pairing.");
-    }
-    this.setAuthToken(input.idToken);
-    const existing = this.options.pairing.load();
-    const existingKeyPair =
-      existing?.devicePrivateKeyPkcs8B64 && existing.devicePublicKeySpkiB64
-        ? {
-            privateKeyPkcs8B64: existing.devicePrivateKeyPkcs8B64,
-            publicKeySpkiB64: existing.devicePublicKeySpkiB64,
-          }
-        : undefined;
-    const nodePlatform = input.platform ?? this.options.platform ?? process.platform;
-    const platform =
-      nodePlatform === "darwin" || nodePlatform === "macos"
-        ? "macos"
-        : nodePlatform === "win32" || nodePlatform === "windows"
-          ? "windows"
-          : "linux";
-    const pairInput = await enrollAndPairDevice(deps, {
-      idToken: input.idToken,
-      deviceId: input.deviceId,
-      vaultOwnerToken: input.vaultOwnerToken,
-      platform,
-      existingKeyPair,
-    });
-    this.options.settings.update({ enabled: true });
-    return this.pair(pairInput);
-  }
-
   async reconnect(): Promise<RelayStatus> {
     if (!this.enabled) return this.status();
     if (this.client) {
@@ -218,6 +183,7 @@ export class RelayController {
       await deleteTrustedDevice(deps, { deviceId: existing.deviceId, idToken: this.authToken });
     }
     this.options.pairing.clear();
+    this.setAuthToken(null);
     this.lastError = null;
     this.connectionState = this.enabled ? "unpaired" : "disabled";
     if (!this.options.isVaultUnlocked()) {

@@ -1,8 +1,7 @@
 """Bounded SSE lifecycle for an already-authorized pod turn.
 
-The caller owns admission and public error classification. Transport disconnect
-must deliver device cancellation and settle the producer before update admission
-can become idle. This module neither authorizes work nor releases its permit.
+The caller owns admission and public error classification. A keyed producer
+outlives its reader. This module neither authorizes work nor releases its permit.
 """
 
 from __future__ import annotations
@@ -12,12 +11,14 @@ import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
+from contextvars import Context
 from time import monotonic
 from typing import Any
 
 import anyio
 
 from hushh_mcp.runtime_providers.puppy_reasoning import bind_reasoning_sink
+from hushh_mcp.services.chat_key import retain_request_chat_key
 
 logger = logging.getLogger(__name__)
 TokenSink = Callable[[str], Awaitable[None]]
@@ -80,35 +81,60 @@ async def _stop(task: asyncio.Task[None]) -> None:
             logger.error("pod_turn.stream_cleanup_pending update_handoff=held")
 
 
-class _ReasoningChannel:
-    """Display-only reasoning on a turn's event queue: bounded, never waiting, no gaps.
+class _Replay:
+    """Single-loop append log. Readers advance independently, even after EOF."""
 
-    It never waits because a slow browser must not stall the device frames
-    behind it (the broker closes a link whose buffer fills), and a stray task
-    that outlives the turn must not block on a queue nobody reads. While the
-    queue is full, deltas are joined and go out together once there is room;
-    whatever is still held goes out just before the first answer word.
-    """
+    def __init__(self, vault_binding: bytes | None):
+        self.vault_binding = vault_binding
+        self.frames: list[str] = []
+        self.size = 0
+        self.changed = asyncio.Event()
+        self.finished = False
+        self.timer: asyncio.TimerHandle | None = None
 
-    def __init__(self, queue: asyncio.Queue[tuple[str, dict[str, Any]]], budget: int) -> None:
-        self._queue = queue
-        self._budget = budget
-        self._held = ""
-
-    async def publish(self, value: str) -> None:
-        if self._budget <= 0:
+    def publish(self, kind: str, data: dict[str, Any]) -> None:
+        if self.finished:
             return
-        value = value[: self._budget]
-        self._budget -= len(value)
-        self._held += value
-        if self._held and not self._queue.full():
-            self._queue.put_nowait(("thinking", {"text": self._held}))
-            self._held = ""
+        frame = f"event: {kind}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
+        terminal = kind in {"done", "error"}
+        if kind != "error" and (len(self.frames) >= 32768 or self.size + len(frame) > 2_097_152):
+            raise ValueError("Puppy stream exceeded its replay budget")
+        self.frames.append(frame)
+        self.size += len(frame)
+        self.finished = terminal
+        self.changed.set()
 
-    async def send_tail(self) -> None:
-        if self._held:
-            held, self._held = self._held, ""
-            await self._queue.put(("thinking", {"text": held}))
+    async def read(self, cursor: int) -> AsyncIterator[str]:
+        while True:
+            while cursor < len(self.frames):
+                frame = self.frames[cursor]
+                cursor += 1
+                yield frame
+            if self.finished:
+                return
+            self.changed.clear()
+            try:
+                await asyncio.wait_for(self.changed.wait(), timeout=10.0)
+            except asyncio.TimeoutError:
+                yield ": hb\n\n"
+
+
+_REPLAYS: dict[TurnKey, _Replay] = {}
+_REPLAY_TTL_SECONDS = 180
+_MAX_REPLAYS = 32
+
+
+def rejoin_stream_turn(
+    key: TurnKey, cursor: int, vault_binding: bytes | None
+) -> AsyncIterator[str] | None:
+    replay = _REPLAYS.get(key)
+    if (
+        replay is None
+        or replay.vault_binding != vault_binding
+        or not 0 <= cursor <= len(replay.frames)
+    ):
+        return None
+    return replay.read(cursor)
 
 
 async def stream_turn_events(
@@ -116,74 +142,83 @@ async def stream_turn_events(
     *,
     public_error: Callable[[Exception], dict[str, str]],
     cancellation_key: TurnKey | None = None,
+    vault_binding: bytes | None = None,
 ) -> AsyncIterator[str]:
-    """Stream bounded tokens, display-only thinking and one terminal.
-
-    The producer is stopped on disconnect. ``thinking`` events carry the local
-    model's reasoning only when the device forwarded it; none is synthesised.
-    """
-    queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=8)
-    emitted = False
+    """Keyless legacy requests still stop when their only reader disconnects."""
     _prune_cancel_receipts()
-    if cancellation_key is not None and (
-        cancellation_key in _CANCELLABLE_TURNS
-        or cancellation_key in _CANCELLED_TURNS
-        or len(_CANCELLABLE_TURNS) >= 32
-    ):
-        yield 'event: error\ndata: {"code":"PUPPY_BUSY","message":"Puppy is finishing other work."}\n\n'
-        return
+    if cancellation_key is not None:
+        if cancellation_key not in _REPLAYS and len(_REPLAYS) >= _MAX_REPLAYS:
+            for prior, log in _REPLAYS.items():
+                if log.timer:
+                    log.timer.cancel()
+                    del _REPLAYS[prior]
+                    break
+        if (
+            cancellation_key in _REPLAYS
+            or cancellation_key in _CANCELLED_TURNS
+            or len(_REPLAYS) >= _MAX_REPLAYS
+        ):
+            yield 'event: error\ndata: {"code":"PUPPY_BUSY","message":"Puppy is finishing other work."}\n\n'
+            return
+    replay = _Replay(vault_binding)
+    emitted = False
+    remaining = MAX_THINKING_CHARS
 
-    reasoning = _ReasoningChannel(queue, MAX_THINKING_CHARS)
+    async def thinking(value: str) -> None:
+        nonlocal remaining
+        if remaining and value:
+            delta = value[:remaining]
+            remaining -= len(delta)
+            replay.publish("thinking", {"text": delta})
 
     async def on_token(value: str) -> None:
         nonlocal emitted
-        await reasoning.send_tail()
-        await queue.put(("token", {"text": value}))
+        replay.publish("token", {"text": value})
         emitted = True
 
     async def run() -> None:
         try:
-            with bind_reasoning_sink(reasoning.publish):
+            with retain_request_chat_key(), bind_reasoning_sink(thinking):
                 result = await turn(on_token)
-            # A bounded refusal may be text without a model token. Emit it once;
-            # the terminal carries metadata only.
             if not emitted and result.get("text"):
-                await queue.put(("token", {"text": result["text"]}))
-            await queue.put(("done", {key: result[key] for key in _METADATA if key in result}))
+                await on_token(result["text"])
+            replay.publish("done", {key: result[key] for key in _METADATA if key in result})
         except Exception as exc:  # noqa: BLE001 - private details stay off the wire
             logger.warning("pod_turn.stream_failed reason=%s", type(exc).__name__)
-            await queue.put(("error", public_error(exc)))
+            replay.publish("error", public_error(exc))
+
+    def expire() -> None:
+        if cancellation_key and _REPLAYS.get(cancellation_key) is replay:
+            _REPLAYS.pop(cancellation_key)
+
+    def completed(finished: asyncio.Task[None]) -> None:
+        if finished.cancelled():
+            replay.publish("error", {"code": "PUPPY_CANCELLED", "message": "Request stopped."})
+        elif not replay.finished:
+            replay.publish("error", {"code": "PUPPY_TURN_FAILED"})
+        if cancellation_key and _CANCELLABLE_TURNS.get(cancellation_key) is finished:
+            _CANCELLABLE_TURNS.pop(cancellation_key)
+            if finished.cancelled():
+                _record_cancelled(cancellation_key)
+                expire()
+            else:
+                replay.timer = asyncio.get_running_loop().call_later(
+                    _REPLAY_TTL_SECONDS, expire, context=Context()
+                )
 
     task = asyncio.create_task(run())
     _STREAM_TURN_TASKS.add(task)
     task.add_done_callback(_settled)
-
-    def completed(finished: asyncio.Task[None]) -> None:
-        # Even a task cancelled before its first instruction needs a terminal.
-        if finished.cancelled():
-            while not queue.empty():
-                queue.get_nowait()
-            queue.put_nowait(("error", {"code": "PUPPY_CANCELLED", "message": "Request stopped."}))
-        if cancellation_key is not None and _CANCELLABLE_TURNS.get(cancellation_key) is finished:
-            if finished.cancelled():
-                _record_cancelled(cancellation_key)
-            _CANCELLABLE_TURNS.pop(cancellation_key, None)
-
     if cancellation_key is not None:
         _CANCELLABLE_TURNS[cancellation_key] = task
+        _REPLAYS[cancellation_key] = replay
     task.add_done_callback(completed)
     try:
-        while True:
-            try:
-                kind, data = await asyncio.wait_for(queue.get(), timeout=10.0)
-            except asyncio.TimeoutError:
-                yield ": hb\n\n"
-                continue
-            yield f"event: {kind}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
-            if kind in {"done", "error"}:
-                return
+        async for frame in replay.read(0):
+            yield frame
     finally:
-        await _stop(task)
+        if cancellation_key is None:
+            await _stop(task)
 
 
 async def cancel_stream_turn(key: TurnKey) -> bool:

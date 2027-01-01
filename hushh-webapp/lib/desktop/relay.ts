@@ -80,14 +80,6 @@ export interface RelayPairInput {
   devicePublicKeySpkiB64?: string;
 }
 
-export interface RelayEnrollInput {
-  idToken: string;
-  deviceId: string;
-  vaultOwnerToken?: string;
-  deviceName?: string;
-  platform?: "macos" | "windows" | "linux";
-}
-
 export interface DesktopRelayBridge {
   getStatus(): Promise<RelayStatus>;
   onStatus(listener: (status: RelayStatus) => void): () => void;
@@ -95,9 +87,7 @@ export interface DesktopRelayBridge {
   setEnabled(enabled: boolean): Promise<RelayStatus>;
   setOpenAtLogin(enabled: boolean): Promise<RelayStatus>;
   markOpenAtLoginOffered(): Promise<RelayStatus>;
-  setAuthToken?(token: string | null): Promise<void>;
-  enroll?(input: RelayEnrollInput): Promise<RelayStatus>;
   reconnect?(): Promise<RelayStatus>;
-  pair(input: RelayPairInput): Promise<RelayStatus>;
+  pair(firebaseApiKey: string): Promise<RelayStatus>;
   unpair(): Promise<RelayStatus>;
 }

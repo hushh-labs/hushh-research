@@ -1111,12 +1111,31 @@ async def test_streamed_puppy_turn_uses_app_admission_and_emits_one_terminal(
         return {"text": "Hello world", "provider": "puppy", "runtimeMode": "puppy_relay"}
 
     monkeypatch.setattr(pod_turn, "_run_direct_turn", _run)
-    response = await pod_turn.pod_turn_stream_route(payload, authorization=f"Bearer {app_token}")
+    response = await pod_turn.pod_turn_stream_route(
+        payload, authorization=f"Bearer {app_token}", x_request_id="rejoin-once"
+    )
     frames = [frame async for frame in response.body_iterator]
     assert sum("event: token" in frame for frame in frames) == 2
     assert sum("event: done" in frame for frame in frames) == 1
     assert "Hello " in frames[0] and "world" in frames[1]
     assert '"text"' not in frames[-1]
+
+    async def rejoin(bearer):
+        return await pod_turn.pod_turn_rejoin_route(
+            "rejoin-once", "tdv_mac_stream", 1, False, f"Bearer {bearer}"
+        )
+
+    async def never_run(*args, **kwargs):
+        raise AssertionError("A rejoin must never call the model")
+
+    monkeypatch.setattr(pod_turn, "_run_direct_turn", never_run)
+    replay = await rejoin(app_token)
+    assert [frame async for frame in replay.body_iterator] == frames[1:]
+    other, _ = await local_authority["admit"]("tdv_other_phone", "web")
+    for bearer, status in ((other, 404), (device_token, 403)):
+        with pytest.raises(HTTPException) as refused:
+            await rejoin(bearer)
+        assert refused.value.status_code == status
 
 
 async def _assert_cancel_subject_refusals(local_authority, body, token):
@@ -1128,7 +1147,7 @@ async def _assert_cancel_subject_refusals(local_authority, body, token):
 
 
 @pytest.mark.parametrize("stop_transport", ["disconnect", "explicit"])
-async def test_streamed_puppy_disconnect_cancels_the_turn(
+async def test_streamed_puppy_only_explicit_stop_cancels_the_turn(
     enabled, monkeypatch, local_authority, stop_transport
 ):
     import asyncio
@@ -1185,18 +1204,20 @@ async def test_streamed_puppy_disconnect_cancels_the_turn(
         response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, ignore)
     )
     try:
-        if stop_transport == "explicit":
-            await asyncio.wait_for(started.wait(), timeout=2)
-            body = pod_turn.PodTurnCancellation(request_id=request_id, puppy_device_id=key[1])
-            await _assert_cancel_subject_refusals(local_authority, body, token)
+        if stop_transport == "disconnect":
+            await asyncio.wait_for(serving, timeout=2)
             assert link.busy_request_id == request_id
-            stops = await asyncio.gather(
-                *(
-                    pod_turn.pod_turn_cancel_route(body, authorization=f"Bearer {token}")
-                    for _ in range(2)
-                )
+        await asyncio.wait_for(started.wait(), timeout=2)
+        body = pod_turn.PodTurnCancellation(request_id=request_id, puppy_device_id=key[1])
+        await _assert_cancel_subject_refusals(local_authority, body, token)
+        assert link.busy_request_id == request_id
+        stops = await asyncio.gather(
+            *(
+                pod_turn.pod_turn_cancel_route(body, authorization=f"Bearer {token}")
+                for _ in range(2)
             )
-            assert all(result == {"state": "stopped"} for result in stops)
+        )
+        assert all(result == {"state": "stopped"} for result in stops)
         await asyncio.wait_for(serving, timeout=2)
     finally:
         if not serving.done():

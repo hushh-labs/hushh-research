@@ -5340,7 +5340,19 @@ export class ApiService {
 
   /** Direct BYOC Puppy stream. The pod owns admission and terminal truth. */
   static streamPuppyPodTurn(input: PuppyPodTurnInput): Promise<PuppyPodStreamResult> {
+    const epoch = input.saved?.owner.epoch ?? snapshotVaultSessionEpoch();
     return streamDirectPuppyTurn(input, {
+      rejoin: async (requestId, after, signal) => {
+        const current = () => isVaultSessionEpochCurrent(epoch);
+        if (!current()) throw new Error("POD_OWNER_CHANGED");
+        const query = new URLSearchParams({
+          requestId, puppyDeviceId: input.puppyDeviceId, after: String(after), saved: String(!!input.saved),
+        });
+        const headers = input.saved ? await oneChatKeyHeaders(input.saved.owner.vaultKey) : {};
+        return ApiService.ownerPodRequest(`turn/stream?${query}`, {
+          method: "GET", headers: { ...headers, Accept: "text/event-stream" }, signal, cache: "no-store",
+        }, true, undefined, input.hushhId, current);
+      },
       stop: async (requestId) => {
         const response = await ApiService.ownerPodRequest("turn/cancel", {
           method: "POST", headers: { "Content-Type": "application/json" },

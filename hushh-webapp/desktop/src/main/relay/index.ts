@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { app, net, safeStorage } from "electron";
+import { setTimeout as delay } from "node:timers/promises";
+import { BrowserQuestion } from "../account/ask-browser";
+import { enrollAndPairDevice, exchangePairApproval, generateDeviceP256KeyPair, RelayEnrollmentError } from "./enrollment";
 
 import type { LocalModelsStatus } from "../../../../lib/desktop/models";
 import type {
-  RelayEnrollInput,
-  RelayPairInput,
   RelayStatus,
   RelayTrayAvailability,
 } from "../../../../lib/desktop/relay";
@@ -88,23 +89,41 @@ export function addRelay(options: AddRelayOptions): RelayController {
   desktop.answer("relay:set-enabled", (enabled) => controller.setEnabled(enabled === true));
   desktop.answer("relay:set-open-at-login", (enabled) => controller.setOpenAtLogin(enabled === true));
   desktop.answer("relay:mark-open-at-login-offered", () => controller.markOpenAtLoginOffered());
-  desktop.answer("relay:set-auth-token", async (token) => {
-    controller.setAuthToken(typeof token === "string" ? token : null);
-  });
-  desktop.answer("relay:enroll", (input) => {
-    if (!input || typeof input !== "object") throw new Error("ARGUMENT_INVALID");
-    const rec = input as Record<string, unknown>;
-    if (typeof rec.idToken !== "string" || typeof rec.deviceId !== "string") {
-      throw new Error("ARGUMENT_INVALID");
-    }
-    return controller.enroll(rec as unknown as RelayEnrollInput);
-  });
+  const question = new BrowserQuestion();
+  desktop.onQuit(() => question.cancel());
   desktop.answer("relay:reconnect", () => controller.reconnect());
-  desktop.answer("relay:pair", (input) => {
-    if (!input || typeof input !== "object") throw new Error("ARGUMENT_INVALID");
-    return controller.pair(input as RelayPairInput);
+  desktop.answer("relay:pair", async (apiKey) => {
+    pairing.assertSecureKeyring();
+    if (pairing.load()) throw new Error("Disconnect this computer before pairing it again.");
+    if (typeof apiKey !== "string" || !apiKey) throw new Error("This build cannot pair a computer.");
+    const platform = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
+    const keys = generateDeviceP256KeyPair();
+    const answer = await question.ask("/desktop/sign-in", { pair: keys.publicKeySpkiB64, platform });
+    if (!answer) return controller.getStatus();
+    const deps = { hubOrigin: ONE_SITE, fetchFn: net.fetch as typeof fetch };
+    const grant = await exchangePairApproval(deps, answer, apiKey);
+    // Only the unlocked owner on the phone can approve this computer for inference.
+    const until = Date.now() + 180_000;
+    for (;;) {
+      answer.signal.throwIfAborted();
+      try {
+        const input = await enrollAndPairDevice(deps, { ...grant, platform, existingKeyPair: keys });
+        answer.signal.throwIfAborted();
+        controller.setAuthToken(grant.idToken);
+        settings.update({ enabled: true });
+        return controller.pair(input);
+      } catch (error) {
+        if (!(error instanceof RelayEnrollmentError) || error.code !== "PUPPY_OWNER_APPROVAL_REQUIRED")
+          throw error;
+        if (Date.now() >= until) throw new Error("Puppy access was not approved in time.");
+        await delay(5_000, undefined, { signal: answer.signal });
+      }
+    }
   });
-  desktop.answer("relay:unpair", () => controller.unpair());
+  desktop.answer("relay:unpair", () => {
+    question.cancel();
+    return controller.unpair();
+  });
 
   desktop.onQuit(() => controller.shutdown());
   void controller.start();

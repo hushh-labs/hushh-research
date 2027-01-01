@@ -115,8 +115,6 @@ const bridge: Partial<DesktopBridge> = {
     setEnabled: call("relay:set-enabled"),
     setOpenAtLogin: call("relay:set-open-at-login"),
     markOpenAtLoginOffered: call("relay:mark-open-at-login-offered"),
-    setAuthToken: call("relay:set-auth-token"),
-    enroll: call("relay:enroll"),
     reconnect: call("relay:reconnect"),
     pair: call("relay:pair"),
     unpair: call("relay:unpair"),

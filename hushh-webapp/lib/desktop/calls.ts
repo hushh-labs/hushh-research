@@ -81,8 +81,6 @@ export interface DesktopCalls {
   "relay:set-enabled": DesktopRelayBridge["setEnabled"];
   "relay:set-open-at-login": DesktopRelayBridge["setOpenAtLogin"];
   "relay:mark-open-at-login-offered": DesktopRelayBridge["markOpenAtLoginOffered"];
-  "relay:set-auth-token": NonNullable<DesktopRelayBridge["setAuthToken"]>;
-  "relay:enroll": NonNullable<DesktopRelayBridge["enroll"]>;
   "relay:reconnect": NonNullable<DesktopRelayBridge["reconnect"]>;
   "relay:pair": DesktopRelayBridge["pair"];
   "relay:unpair": DesktopRelayBridge["unpair"];

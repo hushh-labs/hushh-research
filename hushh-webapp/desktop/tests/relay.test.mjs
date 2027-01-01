@@ -648,7 +648,7 @@ test("linux tray detection checks StatusNotifierWatcher and autostart prefers AP
   }
 });
 
-test("enrollment signs P-256 challenge, exchanges binding for device session, and refuses unenabled platforms", async () => {
+test("enrollment signs P-256 challenge, exchanges binding for device session, and checks the approved platform and key", async () => {
   const {
     canonicalJson,
     enrollAndPairDevice,
@@ -787,8 +787,16 @@ test("enrollment signs P-256 challenge, exchanges binding for device session, an
       { hubOrigin: "https://one.example", fetchFn: fakeFetch },
       { idToken: "id", deviceId: "tdv_lin_1", platform: "linux" },
     ),
-    (err) => err instanceof RelayEnrollmentError && err.code === "PLATFORM_NOT_ENABLED_ON_HUB",
+    (err) => err instanceof RelayEnrollmentError && err.code === "POD_BINDING_MISMATCH",
   );
+  for (const platform of ["windows", "linux"]) {
+    binding.platform = platform;
+    const result = await enrollAndPairDevice(
+      { hubOrigin: "https://one.example", fetchFn: fakeFetch },
+      { idToken: "id", deviceId: binding.subject_id, existingKeyPair: deviceKeys, platform },
+    );
+    assert.equal(result.devicePublicKeySpkiB64, deviceKeys.publicKeySpkiB64);
+  }
 });
 
 test("relay clears busy immediately, renews expired session without wiping pairing, enters standby on idle close, updates model catalog live, and backs off on transient 1008", async () => {
@@ -1085,4 +1093,30 @@ test("renewal retries with backoff when pod refuses but hub says active", async 
   assert.equal(renewAttempts, 2);
   assert.equal(s2.authorization, "Bearer pst1.recovered");
   client.stop();
+});
+
+test("pairing redeems PKCE only at the hub and keeps identity exchange out of the page", async () => {
+  const { exchangePairApproval } = await load("relay/enrollment.ts");
+  const calls = [];
+  const deps = {
+    hubOrigin: "https://one.example",
+    fetchFn: async (url, init) => {
+      calls.push([url, JSON.parse(init.body)]);
+      assert.equal(init.redirect, "error");
+      assert.equal(init.credentials, "omit");
+      return Response.json(calls.length === 1
+        ? { device_id: "tdv_test", firebase_custom_token: "synthetic-grant" }
+        : { idToken: "synthetic-session" });
+    },
+  };
+  const grant = await exchangePairApproval(deps, {
+    code: "tdc_test", verifier: "synthetic-verifier", signal: new AbortController().signal,
+  }, "public-config");
+  assert.deepEqual(grant, { deviceId: "tdv_test", idToken: "synthetic-session" });
+  assert.deepEqual(calls, [
+    ["https://one.example/api/account/trusted-device-authorizations/exchange",
+      { code: "tdc_test", code_verifier: "synthetic-verifier" }],
+    ["https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=public-config",
+      { token: "synthetic-grant", returnSecureToken: true }],
+  ]);
 });
