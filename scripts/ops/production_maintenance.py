@@ -258,6 +258,18 @@ def inventory(plan, action="read"):
                     paused_queue(plan, name)
 
 
+def drive_enabled(plan):
+    import maintenance_revisions as revisions
+
+    (container,) = revisions.revision(API, plan["candidate_api"])["spec"]["containers"]
+    rows = [e for e in container.get("env", []) if e["name"] == "DRIVE_WORK_DRAIN_ENABLED"]
+    require(
+        len(rows) == 1 and rows[0].get("value") in ("true", "false"),
+        "ambiguous Drive state",
+    )
+    return rows[0]["value"] == "true"
+
+
 def retarget_drive(plan):
     import maintenance_revisions as revisions
 
@@ -1059,7 +1071,7 @@ def main(phase):
             for name in plan["queues"]:
                 if plan["prior"]["queues/" + name] == "RUNNING":
                     paused_queue(plan, name, resuming=True)
-            if cfg.current.drive and not retry:
+            if cfg.current.drive and not retry and drive_enabled(plan):
                 retarget_drive(plan)
             if plan["prior"]["jobs/" + cfg.current.cleanup] == "ENABLED":
                 if not retry:
@@ -1074,8 +1086,13 @@ def main(phase):
             == "PAUSED"
         ):
             _activate_cleanup(is_retry=True)
-        inventory(plan, "resume")
-        inventory(plan, "restored")
+        final = plan
+        if cfg.current.drive and not drive_enabled(plan):
+            # A release that turned Drive off keeps its jobs paused, as an ordinary release does.
+            held = {"jobs/" + name: "PAUSED" for name in cfg.current.drive}
+            final = {**plan, "prior": {**plan["prior"], **held}}
+        inventory(final, "resume")
+        inventory(final, "restored")
         verify_overdue(plan)
         record(plan, "resumed")
     else:
