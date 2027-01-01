@@ -43,7 +43,6 @@ export const PAGE_MARKS = {
   "profile-type-page": '[data-profile-type-scale="page"]:not([data-retained-tab-pane][hidden] *)',
   "save-location": '[data-testid="save-location-modal"]',
   "style-settings": '.profile-pane-scroll-root [data-testid="style-settings"]',
-  "top-bar": "[data-app-top-bar]",
   "voice-typing": '[data-voice-mode="typing"]',
 } as const;
 
