@@ -1677,7 +1677,7 @@ export class PersonalKnowledgeModelService {
     userId: string,
     forceRefresh = false,
     vaultOwnerToken?: string,
-    options: { allowStaleFallback?: boolean } = {},
+    options: { allowStaleFallback?: boolean; allowCloudDuringLocalWorkspace?: boolean } = {},
   ): Promise<PersonalKnowledgeModelMetadata> {
     const vaultEpoch = snapshotVaultSessionEpoch();
     const ownerGeneration = getAuthSessionGeneration();
@@ -1885,6 +1885,9 @@ export class PersonalKnowledgeModelService {
               ...this.getAuthHeaders(token),
               ...(shouldBypassProxyCache ? { "Cache-Control": "no-cache" } : {}),
             },
+            ...(options.allowCloudDuringLocalWorkspace
+              ? { allowCloudDuringLocalWorkspace: true }
+              : {}),
           });
 
         let response = await fetchMetadataResponse(metadataToken);
@@ -2104,6 +2107,7 @@ export class PersonalKnowledgeModelService {
     mayPublish?: () => boolean;
     syncCheckpoint?: PkmSyncCheckpointMetadata;
     vaultOwnerToken?: string;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<StoreDomainDataResult> {
     this.assertReservedWriterMayWrite(params);
     const storageManifest = params.domainData && params.manifest
@@ -2326,6 +2330,9 @@ export class PersonalKnowledgeModelService {
       body: JSON.stringify(payload),
       beforeDispatch: params.beforeEffect,
       isEffectCurrent: params.mayPublish,
+      ...(params.allowCloudDuringLocalWorkspace
+        ? { allowCloudDuringLocalWorkspace: true }
+        : {}),
     });
 
     if (!response.ok) {
@@ -2670,7 +2677,8 @@ export class PersonalKnowledgeModelService {
     userId: string,
     domain: string,
     vaultOwnerToken?: string,
-    force = false
+    force = false,
+    allowCloudDuringLocalWorkspace = false,
   ): Promise<DomainManifest | null> {
     const cache = CacheService.getInstance();
     const cacheKey = CACHE_KEYS.DOMAIN_MANIFEST(userId, domain);
@@ -2699,6 +2707,7 @@ export class PersonalKnowledgeModelService {
       const route = `${this.PKM_API_PREFIX}/manifest/${userId}/${domain}`;
       const response = await ApiService.apiFetch(route, {
         headers: this.getAuthHeaders(vaultOwnerToken),
+        ...(allowCloudDuringLocalWorkspace ? { allowCloudDuringLocalWorkspace: true } : {}),
       });
 
       if (!response.ok) {
@@ -2751,7 +2760,8 @@ export class PersonalKnowledgeModelService {
    */
   static async getEncryptedData(
     userId: string,
-    vaultOwnerToken?: string
+    vaultOwnerToken?: string,
+    allowCloudDuringLocalWorkspace = false,
   ): Promise<EncryptedUserBlob | null> {
     const cache = CacheService.getInstance();
     const cacheKey = CACHE_KEYS.PKM_BLOB(userId);
@@ -2816,6 +2826,7 @@ export class PersonalKnowledgeModelService {
       } else {
         const response = await ApiService.apiFetch(`${this.PKM_API_PREFIX}/data/${userId}`, {
           headers: this.getAuthHeaders(vaultOwnerToken),
+          ...(allowCloudDuringLocalWorkspace ? { allowCloudDuringLocalWorkspace: true } : {}),
         });
 
         if (!response.ok) {
@@ -3098,19 +3109,35 @@ export class PersonalKnowledgeModelService {
     userId: string;
     vaultKey: string;
     vaultOwnerToken?: string;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<Record<string, unknown>> {
     const cache = CacheService.getInstance();
     let metadata: PersonalKnowledgeModelMetadata | null = null;
     try {
-      metadata = await this.getMetadata(params.userId, false, params.vaultOwnerToken);
+      metadata = await this.getMetadata(params.userId, false, params.vaultOwnerToken, {
+        allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
+      });
     } catch {
       metadata = null;
     }
     const availableDomains = metadata?.domains.map((domain) => domain.key).filter(Boolean) || [];
 
-    const legacyEncrypted = await this.getEncryptedData(params.userId, params.vaultOwnerToken);
+    const legacyEncrypted = await this.getEncryptedData(
+      params.userId,
+      params.vaultOwnerToken,
+      params.allowCloudDuringLocalWorkspace,
+    );
     const domainBlobs = await Promise.all(
-      availableDomains.map((domain) => this.getDomainData(params.userId, domain, params.vaultOwnerToken))
+      availableDomains.map((domain) =>
+        this.getDomainData(
+          params.userId,
+          domain,
+          params.vaultOwnerToken,
+          undefined,
+          false,
+          params.allowCloudDuringLocalWorkspace,
+        ),
+      )
     );
     const materializedDomainBlobs = domainBlobs.filter(
       (blob): blob is EncryptedDomainBlob => Boolean(blob)
@@ -3449,6 +3476,7 @@ export class PersonalKnowledgeModelService {
     syncCheckpoint?: PkmSyncCheckpointMetadata;
     vaultOwnerToken?: string;
     cacheFullBlob?: boolean;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<{
     success: boolean;
     conflict?: boolean;
@@ -3463,7 +3491,9 @@ export class PersonalKnowledgeModelService {
     const previousManifest = await this.getDomainManifest(
       params.userId,
       params.domain,
-      params.vaultOwnerToken
+      params.vaultOwnerToken,
+      false,
+      params.allowCloudDuringLocalWorkspace,
     ).catch(() => null);
     const merged = await this.mergeAndEncryptPreparedBlob({
       baseFullBlob: params.baseFullBlob,
@@ -3518,6 +3548,7 @@ export class PersonalKnowledgeModelService {
       mayPublish: params.mayPublish,
       syncCheckpoint: params.syncCheckpoint,
       vaultOwnerToken: params.vaultOwnerToken,
+      allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     });
 
     const mayPublish = params.mayPublish?.() ?? true;
@@ -3633,6 +3664,7 @@ export class PersonalKnowledgeModelService {
     cacheFullBlob?: boolean;
     beforeEffect?: () => Promise<void>;
     mayPublish?: () => boolean;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<{
     success: boolean;
     idempotentReplay?: boolean;
@@ -3646,7 +3678,9 @@ export class PersonalKnowledgeModelService {
     const previousManifest = await this.getDomainManifest(
       params.userId,
       params.domain,
-      params.vaultOwnerToken
+      params.vaultOwnerToken,
+      false,
+      params.allowCloudDuringLocalWorkspace,
     ).catch(() => null);
     await params.beforeEffect?.();
     const merged = await this.mergeAndEncryptPreparedBlob({
@@ -3706,6 +3740,7 @@ export class PersonalKnowledgeModelService {
       vaultOwnerToken: params.vaultOwnerToken,
       beforeEffect: params.beforeEffect,
       mayPublish: params.mayPublish,
+      allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     });
 
     // A confirmed write remains successful after a lock/account change.
@@ -3956,6 +3991,7 @@ export class PersonalKnowledgeModelService {
     vaultOwnerToken?: string,
     segmentIds?: string[],
     forceRefresh = false,
+    allowCloudDuringLocalWorkspace = false,
   ): Promise<EncryptedDomainBlob | null> {
     const cache = CacheService.getInstance();
     const normalizedSegmentIds = this.normalizeSegmentIds(segmentIds);
@@ -4069,6 +4105,9 @@ export class PersonalKnowledgeModelService {
               ...this.getAuthHeaders(vaultOwnerToken),
               ...(forceRefresh ? { "Cache-Control": "no-cache" } : {}),
             },
+            ...(allowCloudDuringLocalWorkspace
+              ? { allowCloudDuringLocalWorkspace: true }
+              : {}),
           }
         );
 
@@ -4146,6 +4185,7 @@ export class PersonalKnowledgeModelService {
     vaultKey: string;
     vaultOwnerToken?: string;
     segmentIds?: string[];
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<Record<string, unknown> | null> {
     const loaded = await this.loadDomainDataWithBlob(params);
     return loaded.data;
@@ -4710,6 +4750,7 @@ export class PersonalKnowledgeModelService {
     vaultOwnerToken?: string;
     segmentIds?: string[];
     force?: boolean;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<DomainSnapshotV1 | null> {
     const normalizedSegmentIds = this.normalizeSegmentIds(params.segmentIds);
     const dedupeKey = this.inflightKey([
@@ -4752,6 +4793,9 @@ export class PersonalKnowledgeModelService {
               ...(params.force ? { "Cache-Control": "no-cache" } : {}),
             },
             cache: "no-store",
+            ...(params.allowCloudDuringLocalWorkspace
+              ? { allowCloudDuringLocalWorkspace: true }
+              : {}),
           }
         );
         if (response.status === 404) return null;
@@ -4845,6 +4889,7 @@ export class PersonalKnowledgeModelService {
     vaultOwnerToken?: string;
     segmentIds?: string[];
     force?: boolean;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<{ snapshot: DomainSnapshotV1 | null; data: Record<string, unknown> | null }> {
     const snapshot = await this.getDomainSnapshot(params);
     if (!snapshot) return { snapshot: null, data: null };
@@ -4879,6 +4924,7 @@ export class PersonalKnowledgeModelService {
     vaultOwnerToken?: string;
     segmentIds?: string[];
     forceRefresh?: boolean;
+    allowCloudDuringLocalWorkspace?: boolean;
   }): Promise<{
     data: Record<string, unknown> | null;
     blob: EncryptedDomainBlob | null;
@@ -4889,6 +4935,7 @@ export class PersonalKnowledgeModelService {
       params.vaultOwnerToken,
       params.segmentIds,
       params.forceRefresh === true,
+      params.allowCloudDuringLocalWorkspace,
     );
     if (!blob) {
       return {
@@ -4902,6 +4949,7 @@ export class PersonalKnowledgeModelService {
         userId: params.userId,
         vaultKey: params.vaultKey,
         vaultOwnerToken: params.vaultOwnerToken,
+        allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
       });
       const domainData = fullBlob[params.domain];
       if (!domainData || typeof domainData !== "object" || Array.isArray(domainData)) {

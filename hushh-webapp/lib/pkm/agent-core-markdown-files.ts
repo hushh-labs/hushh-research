@@ -38,6 +38,7 @@ import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
 import { isMemoryV2CorePage, isMemoryV2Markdown, memoryV2PageHasText, readMemoryV2Page, removeMemoryV2Page, spliceMemoryV2Page, MEMORY_V2_MAX_CHARS, type MemoryV2CorePage } from "@/lib/pkm/memory-v2";
+import { MEMORY_SENSITIVITY_SCHEMA, MEMORY_SENSITIVITY_SLOT, readMemorySensitivity, type MemoryPageSensitivity } from "@/lib/pkm/memory-v3";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -474,6 +475,7 @@ export async function loadCoreAgentMarkdownFile(params: {
   vaultOwnerToken: string;
   docId: CoreAgentMarkdownId;
   forceRefresh?: boolean;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<CoreAgentMarkdownDocument> {
   const epoch = snapshotVaultSessionEpoch();
   if (!params.forceRefresh) {
@@ -487,6 +489,7 @@ export async function loadCoreAgentMarkdownFile(params: {
       vaultKey: params.vaultKey,
       vaultOwnerToken: params.vaultOwnerToken,
       forceRefresh: params.forceRefresh,
+      allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     }),
     params.docId === "memory.md"
       ? Promise.resolve(null)
@@ -497,6 +500,7 @@ export async function loadCoreAgentMarkdownFile(params: {
           vaultOwnerToken: params.vaultOwnerToken,
           forceRefresh: false,
           backgroundRefresh: false,
+          allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
         }).catch(() => null),
   ]);
 
@@ -543,8 +547,15 @@ export async function saveMemoryPage(params: {
   markdown: string;
   expectedStoredMarkdown: string;
   beforeEffect: () => Promise<void>;
+  privacyLevel?: MemoryPageSensitivity;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<{ success: boolean; conflict?: boolean; message?: string }> {
-  const access = { userId: params.userId, vaultKey: params.vaultKey, vaultOwnerToken: params.vaultOwnerToken };
+  const access = {
+    userId: params.userId,
+    vaultKey: params.vaultKey,
+    vaultOwnerToken: params.vaultOwnerToken,
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
+  };
   const name = `${params.slug}.md`;
   const memory = await loadMarkdownMemory(access).catch(() => null);
   if (!memory || !isMemoryV2Markdown(memory.markdown)) {
@@ -571,6 +582,7 @@ export async function saveMemoryPage(params: {
     expectedMarkdown: memory.markdown,
     expectedPersisted: memory.persisted,
     beforeEffect: params.beforeEffect,
+    corePagePrivacy: params.privacyLevel ? { [params.slug]: params.privacyLevel } : undefined,
   });
   if (!saved.success) return { success: false, conflict: saved.conflict, message: saved.message };
   await syncStyleFromMemoryV2({
@@ -593,6 +605,8 @@ export async function saveCoreAgentMarkdownFile(params: {
   expectedStoredMarkdown: string;
   expectedPersisted: boolean;
   beforeEffect: () => Promise<void>;
+  privacyLevel?: MemoryPageSensitivity;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<{ success: boolean; conflict?: boolean; document?: CoreAgentMarkdownDocument; message?: string }> {
   const epoch = snapshotVaultSessionEpoch();
   const sanitized = withoutStarterHints(omitCredentialsFromMemory(params.markdown)).trimEnd();
@@ -611,9 +625,16 @@ export async function saveCoreAgentMarkdownFile(params: {
     userId: params.userId,
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
   }).catch(() => null);
   if (memoryNow && isMemoryV2Markdown(memoryNow.markdown)) {
-    const saved = await saveMemoryPage({ ...params, slug: V2_CORE_SLUG[params.docId], markdown: nextMarkdown });
+    const saved = await saveMemoryPage({
+      ...params,
+      slug: V2_CORE_SLUG[params.docId],
+      markdown: nextMarkdown,
+      privacyLevel: params.privacyLevel,
+      allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
+    });
     if (!saved.success) return saved;
     const doc: CoreAgentMarkdownDocument = {
       id: params.docId,
@@ -636,6 +657,8 @@ export async function saveCoreAgentMarkdownFile(params: {
       expectedMarkdown: params.expectedStoredMarkdown,
       expectedPersisted: params.expectedPersisted,
       beforeEffect: params.beforeEffect,
+      corePagePrivacy: params.privacyLevel ? { memory: params.privacyLevel } : undefined,
+      allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     });
     if (!result.success) {
       return {
@@ -678,6 +701,7 @@ export async function saveCoreAgentMarkdownFile(params: {
     },
     beforeEffect: params.beforeEffect,
     mayPublish: () => isVaultSessionEpochCurrent(epoch),
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     build: (context) => {
       const current =
         context.currentDomainData && typeof context.currentDomainData === "object"
@@ -690,12 +714,31 @@ export async function saveCoreAgentMarkdownFile(params: {
       }
       const existingMemory = typeof current.markdown === "string" ? current.markdown : "";
       const updatedAt = new Date().toISOString();
+      const slug = V2_CORE_SLUG[params.docId];
+      const existingSensitivity = readMemorySensitivity(current[MEMORY_SENSITIVITY_SLOT]);
+      const sensitivityPages = params.privacyLevel
+        ? {
+            ...(existingSensitivity?.pages ?? {}),
+            [slug]:
+              existingSensitivity?.pages[slug] === "private" || params.privacyLevel === "private"
+                ? ("private" as const)
+                : ("standard" as const),
+          }
+        : undefined;
       return {
         domainData: {
           ...current,
           schema_version: MARKDOWN_MEMORY_SCHEMA,
           markdown: existingMemory,
           [fieldName]: nextMarkdown,
+          ...(sensitivityPages
+            ? {
+                [MEMORY_SENSITIVITY_SLOT]: {
+                  schema_version: MEMORY_SENSITIVITY_SCHEMA,
+                  pages: sensitivityPages,
+                },
+              }
+            : {}),
           updated_at: updatedAt,
         },
         summary: {
@@ -736,6 +779,7 @@ export async function saveCoreAgentMarkdownFile(params: {
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
     forceRefresh: true,
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
   }).catch(() => null);
   clearAgentPkmContext(params.userId, { preserveMarkdown: true });
 

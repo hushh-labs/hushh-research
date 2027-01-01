@@ -106,6 +106,7 @@ export function useAccountPlacement({
 
     void ApiService.getPersonalAgentStatusForRouting({
       signal: controller.signal,
+      allowCloudDuringLocalWorkspace: true,
     })
       .then((status) => {
         if (cancelled) return;
