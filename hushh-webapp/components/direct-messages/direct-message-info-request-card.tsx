@@ -473,7 +473,7 @@ export function DirectMessageInfoRequestCard({
   return (
     <div
       data-testid={`dm-info-request-card-${bundleId}`}
-      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[#e4e6ec] bg-[#f5f6f9] p-4 text-left text-[color:var(--chat-text,var(--foreground))] dark:border-[color:var(--chat-line,var(--border))] dark:bg-[color:var(--chat-surface,var(--card))]"
     >
       <div className="flex items-center justify-between gap-2.5">
         <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
@@ -554,7 +554,7 @@ export function DirectMessageInfoRequestCard({
         {!locked && (useOwnerEndpoint || user) && userId && (unavailable || view?.status === "mixed" || readError || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={loading || retrying}
             onClick={() => void retry()}
-            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal">
+            className="min-h-[44px] flex-auto rounded-full bg-[#e8eaef] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal dark:bg-[color:var(--chat-surface-2,var(--muted))]">
             {loading || retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
@@ -588,7 +588,7 @@ export function DirectMessageInfoRequestCard({
             size="sm"
             disabled={busy}
             onClick={() => void handleCancel()}
-            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground hover:text-destructive whitespace-normal"
+            className="min-h-[44px] flex-auto rounded-full bg-[#e8eaef] px-4 py-2 text-center text-[14px] font-semibold text-foreground hover:text-destructive whitespace-normal dark:bg-[color:var(--chat-surface-2,var(--muted))]"
           >
             {busy ? <span role="status">Cancelling</span> : "Cancel request"}
           </Button>

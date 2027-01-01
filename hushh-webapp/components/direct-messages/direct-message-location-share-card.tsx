@@ -253,7 +253,7 @@ export function DirectMessageLocationShareCard({
   return (
     <div
       data-testid={`dm-location-share-card-${grantId}`}
-      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[#e4e6ec] bg-[#f5f6f9] p-4 text-left text-[color:var(--chat-text,var(--foreground))] dark:border-[color:var(--chat-line,var(--border))] dark:bg-[color:var(--chat-surface,var(--card))]"
     >
       <div className="flex items-center justify-between gap-2.5">
         <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
@@ -312,7 +312,7 @@ export function DirectMessageLocationShareCard({
         {isVaultUnlocked && (unavailable || error || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={retrying}
             onClick={() => void handleRetry()}
-            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal">
+            className="min-h-[44px] flex-auto rounded-full bg-[#e8eaef] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal dark:bg-[color:var(--chat-surface-2,var(--muted))]">
             {retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
@@ -331,7 +331,7 @@ export function DirectMessageLocationShareCard({
             size="sm"
             disabled={busy}
             onClick={() => void handleStop()}
-            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground hover:text-destructive whitespace-normal"
+            className="min-h-[44px] flex-auto rounded-full bg-[#e8eaef] px-4 py-2 text-center text-[14px] font-semibold text-foreground hover:text-destructive whitespace-normal dark:bg-[color:var(--chat-surface-2,var(--muted))]"
           >
             {busy ? <span role="status">Stopping</span> : "Stop sharing"}
           </Button>

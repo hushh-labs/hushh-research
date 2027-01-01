@@ -1564,7 +1564,7 @@ export function AnswerRequestCard({
               size="standard"
               variant="none"
               className={messagesLane
-                ? "min-h-[44px] flex-auto rounded-full border-0 bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal"
+                ? "min-h-[44px] flex-auto rounded-full border-0 bg-[#e8eaef] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal dark:bg-[color:var(--chat-surface-2,var(--muted))]"
                 : "h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"}
               disabled={busy}
               onClick={() =>
