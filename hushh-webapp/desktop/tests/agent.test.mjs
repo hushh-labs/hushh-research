@@ -901,9 +901,9 @@ test("a migrated schedule stays paused after unlock and cannot pause other recor
   const { agent, vault, file } = await start(engine);
   await ask(agent, "Brief me");
   const [plan] = (await agent.listPlans()).schedules;
-  await assert.rejects(agent.pauseSchedule("task:other"), /ARGUMENT_INVALID/);
-  await agent.pauseSchedule(plan.id);
-  await agent.pauseSchedule(plan.id);
+  await assert.rejects(agent.setSchedulePaused("task:other", true), /ARGUMENT_INVALID/);
+  await agent.setSchedulePaused(plan.id, true);
+  await agent.setSchedulePaused(plan.id, true);
   vault.close();
   const reopened = await start(engine, file);
   const planner = new parts.Planner(reopened.vault, reopened.agent, () => {});
@@ -912,4 +912,6 @@ test("a migrated schedule stays paused after unlock and cannot pause other recor
   assert.equal(paused.paused, true);
   assert.equal(paused.nextAt, plan.nextAt);
   assert.equal((await reopened.agent.listChats()).length, 1);
+  await reopened.agent.setSchedulePaused(plan.id, false);
+  assert.equal((await reopened.agent.listPlans()).schedules[0].paused, false);
 });

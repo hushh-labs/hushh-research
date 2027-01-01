@@ -62,7 +62,6 @@ export const CHAT_CIPHERTEXT_PREFIX = "hussh-chat-v1:";
 export const MAX_SEALED_SESSION_BYTES = 1024 * 1024;
 export const MIGRATION_FILE_CHUNK_BYTES = 4 * 1024 * 1024;
 export const MIGRATION_CHECKPOINT_PREFIX = "hushh.local_to_cloud_migration.v1.";
-export const MIGRATION_PAUSED_SCHEDULES_PREFIX = "hushh.local_paused_schedules.v1.";
 export const MIGRATION_DEVICE_ID_KEY = "hushh.desktop_device_id.v1";
 const SESSION_CHUNK_TITLE_MARGIN_BYTES = 1024;
 
@@ -361,7 +360,8 @@ export interface LocalToCloudMigrationOptions extends LocalToCloudMigrationInput
   conflictChoices?: Partial<Record<LocalFileName, CoreFileConflictChoice>>;
   fileConflictChoices?: Record<string, FileConflictChoice>;
   onProgress?: (progress: LocalToCloudProgress) => void;
-  pauseSchedule?: (id: string) => Promise<void>;
+  /** Stops or restarts a schedule on this computer, in its vault. */
+  setSchedulePaused: (id: string, paused: boolean) => Promise<void>;
   resume?: boolean;
 }
 
@@ -376,10 +376,6 @@ function defaultCheckpointStorage(): CheckpointStorageLike | null {
 
 export function checkpointKeyForOwner(ownerId: string): string {
   return `${MIGRATION_CHECKPOINT_PREFIX}${ownerId}`;
-}
-
-export function pausedSchedulesKeyForOwner(ownerId: string): string {
-  return `${MIGRATION_PAUSED_SCHEDULES_PREFIX}${ownerId}`;
 }
 
 /** Return a stable non-sensitive device identifier stored outside the local vault DB. */
@@ -398,60 +394,6 @@ export function getOrCreateMigrationDeviceId(
     return next;
   } catch {
     return "desktop-ephemeral";
-  }
-}
-
-export function loadMigratedPausedScheduleIds(
-  ownerId: string,
-  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
-): string[] {
-  if (!ownerId || !storage) return [];
-  try {
-    const raw = storage.getItem(pausedSchedulesKeyForOwner(ownerId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed)
-      ? [...new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0))]
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-export function addMigratedPausedScheduleId(
-  ownerId: string,
-  scheduleId: string,
-  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
-): string[] {
-  if (!ownerId || !scheduleId || !storage) return [];
-  const current = loadMigratedPausedScheduleIds(ownerId, storage);
-  if (current.includes(scheduleId)) return current;
-  const next = [...current, scheduleId];
-  try {
-    storage.setItem(pausedSchedulesKeyForOwner(ownerId), JSON.stringify(next));
-  } catch {
-    // Ignore storage quota errors.
-  }
-  return next;
-}
-
-export function isSchedulePausedLocally(
-  ownerId: string,
-  scheduleId: string,
-  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
-): boolean {
-  return loadMigratedPausedScheduleIds(ownerId, storage).includes(scheduleId);
-}
-
-export function clearMigratedPausedScheduleIds(
-  ownerId: string,
-  storage: CheckpointStorageLike | null = defaultCheckpointStorage(),
-): void {
-  if (!ownerId || !storage) return;
-  try {
-    storage.removeItem(pausedSchedulesKeyForOwner(ownerId));
-  } catch {
-    // Ignore storage errors.
   }
 }
 
@@ -2521,28 +2463,23 @@ export async function runLocalToCloudMigration(
       emitProgress("running", "tasks");
     }
 
-    // 6. Schedules: deduplicate by canonical schedule hash (never title alone) and pause execution before creating a cloud copy.
+    // 6. Schedules: deduplicate by canonical schedule hash (never title alone) and pause each one here before creating a cloud copy.
     for (const schedule of plans.schedules) {
       assertCurrent();
       await assertLocalUnlocked(reader);
-      // A lost creation receipt must never leave two active copies. Retry uses the same request id.
-      if (options.pauseSchedule) {
-        await options.pauseSchedule(schedule.id);
-        assertCurrent();
-      }
       const settled = alreadySettled("schedules", schedule.id);
       if (settled) {
-        if (settled.status === "done" || settled.reason === "already_imported") {
-          addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
-        }
+        if (settled.reason !== "schedule_unavailable") await options.setSchedulePaused(schedule.id, true);
         byCategory.schedules.skipped += 1;
         emitProgress("running", "schedules");
         continue;
       }
+      // A lost creation receipt must never leave two active copies. Retry uses the same request id.
+      await options.setSchedulePaused(schedule.id, true);
+      assertCurrent();
       const hash = await computeScheduleDedupHash(schedule);
       const requestId = deterministicRequestId("local-mig-sched", hash);
       if (cloudState.existingScheduleRequestIds.has(requestId)) {
-        addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
         recordItem("schedules", schedule.id, hash, "skipped", requestId, "already_imported");
         emitProgress("running", "schedules");
         continue;
@@ -2556,24 +2493,18 @@ export async function runLocalToCloudMigration(
         });
         if (result.saved) {
           cloudState.existingScheduleRequestIds.add(requestId);
-          addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
           recordItem("schedules", schedule.id, hash, "done", requestId);
         } else {
-          if (result.skippedReason === "already_exists") {
-            addMigratedPausedScheduleId(options.ownerId, schedule.id, storage);
-          }
-          recordItem(
-            "schedules",
-            schedule.id,
-            hash,
-            "skipped",
-            requestId,
-            result.skippedReason || "skipped",
-          );
+          const reason = result.skippedReason || "schedule_unavailable";
+          // The cloud has no copy, so this computer keeps running it.
+          if (reason === "schedule_unavailable") await options.setSchedulePaused(schedule.id, false);
+          recordItem("schedules", schedule.id, hash, "skipped", requestId, reason);
         }
       } catch (error) {
         if (isAbortError(error)) throw error;
         const reason = error instanceof Error ? error.message : "schedule_create_failed";
+        // A refusal made no copy either. After a lost answer there may be one, so that stays paused.
+        if (/^POD_SCHEDULE_CREATE_FAILED:4(?!08|25)/.test(reason)) await options.setSchedulePaused(schedule.id, false);
         recordItem("schedules", schedule.id, hash, "failed", requestId, reason);
       }
       emitProgress("running", "schedules");

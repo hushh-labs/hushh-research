@@ -272,8 +272,8 @@ describe("LocalCloudMigrationDialog", () => {
         rating: "up" as const,
       },
     ]);
-    const pauseSchedule = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("__HUSHH_DESKTOP__", { agent: { pauseSchedule } });
+    const setSchedulePaused = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("__HUSHH_DESKTOP__", { agent: { setSchedulePaused } });
     deps.localReader.listPlans = vi.fn(async () => ({
       tasks: [{ id: "t-1", title: "Book dentist", dueAt: "", completed: true }],
       schedules: [
@@ -339,7 +339,7 @@ describe("LocalCloudMigrationDialog", () => {
           verifiedAt: "2026-12-20T10:05:00.000Z",
         }
       : null;
-    expect(pauseSchedule).toHaveBeenCalledWith("s-1");
+    expect(setSchedulePaused).toHaveBeenCalledWith("s-1", true);
     fireEvent.click(screen.getByRole("button", { name: "Check verification" }));
 
     await waitFor(() => {

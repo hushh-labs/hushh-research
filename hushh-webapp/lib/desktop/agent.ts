@@ -182,8 +182,9 @@ export interface LocalAgentBridge {
   saveFile(name: LocalFileName, text: string, version: number): Promise<LocalFileSave>;
   listPlans(): Promise<LocalPlans>;
   setTaskCompleted(id: string, completed: boolean): Promise<void>;
+  /** A schedule that moved to the cloud is paused here. */
+  setSchedulePaused(id: string, paused: boolean): Promise<void>;
   /** Removes a task or a scheduled prompt. */
-  pauseSchedule(id: string): Promise<void>;
   removePlan(id: string): Promise<void>;
   getFeed(): Promise<LocalFeed>;
   hideFeedCard(id: string): Promise<void>;

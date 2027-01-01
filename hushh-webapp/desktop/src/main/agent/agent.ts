@@ -306,14 +306,14 @@ export class LocalAgent {
     });
   }
 
-  async pauseSchedule(id: string) {
+  async setSchedulePaused(id: string, paused: boolean) {
     if (!/^schedule:[a-f0-9-]{36}$/.test(id)) throw new Error("ARGUMENT_INVALID");
     const opened = this.opened;
     await this.inOrder(async () => {
       const schedule = await opened.get<Schedule>(id);
       if (!schedule || schedule.id !== id) throw new Error("SCHEDULE_MISSING");
-      if (schedule.paused) return;
-      await opened.write([scheduleChange({ ...schedule, paused: true, version: schedule.version + 1 })]);
+      if ((schedule.paused ?? false) === paused) return;
+      await opened.write([scheduleChange({ ...schedule, paused, version: schedule.version + 1 })]);
     });
   }
 

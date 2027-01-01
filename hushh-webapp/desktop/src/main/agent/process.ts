@@ -122,7 +122,7 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "agent:list-plans": () => agent.listPlans(),
   "agent:set-task-completed": (id, completed) =>
     agent.setTaskCompleted(text(id), completed === true),
-  "agent:pause-schedule": (id) => agent.pauseSchedule(text(id)),
+  "agent:set-schedule-paused": (id, paused) => agent.setSchedulePaused(text(id), paused === true),
   "agent:remove-plan": (id) => agent.removePlan(text(id)),
   "agent:get-feed": () => agent.getFeed(),
   "agent:hide-feed-card": (id) => agent.hideFeedCard(text(id)),

@@ -57,7 +57,7 @@ export interface DesktopCalls {
   "agent:save-file": LocalAgentBridge["saveFile"];
   "agent:list-plans": LocalAgentBridge["listPlans"];
   "agent:set-task-completed": LocalAgentBridge["setTaskCompleted"];
-  "agent:pause-schedule": LocalAgentBridge["pauseSchedule"];
+  "agent:set-schedule-paused": LocalAgentBridge["setSchedulePaused"];
   "agent:remove-plan": LocalAgentBridge["removePlan"];
   "agent:get-feed": LocalAgentBridge["getFeed"];
   "agent:hide-feed-card": LocalAgentBridge["hideFeedCard"];
