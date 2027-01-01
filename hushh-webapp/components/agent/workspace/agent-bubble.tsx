@@ -1405,6 +1405,7 @@ export const AgentBubble = memo(function AgentBubble({
         ? (detail) => onA2uiSettleSurface({ ...detail, messageId: message.id })
         : undefined,
       onAppendConfirmationMessage: onA2uiAppendConfirmationMessage,
+      notifyInfo: (text) => setInlineA2uiNotice({ tone: "ok", text }),
       notifySuccess: (msg) => {
         if (!settledInline) setInlineA2uiNotice({ tone: "ok", text: msg });
       },

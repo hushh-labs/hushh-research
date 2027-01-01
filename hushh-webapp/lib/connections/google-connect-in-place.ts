@@ -33,6 +33,7 @@ import { GmailReceiptsService, type GmailConnectionStatus } from "@/lib/services
 import { calendarAccountStatus } from "@/lib/calendar/calendar-account-status";
 import { privateGoogleAccounts } from '@/lib/services/private-google-connections';
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
+import { googleAccessNeedsRecheck } from "@/lib/connections/google-access-receipt";
 import type { GoogleConnectorConnectOptions } from '@/lib/one/google-native-connect';
 
 /**
@@ -198,7 +199,7 @@ async function connectPrivate(
   if (!outcome.ok && outcome.code === 'GOOGLE_POPUP_BLOCKED') return 'window_blocked';
   if (!outcome.ok && outcome.code === 'MAIL_ACCOUNT_ALREADY_CONNECTED') return false;
   if (!outcome.ok && outcome.code !== 'SIGN_IN_CANCELLED') throw new Error('Google connection could not be completed.');
-  if (outcome.ok && outcome.legacyCleanup === 'unconfirmed') return 'cleanup_unconfirmed';
+  if (googleAccessNeedsRecheck(outcome)) return 'cleanup_unconfirmed';
   return outcome.ok ? outcome : false;
 }
 

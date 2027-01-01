@@ -1,5 +1,6 @@
 "use client";
 
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@hushh/morphy/ui/button";
@@ -1214,6 +1215,10 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
         vaultOwnerCapability: vaultOwnerToken,
       });
       if (!current()) return;
+      if (googleAccessNeedsRecheck(outcome)) {
+        setAccountMessage(googleAccessRecheckMessage("Gmail"));
+        return;
+      }
       if (outcome.ok) {
         await loadPrivateAccounts(operation.signal);
         if (!current()) return;

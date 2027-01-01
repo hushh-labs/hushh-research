@@ -12,6 +12,7 @@ vi.mock("@capacitor/core", () => ({ Capacitor: { getPlatform: () => "web" }, reg
 vi.mock('@/lib/services/auth-service', () => ({ AuthService: { getCurrentUser: () => owner } }));
 
 import {
+  addAccountResult,
   codeFromRedirect,
   connectGoogleConnector,
   connectRefusalMessage,
@@ -187,7 +188,11 @@ describe("google native connect", () => {
         openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
       });
       await expect(add()).resolves.toMatchObject({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED" });
-      await expect(add()).resolves.toMatchObject({ ok: true, legacyCleanup: "unconfirmed" });
+      const pending = await add();
+      expect(pending).toMatchObject({ ok: true, legacyCleanup: "unconfirmed" });
+      expect(addAccountResult(pending, "Calendar")).toEqual({
+        status: "not_added", message: "Refresh Calendar in Connectors to verify your Google access.",
+      });
       await expect(add()).resolves.toMatchObject({ ok: true });
       expect(changed.mock.calls.map(([event]) => event.detail)).toEqual([
         { connector: "calendar", reason: "recheck" },

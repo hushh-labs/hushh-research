@@ -324,6 +324,36 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
     }
   });
 
+  it.each(["connect:drive", "reconnect:contacts", "add_account:gmail", "connect:calendar"])(
+    "keeps the pending request on hold for an unconfirmed Google receipt on %s",
+    async (intent) => {
+      const google = await import("@/lib/one/google-native-connect");
+      const login = vi.spyOn(google, "connectGoogleConnector").mockResolvedValueOnce({
+        ok: true, status: "connected", legacyCleanup: "unconfirmed",
+      });
+      const success = vi.fn();
+      const resume = vi.fn();
+      const notice = vi.fn();
+      try {
+        await dispatchA2uiSurfaceIntent({
+          surfaceId: "account",
+          intent: "connector." + intent,
+          vaultAccess: { userId: "owner", vaultOwnerToken: "synthetic" },
+          onContinueConnector: resume,
+          onFollowUpPrompt: resume,
+          notifySuccess: success,
+          notifyError: notice,
+        });
+        expect(login).toHaveBeenCalledOnce();
+        expect(resume).not.toHaveBeenCalled();
+        expect(success).not.toHaveBeenCalled();
+        expect(notice).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Connectors"));
+      } finally {
+        login.mockRestore();
+      }
+    },
+  );
+
   it("discards late Google results when the initiating card was cancelled or the chat changed", async () => {
     const mod = await import("@/lib/one/google-native-connect");
     const connect = vi.spyOn(mod, "connectGoogleConnector");

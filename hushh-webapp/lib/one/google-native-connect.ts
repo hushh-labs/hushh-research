@@ -13,6 +13,7 @@
  * (a QR handoff). Native uses a separate public-client authorization adapter; the QR contains
  * only a connector intent.
  */
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import {
   snapshotValidatedAuthSessionPrincipal,
@@ -399,7 +400,7 @@ export async function connectGoogleConnector(
       return { ok: false, code: changedCode() };
     }
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
-      const confirmed = delivered.ok && delivered.legacyCleanup !== 'unconfirmed';
+      const confirmed = delivered.ok && !googleAccessNeedsRecheck(delivered);
       notifyPrivateGoogleConnectorChanged(connector, confirmed ? 'signed_in' : 'recheck');
     }
     return delivered;
@@ -419,6 +420,9 @@ export type AddAccountResult =
   | { status: "not_added"; message: string; existingAccountId?: string };
 
 export function addAccountResult(outcome: ConnectOutcome, connectorName: string): AddAccountResult {
+  if (googleAccessNeedsRecheck(outcome)) {
+    return { status: "not_added", message: googleAccessRecheckMessage(connectorName) };
+  }
   if (outcome.ok) return { status: "added", ...(outcome.accountId ? { accountId: outcome.accountId } : {}) };
   if ("handoff" in outcome) return { status: "handoff", handoff: outcome.handoff };
   return {

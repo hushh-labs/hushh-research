@@ -764,6 +764,22 @@ describe("a Drive offer under an email answer", { timeout: 20000 }, () => {
     expect(asked).toHaveLength(2);
   });
 
+  it("keeps the request pending after an unconfirmed Google receipt", async () => {
+    google.connect.mockImplementation(async () => {
+      notifyPrivateGoogleConnectorChanged("drive", "recheck");
+      return { ok: true, status: "connected", legacyCleanup: "unconfirmed" };
+    });
+    const asked = pod([offer]);
+    render(ui());
+    await ask("what does neelam's email say", offer.say);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Drive" }));
+    await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(1));
+    await quiet();
+    expect(asked).toHaveLength(1);
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.getByRole("button", { name: "Connect Google Drive" })).toBeTruthy();
+  });
+
   it("sends nothing when the person closes Google's window", async () => {
     google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
     const asked = pod([offer]);

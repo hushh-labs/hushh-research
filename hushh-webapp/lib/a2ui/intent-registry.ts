@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 "use client";
 
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import type { A2uiProgressiveEditorRequest } from "@/components/a2ui/a2ui-progressive-editor-sheet";
 import {
@@ -135,6 +136,7 @@ export type A2uiIntentDispatchContext = {
   onAppendConfirmationMessage?: (message: string) => void;
   navigate?: (href: string) => void;
   notifySuccess?: (message: string) => void;
+  notifyInfo?: (message: string) => void;
   notifyError?: (message: string) => void;
 };
 
@@ -1078,6 +1080,10 @@ export async function dispatchA2uiSurfaceIntent(
           vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,
         });
         if (retired()) return handled;
+        if (googleAccessNeedsRecheck(outcome)) {
+          (ctx.notifyInfo ?? ctx.notifyError)?.(googleAccessRecheckMessage(label));
+          return handled;
+        }
         if (action === "add_account") {
           // Signing in to an account that is already connected adds nothing, so
           // it is never reported as an added account.
