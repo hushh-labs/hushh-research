@@ -858,3 +858,121 @@ it("deduplicates title recheck on reconnect snapshot and keeps fallback when run
     clearActiveAgentTurnSession("owner");
   }
 });
+
+it("keeps the 8s retry alive when a resumed snapshot supersedes the first fallback list read", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  let emitRunEvent: ((event: podLiveMirror.PodChatRunEvent) => void) | undefined;
+  vi.spyOn(podLiveMirror, "subscribePodChatRunEvents").mockImplementation(async ({ onEvent }) => {
+    emitRunEvent = onEvent;
+  });
+  let createdId = "";
+  let createdTitle = "New chat";
+  let holdFallbackList = false;
+  let rejectFallbackList: ((err: unknown) => void) | undefined;
+
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (route, init) => {
+    if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (route !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    createdId = threadId;
+    const answer = JSON.stringify({
+      id: "evt-side-retry-order",
+      author: "one",
+      partial: false,
+      content: { parts: [{ text: "Here is your weekend outline." }] },
+    });
+    return new Response(
+      `event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\ndata: ${answer}\n\nevent: done\ndata: {}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  });
+
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => {
+    if (holdFallbackList) {
+      holdFallbackList = false;
+      await new Promise<void>((_resolve, reject) => {
+        rejectFallbackList = reject;
+      });
+    }
+    return Response.json({
+      conversations: [
+        ...(createdId
+          ? [{
+              id: createdId,
+              is_main_chat: false,
+              title: createdTitle,
+              status: "active",
+              message_count: 2,
+            }]
+          : []),
+        side,
+        main,
+      ],
+    });
+  });
+
+  const capturedCallbacks: Array<{ delay: number; fn: () => void; id: number }> = [];
+  const origSetTimeout = window.setTimeout;
+  const setTimeoutSpy = vi.spyOn(window, "setTimeout").mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const id = origSetTimeout(fn, delay, ...args);
+    if (typeof fn === "function" && (delay === 3_500 || delay === 8_000)) {
+      capturedCallbacks.push({ delay, fn: () => fn(), id });
+    }
+    return id;
+  }) as typeof window.setTimeout);
+
+  try {
+    render(workspace());
+    await screen.findByText("Saved answer from main");
+    await waitFor(() => expect(emitRunEvent).toBeDefined());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+    await waitFor(() => expect(hasRetainedNewChat("owner")).toBe(true));
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), {
+      target: { value: "Plan my weekend" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Here is your weekend outline.");
+
+    // First post-turn list sees "New chat" and arms the 3.5s fallback timer.
+    await waitFor(() => expect(capturedCallbacks.some((c) => c.delay === 3_500)).toBe(true));
+    const firstFallback = capturedCallbacks.find((c) => c.delay === 3_500)!;
+    window.clearTimeout(firstFallback.id);
+
+    // Hold the fallback's list read, trigger it, then fire a resumed snapshot that sees
+    // "New chat" and arms the 8s retry BEFORE the older fallback read rejects/invalidates.
+    holdFallbackList = true;
+    act(() => {
+      firstFallback.fn();
+    });
+    await waitFor(() => expect(rejectFallbackList).toBeDefined());
+
+    act(() => {
+      emitRunEvent?.({ type: "snapshot", active: [], resumed: true });
+    });
+    await waitFor(() => expect(capturedCallbacks.some((c) => c.delay === 8_000)).toBe(true));
+    const secondFallback = capturedCallbacks.find((c) => c.delay === 8_000)!;
+    window.clearTimeout(secondFallback.id);
+
+    // Now the older fallback request fails/invalidates; it MUST NOT cancel the new 8s watch.
+    await act(async () => {
+      rejectFallbackList?.(new Error("superseded"));
+      await Promise.resolve();
+    });
+
+    // The 8s retry fires and recovers the generated title cleanly.
+    createdTitle = "Weekend Outline";
+    act(() => {
+      secondFallback.fn();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-chat-header-status")).toHaveTextContent("Weekend Outline"),
+    );
+  } finally {
+    setTimeoutSpy.mockRestore();
+    vi.unstubAllEnvs();
+    clearActiveAgentTurnSession("owner");
+  }
+});

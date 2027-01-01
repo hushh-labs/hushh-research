@@ -5283,6 +5283,7 @@ export function AgentChatWorkspace({
     conversationId: string;
     timer: number | null;
     attemptsRemaining: number;
+    dispatchSeq: number;
     isCurrent: () => boolean;
   } | null>(null);
   const loadConversationListRef = useRef<(force?: boolean) => Promise<AgentChatConversation[]>>(
@@ -5328,6 +5329,7 @@ export function AgentChatWorkspace({
         clearPendingTitleRecheck(pending.conversationId);
         return;
       }
+      pending.dispatchSeq += 1;
       const delayMs = pending.attemptsRemaining >= 2 ? 3_500 : 8_000;
       pending.attemptsRemaining -= 1;
       const timer = window.setTimeout(() => {
@@ -5349,6 +5351,11 @@ export function AgentChatWorkspace({
           clearPendingTitleRecheck(current.conversationId);
           return;
         }
+        const launchSeq = ++current.dispatchSeq;
+        const isStillSameLaunch = () =>
+          pendingTitleRecheckRef.current === current &&
+          current.dispatchSeq === launchSeq &&
+          current.timer === null;
         const inFlight =
           owner && typeof pendingAgentChatHistoryWarmup === "function"
             ? pendingAgentChatHistoryWarmup(owner)
@@ -5356,14 +5363,17 @@ export function AgentChatWorkspace({
         if (inFlight) {
           void inFlight
             .then((snap) => {
+              if (!isStillSameLaunch()) return;
               reconcilePendingTitleRecheck(snap.conversations);
             })
             .catch(() => {
+              if (!isStillSameLaunch()) return;
               clearPendingTitleRecheck(current.conversationId);
             });
           return;
         }
         void loadConversationListRef.current(true).catch(() => {
+          if (!isStillSameLaunch()) return;
           clearPendingTitleRecheck(current.conversationId);
         });
       }, delayMs);
@@ -14093,20 +14103,25 @@ export function AgentChatWorkspace({
         // Register the pending watch before dispatching the list refresh so even a
         // superseding run_finished refresh reconciles the settled row and arms a
         // bounded recheck only if the title still reads "New chat".
+        let registeredWatch: typeof pendingTitleRecheckRef.current = null;
         if (!isMainChatTurn && !savingTitle && finalConversationId) {
           clearPendingTitleRecheck();
-          pendingTitleRecheckRef.current = {
+          registeredWatch = {
             conversationId: finalConversationId,
             timer: null,
             attemptsRemaining: 2,
+            dispatchSeq: 0,
             isCurrent: reviewIsCurrent,
           };
+          pendingTitleRecheckRef.current = registeredWatch;
         }
         const reportUnverified = () => {
           if (
             finalConversationId &&
-            pendingTitleRecheckRef.current?.conversationId === finalConversationId &&
-            pendingTitleRecheckRef.current.timer === null &&
+            registeredWatch &&
+            pendingTitleRecheckRef.current === registeredWatch &&
+            registeredWatch.dispatchSeq === 0 &&
+            registeredWatch.timer === null &&
             !(
               typeof pendingAgentChatHistoryWarmup === "function" &&
               pendingAgentChatHistoryWarmup(userId)
