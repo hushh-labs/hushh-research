@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -450,14 +450,15 @@ async def test_google_connection_service_calendar_list_access_token_checks_scope
         access_level="read",
         account_id="acct-2",
         force_refresh=True,
+        lifetime=None,
     )
 
 
-def test_pod_access_token_calendar_list_and_sanitized_unexpected_errors(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.fixture
+def calendar_broker(monkeypatch: pytest.MonkeyPatch):
     from api.routes.one import pod_identity_auth
     from hushh_mcp.services import (
+        owner_placement_guard,
         personal_agent_hosting,
         personal_agent_registry_repo,
         pod_access_audit,
@@ -484,50 +485,195 @@ def test_pod_access_token_calendar_list_and_sanitized_unexpected_errors(
         AsyncMock(return_value="hussh_pods"),
     )
 
-    service = create_autospec(GoogleConnectionService, instance=True)
-    service.status = AsyncMock(
-        return_value={
-            "connected": True,
-            "status": "connected",
-            "google_email": "owner@example.com",
-            "scope_csv": f"https://www.googleapis.com/auth/calendar.events {CALENDAR_LIST_READ_SCOPE}",
-        }
-    )
-    service.calendar_list_access_token = AsyncMock(return_value="ya29.calendar-list-token")
-    service.access_token = AsyncMock(side_effect=RuntimeError("sensitive-db-secret-detail"))
+    monkeypatch.setattr(owner_placement_guard, "admit_hub_content", AsyncMock())
+    service = GoogleConnectionService(db=object())
+    scopes = (*service.scopes("calendar", "manage"), CALENDAR_LIST_READ_SCOPE)
+    row = {
+        "status": "connected",
+        "provider_email": "owner@example.com",
+        "provider_subject": "subject-1",
+        "access_level": "manage",
+        "scope_csv": " ".join(scopes),
+        "connected_at": "2026-12-01",
+        "refresh_token_ciphertext": "approved-1",
+        "access_token_ciphertext": "token-1",
+        "access_token_expires_at": datetime.now(UTC) + timedelta(seconds=120),
+    }
+    monkeypatch.setattr(service, "_calendar_account", AsyncMock(side_effect=lambda *_: dict(row)))
+    monkeypatch.setattr(service, "_decrypt", lambda envelope, **kw: envelope["ciphertext"])
+    monkeypatch.setattr(service, "is_configured", lambda: True)
     monkeypatch.setattr(google_route, "get_google_connection_service", lambda: service)
-
     app = FastAPI()
     app.include_router(google_route.router)
-    client = TestClient(app)
+    with TestClient(app) as client:
 
-    # 1. read_calendar_list routes cleanly to calendar_list_access_token with account_id.
-    resp_list = client.post(
-        "/api/one/google/pod-access-token",
-        json={
-            "service": "calendar",
-            "action": "access_token",
-            "level": "read_calendar_list",
-            "account_id": "acct-2",
-            "force_refresh": True,
-        },
-    )
-    assert resp_list.status_code == 200
-    assert resp_list.json()["accessToken"] == "ya29.calendar-list-token"
-    service.calendar_list_access_token.assert_awaited_once_with(
-        user_id="owner-1", account_id="acct-2", force_refresh=True
-    )
+        def issue(**kwargs):
+            return client.post(
+                "/api/one/google/pod-access-token",
+                json={"service": "calendar", "account_id": "acct-2", **kwargs},
+            )
 
-    # 2. Unexpected internal error returns structured 503 without leaking internal detail or 500.
-    resp_err = client.post(
-        "/api/one/google/pod-access-token",
-        json={
-            "service": "calendar",
-            "action": "access_token",
-            "level": "manage",
-            "account_id": "acct-2",
-        },
-    )
+        yield service, row, issue
+
+
+def test_pod_broker_bounds_lifetime_and_binds_same_account_reconnection(calendar_broker) -> None:
+    _, row, issue = calendar_broker
+    first = issue(action="access_token", level="read_calendar_list").json()
+    assert first["accessToken"] == "token-1"
+    assert 0 < first["expiresInS"] <= 120
+    row["access_token_ciphertext"] = "token-2"
+    row["access_token_expires_at"] = datetime.now(UTC) + timedelta(hours=1)
+    refreshed = issue(action="access_token").json()
+    assert refreshed["accessToken"] == "token-2"
+    assert refreshed["expiresInS"] == 900
+    assert refreshed["credentialId"] == first["credentialId"]
+    row["refresh_token_ciphertext"] = "approved-2"
+    reconnected = issue(action="grant").json()
+    assert reconnected["credentialId"] != first["credentialId"]
+    assert reconnected["accountSubject"] == first["accountSubject"]
+    assert "accessToken" not in reconnected
+
+
+@pytest.mark.parametrize("lifetime", [45, None])
+def test_pod_broker_primary_refresh_never_extends_provider_lifetime(
+    calendar_broker, monkeypatch, lifetime
+) -> None:
+    service, row, issue = calendar_broker
+    snapshot = {
+        **row,
+        "connection_status": "connected",
+        "grant_status": "connected",
+        "grant_revision": "1",
+        "service_status": "connected",
+        "service_scope_csv": row["scope_csv"],
+    }
+    written = []
+
+    async def execute(sql, params):
+        if sql.startswith("UPDATE"):
+            written.append(params["expires_at"])
+            return SimpleNamespace(data=[{"user_id": "owner-1"}])
+        return SimpleNamespace(data=[dict(snapshot)])
+
+    monkeypatch.setattr(service, "_execute_raw_async", execute)
+    monkeypatch.setattr(service, "_client_id", lambda: "client")
+    monkeypatch.setattr(service, "_client_secret", lambda: "synthetic")
+    monkeypatch.setattr(service, "_encrypt", lambda *a, **kw: {"ciphertext": "new"})
+    provider = AsyncMock(return_value={"access_token": "fresh", "expires_in": lifetime})
+    monkeypatch.setattr(service, "_post_form", provider)
+    result = issue(action="access_token", account_id="default", force_refresh=True).json()
+    provider.assert_awaited_once()
+    assert result["accessToken"] == "fresh"
+    assert 0 < result["expiresInS"] <= (lifetime or 1)
+    if lifetime is None:
+        assert written == [None]
+    else:
+        assert written[0] <= datetime.now(UTC) + timedelta(seconds=lifetime)
+    snapshot["grant_revision"] = "2"
+    changed = issue(action="grant", account_id="default").json()
+    assert changed["credentialId"] != result["credentialId"]
+
+
+def test_pod_broker_rejects_replacement_during_mint(calendar_broker, monkeypatch) -> None:
+    service, row, issue = calendar_broker
+
+    def reconnect(envelope, **kw):
+        row["refresh_token_ciphertext"] = "approved-2"
+        return "wrong-generation"
+
+    monkeypatch.setattr(service, "_decrypt", reconnect)
+    response = issue(action="access_token")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "calendar_connection_changed"
+    assert "wrong-generation" not in response.text
+
+
+@pytest.mark.parametrize("account_id", ["default", "acct-2"])
+def test_calendar_refresh_write_conflict_never_returns_a_superseded_token(
+    calendar_broker, monkeypatch, account_id
+) -> None:
+    service, row, issue = calendar_broker
+    row["refresh_token_iv"] = "iv"
+    snapshot = {
+        **row,
+        "connection_status": "connected",
+        "grant_status": "connected",
+        "grant_revision": "1",
+        "service_status": "connected",
+        "service_scope_csv": row["scope_csv"],
+    }
+
+    async def execute(sql, params):
+        return SimpleNamespace(data=[] if sql.startswith("UPDATE") else [dict(snapshot)])
+
+    monkeypatch.setattr(service, "_execute_raw_async", execute)
+    monkeypatch.setattr(service, "_client_id", lambda: "client")
+    monkeypatch.setattr(service, "_client_secret", lambda: "synthetic")
+    monkeypatch.setattr(service, "_encrypt", lambda *a, **kw: {"ciphertext": "new"})
+    provider = AsyncMock(return_value={"access_token": "superseded", "expires_in": 300})
+    monkeypatch.setattr(service, "_post_form", provider)
+    response = issue(action="access_token", account_id=account_id, force_refresh=True)
+    provider.assert_awaited_once()
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "calendar_connection_changed"}
+    assert "superseded" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("provider_error", "status", "code"),
+    [
+        ("invalid_grant", 401, "google_reauthorization_required"),
+        ("unauthorized_client", 401, "google_reauthorization_required"),
+        ("invalid_client", 502, "GOOGLE_CONNECTION_ERROR"),
+    ],
+)
+def test_calendar_refresh_only_requests_reconnection_for_provider_rejected_grants(
+    calendar_broker, monkeypatch, provider_error, status, code
+) -> None:
+    service, row, issue = calendar_broker
+    row["refresh_token_iv"] = "iv"
+    monkeypatch.setattr(service, "_client_id", lambda: "client")
+    monkeypatch.setattr(service, "_client_secret", lambda: "synthetic")
+    mark = AsyncMock()
+    monkeypatch.setattr(service, "_mark_additional_needs_reauth", mark)
+    provider = SimpleNamespace(status_code=400, json=lambda: {"error": provider_error})
+    monkeypatch.setattr("httpx.AsyncClient.post", AsyncMock(return_value=provider))
+    response = issue(action="access_token", force_refresh=True)
+    assert response.status_code == status
+    assert response.json()["detail"] == {"code": code}
+    assert mark.await_count == (1 if status == 401 else 0)
+
+
+def test_pod_calendar_inventory_can_explain_an_incomplete_grant_without_a_token(
+    calendar_broker,
+) -> None:
+    _, row, issue = calendar_broker
+    row["scope_csv"] = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+    inventory = issue(action="grant")
+    assert inventory.status_code == 200
+    assert inventory.json()["status"] == "needs_reauth"
+    assert not inventory.json()["connected"]
+    assert "accessToken" not in inventory.json()
+    denied = issue(action="access_token")
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["code"] == "SCOPE_NOT_GRANTED"
+
+
+def test_pod_access_token_calendar_list_and_sanitized_unexpected_errors(
+    calendar_broker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, row, issue = calendar_broker
+    row["scope_csv"] = " ".join(service.scopes("calendar", "manage"))
+    denied = issue(action="access_token", level="read_calendar_list")
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["code"] == "calendar_list_permission_required"
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("sensitive-db-secret-detail")
+
+    monkeypatch.setattr(service, "_decrypt", unavailable)
+    resp_err = issue(action="access_token", level="manage")
     assert resp_err.status_code == 503
     assert resp_err.json()["detail"] == {"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"}
     assert "sensitive-db-secret-detail" not in resp_err.text
