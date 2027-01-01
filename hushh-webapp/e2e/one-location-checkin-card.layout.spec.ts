@@ -184,7 +184,7 @@ test("uses local Back and keeps optional work in focused sheets", async ({ page 
   await page.getByRole("button", { name: "Join circle", exact: true }).click();
   await expect(page.getByText(/You'll join Family after setup/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Find contacts" }).click();
+  await page.getByRole("button", { name: "Sync contacts" }).click();
   await page.getByRole("button", { name: "Check my contacts" }).click();
   await expect(page.getByText("No eligible contacts matched.")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -220,8 +220,8 @@ test("keeps actions reachable in a short landscape or zoomed viewport", async ({
   await page.getByRole("button", { name: "Save & continue" }).click();
   await expect(page.getByRole("heading", { name: "Build your circle" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open One Location" })).toBeInViewport({ ratio: 1 });
-  await page.getByRole("button", { name: "Find contacts" }).scrollIntoViewIfNeeded();
-  await page.getByRole("button", { name: "Find contacts" }).click();
+  await page.getByRole("button", { name: "Sync contacts" }).scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "Sync contacts" }).click();
   await expect(page.getByRole("button", { name: "Check my contacts" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
 });
