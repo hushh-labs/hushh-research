@@ -65597,14 +65597,10 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [
-      "actions:profile.reset_account"
-    ],
+    "changed": [],
     "compatible": [],
-    "deprecated": [
-      "actions:profile.reset_account"
-    ],
-    "from_revision": "6436c61d797dd76b",
+    "deprecated": [],
+    "from_revision": null,
     "migrated": [],
     "removed": []
   },
