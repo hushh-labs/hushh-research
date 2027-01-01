@@ -15,7 +15,14 @@ import {
   type AppStreamProgressItem,
 } from "@/components/app-ui/stream-progress-panel";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
-import { AgentStructuredExperienceView, AgentTurnSurface, type InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
+import {
+  AgentStructuredExperienceView,
+  AgentTurnSurface,
+  isLiveBrowserTaskSurface,
+  type InformationRequestSubmissionReceipt,
+} from "@/components/agent/agent-structured-experience";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { isVisibleConnectorReadReceipt } from "@/components/agent/connector-read-receipt";
 import type {
   AgentStructuredExperience,
   AgentStructuredExperienceWithPresentation,
@@ -27,7 +34,7 @@ import {
 } from "@/lib/agent/drive-batch-progress";
 import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import type { AgentChatToolEvent, AgentSource } from "@/lib/services/agent-chat-client";
-import type { A2uiSurface, A2uiSurfaces } from "@/lib/a2ui/surface-store";
+import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { Activity, AccountProfileIcon, ConnectedSystemsAgentIcon, ConsentAgentIcon, FinanceAgentIcon, Globe, LocationAgentIcon, MemoryAgentIcon, WalletAgentIcon } from "@/components/icons";
@@ -523,23 +530,22 @@ export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
   "one.vault_login_share.v1",
 ]);
 
-function isLiveBrowserTaskSurface(surface: A2uiSurface): boolean {
-  const root = surface.components.get("root");
-  if (root?.component !== "SurfaceCard" || root.children.length !== 1) return false;
-  const frame = surface.components.get(root.children[0]!);
-  return frame?.component === "LivePreviewFrame" && Boolean(frame.taskId);
+function isVisibleStructuredExperience(experience: AgentStructuredExperience): boolean {
+  if (experience.type === "one.connector_read.v1") {
+    return isVisibleConnectorReadReceipt(experience);
+  }
+  return true;
 }
 
 function DeferredStructuredCardsLoading({ count }: { count: number }) {
   const label = count > 1 ? "Preparing interactive views" : "Preparing interactive view";
   return (
     <div
-      role="status"
-      aria-live="polite"
+      aria-busy="true"
       data-testid="agent-deferred-card-loading"
-      className="mt-1 rounded-2xl border border-foreground/[0.08] bg-foreground/[0.02] px-4 py-3 dark:border-white/[0.09] dark:bg-white/[0.025]"
+      className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} mt-1 px-4 py-3`}
     >
-      <div className="flex items-center gap-2 text-one-caption font-medium text-muted-foreground">
+      <div className="flex items-center gap-2 text-one-caption font-medium text-foreground">
         <span
           aria-hidden="true"
           className="inline-block size-1.5 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
@@ -547,8 +553,8 @@ function DeferredStructuredCardsLoading({ count }: { count: number }) {
         <span>{label}</span>
       </div>
       <div aria-hidden="true" className="mt-2.5 space-y-2">
-        <div className="h-3 w-2/5 rounded-full bg-foreground/[0.06] motion-safe:animate-pulse dark:bg-white/[0.08]" />
-        <div className="h-3 w-4/5 rounded-full bg-foreground/[0.05] motion-safe:animate-pulse dark:bg-white/[0.06]" />
+        <div className="h-3 w-2/5 rounded-full bg-foreground/[0.08] motion-safe:animate-pulse dark:bg-white/[0.1]" />
+        <div className="h-3 w-4/5 rounded-full bg-foreground/[0.06] motion-safe:animate-pulse dark:bg-white/[0.08]" />
       </div>
     </div>
   );
@@ -789,21 +795,39 @@ export function AgentTurnStreamPanel({
     isStreaming && !textSettled &&
     combinedProgressItems.length === 0 &&
     hasResponseText;
-  const hasCards = experienceItems.length > 0 || dedupedNativeSurfaces.length > 0;
-  const hasLiveBrowserPreview =
-    dedupedNativeSurfaces.some(([, surface]) => isLiveBrowserTaskSurface(surface)) ||
-    experienceItems.some(
-      ({ experience }) =>
-        experience.type === "one.a2ui_surface.v1" && isLiveBrowserTaskSurface(experience.surface),
-    );
-  const deferAfterStructuredCards = Boolean(
-    isStreaming && !isError && leadsIntoConsentCard && hasCards && !hasLiveBrowserPreview,
-  );
+  const shouldDeferAfterCards = Boolean(isStreaming && !isError && leadsIntoConsentCard);
+  const immediateNativeSurfaces = shouldDeferAfterCards
+    ? dedupedNativeSurfaces.filter(([, surface]) => isLiveBrowserTaskSurface(surface))
+    : dedupedNativeSurfaces;
+  const deferredNativeSurfacesCount = shouldDeferAfterCards
+    ? dedupedNativeSurfaces.length - immediateNativeSurfaces.length
+    : 0;
+  const immediateExperienceItems = shouldDeferAfterCards
+    ? experienceItems.filter(
+        ({ experience }) =>
+          experience.type === "one.a2ui_surface.v1" && isLiveBrowserTaskSurface(experience.surface),
+      )
+    : experienceItems;
+  const deferredVisibleExperienceCount = shouldDeferAfterCards
+    ? experienceItems.filter(
+        ({ experience }) =>
+          !(experience.type === "one.a2ui_surface.v1" && isLiveBrowserTaskSurface(experience.surface)) &&
+          isVisibleStructuredExperience(experience),
+      ).length
+    : 0;
+  const deferredVisibleCardCount = deferredNativeSurfacesCount + deferredVisibleExperienceCount;
+  const hasImmediateVisibleCards =
+    immediateNativeSurfaces.length > 0 ||
+    immediateExperienceItems.some(({ experience }) => isVisibleStructuredExperience(experience));
   const hasVisibleResponse = hasResponseText || Boolean(response);
-  const pendingIndicator =
-    hasCards && !deferAfterStructuredCards
-      ? null
-      : <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
+  const showDeferredLoadingCard = deferredVisibleCardCount > 0 && hasVisibleResponse;
+  const hasStructuredContent =
+    immediateNativeSurfaces.length > 0 ||
+    immediateExperienceItems.length > 0 ||
+    showDeferredLoadingCard;
+  const pendingIndicator = hasImmediateVisibleCards
+    ? null
+    : <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
 
   return (
     <AppStreamPanel
@@ -830,54 +854,49 @@ export function AgentTurnStreamPanel({
       responseText={responseText}
       response={response}
       structuredContent={
-        hasCards ? (
-          deferAfterStructuredCards ? (
-            hasVisibleResponse ? (
-              <DeferredStructuredCardsLoading
-                count={dedupedNativeSurfaces.length + experienceItems.length}
-              />
-            ) : null
-          ) : (
-            <div className="space-y-3">
-              {dedupedNativeSurfaces.map(([id, surface]) => (
-                <AgentTurnSurface key={id} surfaceId={id} surface={surface}
-                  allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
-                  financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
-                    ? JSON.stringify([nativeFinanceActionMessageId, id]) : undefined}
-                  onConfirmFinanceAnalysis={nativeFinanceActionMessageId && !isStreaming && !isError
-                    ? onConfirmFinanceAnalysis : undefined}
-                  onSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
-                  onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
-                  onBridgeReady={onA2uiBridgeReady ? (bridge) => onA2uiBridgeReady(id, bridge) : undefined}
-                  portfolioConversationId={allowNativePortfolioRead && !isError ? conversationId ?? undefined : undefined} />
-              ))}
-              {experienceItems.map(({ id, experience }) => {
-                const scopedCompilation = experience.type === "one.connector_read.v1" &&
-                  experience.connector === "drive" && experience.ownerCompileQuery &&
-                  experience.ownerCompileWindow && driveCompilation?.sourceKey ===
-                    driveOwnerCompileKey(experience.ownerCompileQuery, experience.ownerCompileWindow)
-                  ? driveCompilation : undefined;
-                return <AgentStructuredExperienceView
-                  key={id}
-                  experience={experience}
-                  conversationId={conversationId}
-                  allowPortfolioUpload={!isStreaming && !isError}
-                  allowFinancePreviewStart={allowFinancePreviewStart && !isStreaming && !isError}
-                  onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
-                  onOpenConnections={onOpenConnections}
-                  allowConnectorAction={activeConnectorActionId === undefined || id === activeConnectorActionId}
-                  onInformationRequestSubmitted={onInformationRequestSubmitted
-                    ? (receipt) => onInformationRequestSubmitted(id, receipt) : undefined}
-                  onCompileDriveNotes={onCompileDriveNotes}
-                  onDownloadDriveNotes={scopedCompilation ? onDownloadDriveNotes : undefined}
-                  driveCompilation={scopedCompilation}
-                  onMailQuickAction={id === liveMailActionId ? onMailQuickAction : undefined}
-                  onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
-                  onA2uiSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
-                />;
-              })}
-            </div>
-          )
+        hasStructuredContent ? (
+          <div className="space-y-3">
+            {immediateNativeSurfaces.map(([id, surface]) => (
+              <AgentTurnSurface key={id} surfaceId={id} surface={surface}
+                allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
+                financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
+                  ? JSON.stringify([nativeFinanceActionMessageId, id]) : undefined}
+                onConfirmFinanceAnalysis={nativeFinanceActionMessageId && !isStreaming && !isError
+                  ? onConfirmFinanceAnalysis : undefined}
+                onSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
+                onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                onBridgeReady={onA2uiBridgeReady ? (bridge) => onA2uiBridgeReady(id, bridge) : undefined}
+                portfolioConversationId={allowNativePortfolioRead && !isError ? conversationId ?? undefined : undefined} />
+            ))}
+            {immediateExperienceItems.map(({ id, experience }) => {
+              const scopedCompilation = experience.type === "one.connector_read.v1" &&
+                experience.connector === "drive" && experience.ownerCompileQuery &&
+                experience.ownerCompileWindow && driveCompilation?.sourceKey ===
+                  driveOwnerCompileKey(experience.ownerCompileQuery, experience.ownerCompileWindow)
+                ? driveCompilation : undefined;
+              return <AgentStructuredExperienceView
+                key={id}
+                experience={experience}
+                conversationId={conversationId}
+                allowPortfolioUpload={!isStreaming && !isError}
+                allowFinancePreviewStart={allowFinancePreviewStart && !isStreaming && !isError}
+                onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
+                onOpenConnections={onOpenConnections}
+                allowConnectorAction={activeConnectorActionId === undefined || id === activeConnectorActionId}
+                onInformationRequestSubmitted={onInformationRequestSubmitted
+                  ? (receipt) => onInformationRequestSubmitted(id, receipt) : undefined}
+                onCompileDriveNotes={onCompileDriveNotes}
+                onDownloadDriveNotes={scopedCompilation ? onDownloadDriveNotes : undefined}
+                driveCompilation={scopedCompilation}
+                onMailQuickAction={id === liveMailActionId ? onMailQuickAction : undefined}
+                onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                onA2uiSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
+              />;
+            })}
+            {showDeferredLoadingCard ? (
+              <DeferredStructuredCardsLoading count={deferredVisibleCardCount} />
+            ) : null}
+          </div>
         ) : null
       }
       responsePendingLabel={pendingTrailingAction ? (
