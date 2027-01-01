@@ -55,6 +55,7 @@ test("an answer streams in, with whole tool calls at the end", { skip }, () =>
       finishReason: "tool_calls",
       reportedModel: "small",
       toolCalls: [{ id: "a", name: "save", argumentsJson: '{"x":1}' }],
+      timing: { readTokens: 8, readMs: 40, cachedTokens: 90, writtenTokens: 5, writeMs: 50 },
     });
     assert.deepEqual(seen, ["starting graphics", "ready graphics"]);
   }),

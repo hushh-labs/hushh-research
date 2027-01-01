@@ -106,7 +106,7 @@ describe("contact invitation batches", () => {
     };
     await expectKeyboardOffset();
     rerender(
-      <OnboardingOptionSheet open title="Find contacts" onClose={vi.fn()}>
+      <OnboardingOptionSheet open title="Sync contacts" onClose={vi.fn()}>
         <input aria-label="Search contacts" />
       </OnboardingOptionSheet>,
     );

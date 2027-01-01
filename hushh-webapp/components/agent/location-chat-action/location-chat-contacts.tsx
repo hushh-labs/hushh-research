@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useId, useLayoutEffect, useRef } from "react";
+import { ContactsBookIcon } from "@/components/icons";
 import { CardTitle } from "@/components/app-ui/typography";
 import { SurfaceCard, SurfaceCardContent, SurfaceCardHeader } from "@/components/app-ui/surfaces";
 import { ContactDiscoverabilityConsentDialog } from "@/components/connections/contact-discoverability-consent-dialog";
@@ -78,7 +79,7 @@ function ContactDiscovery({ ownerId, onBack, onChanged }: Props) {
   return (
     <SurfaceCard role="region" aria-labelledby={titleId} className="w-full min-w-0">
       <SurfaceCardHeader className="flex items-center justify-between gap-3 space-y-0">
-        <CardTitle as="h3" id={titleId}>Find contacts or invite someone</CardTitle>
+        <CardTitle as="h3" id={titleId}>Sync contacts or invite someone</CardTitle>
         <Button size="sm" variant="outline" onClick={onBack}>Done</Button>
       </SurfaceCardHeader>
       <SurfaceCardContent className="space-y-3" aria-busy={sync.syncing || undefined}>
@@ -88,7 +89,8 @@ function ContactDiscovery({ ownerId, onBack, onChanged }: Props) {
         {sync.signal.error ? <p role="alert" className="text-sm text-destructive">{sync.signal.error}</p> : null}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={!authUser || !sync.available || sync.syncing} onClick={() => void sync.sync()}>
-            {sync.googleFallback ? "Find Google contacts" : "Find contacts"}
+            <ContactsBookIcon aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
+            {sync.googleFallback ? "Sync Google contacts" : "Sync contacts"}
           </Button>
           <Button size="sm" variant="outline" disabled={!authUser || sync.syncing} onClick={() => void sync.invite()}>
             Invite to Hushh

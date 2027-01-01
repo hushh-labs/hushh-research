@@ -10,6 +10,7 @@ import { InitialContactsOnboardingService } from "@/lib/services/initial-contact
 import { hasEnterpriseSsoCallbackParams, isEnterpriseSsoEnabled } from "@/lib/auth/enterprise-sso";
 import { DesktopSignIn } from "@/components/onboarding/desktop-sign-in";
 import { desktopAccount } from "@/lib/desktop/account";
+import { localPageOf } from "@/lib/desktop/local-pages";
 import { preloadGoogleSignupAuth } from "@/lib/auth/google-signup-token";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
@@ -414,8 +415,11 @@ export function AuthStep({
   }, [providerBusy, redirectPath, router]);
 
   const handleBack = useCallback(() => {
-    void returnToWelcome();
-  }, [returnToWelcome]);
+    // The desktop app has pages without an account. An agent's own page has none: its parent is the Dashboard.
+    if (desktop && redirectPath && !providerBusy)
+      router.replace(localPageOf(redirectPath.split("?")[0]!) ? redirectPath : ROUTES.ONE_HOME);
+    else void returnToWelcome();
+  }, [desktop, providerBusy, redirectPath, returnToWelcome, router]);
 
   const resolveAndNavigate = useCallback(
     async (
