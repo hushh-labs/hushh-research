@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiService } from "@/lib/services/api-service";
 import {
-  PrivateMailCustodyUpgradeRequiredError,
+  PrivateMailCustodyUpgradeRequiredError, privateGoogleStatus, notifyPrivateGoogleConnectorChanged,
   confirmPrivateGoogleAction, disconnectPrivateGoogleAccount, privateGoogleAccounts, privateMailAccounts,
 } from "@/lib/services/private-google-connections";
 
@@ -55,6 +55,31 @@ describe("owner Google account inventory", () => {
     expect((upgradeError as PrivateMailCustodyUpgradeRequiredError).accounts).toMatchObject([hub]);
     serve(local);
     expect(await privateMailAccounts()).toMatchObject([local]);
+  });
+
+  it("keeps a revoked Calendar grant out of both caches when earlier reads settle last", async () => {
+    const request = vi.mocked(ApiService.ownerPodRequest);
+    let finishAccounts!: (response: Response) => void;
+    let finishStatus!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>(resolve => { finishAccounts = resolve; }));
+    request.mockReturnValueOnce(new Promise<Response>(resolve => { finishStatus = resolve; }));
+    const accounts = privateGoogleAccounts("calendar");
+    const status = privateGoogleStatus("calendar");
+
+    notifyPrivateGoogleConnectorChanged("calendar");
+    serve();
+    request.mockResolvedValueOnce(Response.json({ connectorId: "calendar", status: "absent" }));
+    await expect(privateGoogleAccounts("calendar")).resolves.toEqual([]);
+    await expect(privateGoogleStatus("calendar")).resolves.toMatchObject({ status: "absent" });
+
+    finishAccounts(Response.json({ accounts: [local] }));
+    finishStatus(Response.json({ ...local, connectorId: "calendar" }));
+    await Promise.all([accounts, status]);
+    const cached = { cacheTtlMs: 15_000 };
+    await expect(privateGoogleAccounts("calendar", undefined, cached)).resolves.toEqual([]);
+    await expect(privateGoogleStatus("calendar", undefined, cached)).resolves.toMatchObject({
+      status: "absent", capabilities: { read: false, manage: false },
+    });
   });
 
   it("uses plain human-readable error copy without internal jargon when Calendar confirm fails", async () => {

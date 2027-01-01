@@ -28,7 +28,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   request.mockImplementation(async (route, init) => Response.json(init.method === "GET"
     ? { connectorId: route.split("/").at(-1), browserClientId: id, status: "absent" }
-    : { status: "connected" }));
+    : { connectorId: route.split("/").at(-1), status: "connected" }));
   prepare.mockImplementation(async () => Response.json({ status: "ready", transition: { id: "gct_" + "a".repeat(32), nonce: "b".repeat(43) } }));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });

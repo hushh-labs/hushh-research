@@ -135,6 +135,49 @@ describe("google native connect", () => {
     expect(ownerPodRequest.mock.calls[0][1].method).toBe('GET');
   });
 
+  it.each(["gmail", undefined])("refuses a Calendar sign-in receipt with connectorId %s", async (connectorId) => {
+    const changed = vi.fn();
+    window.addEventListener("one:private-google-connector-changed", changed);
+    try {
+      ownerPodRequest
+        .mockResolvedValueOnce(Response.json({ connectorId: "calendar", status: "absent" }))
+        .mockResolvedValueOnce(Response.json({ connectorId, status: "connected" }));
+      const outcome = await connectGoogleConnector("calendar", {
+        platform: "ios", vaultOwnerCapability: CAPABILITY,
+        openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
+      });
+      expect(outcome).toMatchObject({ ok: false, code: "SIGN_IN_INCOMPLETE" });
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("one:private-google-connector-changed", changed);
+    }
+  });
+
+  it("distinguishes an actual Google sign-in from a duplicate account recheck", async () => {
+    const changed = vi.fn();
+    window.addEventListener('one:private-google-connector-changed', changed);
+    try {
+      const connected = { connectorId: "calendar", status: "connected" };
+      ownerPodRequest
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json({ code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json(connected));
+      const add = () => connectGoogleConnector("calendar", {
+        platform: "ios", vaultOwnerCapability: CAPABILITY, mailAccount: { mode: "add" },
+        openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
+      });
+      await expect(add()).resolves.toMatchObject({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED" });
+      await expect(add()).resolves.toMatchObject({ ok: true });
+      expect(changed.mock.calls.map(([event]) => event.detail)).toEqual([
+        { connector: "calendar", reason: "recheck" },
+        { connector: "calendar", reason: "changed", signedIn: true },
+      ]);
+    } finally {
+      window.removeEventListener('one:private-google-connector-changed', changed);
+    }
+  });
+
   it("makes an RFC 7636 S256 pair", async () => {
     const { verifier, challenge } = await createPkce();
     expect(verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);

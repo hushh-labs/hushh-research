@@ -138,6 +138,8 @@ export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = 'one:private-google-connector-ch
 export type PrivateGoogleConnectorChangedDetail = {
   connector: GoogleConnector;
   reason: 'changed' | 'recheck';
+  /** Only the Pod's verified sign-in response may resume a waiting conversation. */
+  signedIn?: true;
 };
 
 /** Read failures ask for verification. Completed grant mutations invalidate immediately. */
@@ -149,13 +151,14 @@ export function notifyMailGrantsChanged(reason: 'changed' | 'recheck' = 'changed
 /** Immediate cross-surface invalidation across Chat cards, status caches, and Connectors panels. */
 export function notifyPrivateGoogleConnectorChanged(
   connector: GoogleConnector,
-  reason: 'changed' | 'recheck' = 'changed',
+  change: 'changed' | 'recheck' | 'signed_in' = 'changed',
 ) {
+  const reason = change === 'signed_in' ? 'changed' : change;
   invalidatePrivateGoogleConnectionCache(connector);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent<PrivateGoogleConnectorChangedDetail>(PRIVATE_GOOGLE_CONNECTOR_CHANGED, {
-        detail: { connector, reason },
+        detail: change === 'signed_in' ? { connector, reason, signedIn: true } : { connector, reason },
       }),
     );
   }
@@ -275,11 +278,13 @@ export async function privateGoogleAccounts(
       return { ...details, credentialId: id,
         ...(connector === 'gmail' && { receiptSyncAvailable: connected && item.receiptSyncAvailable === true }) };
     });
-    if (connectionCacheScope(connector) === key) {
+    return parsed;
+  })().then(parsed => {
+    if (accountsInFlight.get(key) === fetchPromise && connectionCacheScope(connector) === key) {
       accountsCache.set(key, { value: parsed, expiresAt: Date.now() + PRIVATE_GOOGLE_READ_TTL_MS });
     }
     return parsed;
-  })().finally(() => {
+  }).finally(() => {
     if (accountsInFlight.get(key) === fetchPromise) accountsInFlight.delete(key);
   });
   accountsInFlight.set(key, fetchPromise);
@@ -366,11 +371,13 @@ export async function privateGoogleStatus(
       ...(connector === 'calendar' && connected && typeof value.accountEmail === 'string' && /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(value.accountEmail)
         ? { accountEmail: value.accountEmail } : {}),
     };
-    if (connectionCacheScope(connector) === key) {
+    return parsed;
+  })().then(parsed => {
+    if (statusInFlight.get(key) === fetchPromise && connectionCacheScope(connector) === key) {
       statusCache.set(key, { value: parsed, expiresAt: Date.now() + PRIVATE_GOOGLE_READ_TTL_MS });
     }
     return parsed;
-  })().finally(() => {
+  }).finally(() => {
     if (statusInFlight.get(key) === fetchPromise) statusInFlight.delete(key);
   });
   statusInFlight.set(key, fetchPromise);

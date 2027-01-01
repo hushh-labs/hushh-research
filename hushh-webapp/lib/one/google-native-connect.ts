@@ -242,7 +242,14 @@ export async function sendConnectorCredentialToAgent(
     };
   }
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  if (response.ok && body?.status === "connected") return { ok: true, status: "connected", ...(typeof body.accountId === 'string' && /^[a-f0-9]{32}$/.test(body.accountId) ? { accountId: body.accountId } : {}), ...(body.legacyCleanup === 'unconfirmed' ? { legacyCleanup: 'unconfirmed' as const } : {}) };
+  if (response.ok && body?.status === "connected") {
+    if (body.connectorId !== connector) return { ok: false, code: "SIGN_IN_INCOMPLETE" };
+    return {
+      ok: true, status: "connected",
+      ...(typeof body.accountId === 'string' && /^[a-f0-9]{32}$/.test(body.accountId) ? { accountId: body.accountId } : {}),
+      ...(body.legacyCleanup === 'unconfirmed' ? { legacyCleanup: 'unconfirmed' as const } : {}),
+    };
+  }
   if (body?.code === "MAIL_ACCOUNT_ALREADY_CONNECTED" && typeof body.accountId === "string" && /^[a-f0-9]{32}$/.test(body.accountId)) {
     return { ok: false, code: body.code, accountId: body.accountId };
   }
@@ -401,7 +408,7 @@ export async function connectGoogleConnector(
     }, firebaseUid, operationIsCurrent, allowNativePrincipalFallback);
     if (!operationIsCurrent()) return { ok: false, code: changedCode() };
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
-      notifyPrivateGoogleConnectorChanged(connector);
+      notifyPrivateGoogleConnectorChanged(connector, delivered.ok ? 'signed_in' : 'recheck');
     }
     return delivered;
   }
