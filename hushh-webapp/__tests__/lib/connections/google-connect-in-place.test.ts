@@ -390,6 +390,20 @@ describe("connectCalendarInPlace", () => {
     window.localStorage.clear();
   });
 
+  it.each([
+    ["DEVICE_UNSUPPORTED", "app_update_required", "Update the app"],
+    ["AGENT_NEEDS_UPDATE", "agent_update_required", "Update your private agent"],
+  ] as const)("explains %s without treating a refused review as a grant", async (code, expected, instruction) => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: false, code });
+    const outcome = await connectCalendarInPlace({ owner, accessLevel: "manage" }).result;
+    expect(outcome).toBe(expected);
+    expect(inPlaceConnectCopy("calendar", expected)).toContain(instruction);
+    expect(inPlaceConnectCopy("gmail_read", expected)).toContain(instruction);
+    expect(mocks.calendarStatus).not.toHaveBeenCalled();
+    expect(mocks.calendarStartConnect).not.toHaveBeenCalled();
+  });
+
   it("reports a blocked private Calendar retry without checking for a grant", async () => {
     placement.mockResolvedValue(true);
     mocks.privateConnect.mockResolvedValue({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });

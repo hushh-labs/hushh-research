@@ -76,7 +76,7 @@ import {
   waitForCuratedPopup,
   type CuratedPopupAttempt,
 } from "@/lib/profile/curated-connector-popup";
-import { connectCalendarInPlace } from "@/lib/connections/google-connect-in-place";
+import { connectCalendarInPlace, googleUpdateNotice } from "@/lib/connections/google-connect-in-place";
 import { assertOAuthReturnOrigin, OAUTH_WINDOW_BLOCKED_COPY } from "@/lib/connections/oauth-window";
 import {
   ExternalConnectorService,
@@ -1839,6 +1839,11 @@ function OwnerConnectorsPanel({
       if (outcome === "connected") {
         calendar.refresh();
         void gmail.refreshStatus({ force: true, reconcile: false });
+      }
+      const update = googleUpdateNotice(outcome);
+      if (update) {
+        setCalendarMessage(update);
+        return;
       }
       setCalendarMessage(
         outcome === "window_blocked"

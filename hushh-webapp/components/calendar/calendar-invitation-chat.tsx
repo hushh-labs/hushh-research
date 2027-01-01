@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import calendarPresentation from "./calendar-presentation.module.css";
-import { connectCalendarInPlace, connectGmailInPlace, type InPlaceConnectOwner, type ConnectControls } from "@/lib/connections/google-connect-in-place";
+import { connectCalendarInPlace, connectGmailInPlace, googleUpdateNotice, type InPlaceConnectOwner, type ConnectControls } from "@/lib/connections/google-connect-in-place";
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { GoogleCalendarService, type CalendarAttendanceResult } from "@/lib/services/google-calendar-service";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
@@ -62,7 +62,11 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
         binding.current.ownerId === ownerId && binding.current.accountId === accountId && binding.current.capability === capability && isVaultSessionEpochCurrent(epoch) };
     const attempt = kind === "calendar" ? connectCalendarInPlace({ ...controls, accountId, accessLevel: "manage", includeCalendarList: true, includeMeetingFiles: true }) : connectGmailInPlace({ ...controls, purpose: "send", presentation: "calendar" });
     setConnectAttempt({ ownerId, accountId, capability });
-    void attempt.result.then(result => { if (controls.isCurrent()) { if (result === "connected") setRevision(value => value + 1); else if (result !== "stale") morphyToast.error("Access was not updated. You can try again.", { className: calendarPresentation.toast }); } }).finally(() => { if (controls.isCurrent()) setConnectAttempt(null); });
+    void attempt.result.then(result => {
+      if (!controls.isCurrent() || result === "stale") return;
+      if (result === "connected") setRevision(value => value + 1);
+      else morphyToast.error(googleUpdateNotice(result) ?? "Access was not updated. You can try again.", { className: calendarPresentation.toast });
+    }).finally(() => { if (controls.isCurrent()) setConnectAttempt(null); });
   };
   const scope = {
     className: `${calendarPresentation.scope} space-y-3`,

@@ -710,6 +710,8 @@ import {
 import {
   connectCalendarInPlace,
   connectGmailInPlace,
+  googleUpdateNotice,
+  googleUpdateRequired,
   inPlaceConnectCopy,
 } from "@/lib/connections/google-connect-in-place";
 import { useInPlaceConnect } from "@/lib/connections/use-in-place-connect";
@@ -6126,6 +6128,8 @@ export function AgentChatWorkspace({
               if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
                 return "phone_handoff" as const;
               }
+              const update = googleUpdateRequired(outcome.code);
+              if (update) return update;
               if (outcome.code === "GOOGLE_POPUP_BLOCKED") return "window_blocked" as const;
               if (outcome.code === "SIGN_IN_CANCELLED") return "not_connected" as const;
               return "failed" as const;
@@ -6140,7 +6144,10 @@ export function AgentChatWorkspace({
           setSpecialistBusy(false);
           if (cancelled || !isCurrent()) return;
           const label = getConnectorAdapter(provider).label;
-          if (outcome === "connected") {
+          const update = googleUpdateNotice(outcome);
+          if (update) {
+            toast.info(update);
+          } else if (outcome === "connected") {
             const latestAssistant = messagesRef.current.findLast(
               (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
             );
