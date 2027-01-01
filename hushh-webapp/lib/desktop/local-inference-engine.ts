@@ -34,6 +34,18 @@ export interface LocalChatStreamChunk {
   toolCalls?: Array<{ id: string; name: string; argumentsJson: string }>;
   finishReason?: string;
   reportedModel?: string;
+  /** What the engine measured, with the last chunk. */
+  timing?: LocalEngineTiming;
+}
+
+export interface LocalEngineTiming {
+  readTokens: number;
+  readMs: number;
+  /** Still known from the request before, so not read again. */
+  cachedTokens: number;
+  /** Includes the model's thoughts. */
+  writtenTokens: number;
+  writeMs: number;
 }
 
 export interface LocalChatRequest {
