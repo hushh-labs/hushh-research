@@ -322,6 +322,19 @@ async def test_a_name_that_could_carry_an_instruction_never_becomes_a_button(cha
     assert all("location" not in label for label in buttons(result))
 
 
+async def test_open_times_do_not_erase_a_connections_outage(chat, monkeypatch):
+    """People lookup can fail independently of a successful owner availability read."""
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.person_lookup.active_connections", AsyncMock(return_value=None)
+    )
+    result = await chat.times("can I meet Ari on friday", "Ari")
+    assert result["status"] == "ok" and result["openings"]
+    assert result["people"][0]["unavailable"] == ["connections"]
+    assert "connections couldn't be checked" in result["message"]
+    assert "offer to try again" in result["next_step"]
+    chat.service.attendee_freebusy.assert_not_awaited()
+
+
 async def test_the_first_one_never_books_from_a_list_made_for_someone_else(chat):
     # Cy is for another meeting, as the real reader says.
     chat.reader.people["and cy the same evening"] = []

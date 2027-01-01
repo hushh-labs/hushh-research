@@ -68,9 +68,16 @@ def settled_people(context: Any, owner: str) -> dict[str, dict[str, Any]]:
     }
 
 
-def reach(context: Any, owner: str, names: list[str]) -> dict[str, Any]:
+def reach(
+    context: Any, owner: str, names: list[str], *, relationship: bool = False
+) -> dict[str, Any]:
     """The owner's limits and own sources, as the arguments ``lookup_people`` takes."""
     scope = search_scope(context)
+    settled = settled_people(context, owner)
+    if relationship or scope in {"connections", "mutuals"}:
+        # An address used for a meeting or draft establishes a recipient only.
+        # Connection choices are checked against the current roster in lookup_people.
+        settled = {key: one for key, one in settled.items() if one["connection"]}
     named = set(owner_named(context, names))
     typed = context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
     conversation = str(context.state.get("hussh:conversation_id") or "").strip()
@@ -83,7 +90,7 @@ def reach(context: Any, owner: str, names: list[str]) -> dict[str, Any]:
         "mutuals_only": scope == "mutuals",
         # Someone who asked to keep to their connections did not ask for old meetings either.
         "history": history if named and scope in {"anywhere", "no_directory"} else None,
-        "settled": settled_people(context, owner),
+        "settled": settled,
         "chat": chat_digest(conversation) if typed and conversation else "",
     }
 

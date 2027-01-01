@@ -7,7 +7,7 @@ import base64
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -180,6 +180,58 @@ async def test_one_person_gets_a_card_with_public_facts_only(chat, ask):
     # The model reads names and public hints. No account, address or reference reaches it.
     assert result["profile_card"]["shown_for"] == ["Menasri Vale"]
     assert not private(result)
+
+
+@pytest.mark.parametrize("route", ["question", "connect", "share"])
+async def test_an_invited_guest_is_not_proof_of_an_active_connection(chat, route):
+    """A task address must not suppress a verified Connect card or reach the model."""
+    from hushh_mcp.one_adk.people_context import remember_person
+
+    remember_person(chat.context("meet Menasri"), "owner", "Menasri", "guest@private.example")
+    if route == "share":
+        result = await people_offers.offer_connection(
+            chat.context("share with Menasri"),
+            "owner",
+            "Menasri",
+            {"status": "connection_required"},
+        )
+    else:
+        text = "give connect to Menasri" if route == "connect" else "is Menasri connected?"
+        result = await action_tools.list_my_connections(
+            chat.context(text), query="Menasri", request_connection=route == "connect"
+        )
+    assert result["people"][0]["status"] == "discoverable_unconnected"
+    assert cards(chat)["people"][0]["name"] == "Menasri Vale"
+    assert not private(result)
+
+
+@pytest.mark.parametrize("available", [True, False])
+async def test_availability_preserves_whether_the_owner_can_see_a_card(
+    chat, monkeypatch, available
+):
+    """The availability tool must distinguish a sealed card from a failed card."""
+    from hushh_mcp.agents.calendar import tools
+
+    if not available:
+        monkeypatch.setattr(
+            pod_command_reads, "seal_connect_person", Mock(side_effect=ConnectRefError("no key"))
+        )
+    chat.service.freebusy = AsyncMock(return_value={"busy": []})
+    monkeypatch.setattr(tools, "_read_service", AsyncMock(return_value=(chat.service, "default")))
+    result = await tools.calendar_availability(
+        chat.context("can I meet Menasri at 5?"),
+        start_at="2099-11-06T17:00:00Z",
+        end_at="2099-11-06T17:30:00Z",
+        attendee_names=["Menasri"],
+    )
+    assert result["status"] == "ok" and result["busy"] == []
+    assert not private(result)
+    if available:
+        assert result["profile_card"]["shown_for"] == ["Menasri Vale"]
+        assert cards(chat)["resume"] is True
+    else:
+        assert result["no_card_for"]["names"] == ["Menasri Vale"] and "profile_card" not in result
+    chat.service.propose.assert_not_awaited()
 
 
 async def test_a_card_that_could_not_be_made_is_never_claimed(chat, monkeypatch):

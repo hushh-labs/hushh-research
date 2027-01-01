@@ -391,8 +391,11 @@ async def lookup_people(
     if not wanted:
         return []
     held = {name: (settled or {}).get(normalize_spoken_name(name)) for name in wanted}
-    if rows is _UNREAD and not all(one and not one["connection"] for one in held.values()):
-        rows = await active_connections(owner)
+    if rows is _UNREAD:
+        # Owner-supplied task recipients need no roster. A previously connected
+        # person, on the other hand, must still be an active connection.
+        needs_roster = any(not one or one["connection"] for one in held.values())
+        rows = await active_connections(owner) if needs_roster else []
     connected = {str(row.get("email") or "").casefold() for row in rows or () if row}
     kept = {
         name: PersonLookup(
@@ -401,6 +404,7 @@ async def lookup_people(
             matched_name=one["name"],
             address=one["email"],
             origin="" if one["connection"] else THIS_CHAT,
+            searched=(CONNECTIONS,) if one["connection"] else (THIS_CHAT,),
         )
         for name, one in held.items()
         if one and (not one["connection"] or one["email"].casefold() in connected)

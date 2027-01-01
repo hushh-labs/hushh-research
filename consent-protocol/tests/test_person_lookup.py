@@ -89,6 +89,24 @@ async def test_similar_missing_and_unavailable_are_three_different_answers(world
     assert unknown.searched == ("connections",) and not unknown.unchecked
 
 
+async def test_only_saved_task_addresses_need_no_roster_and_do_not_claim_it(monkeypatch):
+    """A settled recipient is reusable for this task without rereading connections."""
+    roster = AsyncMock()
+    monkeypatch.setattr(person_lookup, "active_connections", roster)
+    held = {"ankit": {"name": "Ankit", "email": "ankit@example.com", "connection": False}}
+    [found] = await person_lookup.lookup_people(OWNER, ["Ankit"], settled=held)
+    assert found.address == held["ankit"]["email"]
+    assert found.public()["searched"] == [person_lookup.THIS_CHAT]
+    roster.assert_not_awaited()
+
+    # A settled connection still needs a live check and cannot survive revocation.
+    held["ankit"]["connection"] = True
+    roster.return_value = []
+    [gone] = await person_lookup.lookup_people(OWNER, ["Ankit"], settled=held)
+    assert gone.status == "not_found" and gone.address is None
+    roster.assert_awaited_once_with(OWNER)
+
+
 async def test_a_name_the_owner_did_not_say_never_leaves_the_roster(world):
     [person] = await person_lookup.lookup_people(OWNER, ["Dev"], directory_names=[])
     assert person.status == "not_found" and person.searched == ("connections",)
@@ -579,6 +597,18 @@ async def test_a_connection_is_never_replaced_by_an_old_address(world, past):
     past.side_effect = lambda *_a: PAST_ARI
     [ari] = await _look(_said("email Ari"), "Ari")
     assert (ari.status, ari.address, ari.history) == ("matched_unique", "ari@example.com", ())
+    past.assert_not_awaited()
+
+
+async def test_a_connections_limit_overrides_an_older_recipient_address(world, past):
+    """An earlier task cannot expand the owner's new limit on available sources."""
+    from hushh_mcp.one_adk.people_context import remember_person
+
+    context = _said("find Lani, only in my connections")
+    remember_person(context, OWNER, "Lani", "lani@example.com")
+    [lani] = await _look(context, "Lani")
+    assert lani.address is None and lani.searched == (person_lookup.CONNECTIONS,)
+    world.assert_not_called()
     past.assert_not_awaited()
 
 

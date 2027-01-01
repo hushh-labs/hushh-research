@@ -3100,7 +3100,7 @@ async def _connection_query_people(
         if "@" not in name
     ]
     people = await lookup_people(
-        user_id, names, rows=connections, **reach(tool_context, user_id, names)
+        user_id, names, rows=connections, **reach(tool_context, user_id, names, relationship=True)
     )
     from hushh_mcp.one_adk.address_review import offer
 

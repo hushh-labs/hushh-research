@@ -386,7 +386,7 @@ async def offer_connection(
     if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return result
     typed = [*owner_named(context, [name, asked]), name][0]
-    look = reach(context, owner, [typed])
+    look = reach(context, owner, [typed], relationship=True)
     people = await lookup_people(owner, [typed], **{**look, "history": None})
     if typed != name:
         full = normalize_spoken_name(name)
