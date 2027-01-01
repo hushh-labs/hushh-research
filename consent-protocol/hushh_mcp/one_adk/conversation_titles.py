@@ -29,6 +29,20 @@ _WORD_SEPARATORS = str.maketrans({"'": " ", "’": " ", "-": " "})
 _retry_after: OrderedDict[str, float] = OrderedDict()
 
 
+def _has_disallowed_number_run(word: str) -> bool:
+    if len(word) == 4 and word.isascii() and word.isdigit() and 2000 <= int(word) <= 2099:
+        return False
+    run = 0
+    for ch in word:
+        if "0" <= ch <= "9":
+            run += 1
+            if run >= 4:
+                return True
+        else:
+            run = 0
+    return False
+
+
 class ConversationTitle(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     ref: str
@@ -52,6 +66,8 @@ class ConversationTitle(BaseModel):
             parts = word.translate(_WORD_SEPARATORS).split(" ")
             if not parts or not all(part.isascii() and part.isalnum() for part in parts):
                 raise ValueError("Title must be a plain phrase of two to six words")
+            if _has_disallowed_number_run(word):
+                raise ValueError("Title must not contain numeric codes or identifiers")
         if clean_title_input(value) != value:
             raise ValueError("Title must not contain private identifiers or secrets")
         return value

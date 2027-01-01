@@ -378,7 +378,7 @@ subagents:
       Use only the conversation's subject. Never include names, addresses,
       organizations specific to the person, account details, identifiers,
       exact times, tokens, credentials, or other private facts.
-      Prefer three short words. Every non-null title must have three to six
+      Prefer two or three short words. Every non-null title must have two to six
       space-separated words and at most 32 characters including spaces.
       Use readable capitalization. Omit quotes, markdown and ending punctuation.
       Paraphrase. Never repeat a user phrase verbatim or finish a cut-off phrase.

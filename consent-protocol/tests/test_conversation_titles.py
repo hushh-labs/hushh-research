@@ -785,3 +785,36 @@ async def test_turn_one_title_commits_even_when_turn_two_starts_mid_generation(
     assert _session_title(reloaded) == "Austin Weekend Itinerary"
     assert any(event.id == "message-2-user" for event in reloaded.events)
     notified.assert_called_once_with("owner", "chat")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "OTP 482913 from HDFC",
+        "Card ending 4242",
+        "Door code 4821",
+        "PAN ABCDE1234F details",
+        "Salary 250000 offer",
+        "Flight UA1234 update",
+        "Code-2026 notes",
+        "Archive 1999 records",
+    ],
+)
+def test_rejects_four_or_more_digit_runs_except_plain_years(title):
+    with pytest.raises(ValidationError):
+        titles.ConversationTitle(ref="c0", title=title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Tax Plan 2026",
+        "Q3 budget review",
+        "401k Rollover Plan",
+        "R2-D2 toy",
+        "Goals for 2099",
+    ],
+)
+def test_allows_plain_years_and_short_numeric_labels(title):
+    parsed = titles.ConversationTitle(ref="c0", title=title)
+    assert parsed.title == title
