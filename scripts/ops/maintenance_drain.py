@@ -199,6 +199,10 @@ def _instances(plan, deadline, since):
     return True
 
 
+# The Drive worker keeps one idle connection for about 15 minutes after its last job.
+CLIENT_GRACE = 1200
+
+
 def _wait(seconds, plan=None):
     if type(seconds) is not int or not 60 < seconds <= 7200:
         raise SystemExit("Invalid reviewed drain deadline")
@@ -225,7 +229,7 @@ def _wait(seconds, plan=None):
                     zero_since = None
                 elif zero_since is None:
                     zero_since = time.monotonic()
-                elif time.monotonic() - zero_since >= 180:
+                elif time.monotonic() - zero_since >= CLIENT_GRACE:
                     counts = _psql(CLIENT_STATES, _remaining(deadline))
                     total, idle, in_tx = map(int, counts.strip().split("|"))
                     if total:
