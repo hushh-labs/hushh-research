@@ -245,13 +245,10 @@ the runbooks are the source of truth where this document still disagrees.
 **Source correction, 2026-10-06.** Without placement or setup intent the owner is `unplaced`; Shared needs
 explicit owner choice. Direct setup and credential writes require the exact pod
 wall/owner binding and a local app-role session. Native Google uses public-client
-PKCE; web/QR carries intent only. The legacy-to-private transition now confirms
-project/account-wide old-grant revocation before fresh native authorization and
-requires current pod transition admission before redemption. Affected caches are
-dropped and exact credential IDs/generations refreshed; only `invalid_grant`
-retires an old grant. Provider outages block fresh redemption; timestamps do not
-prove grant loss. Source wiring is implemented; live provider/native acceptance
-remains unproved.
+PKCE; web/QR carries intent only. For the current Google migration order, see
+[Google connectors](../../product/principles/private-agent-requirements.md#owner-direct-setup-and-google-connectors--qualified-source-status).
+The agent verifies the new sign-in before saving it. Cancellation leaves the
+existing connection in place.
 Gmail delivery uses the OAuth-project topic and owner notification-project direct
 OIDC subscription/DLQ; Azure needs an explicit Google notification adapter. The
 existing owner-operation checkpoint and parked migration 956 remain conditional
