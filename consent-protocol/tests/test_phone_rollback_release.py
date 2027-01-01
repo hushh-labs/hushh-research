@@ -154,6 +154,37 @@ def test_forged_plan_evidence_refuses_before_qualification_output(release_plan, 
     assert not args.github_output.exists()
 
 
+@pytest.mark.parametrize("lookalike", [False, True])
+def test_closed_window_notice_keeps_recovery_and_a_lookalike_stops_it(release_plan, lookalike):
+    state = release_plan
+    state.args.enable_recovery = "true"
+    assert state.plan.prepare(state.args)["recovery_enabled"] is True
+    account = "app" if lookalike else "maintenance-notice-prod"
+    # The notice is created after prepare and still exists when verify runs.
+    state.readers.append(
+        {
+            "metadata": {
+                "name": "consent-protocol-notice-42",
+                "labels": {"maintenance-notice": "42"},
+            },
+            "spec": {
+                "serviceAccountName": f"{account}@hushh-pda.iam.gserviceaccount.com",
+                "containers": [
+                    {
+                        "image": "gcr.io/hushh-pda/maintenance-responder@sha256:" + "7" * 64,
+                        "env": [{"name": "MAINTENANCE_TARGET", "value": "production"}],
+                    }
+                ],
+            },
+        }
+    )
+    if lookalike:
+        with pytest.raises(ValueError, match="preparation_evidence_mismatch"):
+            state.plan.verify(_verify_args(state))
+    else:
+        assert state.plan.verify(_verify_args(state))["qualification"] == "passed"
+
+
 def test_reader_stage_regression_blocks_prepared_enable_before_output(release_plan):
     state = release_plan
     state.args.enable_recovery = "true"
