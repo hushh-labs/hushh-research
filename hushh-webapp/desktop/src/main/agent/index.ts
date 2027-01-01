@@ -75,7 +75,6 @@ const NOTICES: Partial<Record<LocalNotice, string>> = {
 export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalModels) {
   const folder = path.join(app.getPath("userData"), "vault");
   let running: UtilityProcess | null = null;
-  let server: number | null = null;
   let locking: Promise<void> | null = null;
   let lastId = 0;
   const vault = { unlocked: false };
@@ -168,7 +167,6 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalMod
     });
     agent.on("exit", () => {
       running = null;
-      server = null;
       vault.unlocked = false;
       abortAgentStreams();
       for (const call of waiting.values()) call.reject(new Error("AGENT_STOPPED"));
@@ -203,17 +201,6 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalMod
     });
   }
 
-  /** The model server goes first: left to end by itself, it crashes on a Mac. */
-  function end(agent: UtilityProcess) {
-    try {
-      if (server) process.kill(server, "SIGKILL");
-    } catch {
-      // It has already ended.
-    }
-    server = null;
-    agent.kill();
-  }
-
   function lock() {
     const agent = running;
     if (!agent) return locking ?? modelHost.releaseForVaultLock();
@@ -222,7 +209,7 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalMod
       const ended = new Promise((resolve) => agent.once("exit", resolve));
       const late = new Promise((resolve) => setTimeout(resolve, LOCK_LIMIT));
       await Promise.race([send(agent, "vault:lock", []).catch(() => {}), late]);
-      end(agent);
+      agent.kill();
       await ended;
       await modelHost.releaseForVaultLock();
       locking = null;
@@ -250,7 +237,7 @@ export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalMod
   );
   desktop.onQuit(() => {
     abortAgentStreams();
-    if (running) end(running);
+    running?.kill();
   });
   return vault;
 }

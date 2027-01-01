@@ -28,8 +28,6 @@ export interface LocalEngineOptions {
   /** Where llama-server is. */
   engineDir: string;
   onStatus?: (status: LocalEngineStatus) => void;
-  /** The running server's process, or null once it has ended. */
-  onServer?: (pid: number | null) => void;
 }
 
 interface Running {
@@ -217,9 +215,7 @@ export class LocalEngine implements LocalInferenceEngine {
       () => this.running === running && this.tell("ready"),
       () => {},
     );
-    this.options.onServer?.(server.pid);
     void server.closed.then(() => {
-      if (!this.running || this.running === running) this.options.onServer?.(null);
       if (this.running !== running) return;
       this.running = null;
       this.tell("failed");
