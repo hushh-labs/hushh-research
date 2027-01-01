@@ -20,6 +20,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Loader2, MapPinCheck, UserRound } from "@/components/icons";
 
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
+import {
+  connectPersonName,
+  formatPhoneLastFourHint,
+  hasHumanPersonName,
+} from "@/lib/connections/person-label";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
@@ -518,6 +523,16 @@ export function CheckInFlow({
                 {allRecipients.map((recipient) => {
                   const ready = isSosShareReadyRecipient(recipient);
                   const checked = recipient.userId === selectedUserId;
+                  const label = connectPersonName(recipient, "One member");
+                  const unnamedHint = !hasHumanPersonName(recipient)
+                    ? formatPhoneLastFourHint(recipient.maskedPhone)
+                    : null;
+                  const subtitle = [
+                    unnamedHint,
+                    !ready ? "Needs to open One" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                   return (
                     <li key={recipient.userId}>
                       <PersonSelectionSurface
@@ -535,7 +550,7 @@ export function CheckInFlow({
                       >
                         <ConnectionPersonAvatar
                           userId={recipient.userId}
-                          label={recipient.displayName}
+                          label={label}
                           photoUrl={recipient.photoUrl}
                           verified={recipient.isRia}
                           fromContacts={recipient.connectedFromContacts}
@@ -544,11 +559,11 @@ export function CheckInFlow({
                         />
                         <span className="min-w-0 flex-1">
                           <span className="ui-text-row-label-emphasized block break-words">
-                            {recipient.displayName}
+                            {label}
                           </span>
-                          {!ready ? (
+                          {subtitle ? (
                             <span className={cn(MUTED_TEXT, "block")}>
-                              Location receiving unavailable
+                              {subtitle}
                             </span>
                           ) : null}
                         </span>
@@ -563,8 +578,8 @@ export function CheckInFlow({
             )}
             {selectedNotReady ? (
               <p className={MUTED_TEXT}>
-                {selectedNotReady.displayName} can&apos;t receive a check-in
-                yet.
+                {connectPersonName(selectedNotReady, "One member")} needs to open
+                One before receiving a check-in.
               </p>
             ) : null}
           </div>

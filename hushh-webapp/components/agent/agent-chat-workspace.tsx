@@ -668,6 +668,8 @@ import { buildPendingEmailDraftContext, type PendingEmailDraftContext } from "@/
 import {
   attachPodChatLiveStream,
   busyRetryDelayMs,
+  findRemoteQuestion,
+  holdMirrorUpdates,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
@@ -761,7 +763,6 @@ import { FCM_MESSAGE_EVENT } from "@/lib/notifications";
 import {
   ConsentCenterService,
 } from "@/lib/services/consent-center-service";
-import { ConnectionsService } from "@/lib/services/connections-service";
 import { FeedService } from "@/lib/services/feed-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { ApiService } from "@/lib/services/api-service";
@@ -833,8 +834,10 @@ import {
 import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import {
   createSettledCalendarProposalSurface,
+  dispatchTypedMailSendSettlement,
   formatCalendarConfirmationMessage,
   isPendingCalendarProposalSurface,
+  isPendingMailProposalSurface,
   normalizeValidatedCalendarProposalId,
 } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurface } from "@/lib/a2ui/surface-store";
@@ -1402,9 +1405,9 @@ const headerScrollCompactionStates = new WeakMap<
   HeaderScrollCompactionState
 >();
 // Leave the portrait controls reachable while the rename or its result is visible.
-// Sonner already supplies 16px on mobile and 24px on desktop above the notice.
+// Sonner supplies 8px on mobile and 12px on desktop above the notice.
 const CHAT_RENAME_NOTICE = [
-  "mt-[104px] md:mt-[142px] !py-0 min-h-[46px]",
+  "mt-[116px] md:mt-[156px] !py-0 min-h-[46px]",
   "[&_[data-action]]:min-h-[44px] [&_[data-action]]:min-w-[44px]",
   "[&_[data-action]]:!rounded-[10px] [&_[data-action]]:!border-[6px] [&_[data-action]]:!border-solid [&_[data-action]]:!border-transparent [&_[data-action]]:!bg-clip-padding",
 ].join(" ");
@@ -2020,6 +2023,9 @@ function isMissingChat(error: unknown): boolean {
 }
 
 const REMOTE_QUESTION_WAIT_MS = [0, 500, 500, 1_000, 2_000, 4_000, 8_000] as const;
+const ANSWERED_QUESTION_WAIT_MS = [0, 250, 500, 1_000, 2_000, 4_000, 8_000] as const;
+/** How long an answer from another device waits for its question, for example while the agent is busy. */
+const REMOTE_QUESTION_HOLD_MS = 5_000;
 const CHAT_RELOAD_ATTEMPTS = 20;
 
 export function AgentChatWorkspace({
@@ -6951,46 +6957,6 @@ export function AgentChatWorkspace({
           });
         };
 
-        const incoming = await ConnectionsService.listRequests({
-          idToken,
-          direction: "incoming",
-        }).catch(() => []);
-        if (cancelled) return;
-        for (const req of Array.isArray(incoming) ? incoming : []) {
-          if (!req?.id || req.status !== "pending") continue;
-          const actor = req.counterpartDisplayName?.trim() || "Someone";
-          const hasScopes = Array.isArray(req.scopes) && req.scopes.length > 0;
-          const reqRecord = req as {
-            createdAt?: string | number | null;
-            requestedAt?: string | number | null;
-            created_at?: string | null;
-          };
-          const reqTs =
-            reqRecord.createdAt ??
-            reqRecord.requestedAt ??
-            reqRecord.created_at ??
-            null;
-          appendStreamItem(
-            {
-              id: `conn:${req.id}`,
-              eventKind: "incoming_connection",
-              actorLabel: actor,
-              actorPhotoUrl: req.counterpartPhotoUrl ?? null,
-              headline: `${actor} wants to connect`,
-              detail:
-                req.message?.trim() ||
-                (hasScopes
-                  ? "Includes an information request to review."
-                  : null),
-              href: `${ROUTES.ONE_FEED}`,
-              requiresScopeReview: hasScopes,
-              status: "pending",
-            },
-            "",
-            reqTs,
-          );
-        }
-
         // The first chat is onboarding. Feed cards wait until it is finished.
         if (chatOnboardingPending) return;
         const feed = await FeedService.list({
@@ -8328,15 +8294,6 @@ export function AgentChatWorkspace({
       );
       if (consent && (!consent.item.status || consent.item.status === "pending")) {
         count += 1;
-        continue;
-      }
-      const stream = getOneStreamEventPayload(msg.specialistDirective ?? null);
-      if (
-        stream &&
-        stream.item.eventKind === "incoming_connection" &&
-        stream.item.status === "pending"
-      ) {
-        count += 1;
       }
     }
     return count;
@@ -8970,7 +8927,7 @@ export function AgentChatWorkspace({
   const hasStartedConversation = messages.some(
     (message) => message.id !== "agent-greeting",
   );
-  // An invite or request arrives by itself, also while history is missing, so it is no sign the chat loaded.
+  // A feed card or request arrives by itself, also while history is missing, so it is no sign the chat loaded.
   const conversationOnScreen = messages.some((message) => message.id !== "agent-greeting" &&
     !getOneStreamEventPayload(message.specialistDirective ?? null) &&
     !getPendingConsentRequestPayload(message.specialistDirective ?? null));
@@ -13435,6 +13392,54 @@ export function AgentChatWorkspace({
                 status: typedSend.status, actionId: typedSend.proposalId,
               });
             }
+            if (typedSend && typedSend.status !== "outcome_unknown") {
+              const rawSendResult = readToolResult(toolEvent);
+              let matchedMailSurface: A2uiSurface | undefined;
+              let matchedMailSurfaceId: string | undefined;
+              for (let idx = messagesRef.current.length - 1; idx >= 0 && !matchedMailSurface; idx -= 1) {
+                const msg = messagesRef.current[idx];
+                if (!msg) continue;
+                if (msg.nativeSurfaces?.size) {
+                  for (const [sid, surf] of msg.nativeSurfaces.entries()) {
+                    if (isPendingMailProposalSurface(surf, typedSend.proposalId)) {
+                      matchedMailSurface = surf;
+                      matchedMailSurfaceId = sid;
+                      break;
+                    }
+                  }
+                }
+                if (!matchedMailSurface && msg.structuredExperiences?.length) {
+                  for (const entry of msg.structuredExperiences) {
+                    if (
+                      entry.experience.type === "one.a2ui_surface.v1" &&
+                      isPendingMailProposalSurface(entry.experience.surface, typedSend.proposalId)
+                    ) {
+                      matchedMailSurface = entry.experience.surface;
+                      matchedMailSurfaceId = entry.experience.surfaceId;
+                      break;
+                    }
+                  }
+                }
+              }
+              dispatchTypedMailSendSettlement({
+                proposalId: typedSend.proposalId,
+                status: typedSend.status,
+                to:
+                  (typeof rawSendResult?.to === "string" && rawSendResult.to) ||
+                  typedDraft?.live.value?.to ||
+                  undefined,
+                subject:
+                  (typeof rawSendResult?.subject === "string" && rawSendResult.subject) ||
+                  typedDraft?.live.value?.subject ||
+                  undefined,
+                sentAt:
+                  (typeof rawSendResult?.sent_at === "string" && rawSendResult.sent_at) ||
+                  undefined,
+                surface: matchedMailSurface,
+                surfaceId: matchedMailSurfaceId,
+                messageId: assistantMessageId,
+              });
+            }
             const calendarDirective = getCalendarDirectiveFromToolEvent(toolEvent);
             const rawToolName = String(toolEvent.raw?.toolName ?? "");
             if (
@@ -17847,7 +17852,7 @@ export function AgentChatWorkspace({
   }, [getVaultOwnerToken, restoreConversationMessages]);
 
   const attachRemoteLiveTurn = useCallback(
-    (targetConversationId: string) => {
+    (targetConversationId: string, questionIsNew = false) => {
       if (
         !hasChatAccess ||
         isPuppySurface ||
@@ -17876,11 +17881,19 @@ export function AgentChatWorkspace({
         activeMirrorRef.current?.controller === controller;
 
       let bubbleMounted = false;
-      // Looks from the start of the run, because the agent saves the question while it answers.
-      const showRemoteQuestion = async () => {
-        for (const waitMs of REMOTE_QUESTION_WAIT_MS) {
+      let answerStarted = false;
+      let questionFound = false;
+      let releaseAnswer = () => {};
+      // A turn sent from here in the meantime wins, and this one is loaded after it.
+      const answerReleased = new Promise<void>((resolve) => { releaseAnswer = resolve; })
+        .then(() => !isLocalTurnBusyRef.current);
+      if (!questionIsNew) releaseAnswer();
+      // Looks from the start of the run, and sooner once the answer starts, because the agent
+      // saves the question while it answers.
+      const showRemoteQuestion = async (waits: readonly number[], whileAnswering: boolean) => {
+        for (const waitMs of waits) {
           await new Promise((resolve) => window.setTimeout(resolve, waitMs));
-          if (!isStillMirroring()) return;
+          if (!isStillMirroring() || questionFound || answerStarted !== whileAnswering) return;
           const history = await loadAgentChatConversationHistory({
             userId: ownerId,
             conversationId: targetConversationId,
@@ -17889,13 +17902,17 @@ export function AgentChatWorkspace({
             force: true,
           }).catch(() => []);
           if (!isStillMirroring()) return;
-          const question = storedMessagesToAgentMessages(history).findLast((item) => item.role === "user");
-          const shown = messagesRef.current.findLast((item) => item.role === "user");
-          if (question && question.id !== shown?.id && question.text !== shown?.text) {
+          const saved = storedMessagesToAgentMessages(history);
+          if (findRemoteQuestion(saved, messagesRef.current)) {
             setMessages((current) => {
+              // The chat may have reloaded since, and then it already has the question.
+              const question = findRemoteQuestion(saved, current);
+              if (!question) return current;
               const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
               return current.toSpliced(answerAt < 0 ? current.length : answerAt, 0, question);
             });
+            questionFound = true;
+            releaseAnswer();
             return;
           }
         }
@@ -17946,7 +17963,7 @@ export function AgentChatWorkspace({
         stopActiveTurnRef.current = stopMirror;
       };
 
-      void showRemoteQuestion();
+      void showRemoteQuestion(REMOTE_QUESTION_WAIT_MS, false);
       void (async () => {
         let mirrorHasRenderedAnswer = false;
         const mirrorFinalizationWatchdog = createChatFinalizationWatchdog({
@@ -17981,7 +17998,7 @@ export function AgentChatWorkspace({
             isCurrent: () => isStillMirroring() && (bubbleMounted || !isLocalTurnBusyRef.current),
             signal: controller.signal,
             locationChatReview: locationChatReviewEnabled,
-            handlers: {
+            handlers: holdMirrorUpdates({
               onStart: () => {
                 ensureBubble();
               },
@@ -18137,8 +18154,14 @@ export function AgentChatWorkspace({
                   streamEvents: settleVisibleStreamEvents(message.streamEvents, "error"),
                 }));
               },
-            },
+            }, answerReleased, () => {
+              answerStarted = true;
+              void showRemoteQuestion(ANSWERED_QUESTION_WAIT_MS, true);
+              window.setTimeout(releaseAnswer, REMOTE_QUESTION_HOLD_MS);
+            }),
           });
+          if (!answerStarted) releaseAnswer();
+          await answerReleased;
           if (!isStillMirroring()) return;
           if (bubbleMounted) {
             if (!outcome.completed && !mirrorHasRenderedAnswer) resetResponseOutput();
@@ -18213,7 +18236,7 @@ export function AgentChatWorkspace({
       activeRemoteRunsRef.current.set(event.conversationId, event.transport);
       if (event.conversationId === conversationIdRef.current) {
         if (isLocalTurnBusyRef.current) runsDuringLocalTurnRef.current += 1;
-        attachRemoteLiveTurn(event.conversationId);
+        attachRemoteLiveTurn(event.conversationId, true);
       } else {
         void loadConversationList(true).catch(() => undefined);
         // A new chat is saved a moment after its first run starts.
@@ -20994,50 +21017,6 @@ export function AgentChatWorkspace({
                         router.push(
                           `${ROUTES.CONSENTS}?tab=pending&requestId=${encodeURIComponent(item.id)}&from=${pathname || ROUTES.ONE_HOME}`,
                         );
-                      }}
-                      onOneStreamAccept={async (item) => {
-                        if (!user || !applicationOwnerId || !item.id.startsWith("conn:")) return;
-                        const requestId = item.id.slice("conn:".length);
-                        setSpecialistBusyItemId(item.id);
-                        try {
-                          const idToken = await user.getIdToken();
-                          await ConnectionsService.accept({ idToken, requestId });
-                          CacheSyncService.onConnectionGraphMutated(applicationOwnerId);
-                          updateMessage(message.id, (current) => ({
-                            ...current,
-                            specialistDirective: markOneStreamEventDirectiveStatus(
-                              current.specialistDirective,
-                              item.id,
-                              "accepted",
-                            ),
-                          }));
-                        } catch {
-                          if (item.href) router.push(item.href);
-                        } finally {
-                          setSpecialistBusyItemId(null);
-                        }
-                      }}
-                      onOneStreamDecline={async (item) => {
-                        if (!user || !applicationOwnerId || !item.id.startsWith("conn:")) return;
-                        const requestId = item.id.slice("conn:".length);
-                        setSpecialistBusyItemId(item.id);
-                        try {
-                          const idToken = await user.getIdToken();
-                          await ConnectionsService.reject({ idToken, requestId });
-                          CacheSyncService.onConnectionCapabilityMutated(applicationOwnerId);
-                          updateMessage(message.id, (current) => ({
-                            ...current,
-                            specialistDirective: markOneStreamEventDirectiveStatus(
-                              current.specialistDirective,
-                              item.id,
-                              "declined",
-                            ),
-                          }));
-                        } catch {
-                          if (item.href) router.push(item.href);
-                        } finally {
-                          setSpecialistBusyItemId(null);
-                        }
                       }}
                       onOneStreamOpen={(item) => {
                         updateMessage(message.id, (current) => ({

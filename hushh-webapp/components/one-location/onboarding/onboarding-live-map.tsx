@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MapPinOff } from "@/components/icons";
+import { MapPin, MapPinOff } from "@/components/icons";
 import { useTheme } from "next-themes";
 
 import { googleMapsLocationEmbedUrl } from "@/lib/one-location/maps-urls";
@@ -31,9 +31,16 @@ import { cn } from "@/lib/utils";
  * headline that says "You're on the map." it was a picture of a map the person
  * was not on. A decorative grid is not a fallback; it is a claim.
  */
+function formatCoordinateBadge(lat: number, lng: number): string {
+  const latDirection = lat >= 0 ? "N" : "S";
+  const lngDirection = lng >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(4)}° ${latDirection}, ${Math.abs(lng).toFixed(4)}° ${lngDirection}`;
+}
+
 export function OnboardingLiveMap({
   point,
   emptyLabel = "Map unavailable",
+  showLocationBadges = false,
   className,
 }: {
   point: { lat: number; lng: number } | null;
@@ -43,6 +50,8 @@ export function OnboardingLiveMap({
    * guessing here would put the wrong one on screen.
    */
   emptyLabel?: string;
+  /** Show the red location pin badge plus bottom coordinate and map pills. */
+  showLocationBadges?: boolean;
   className?: string;
 }) {
   const { resolvedTheme } = useTheme();
@@ -178,8 +187,31 @@ export function OnboardingLiveMap({
             className="absolute left-1/2 top-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[color:var(--app-accent)]/20"
             data-onboarding-map-pulse
           />
-          <span className="relative flex h-5 w-5 items-center justify-center rounded-full border-[3px] border-white bg-[color:var(--app-accent)] shadow-[0_6px_18px_rgba(24,57,91,0.35)]" />
+          {showLocationBadges ? (
+            <span className="relative flex flex-col items-center -translate-y-3.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#ef4444] text-white shadow-[0_6px_14px_rgba(239,68,68,0.35)]">
+                <MapPin className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="-mt-1 h-4 w-4 rounded-full border-[2.5px] border-white bg-[color:var(--app-accent)] shadow-[0_4px_12px_rgba(24,57,91,0.35)]" />
+            </span>
+          ) : (
+            <span className="relative flex h-5 w-5 items-center justify-center rounded-full border-[3px] border-white bg-[color:var(--app-accent)] shadow-[0_6px_18px_rgba(24,57,91,0.35)]" />
+          )}
         </span>
+      ) : null}
+
+      {showLocationBadges && hasPoint && lat !== null && lng !== null ? (
+        <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-center justify-between gap-2">
+          <span
+            data-testid="onboarding-live-map-coordinates"
+            className="rounded-md bg-white/92 px-2 py-1 font-mono text-[11px] font-medium leading-none tracking-[0.02em] text-[#1f2937] shadow-[0_1px_4px_rgba(15,23,42,0.14)] backdrop-blur-sm dark:bg-[#161b23]/90 dark:text-[#e5e7eb]"
+          >
+            {formatCoordinateBadge(lat, lng)}
+          </span>
+          <span className="hidden rounded-md bg-white/88 px-2 py-1 text-[11px] font-medium leading-none text-[#4b5563] shadow-[0_1px_4px_rgba(15,23,42,0.12)] backdrop-blur-sm min-[360px]:inline-flex dark:bg-[#161b23]/88 dark:text-[#9ca3af]">
+            One Location Map
+          </span>
+        </div>
       ) : null}
 
       <style>{`

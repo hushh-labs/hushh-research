@@ -15,13 +15,16 @@ if (fault === "memory") {
   process.exit(1);
 }
 
-const event = (delta, finish_reason = null) =>
-  `data: ${JSON.stringify({ model: "small", choices: [{ delta, finish_reason }] })}\n\n`;
+const event = (delta, finish_reason = null, rest = {}) =>
+  `data: ${JSON.stringify({ model: "small", choices: [{ delta, finish_reason }], ...rest })}\n\n`;
+const timings = { prompt_n: 8, prompt_ms: 40, cache_n: 90, predicted_n: 5, predicted_ms: 50 };
 const part = (index, fields) => ({ tool_calls: [{ index, ...fields }] });
 
 const server = createServer((request, response) => {
   if (request.headers.authorization !== `Bearer ${key}`) return response.writeHead(401).end("{}");
   if (onGraphics && fault === "graphics-answer") process.exit(1);
+  response.write(`data: ${JSON.stringify({ choices: [{ delta: {} }], prompt_progress: { total: 9, processed: 3 } })}\n\n`);
+  if (onGraphics && fault === "graphics-read") return setTimeout(() => process.exit(1), 50);
   response.write(event({ reasoning_content: "Hm" }));
   if (fault === "crash") return setTimeout(() => process.exit(1), 50);
   if (fault === "slow") return;
@@ -32,7 +35,7 @@ const server = createServer((request, response) => {
     response.write(text.subarray(middle));
     response.write(event(part(0, { id: "a", function: { name: "save", arguments: '{"x"' } })));
     response.write(event(part(0, { function: { arguments: ":1}" } })));
-    response.end(`${event({}, "tool_calls")}data: [DONE]\n\n`);
+    response.end(`${event({}, "tool_calls", { timings })}data: [DONE]\n\n`);
   }, 20);
 }).listen(0, "127.0.0.1", () => {
   console.error(`listening on http://127.0.0.1:${server.address().port}`);

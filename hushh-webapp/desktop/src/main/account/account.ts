@@ -6,6 +6,7 @@ import { net, powerMonitor } from "electron";
 import type { DesktopSignInResult } from "../../../../lib/desktop/account";
 import type { Desktop } from "../desktop";
 import { BrowserQuestion } from "./ask-browser";
+import type { BrowserAnswer } from "./ask-browser";
 
 const SIGN_IN_PAGE = "/desktop/sign-in";
 const CLIENT_ID = /^[0-9]{4,32}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com$/;
@@ -45,7 +46,12 @@ export function addAccount(desktop: Desktop): Account {
     const answer = await question.ask(SIGN_IN_PAGE, {});
     if (!answer) return { cancelled: true };
     desktop.show();
-    return { customToken: await exchange(answer.code, answer.verifier) };
+    try {
+      return { customToken: await exchange(answer) };
+    } catch (error) {
+      if (answer.signal.aborted) return { cancelled: true };
+      throw error;
+    }
   });
   desktop.answer("account:google-code", async (clientId, scopes) => {
     if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) throw new Error("Unknown client");
@@ -57,16 +63,17 @@ export function addAccount(desktop: Desktop): Account {
   return account;
 }
 
-async function exchange(code: string, verifier: string): Promise<string> {
+async function exchange({ code, verifier, signal }: BrowserAnswer): Promise<string> {
   const response = await net.fetch(`${ONE_SITE}/api/auth/desktop/exchange`, {
     method: "POST",
     credentials: "omit",
     redirect: "error",
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ code, code_verifier: verifier }),
   });
   const body = await response.json().catch(() => null);
+  signal.throwIfAborted();
   if (!response.ok || typeof body?.custom_token !== "string")
     throw new Error(body?.detail?.message || "Sign-in did not finish. Try again.");
   return body.custom_token;

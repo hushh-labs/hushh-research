@@ -2,21 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
+import type { Session } from "electron";
 import path from "node:path";
 
 import { addAccount } from "./account/account";
 import { addReturns } from "./account/returns";
 import { answerApi, limitRequests } from "./account/cloud";
 import { addAgent } from "./agent";
+import { addBank } from "./bank";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
+import { addLocation } from "./location";
 import { addModels } from "./models";
+import { addNotifications } from "./notifications";
 import { registerPageScheme, servePages } from "./pages";
+import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
-import { lastPlace, rememberPlace } from "./window-place";
-import { keepOnOne, limitPermissions, recover } from "./window-rules";
+import { addVoice } from "./voice";
+import { lastPlace, measureShift, rememberPlace } from "./window-place";
+import { keepOnOne, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
 /** Many Linux desktops have no tray, so a hidden window could not be found again. */
@@ -30,13 +36,17 @@ const icon = packaged("play-store-icon-512.png", "../assets/android/play-store-i
 const desktop = new Desktop();
 const account = addAccount(desktop);
 const returns = addReturns(desktop);
+let notifications: ReturnType<typeof addNotifications>;
 let tray: Tray; // A tray that is garbage collected disappears.
 let quitting = false;
 
 app.enableSandbox();
+// Without it, Linux has no voices for reading aloud.
+if (process.platform === "linux") app.commandLine.appendSwitch("enable-speech-dispatcher");
 registerPageScheme();
 app.on("web-contents-created", (_event, contents) => {
-  keepOnOne(contents, returns.leave);
+  // A bank's window has a session and rules of its own.
+  if (contents.session === session.defaultSession) keepOnOne(contents, returns.leave);
   addContextMenu(contents);
 });
 
@@ -51,7 +61,8 @@ function start() {
   app.on("window-all-closed", () => app.quit());
 
   void app.whenReady().then(() => {
-    limitPermissions(session.defaultSession);
+    addLocation(desktop, limitPermissions(desktop, session.defaultSession));
+    if (process.platform !== "darwin") turnOffSpelling(session.defaultSession);
     limitRequests(session.defaultSession, account);
     servePages(pages, (request) => answerApi(account, request));
     addParts();
@@ -60,11 +71,19 @@ function start() {
   });
 }
 
+/** Chromium fetches its dictionary from Google, even with spelling off in the window. The Mac has its own. */
+function turnOffSpelling(pages: Session) {
+  pages.setSpellCheckerLanguages([]);
+  pages.setSpellCheckerEnabled(false);
+}
+
 /** Each part of the app plugs into `desktop`, one line each. */
 function addParts() {
   addKeyring(desktop);
-  const vault = addAgent(desktop, addModels(desktop));
+  addBank(desktop);
+  const vault = addAgent(desktop, addModels(desktop), addVoice(desktop));
   addProfile(desktop, vault);
+  notifications = addNotifications(desktop, account, icon);
 }
 
 function openWindow() {
@@ -80,9 +99,11 @@ function openWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e10" : "#f2f2f7",
     webPreferences: buildHardenedWebPreferences(path.join(root, "out/preload.cjs")),
   });
+  measureShift(window, place);
   if (maximized) window.maximize();
   desktop.window = window;
   recover(window);
+  notifications.watch(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   window.on("close", (event) => {
     rememberPlace(window);

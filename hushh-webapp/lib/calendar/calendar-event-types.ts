@@ -43,6 +43,8 @@ export type CalendarEventSummary = {
   ical_uid?: string | null;
   /** Provider id of the recurring series this occurrence belongs to. */
   recurring_event_id?: string | null;
+  /** This server can answer more than one date of it. Absent from an older one, which answers one date. */
+  series_reply?: boolean;
   original_start_time?: CalendarEventTime;
   /** Dim this copy: the owner declined ("self"), or the one other person in a 1-to-1 did ("only_guest"). */
   decline_view?: { kind: "self" | "only_guest"; email: string; display_name: string | null; comment: string | null } | null;

@@ -3,6 +3,8 @@ import { ApiService } from "@/lib/services/api-service";
 import {
   attachPodChatLiveStream,
   busyRetryDelayMs,
+  findRemoteQuestion,
+  holdMirrorUpdates,
   POD_EVENTS_SILENT_MS,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
@@ -340,5 +342,33 @@ describe("pod-chat-live-mirror", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("takes this device's own question for the saved one, but not the next equal one", () => {
+    const ask = (id: string, text: string) => ({ id, role: "user", text });
+    const answer = { id: "a1", role: "assistant", text: "ok" };
+    const shown = [ask("local", "yes"), answer];
+    expect(findRemoteQuestion([ask("m1", "yes"), answer], shown)).toBeUndefined();
+    expect(findRemoteQuestion([ask("m1", "yes"), answer, ask("m3", "yes")], shown)?.id).toBe("m3");
+    expect(findRemoteQuestion([ask("m1", "yes"), answer, ask("m3", "no")], shown)?.id).toBe("m3");
+    expect(findRemoteQuestion([ask("m1", "yes")], [])?.id).toBe("m1");
+  });
+
+  it.each([true, false])("keeps updates back, then passes them on in order: %s", async (wanted) => {
+    const seen: string[] = [];
+    const onStart = vi.fn();
+    let release!: (wanted: boolean) => void;
+    const updates = holdMirrorUpdates(
+      { onStart: () => seen.push("start"), onText: (text) => seen.push(text) },
+      new Promise((resolve) => { release = resolve; }),
+      onStart,
+    );
+    updates.onStart?.();
+    updates.onText("Half");
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(seen).toEqual([]);
+    release(wanted);
+    await Promise.resolve();
+    expect(seen).toEqual(wanted ? ["start", "Half"] : []);
   });
 });

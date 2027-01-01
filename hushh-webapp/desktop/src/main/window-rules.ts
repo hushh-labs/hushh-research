@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { dialog, shell } from "electron";
-import type { BrowserWindow, Session, WebContents } from "electron";
+import type { BrowserWindow, WebContents } from "electron";
 
 import {
   DEFAULT_LOCAL_APP_ORIGIN,
@@ -10,7 +10,6 @@ import {
   isSafeToOpenOutside,
 } from "./security-policy.mjs";
 
-const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 const POPUP = { width: 520, height: 720, autoHideMenuBar: true };
 const CRASHES_ALLOWED = 3;
 const CRASHES_COUNT_FOR = 60_000;
@@ -33,8 +32,13 @@ export function keepOnOne(
 ) {
   const stay = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
     if (isOne(event.url)) return;
+    // The security policy names the few sites that may show a frame, such as a map.
+    if (!event.isMainFrame && event.url.startsWith("https:")) return;
     event.preventDefault();
-    if (event.isMainFrame && !leave(contents, event.url)) openOutside(event.url);
+    if (!event.isMainFrame || leave(contents, event.url)) return;
+    openOutside(event.url);
+    // The empty window One opened for this page has nothing left to show.
+    if (contents.getURL() === "about:blank") contents.close();
   };
   contents.on("will-frame-navigate", stay);
   contents.on("will-redirect", stay);
@@ -46,13 +50,6 @@ export function keepOnOne(
     openOutside(url);
     return { action: "deny" };
   });
-}
-
-export function limitPermissions(session: Session) {
-  session.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
-  session.setPermissionRequestHandler((_contents, permission, answer) =>
-    answer(ALLOWED_PERMISSIONS.has(permission)),
-  );
 }
 
 /** Brings a crashed or frozen window back, and asks once it keeps happening. */

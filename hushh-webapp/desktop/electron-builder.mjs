@@ -35,7 +35,19 @@ const config = {
   publish: null,
   electronFuses,
   icon: "../ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
-  mac: { target: ["dmg"], identity: "-", category: "public.app-category.productivity" },
+  mac: {
+    target: ["dmg"],
+    identity: "-",
+    category: "public.app-category.productivity",
+    entitlements: "mac-entitlements.plist",
+    entitlementsInherit: "mac-entitlements.plist",
+    extendInfo: {
+      NSMicrophoneUsageDescription: "One uses the microphone when you talk with it or make a call.",
+      NSCameraUsageDescription: "One uses the camera for video calls and to scan cards.",
+      NSLocationWhenInUseUsageDescription:
+        "One uses where you are to show your map and to share it with people you choose.",
+    },
+  },
   win: { target: ["nsis"] },
   linux: {
     target: ["AppImage", "deb"],

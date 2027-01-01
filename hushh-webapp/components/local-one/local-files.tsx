@@ -15,7 +15,7 @@ import {
 import type { FilesMediaPreviewTarget } from "@/components/files/files-media-preview-sheet";
 import { ArrowLeft, ChevronRight, FileText, FolderLock, MoreHorizontal, Search, Upload } from "@/components/icons";
 import { LocalMoveDialog } from "@/components/local-one/local-move-dialog";
-import { LocalPageHeader, type LocalPageProps } from "@/components/local-one/local-page";
+import { type FilesTab, LocalPageHeader, type LocalPageProps } from "@/components/local-one/local-page";
 import { LocalPersonalFiles } from "@/components/local-one/local-personal-files";
 import { isPicture, readAttachment, readPicture } from "@/components/local-one/read-attachment";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,7 @@ const CARD =
 
 /** The web's Files, kept in the vault on this computer, and the files One knows the person by. */
 export function LocalFiles(props: LocalPageProps) {
-  const [tab, setTab] = useState("files");
+  const { filesTab: tab, onFiles } = props;
   const library = window.__HUSHH_DESKTOP__?.library;
   return (
     <>
@@ -49,7 +49,7 @@ export function LocalFiles(props: LocalPageProps) {
             { value: "you", label: "About you", href: ROUTES.ONE_FILES },
           ],
         }}
-        onTab={setTab}
+        onTab={(next) => onFiles(next as FilesTab)}
       />
       {tab === "you" ? (
         <LocalPersonalFiles agent={props.agent} drafts={props.drafts} onDrafts={props.onDrafts} />

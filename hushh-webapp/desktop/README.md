@@ -32,7 +32,7 @@ npm start
 
 `NEXT_PUBLIC_APP_URL` names the One website for signing in and for requests, `https://dev.one.hussh.ai` by default. Set the same one for the pages and for the app.
 
-`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window, the vault and signing in. `npm run dist` makes an unsigned installer for this system.
+`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window, the vault and signing in. `npm run e2e` uses the app like a person does and measures it, by area: see [e2e/README.md](e2e/README.md). `npm run dist` makes an unsigned installer for this system.
 
 ## Where things are
 
@@ -42,7 +42,9 @@ desktop/src/main/     the app's own process
   index.ts            starts the app, and lists its parts
   desktop.ts          `Desktop`, the one object every part gets
   pages.ts            serves One's packaged pages at hussh-app://one.local, with the security policy
-  window-rules.ts     links, permissions, and bringing back a crashed or frozen page
+  window-rules.ts     links, and bringing back a crashed or frozen page
+  permissions.ts      what One's own page may use, such as your location
+  consent.ts          asks the person, and remembers a yes or no
   window-place.ts     remembers where the window was
   context-menu.ts     the right-click menu
   security-policy.mjs the security rules, without Electron
@@ -51,6 +53,10 @@ desktop/src/main/     the app's own process
   models/             hardware check, model download and the model server
   vault/              the key store and encrypted storage
   agent/              One's own work without the internet: tools, cards, files and folders, the Feed and backups
+  bank/               Plaid, in a window of its own that can't reach One or its sign-in
+  location/           where the person is: the Mac's own service, or Chromium's on Windows
+  voice/              the listening model, and turning speech into text
+  notifications/      One's messages and calls, also while the window is hidden
 desktop/src/preload/  what One's pages can see of the app
 ```
 
@@ -87,3 +93,15 @@ Everything is one sealed entry in `one.db`, with a kind and a parent. Removing a
 - **Tested or not:** `node scripts/test-model.mjs model.gguf` runs a model through One's real tools, and its result goes in `harness`. It needs 90 of 100. An entry with `suiteVersion` "none" is untested. People can choose it, but it is never recommended. One that failed is left out. `choose.ts` picks the recommendation from memory, disk and expected speed, and `tests/models.test.mjs` holds it against typical computers.
 - **Signing:** after a change, run `node scripts/sign-test-list.mjs`. That list is for test builds: a release needs one signed with Hussh's own key.
 - **Which engine:** the llama.cpp build and its checksums in `scripts/get-engine.mjs`. To update it, change both and run `npm run check` and a real chat. There is none for Macs with an Intel chip. On Linux it needs `libgomp1`, and `libvulkan1` for the graphics card: the .deb asks for both, the AppImage expects them on the computer.
+
+## Web search
+
+Off until the person picks a service in "Search and voice". The model gets the `web_search` tool only then, and only the search words leave the computer, never the chat. The choice and the keys are in the vault. To add a service, add it to `SERVICES` in `src/main/agent/web-search.ts` and to the sheet.
+
+## Voice
+
+`llama-server` turns speech into text with its own small model, on the processor, and only while someone talks. `lib/desktop/speech-turns.ts` finds the end of a sentence, and `lib/desktop/read-aloud.ts` reads the answer with one of the computer's own voices. Sound is never written to disk or sent.
+
+## Notifications and calls
+
+Web push does not work in Electron. The app registers as platform `desktop` and reads its inbox at `/api/notifications/desktop/inbox` with a credential the page never sees. The server can name a signal address, `DESKTOP_SIGNAL_DATABASE_URL`, that says "look now" without any content. Without one the app looks about every 10 seconds. One's page gets each message first, and a banner or the ring window appears when the page isn't in front. `tests/calls.e2e.mjs` rings the real app from a stand-in server.

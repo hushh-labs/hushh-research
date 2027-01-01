@@ -17,7 +17,7 @@ import json
 import re
 import subprocess
 import sys
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -466,6 +466,8 @@ def service_budget(
     service_doc: dict[str, Any],
     revisions: list[dict[str, Any]],
     database_connection_name: str,
+    *,
+    maintenance_continue_notice: tuple[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     traffic = (service_doc.get("status") or {}).get("traffic")
     if not isinstance(traffic, list) or not traffic:
@@ -517,6 +519,24 @@ def service_budget(
             if not recovery.verified_inert(service_doc, revision):
                 raise BudgetError(f"{name}: inert recovery revision is unverified or routable")
             inert[name] = 1
+    allowed_notice: str | None = None
+    if maintenance_continue_notice is not None and service == "consent-protocol":
+        notice_name, notice_image = maintenance_continue_notice
+        if (
+            notice_name not in inert
+            or not re.fullmatch(
+                r"gcr\.io/hushh-pda/maintenance-responder@sha256:[0-9a-f]{64}",
+                notice_image,
+            )
+            or (by_name[notice_name].get("spec", {}).get("containers") or [{}])[0].get(
+                "image"
+            )
+            != notice_image
+            or by_name[notice_name].get("status", {}).get("imageDigest", notice_image)
+            != notice_image
+        ):
+            raise BudgetError(f"{service}: unverified maintenance_continue notice")
+        allowed_notice = notice_name
     if inert:
         for lane in ("spec", "status"):
             routes = service_doc.get(lane, {}).get("traffic", [])
@@ -533,10 +553,16 @@ def service_budget(
                     if target in inert or status.get("latestCreatedRevisionName") in inert:
                         raise BudgetError(f"{service}: latest route may reach maintenance")
                     target = latest
-                if not isinstance(target, str) or target in inert:
+                if not isinstance(target, str) or (
+                    target in inert and target != allowed_notice
+                ):
                     raise BudgetError(f"{service}: maintenance route is unsafe")
     # A database-free revision cannot fill the rollback slot for an application.
     referenced.update(inert)
+    if allowed_notice is not None:
+        # During maintenance_continue, count every non-inert application revision
+        # (the closed old copy, any failed candidate, and any rollback copy).
+        referenced.update(name for name in by_name if name not in inert)
     unreferenced = [
         rev
         for rev in revisions
@@ -816,6 +842,7 @@ def evaluate(
     inherited_candidate_services: frozenset[str] = frozenset(),
     additional_candidate_services: tuple[str, ...] = (),
     maintenance_profile: str | None = None,
+    maintenance_continue_notice: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     if phase not in CAPACITY_PHASES:
         raise BudgetError(f"unsupported capacity phase: {phase}")
@@ -843,10 +870,17 @@ def evaluate(
     connection_name = (
         f"{config['project']}:{profile['region']}:{config['database_instance']}"
     )
+    retained_fn = (
+        partial(
+            service_budget, maintenance_continue_notice=maintenance_continue_notice
+        )
+        if maintenance_continue_notice is not None
+        else service_budget
+    )
     service_rows = _inventory._scope.service_reservations(
         config, inventory["services"], phase, candidate_services,
         inherited_candidate_services, maintenance, connection_name, non_target_services,
-        retained_budget=service_budget, candidate_budget=candidate_connections,
+        retained_budget=retained_fn, candidate_budget=candidate_connections,
         inherited_budget=inherited_candidate_connections,
     )
     observers = _inventory.observer_rows(inventory, config["project"])
@@ -955,6 +989,21 @@ def main() -> int:
                 if args.inherit_candidate_service is not None
                 else None
             )
+            maintenance_continue_notice = None
+            if args.maintenance_continue_notice or args.maintenance_continue_image:
+                if (
+                    not args.maintenance_continue_notice
+                    or not args.maintenance_continue_image
+                    or args.environment != "production"
+                    or args.phase != "pre-deploy"
+                ):
+                    raise BudgetError(
+                        "maintenance_continue notice requires both notice name and image on production pre-deploy"
+                    )
+                maintenance_continue_notice = (
+                    args.maintenance_continue_notice,
+                    args.maintenance_continue_image,
+                )
             reader = _cli.dev_route_secret_reader(profile, args.environment, _inventory)
             reader_options = {"resolve_secret": reader} if reader is not None else {}
             report = evaluate(
@@ -965,6 +1014,7 @@ def main() -> int:
                 candidate_services=candidate_services,
                 inherited_candidate_services=frozenset(args.inherit_candidate_service or ()),
                 additional_candidate_services=tuple(args.additional_candidate_service),
+                maintenance_continue_notice=maintenance_continue_notice,
             )
     except (OSError, KeyError, TypeError, json.JSONDecodeError, BudgetError) as exc:
         print(f"capacity budget blocked: {exc}", file=sys.stderr)

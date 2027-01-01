@@ -4,6 +4,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 import type { DesktopCalls, DesktopEvents } from "../../../lib/desktop/calls";
+import type { DesktopPageQuestions } from "../../../lib/desktop/notifications";
 import type { DesktopBridge, DesktopPlatform } from "../../../lib/desktop/runtime";
 
 const PLATFORMS: Partial<Record<NodeJS.Platform, DesktopPlatform>> = {
@@ -23,6 +24,25 @@ const on =
     const hear = (_event: unknown, message: DesktopEvents[Name]) => listener(message);
     ipcRenderer.on(name, hear);
     return () => void ipcRenderer.off(name, hear);
+  };
+
+/** The app waits for the listener's answer, true once the page has shown the message. */
+const answers =
+  <Channel extends keyof DesktopPageQuestions>(channel: Channel) =>
+  (listener: (message: DesktopPageQuestions[Channel]["message"]) => boolean) => {
+    const stop = on(`notifications:${channel}`)(({ id, message }) => {
+      let shown = false;
+      try {
+        shown = listener(message) === true;
+      } finally {
+        void call("notifications:shown")(id, shown);
+      }
+    });
+    void call("notifications:listen")(channel, true);
+    return () => {
+      stop();
+      void call("notifications:listen")(channel, false);
+    };
   };
 
 const bridge: Partial<DesktopBridge> = {
@@ -53,6 +73,9 @@ const bridge: Partial<DesktopBridge> = {
     create: call("vault:create"),
     unlock: call("vault:unlock"),
     recover: call("vault:recover"),
+    needsRecoveryKey: call("vault:needs-recovery-key"),
+    renewRecoveryKey: call("vault:renew-recovery-key"),
+    confirmRecoveryKey: call("vault:confirm-recovery-key"),
     lock: call("vault:lock"),
     backUp: call("vault:back-up"),
     lastBackup: call("vault:last-backup"),
@@ -73,6 +96,8 @@ const bridge: Partial<DesktopBridge> = {
     rateReply: call("agent:rate-reply"),
     stop: call("agent:stop"),
     cardAction: call("agent:card-action"),
+    listDrafts: call("agent:list-drafts"),
+    saveDraft: call("agent:save-draft"),
     listFiles: call("agent:list-files"),
     saveFile: call("agent:save-file"),
     listPlans: call("agent:list-plans"),
@@ -80,6 +105,8 @@ const bridge: Partial<DesktopBridge> = {
     removePlan: call("agent:remove-plan"),
     getFeed: call("agent:get-feed"),
     hideFeedCard: call("agent:hide-feed-card"),
+    getWebSearch: call("agent:get-web-search"),
+    setWebSearch: call("agent:set-web-search"),
     onNotice: on("agent:notice"),
     onMessage: on("agent:message"),
   },
@@ -96,7 +123,29 @@ const bridge: Partial<DesktopBridge> = {
     remove: call("library:remove"),
     search: call("library:search"),
   },
+  voice: {
+    getStatus: call("voice:status"),
+    onStatus: on("voice:status"),
+    download: call("voice:download"),
+    cancelDownload: call("voice:cancel-download"),
+    remove: call("voice:remove"),
+    prepare: call("agent:prepare-listening"),
+    transcribe: call("agent:transcribe"),
+  },
   getLocalPrincipalState: call("profile:state"),
   startLocal: call("profile:start"),
+  bank: { connect: call("bank:connect") },
+  location: {
+    access: call("location:access"),
+    change: call("location:change"),
+  },
+  notifications: {
+    prepare: call("notifications:prepare"),
+    start: call("notifications:start"),
+    clear: call("notifications:clear"),
+    clearRead: call("notifications:read"),
+    onPush: answers("push"),
+    onCall: answers("call"),
+  },
 };
 contextBridge.exposeInMainWorld("__HUSHH_DESKTOP__", Object.freeze(bridge));

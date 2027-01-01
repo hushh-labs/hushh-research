@@ -10,6 +10,7 @@ import { RowDescription, RowLabel, SectionLabel } from "@/components/app-ui/typo
 import { ChevronDown } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/hooks/use-auth";
 import {
   ONE_A2UI_CATALOG,
@@ -26,9 +27,11 @@ import {
   buildOpenEndedBrowserPrompt,
   buildOpenEndedOnePrompt,
 } from "@/lib/agent/incoming-request-prompt";
+import { showMemorySaved } from "@/lib/agent/memory-save-receipt";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
+import { rememberManualAnswerInPersonalWiki } from "@/lib/pkm/remember-manual-answer";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   AnswerRequestService,
@@ -261,9 +264,16 @@ function buildFallbackFulfillmentSurface(
   });
 }
 
+const ONE_DIALOG_FULFILLMENT_CARD_CLASSNAME =
+  "w-full min-w-0 max-w-none overflow-hidden rounded-[16px] bg-[color:color-mix(in_oklab,var(--foreground)_5%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)]";
+
+const REDUNDANT_SENDER_TITLE_RE =
+  /^(?:request from|respond to|choose how to fulfill for)\b/i;
+
 function buildClientReleaseSurface(
   request: PendingAnswerRequest,
   blob: OpenEndedVaultBlobRef,
+  options?: { hideSenderHeader?: boolean; paidFlowsEnabled?: boolean },
 ): { id: string; surface: A2uiSurface } | null {
   const requester =
     typeof request?.requesterDisplayName === "string" &&
@@ -271,8 +281,12 @@ function buildClientReleaseSurface(
       ? request.requesterDisplayName.trim()
       : "Your connection";
   const safeRequestId = String(request?.requestId ?? "");
-  const offeredCents = request.agreedAmountCents ?? request.offeredAmountCents ?? 0;
-  const isAgreedPaid = request.negotiationState === "accepted" && offeredCents > 0;
+  const paidFlowsEnabled = options?.paidFlowsEnabled !== false;
+  const offeredCents = paidFlowsEnabled
+    ? (request.agreedAmountCents ?? request.offeredAmountCents ?? 0)
+    : 0;
+  const isAgreedPaid =
+    paidFlowsEnabled && request.negotiationState === "accepted" && offeredCents > 0;
   const effectiveWholeUsd = Math.round(offeredCents / 100);
   return parseA2uiCreateMessage({
     version: "1.0",
@@ -283,12 +297,16 @@ function buildClientReleaseSurface(
         {
           id: "root",
           component: "SurfaceCard",
-          title: `Ready to share with ${requester}`,
+          title: options?.hideSenderHeader
+            ? "Ready to share"
+            : `Ready to share with ${requester}`,
           subtitle:
             "Encrypted on this device. Your copy in Private Files stays safe.",
           capabilityAccent: "consent",
           semanticRole: "success",
-          children: ["doc_tile", "price_field", "actions"],
+          children: paidFlowsEnabled
+            ? ["doc_tile", "price_field", "actions"]
+            : ["doc_tile", "actions"],
         },
         {
           id: "doc_tile",
@@ -297,50 +315,64 @@ function buildClientReleaseSurface(
           subtitle: `${blob.scopeLabel || "Private file"} · ${Math.max(1, Math.round(blob.bytes / 1024))} KB · Verified`,
           badge: "Private file",
         },
-        {
-          id: "price_field",
-          component: "CurrencyField",
-          fieldName: "releasePriceUsd",
-          label: "Price (USD)",
-          description: isAgreedPaid
-            ? `Agreed price: ${formatHusshCoinAmount(offeredCents)}. Confirm to share.`
-            : offeredCents > 0
-              ? `${requester} offered ${formatHusshCoinAmount(offeredCents)}. Confirm, adjust, or set $0 to share free.`
-              : "Set $0 to share free, or enter $1 to $500.",
-          currency: "USD",
-          defaultAmount: Math.round(offeredCents) / 100,
-          min: 0,
-          max: 500,
-        },
+        ...(paidFlowsEnabled
+          ? [
+              {
+                id: "price_field",
+                component: "CurrencyField",
+                fieldName: "releasePriceUsd",
+                label: "Price (USD)",
+                description: isAgreedPaid
+                  ? `Agreed price: ${formatHusshCoinAmount(offeredCents)}. Confirm to share.`
+                  : offeredCents > 0
+                    ? `${requester} offered ${formatHusshCoinAmount(offeredCents)}. Confirm, adjust, or set $0 to share free.`
+                    : "Set $0 to share free, or enter $1 to $500.",
+                currency: "USD",
+                defaultAmount: Math.round(offeredCents) / 100,
+                min: 0,
+                max: 500,
+              },
+            ]
+          : []),
         {
           id: "actions",
           component: "ActionRow",
           align: "end",
-          actions: isAgreedPaid
+          actions: !paidFlowsEnabled
             ? [
                 {
-                  label: `Share for $${effectiveWholeUsd}`,
-                  intent: "release_vault_blob_confirm",
+                  label: "Share for free",
+                  intent: "release_vault_blob_free",
                   variant: "primary",
                   semanticRole: "action",
                   density: "default",
                 },
               ]
-            : [
-                {
-                  label: "Share for free",
-                  intent: "release_vault_blob_free",
-                  variant: "outline",
-                  density: "default",
-                },
-                {
-                  label: "Confirm & release",
-                  intent: "release_vault_blob_confirm",
-                  variant: "primary",
-                  semanticRole: "action",
-                  density: "default",
-                },
-              ],
+            : isAgreedPaid
+              ? [
+                  {
+                    label: `Share for $${effectiveWholeUsd}`,
+                    intent: "release_vault_blob_confirm",
+                    variant: "primary",
+                    semanticRole: "action",
+                    density: "default",
+                  },
+                ]
+              : [
+                  {
+                    label: "Share for free",
+                    intent: "release_vault_blob_free",
+                    variant: "outline",
+                    density: "default",
+                  },
+                  {
+                    label: "Confirm & release",
+                    intent: "release_vault_blob_confirm",
+                    variant: "primary",
+                    semanticRole: "action",
+                    density: "default",
+                  },
+                ],
         },
       ],
       dataModel: { requestId: request.requestId, sha256: blob.sha256 },
@@ -402,6 +434,7 @@ function partitionOwnerSurface(
   parsed: { id: string; surface: A2uiSurface } | null,
   mode: "arrival" | "fulfillment",
   fallbackQuestion?: string | null,
+  options?: { hideSenderHeader?: boolean },
 ): {
   id: string;
   surface: A2uiSurface;
@@ -413,6 +446,7 @@ function partitionOwnerSurface(
   if (!parsed) return null;
   const hoistedIntents =
     mode === "arrival" ? ARRIVAL_HOISTED_INTENTS : FULFILLMENT_HOISTED_INTENTS;
+  const hideSenderHeader = options?.hideSenderHeader === true;
 
   const nextComponents = new Map<string, A2uiComponent>();
   const removedIds = new Set<string>();
@@ -426,9 +460,32 @@ function partitionOwnerSurface(
       removedIds.add(id);
       continue;
     }
-    if (node.component === "SurfaceCard" && typeof node.subtitle === "string") {
-      const cleanedSubtitle = stripRedundantPrivateSubtitlePrefix(node.subtitle);
-      nextComponents.set(id, { ...node, subtitle: cleanedSubtitle });
+    if (hideSenderHeader && (node.component === "PersonBadge" || id === "requester")) {
+      removedIds.add(id);
+      continue;
+    }
+    if (node.component === "SurfaceCard") {
+      const cleanedSubtitle =
+        typeof node.subtitle === "string"
+          ? stripRedundantPrivateSubtitlePrefix(node.subtitle)
+          : node.subtitle;
+      const nextTitle =
+        hideSenderHeader &&
+        typeof node.title === "string" &&
+        REDUNDANT_SENDER_TITLE_RE.test(node.title.trim())
+          ? undefined
+          : node.title;
+      const nextSubtitle =
+        hideSenderHeader &&
+        typeof cleanedSubtitle === "string" &&
+        /inspect your files|reply directly/i.test(cleanedSubtitle)
+          ? undefined
+          : cleanedSubtitle;
+      nextComponents.set(id, {
+        ...node,
+        title: nextTitle,
+        subtitle: nextSubtitle,
+      });
       continue;
     }
     if (node.component === "ActionRow") {
@@ -605,6 +662,7 @@ function CompactActivityReceipt({
   actionLabel,
   onAction,
   grouped = false,
+  fullWidth = false,
 }: {
   eyebrow?: string;
   title: string;
@@ -615,6 +673,7 @@ function CompactActivityReceipt({
   actionLabel?: string;
   onAction?: () => void;
   grouped?: boolean;
+  fullWidth?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const derivedEyebrow = resolveReceiptEyebrow(compactRecord);
@@ -624,6 +683,9 @@ function CompactActivityReceipt({
       : eyebrow;
   const statusKey = String(compactRecord?.status || "").toLowerCase();
   const isSlimClosed = isClosedHistoricalReceipt(compactRecord) && !(actionLabel && onAction);
+  const cardSurfaceClass = fullWidth
+    ? ONE_DIALOG_FULFILLMENT_CARD_CLASSNAME
+    : ONE_CHAT_MUSE_CARD_CLASSNAME;
 
   if (isSlimClosed) {
     const subject = formatSlimReceiptSubject(title);
@@ -636,7 +698,7 @@ function CompactActivityReceipt({
         className={
           grouped
             ? "min-w-0"
-            : `one-card-swap-enter ${ONE_CHAT_MUSE_CARD_CLASSNAME}`
+            : `one-card-swap-enter ${cardSurfaceClass}`
         }
       >
         <button
@@ -705,7 +767,7 @@ function CompactActivityReceipt({
     <div
       data-testid="compact-activity-receipt"
       data-compact-receipt={compactRecord ? JSON.stringify(compactRecord) : undefined}
-      className={`one-card-swap-enter ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
+      className={`one-card-swap-enter ${cardSurfaceClass}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
         <div className="min-w-[min(100%,11.5rem)] flex-1 space-y-0.5">
@@ -1098,6 +1160,8 @@ export function OpenEndedOwnerFulfillmentCard({
   onLaunchBrowserPrompt,
   onAddMonthlyTaskPrompt,
   grouped = false,
+  presentation = "chat",
+  paymentsEnabled,
 }: {
   request: PendingAnswerRequest;
   onEngaged?: (requestId: string) => void;
@@ -1106,12 +1170,49 @@ export function OpenEndedOwnerFulfillmentCard({
   onLaunchBrowserPrompt?: (prompt: string) => boolean | void;
   onAddMonthlyTaskPrompt?: (prompt: string) => void;
   grouped?: boolean;
+  /** "dialog" fills the modal width cleanly and hides duplicate outer sender chrome. */
+  presentation?: "chat" | "dialog";
+  /** Explicit availability override for paid answer flows (`PKM_ANSWER_PAYMENTS_ENABLED`). */
+  paymentsEnabled?: boolean;
 }) {
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
+  const vaultSessionRef = useRef({
+    isVaultUnlocked,
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+  });
+  vaultSessionRef.current = { isVaultUnlocked, userId, vaultKey, vaultOwnerToken };
+  const isDialog = presentation === "dialog";
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const initialSettled = useMemo(() => buildInitialSettledReceipt(request), [request]);
   const cachedEngagement = ENGAGED_REQUEST_STATE_CACHE.get(request.requestId);
+  const [fetchedPaymentsEnabled, setFetchedPaymentsEnabled] = useState<boolean | null>(
+    typeof paymentsEnabled === "boolean" ? paymentsEnabled : null,
+  );
+  useEffect(() => {
+    if (typeof paymentsEnabled === "boolean") {
+      setFetchedPaymentsEnabled(paymentsEnabled);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const token = await AuthService.getIdToken();
+        if (!token || typeof AnswerRequestService.gates !== "function") return;
+        const gates = await AnswerRequestService.gates(token);
+        if (!cancelled) {
+          setFetchedPaymentsEnabled(Boolean(gates.payments));
+        }
+      } catch {
+        // Leave availability unknown when the gate cannot be queried.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [paymentsEnabled]);
 
   const [stage, setStage] = useState<"arrival" | "fulfillment" | "release" | "done">(
     initialSettled
@@ -1195,6 +1296,7 @@ export function OpenEndedOwnerFulfillmentCard({
   );
   const [counterNote, setCounterNote] = useState("");
   const [replyNote, setReplyNote] = useState("");
+  const [rememberReplyInMemory, setRememberReplyInMemory] = useState(true);
   const [replyPriceDollars, setReplyPriceDollars] = useState<string>(() =>
     String(Math.round((request.agreedAmountCents ?? request.offeredAmountCents ?? 0) / 100)),
   );
@@ -1357,6 +1459,13 @@ export function OpenEndedOwnerFulfillmentCard({
         ? "Not in Files yet"
         : "Locked";
 
+  const paidFlowsOff = fetchedPaymentsEnabled === false;
+  const paidFlowsEnabled =
+    fetchedPaymentsEnabled === true ||
+    (fetchedPaymentsEnabled === null &&
+      (currentOfferCents > 0 || negotiationState !== "none"));
+  const directReplyInline = isDialog && !paidFlowsEnabled;
+
   const arrivalParsed = useMemo(
     () =>
       parseA2uiCreateMessage(request.arrivalSurface) ??
@@ -1364,8 +1473,11 @@ export function OpenEndedOwnerFulfillmentCard({
     [request],
   );
   const arrivalPartitioned = useMemo(
-    () => partitionOwnerSurface(arrivalParsed, "arrival"),
-    [arrivalParsed],
+    () =>
+      partitionOwnerSurface(arrivalParsed, "arrival", undefined, {
+        hideSenderHeader: isDialog,
+      }),
+    [arrivalParsed, isDialog],
   );
   const fulfillmentParsed = useMemo(
     () =>
@@ -1374,12 +1486,21 @@ export function OpenEndedOwnerFulfillmentCard({
     [fulfillmentSurfaceMsg, request],
   );
   const fulfillmentPartitioned = useMemo(
-    () => partitionOwnerSurface(fulfillmentParsed, "fulfillment", request.question),
-    [fulfillmentParsed, request.question],
+    () =>
+      partitionOwnerSurface(fulfillmentParsed, "fulfillment", request.question, {
+        hideSenderHeader: isDialog,
+      }),
+    [fulfillmentParsed, isDialog, request.question],
   );
   const releaseParsed = useMemo(
-    () => (stagedBlob ? buildClientReleaseSurface(request, stagedBlob) : null),
-    [request, stagedBlob],
+    () =>
+      stagedBlob
+        ? buildClientReleaseSurface(request, stagedBlob, {
+            hideSenderHeader: isDialog,
+            paidFlowsEnabled,
+          })
+        : null,
+    [isDialog, paidFlowsEnabled, request, stagedBlob],
   );
 
   const stageVerifiedPdf = useCallback((pdf: VerifiedStatementPdf) => {
@@ -1667,9 +1788,11 @@ export function OpenEndedOwnerFulfillmentCard({
             );
           }
 
-          const usdVal = Number(payload.fieldValues.releasePriceUsd ?? 0);
+          const usdVal = paidFlowsEnabled
+            ? Number(payload.fieldValues.releasePriceUsd ?? 0)
+            : 0;
           const releasePriceCents =
-            intent === "release_vault_blob_free"
+            intent === "release_vault_blob_free" || !paidFlowsEnabled
               ? 0
               : Number.isFinite(usdVal) && usdVal > 0
                 ? Math.round(usdVal) * 100
@@ -1837,6 +1960,7 @@ export function OpenEndedOwnerFulfillmentCard({
       onEngaged,
       launchOneCheck,
       onLaunchBrowserPrompt,
+      paidFlowsEnabled,
       recipientKey,
       refreshLocalVaultInspection,
       request,
@@ -1883,6 +2007,7 @@ export function OpenEndedOwnerFulfillmentCard({
           compactRecord={settledReceipt.compactRecord}
           detailsSummary={settledReceipt.detailsSummary}
           grouped={grouped}
+          fullWidth={isDialog}
           actionLabel={
             settledReceipt.monthlyReminderPrompt && onAddMonthlyTaskPrompt
               ? "Add monthly reminder"
@@ -1979,11 +2104,26 @@ export function OpenEndedOwnerFulfillmentCard({
   const latestOwnerNote = latestOwnerNegotiationNote(effectiveHistory, "owner");
   const latestRequesterNote = latestOwnerNegotiationNote(effectiveHistory, "requester");
   const canNegotiate =
-    negotiationState !== "accepted" && negotiationState !== "countered_by_owner";
+    paidFlowsEnabled &&
+    negotiationState !== "accepted" &&
+    negotiationState !== "countered_by_owner";
+  const showOfferStatusRow =
+    stage !== "release" &&
+    paidFlowsEnabled &&
+    (currentOfferCents > 0 ||
+      negotiationState !== "none" ||
+      Boolean(request.linkedBrowserTaskId));
+  const showVaultStatusRow =
+    vaultInspection.status !== "vault_locked" &&
+    stage !== "release" &&
+    (!isDialog || visibleCandidates.length > 0);
 
   return (
     <div
-      className={`one-card-swap-enter ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
+      className={`one-card-swap-enter ${
+        isDialog ? ONE_DIALOG_FULFILLMENT_CARD_CLASSNAME : ONE_CHAT_MUSE_CARD_CLASSNAME
+      }`}
+      data-presentation={presentation}
       data-testid={`open-ended-owner-card-${request.requestId}`}
     >
       <input
@@ -2006,8 +2146,8 @@ export function OpenEndedOwnerFulfillmentCard({
           onSurfaceAction={handleSurfaceAction}
         />
       </div>
-      {/* 2. Offer & Status row (single source of truth) */}
-      {stage !== "release" ? (
+      {/* 2. Offer & Status row (single source of truth; hidden when free or paid flows are off) */}
+      {showOfferStatusRow ? (
         <div
           className="border-t border-[color:var(--app-separator)]/55 px-4 py-3.5"
           data-testid="owner-offer-status-row"
@@ -2021,7 +2161,7 @@ export function OpenEndedOwnerFulfillmentCard({
                   <p className="text-[14px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                   {currentOfferCents > 0
                     ? `$${(currentOfferCents / 100).toFixed(2)} · Ready to share`
-                    : "No fee · Ready to share"}
+                    : "Ready to share"}
                 </p>
                 {currentOfferCents > 0 ? (
                   <p className="mt-0.5 text-[12px] tabular-nums text-muted-foreground">
@@ -2047,7 +2187,7 @@ export function OpenEndedOwnerFulfillmentCard({
                   <p className="mt-0.5 text-[12px] tabular-nums text-muted-foreground">
                     {currentOfferCents > 0
                       ? `${Math.round(currentOfferCents).toLocaleString()} hussh Coins`
-                      : "No fee"}
+                      : "Free"}
                     {negotiationRound > 1 ? ` · Round ${negotiationRound}` : ""}
                   </p>
                 </div>
@@ -2076,7 +2216,7 @@ export function OpenEndedOwnerFulfillmentCard({
                       ? negotiationState === "countered_by_requester"
                         ? `Counter offer · $${(currentOfferCents / 100).toFixed(2)}`
                         : `$${(currentOfferCents / 100).toFixed(2)} offered`
-                      : "No fee"}
+                      : "Free reply"}
                   </p>
                   {currentOfferCents > 0 ? (
                     <p className="mt-0.5 text-[12px] tabular-nums text-muted-foreground">
@@ -2114,7 +2254,7 @@ export function OpenEndedOwnerFulfillmentCard({
         </div>
       ) : null}
       {/* 3. Local Private Files row (dashed subtle divider) */}
-      {vaultInspection.status !== "vault_locked" && stage !== "release" ? (
+      {showVaultStatusRow ? (
         <div
           className="flex flex-wrap items-center justify-between gap-2.5 border-t border-dashed border-[color:var(--app-separator)]/70 px-4 py-3.5"
           data-testid="zero-token-vault-status-row"
@@ -2149,7 +2289,7 @@ export function OpenEndedOwnerFulfillmentCard({
                 <span className="block break-words">Use saved file ({candidate.fileName})</span>
               </Button>
             ))}
-            {browserFetchLaunched || visibleCandidates.length === 0 ? (
+            {!isDialog && (browserFetchLaunched || visibleCandidates.length === 0) ? (
               <Button
                 type="button"
                 size="compact"
@@ -2164,13 +2304,13 @@ export function OpenEndedOwnerFulfillmentCard({
           </div>
         </div>
       ) : null}
-      {/* 4. Negotiation actions, 5. Optional direction input, 6. Commitment footer */}
+      {/* 4. Direct reply / negotiation actions, 5. Optional direction input, 6. Commitment footer */}
       {stage !== "release" ? (
         <div
           className="space-y-3.5 border-t border-[color:var(--app-separator)]/55 px-4 py-4"
           data-testid="open-ended-owner-controls"
         >
-          {canNegotiate && currentOfferCents > 0 ? (
+          {directReplyInline ? null : canNegotiate && currentOfferCents > 0 ? (
             <div className="space-y-2">
               <div className="grid w-full grid-cols-2 gap-2" data-symmetric-pair="true">
                 <Button
@@ -2455,7 +2595,7 @@ export function OpenEndedOwnerFulfillmentCard({
             </div>
           ) : null}
 
-          {showNoteComposer ? (
+          {directReplyInline || showNoteComposer ? (
             <div
               className="one-card-swap-enter space-y-2.5 rounded-[14px] bg-foreground/[0.03] p-3.5 dark:bg-white/[0.045]"
               data-testid="owner-unified-reply-composer"
@@ -2469,20 +2609,56 @@ export function OpenEndedOwnerFulfillmentCard({
                 placeholder="Write a reply"
                 className="w-full rounded-xl border border-border/60 bg-background p-2.5 text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:text-[13px]"
               />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  Price (USD):
-                  <input
-                    type="number"
-                    min={0}
-                    max={500}
-                    step={1}
-                    value={replyPriceDollars}
-                    onChange={(event) => setReplyPriceDollars(event.target.value)}
-                    disabled={busy}
-                    className="h-9 w-20 rounded-full border border-border/60 bg-background px-3 text-[16px] tabular-nums text-foreground sm:h-8 sm:text-[13px]"
-                  />
-                </label>
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label
+                    className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none"
+                    data-testid="owner-remember-reply-toggle-row"
+                  >
+                    <Switch
+                      size="sm"
+                      checked={rememberReplyInMemory}
+                      disabled={busy || !isVaultUnlocked}
+                      onCheckedChange={setRememberReplyInMemory}
+                      aria-label="Also remember this"
+                      data-testid="owner-remember-reply-switch"
+                    />
+                    <span className="font-medium text-foreground/85">
+                      Also remember this
+                    </span>
+                  </label>
+                  {directReplyInline ? (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="ghost"
+                      className="h-8 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleSurfaceAction(activeSurface.id, "open_statement_upload", {
+                          fieldValues: {},
+                        })
+                      }
+                    >
+                      {fulfillmentPartitioned?.attachLabel ?? "Attach file"}
+                    </Button>
+                  ) : null}
+                  {paidFlowsEnabled ? (
+                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      Price (USD):
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        step={1}
+                        value={replyPriceDollars}
+                        onChange={(event) => setReplyPriceDollars(event.target.value)}
+                        disabled={busy}
+                        className="h-9 w-20 rounded-full border border-border/60 bg-background px-3 text-[16px] tabular-nums text-foreground sm:h-8 sm:text-[13px]"
+                      />
+                    </label>
+                  ) : null}
+                </div>
                 <Button
                   type="button"
                   size="compact"
@@ -2495,7 +2671,9 @@ export function OpenEndedOwnerFulfillmentCard({
                       setError("Waiting for the requester to finish setup before sharing.");
                       return;
                     }
-                    const usd = Math.round(Number(replyPriceDollars) || 0);
+                    const usd = paidFlowsEnabled
+                      ? Math.round(Number(replyPriceDollars) || 0)
+                      : 0;
                     if (usd < 0 || usd > 500) {
                       setError("Enter $0 or a whole dollar amount up to $500.");
                       return;
@@ -2519,6 +2697,45 @@ export function OpenEndedOwnerFulfillmentCard({
                         linkedBrowserTaskId: request.linkedBrowserTaskId ?? null,
                         envelope: envelope as unknown as Record<string, unknown>,
                       });
+                      let rememberedInWiki = false;
+                      if (
+                        rememberReplyInMemory &&
+                        isVaultUnlocked &&
+                        userId &&
+                        vaultKey &&
+                        vaultOwnerToken
+                      ) {
+                        const memoryOutcome = await rememberManualAnswerInPersonalWiki({
+                          userId,
+                          vaultKey,
+                          vaultOwnerToken,
+                          requestId: request.requestId,
+                          question: request.question,
+                          answer: replyNote,
+                        });
+                        if (memoryOutcome.saved) {
+                          rememberedInWiki = true;
+                          showMemorySaved({
+                            getSession: () => {
+                              const live = vaultSessionRef.current;
+                              return live.isVaultUnlocked &&
+                                live.userId &&
+                                live.vaultKey &&
+                                live.vaultOwnerToken
+                                ? {
+                                    userId: live.userId,
+                                    vaultKey: live.vaultKey,
+                                    vaultOwnerToken: live.vaultOwnerToken,
+                                  }
+                                : null;
+                            },
+                            previousMarkdown: memoryOutcome.previousMarkdown,
+                            markdown: memoryOutcome.markdown,
+                          });
+                        } else if (memoryOutcome.reason === "secret_refused") {
+                          toast.info("Reply sent. Credentials are not saved to memory.");
+                        }
+                      }
                       setSettledReceipt({
                         title:
                           released.amountCents === 0
@@ -2526,7 +2743,9 @@ export function OpenEndedOwnerFulfillmentCard({
                             : `Ready for ${request.requesterDisplayName || "connection"} · ${formatHusshCoinAmount(released.amountCents)}`,
                         detail:
                           released.amountCents === 0
-                            ? "Delivered privately."
+                            ? rememberedInWiki
+                              ? "Delivered privately · Saved to your memory."
+                              : "Delivered privately."
                             : "Unlocks automatically on payment.",
                         badge:
                           released.amountCents === 0
@@ -2560,6 +2779,18 @@ export function OpenEndedOwnerFulfillmentCard({
             </div>
           ) : null}
 
+          {paidFlowsOff ? (
+            <div
+              className="flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground"
+              data-testid="owner-paid-coming-soon"
+            >
+              <span>Paid answers</span>
+              <Badge variant="secondary" className="rounded-full text-[11px]">
+                Coming soon
+              </Badge>
+            </div>
+          ) : null}
+
           {stage === "fulfillment" &&
           vaultInspection.status === "not_in_vault" &&
           vaultInspection.suggestBrowser &&
@@ -2590,20 +2821,22 @@ export function OpenEndedOwnerFulfillmentCard({
             </div>
           ) : null}
 
-          {/* 5. Optional direction input directly above commitment footer */}
-          <div className="pt-0.5">
-            <input
-              type="text"
-              value={steeringPrompt}
-              onChange={(event) => setSteeringPrompt(event.target.value)}
-              disabled={busy}
-              maxLength={1000}
-              aria-label="Tell One where to look (optional)"
-              placeholder="Tell One where to look (optional)"
-              data-testid="owner-check-direction-input"
-              className="h-10 w-full rounded-full border border-foreground/[0.1] bg-background/80 px-4 text-[16px] text-foreground placeholder:text-muted-foreground focus:border-[color:var(--app-accent)]/60 focus:outline-none dark:border-white/[0.12] dark:bg-background/40 sm:text-[13px]"
-            />
-          </div>
+          {/* 5. Optional direction input directly above commitment footer (chat mode; tucked in Details for dialog) */}
+          {!directReplyInline ? (
+            <div className="pt-0.5">
+              <input
+                type="text"
+                value={steeringPrompt}
+                onChange={(event) => setSteeringPrompt(event.target.value)}
+                disabled={busy}
+                maxLength={1000}
+                aria-label="Tell One where to look (optional)"
+                placeholder="Tell One where to look (optional)"
+                data-testid="owner-check-direction-input"
+                className="h-10 w-full rounded-full border border-foreground/[0.1] bg-background/80 px-4 text-[16px] text-foreground placeholder:text-muted-foreground focus:border-[color:var(--app-accent)]/60 focus:outline-none dark:border-white/[0.12] dark:bg-background/40 sm:text-[13px]"
+              />
+            </div>
+          ) : null}
 
           {/* 6. Single symmetric 50/50 commitment footer */}
           {stage === "arrival" ? (
@@ -2629,7 +2862,7 @@ export function OpenEndedOwnerFulfillmentCard({
               <Button
                 type="button"
                 size="standard"
-                variant="default"
+                variant={directReplyInline && replyNote.trim() ? "secondary" : "default"}
                 className="min-h-10 w-full gap-1.5 rounded-full font-semibold"
                 disabled={busy}
                 aria-busy={pendingIntent === "check_fulfillment_with_one" || undefined}
@@ -2654,20 +2887,22 @@ export function OpenEndedOwnerFulfillmentCard({
             </div>
           ) : onLaunchBrowserPrompt ? (
             <div className="space-y-2" data-testid="owner-commitment-footer">
-              <Button
-                type="button"
-                size="standard"
-                variant="secondary"
-                className="min-h-10 w-full rounded-full font-semibold"
-                disabled={busy}
-                onClick={() =>
-                  void handleSurfaceAction(activeSurface.id, "open_statement_upload", {
-                    fieldValues: {},
-                  })
-                }
-              >
-                {fulfillmentPartitioned?.attachLabel ?? "Attach file"}
-              </Button>
+              {!directReplyInline ? (
+                <Button
+                  type="button"
+                  size="standard"
+                  variant="secondary"
+                  className="min-h-10 w-full rounded-full font-semibold"
+                  disabled={busy}
+                  onClick={() =>
+                    void handleSurfaceAction(activeSurface.id, "open_statement_upload", {
+                      fieldValues: {},
+                    })
+                  }
+                >
+                  {fulfillmentPartitioned?.attachLabel ?? "Attach file"}
+                </Button>
+              ) : null}
               <div className="grid w-full grid-cols-2 gap-2.5" data-symmetric-pair="true">
                 <Button
                   type="button"
@@ -2687,7 +2922,7 @@ export function OpenEndedOwnerFulfillmentCard({
                 <Button
                   type="button"
                   size="standard"
-                  variant="default"
+                  variant={directReplyInline && replyNote.trim() ? "secondary" : "default"}
                   className="min-h-10 w-full rounded-full font-semibold"
                   disabled={busy}
                   data-testid="owner-steered-check-btn"
@@ -2742,20 +2977,35 @@ export function OpenEndedOwnerFulfillmentCard({
             <summary className="cursor-pointer select-none font-medium text-muted-foreground/80 hover:text-foreground">
               Details
             </summary>
-            <p className="mt-1 leading-relaxed text-muted-foreground/90">
-              Your copy stays encrypted in Private Files until you review and confirm sharing.
-              {vaultInspection.status !== "vault_locked"
-                ? ` Checked ${vaultInspection.foldersScanned ?? 1} Private Files ${
-                    (vaultInspection.foldersScanned ?? 1) === 1 ? "folder" : "folders"
-                  }${
-                    vaultInspection.wikiPagesScanned
-                      ? ` and ${vaultInspection.wikiPagesScanned} wiki ${
-                          vaultInspection.wikiPagesScanned === 1 ? "note" : "notes"
-                        }`
-                      : ""
-                  } on this device.`
-                : ""}
-            </p>
+            <div className="mt-2 space-y-2">
+              {directReplyInline ? (
+                <input
+                  type="text"
+                  value={steeringPrompt}
+                  onChange={(event) => setSteeringPrompt(event.target.value)}
+                  disabled={busy}
+                  maxLength={1000}
+                  aria-label="Tell One where to look (optional)"
+                  placeholder="Tell One where to look (optional)"
+                  data-testid="owner-check-direction-input"
+                  className="h-9 w-full rounded-full border border-foreground/[0.1] bg-background/80 px-3.5 text-[16px] text-foreground placeholder:text-muted-foreground focus:border-[color:var(--app-accent)]/60 focus:outline-none dark:border-white/[0.12] dark:bg-background/40 sm:text-[12.5px]"
+                />
+              ) : null}
+              <p className="leading-relaxed text-muted-foreground/90">
+                Your reply is end-to-end encrypted for this requester only. Your copy stays encrypted in Private Files until you review and confirm sharing.
+                {vaultInspection.status !== "vault_locked"
+                  ? ` Checked ${vaultInspection.foldersScanned ?? 1} Private Files ${
+                      (vaultInspection.foldersScanned ?? 1) === 1 ? "folder" : "folders"
+                    }${
+                      vaultInspection.wikiPagesScanned
+                        ? ` and ${vaultInspection.wikiPagesScanned} wiki ${
+                            vaultInspection.wikiPagesScanned === 1 ? "note" : "notes"
+                          }`
+                        : ""
+                    } on this device.`
+                  : ""}
+              </p>
+            </div>
           </details>
         </div>
       ) : null}

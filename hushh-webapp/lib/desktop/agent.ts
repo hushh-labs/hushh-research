@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { NextAction } from "../agent/follow-up-suggestions";
+import type { LocalEngineTiming } from "./local-inference-engine";
+import type { WebSearchChoice, WebSearchRecord, WebSearchService } from "./web-search";
 
 /** One Morphy-One A2UI v1.0 message, for applyA2uiMessage in lib/a2ui/surface-store.ts. */
 export type LocalSurfaceMessage = Record<string, unknown>;
@@ -48,7 +50,11 @@ export interface LocalChatMessage {
   errorCode?: string;
   /** The model that answered, as the engine reported it. */
   model?: string;
+  /** How fast the model was, over all its steps. Missing until the first step is over. */
+  timing?: LocalReplyTiming;
   cards: LocalCard[];
+  /** The web searches behind this answer. */
+  searches?: WebSearchRecord[];
   attachments?: LocalAttachment[];
   /** What the model thought before it answered, as it wrote it. */
   thinking?: string;
@@ -60,12 +66,24 @@ export interface LocalChatMessage {
   rating?: LocalRating;
 }
 
+export interface LocalReplyTiming extends LocalEngineTiming {
+  /** From the start of the answer to the model's first token, which is mostly a thought nobody sees. */
+  firstTokenMs: number;
+  steps: number;
+}
+
 /** The newest message of a chat that has the words, or only the chat when its title has them. */
 export interface LocalSearchResult {
   chat: LocalChatSummary;
   messageId: string | null;
   excerpt: string;
   createdAt: string;
+}
+
+/** What was typed but not sent. Without a chat id it is for a new chat. */
+export interface LocalDraft {
+  chatId: string | null;
+  text: string;
 }
 
 export interface LocalCard {
@@ -158,6 +176,10 @@ export interface LocalAgentBridge {
   stop(): Promise<void>;
   /** A button on a card. The changed message arrives through onMessage. */
   cardAction(messageId: string, intent: string): Promise<void>;
+  /** Newest first. */
+  listDrafts(): Promise<LocalDraft[]>;
+  /** Empty text removes it. */
+  saveDraft(chatId: string | null, text: string): Promise<void>;
   listFiles(): Promise<LocalFile[]>;
   saveFile(name: LocalFileName, text: string, version: number): Promise<LocalFileSave>;
   listPlans(): Promise<LocalPlans>;
@@ -167,6 +189,10 @@ export interface LocalAgentBridge {
   getFeed(): Promise<LocalFeed>;
   hideFeedCard(id: string): Promise<void>;
   /** A scheduled prompt ran, a task is due or the Feed is new, so the lists may be different. */
+  getWebSearch(): Promise<WebSearchChoice>;
+  /** Null turns it off. A key is kept in the vault, and an empty one is removed. */
+  setWebSearch(service: WebSearchService | null, key?: string): Promise<WebSearchChoice>;
+  /** A scheduled prompt ran or a task is due, so the lists may be different. */
   onNotice(listener: (notice: LocalNotice) => void): () => void;
   /** Always the whole message, so a missed one does no harm. */
   onMessage(listener: (message: LocalChatMessage) => void): () => void;

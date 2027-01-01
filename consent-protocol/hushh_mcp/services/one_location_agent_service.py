@@ -55,6 +55,7 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
 from hushh_mcp.services.connection_discovery_sql import PUBLIC_RECOMMENDATION_FILTER_SQL
 from hushh_mcp.services.connection_mutuals import MUTUAL_DIRECTORY_FILTER_SQL
 from hushh_mcp.services.contact_sync_contract import CONTACT_SYNC_CONSENT_CONTRACT_VERSION
+from hushh_mcp.services.desktop_push import DesktopPush, send_push
 from hushh_mcp.services.directory_candidate_statement import (
     SEARCH_DIRECTORY_CAP,
     SUGGESTED_DIRECTORY_CAP,
@@ -554,7 +555,7 @@ def _submit_notification_send(
 ) -> bool:
     def _deliver() -> None:
         try:
-            messaging.send(message)
+            send_push(messaging, message)
         except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
             try:
                 remove_stale_push_token(get_db(), user_id, token)
@@ -596,7 +597,11 @@ def _submit_notification_batch(
     """Deliver one or more FCM messages on the background executor, batching via send_each when supported."""
     if not items:
         return False
-    if len(items) == 1 or not callable(getattr(messaging, "send_each", None)):
+    if (
+        len(items) == 1
+        or not callable(getattr(messaging, "send_each", None))
+        or any(isinstance(message, DesktopPush) for _, message in items)
+    ):
         submitted = False
         for token, message in items:
             queued = _submit_notification_send(
@@ -3054,7 +3059,7 @@ class OneLocationAgentService:
                 self._add_recommendation_reason(
                     signal,
                     code="recipient_key_missing",
-                    label="Needs to open One Location once",
+                    label="Needs to open One",
                     weight=4,
                 )
 
@@ -3326,21 +3331,19 @@ class OneLocationAgentService:
                 tier = "setup_needed"
                 trust_level = "high"
                 category_label = "Trusted Circle"
-                summary = (
-                    "They are connected on One and need to open One Location once before sharing."
-                )
+                summary = "They are connected on One and need to open One before private sharing."
             elif not can_receive and signal.get("professional"):
                 category = "professional_network"
                 tier = "setup_needed"
                 trust_level = "medium"
                 category_label = "Professional Network"
-                summary = "A KAI network signal matched, but they need to open One Location once before sharing."
+                summary = "A KAI network signal matched, but they need to open One before private sharing."
             elif not can_receive:
                 category = "needs_setup"
                 tier = "setup_needed"
                 trust_level = "setup_needed"
                 category_label = "Needs setup"
-                summary = "They need to open One Location once before sharing."
+                summary = "Needs to open One before private sharing."
             elif signal.get("needs_action"):
                 category = "needs_action"
                 tier = "needs_action"
@@ -5164,6 +5167,7 @@ class OneLocationAgentService:
         # Relationship-scoped: the statement above admits a person only on an
         # active connection or a shared active Circle, so a name resolved from
         # their email handle is a name about someone the viewer already knows.
+        rows = self._hydrate_missing_recipient_profiles(rows)
         recipients = [
             payload
             for row in rows
@@ -5175,6 +5179,53 @@ class OneLocationAgentService:
             owner_user_id=owner_user_id,
             recipients=recipients,
         )
+
+    def _hydrate_missing_recipient_profiles(
+        self, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Best-effort name/photo hydration for connected rows missing cache names.
+
+        Phone-first and Apple Sign-In rows in ``actor_identity_cache`` can carry
+        a verified phone while leaving ``display_name`` blank even though
+        Firebase Auth (or linked provider_data) holds a real name. Recovering it
+        on read prevents connected One users from collapsing to masked phone
+        digits. Any provider outage degrades cleanly to the existing cache rows.
+        """
+        missing_uids = list(
+            dict.fromkeys(
+                str(row.get("user_id") or "")
+                for row in rows
+                if row.get("user_id")
+                and not label_from_identity_row(row, allow_email_handle=True, fallback="")
+            )
+        )
+        if not missing_uids:
+            return rows
+        try:
+            profiles = self._directory_auth_profiles(missing_uids)
+        except Exception as exc:  # noqa: BLE001 - best-effort cosmetic hydration
+            logger.debug(
+                "one.location.recipient_profile_hydration_skipped error=%s",
+                type(exc).__name__,
+            )
+            return rows
+        if not profiles:
+            return rows
+        hydrated: list[dict[str, Any]] = []
+        for row in rows:
+            uid = str(row.get("user_id") or "")
+            profile = profiles.get(uid) if uid else None
+            if profile and not label_from_identity_row(row, allow_email_handle=True, fallback=""):
+                hydrated.append(
+                    {
+                        **row,
+                        "display_name": profile.get("display_name") or row.get("display_name"),
+                        "photo_url": row.get("photo_url") or profile.get("photo_url") or None,
+                    }
+                )
+            else:
+                hydrated.append(row)
+        return hydrated
 
     def list_verified_recipients_page(
         self,
@@ -5203,6 +5254,36 @@ class OneLocationAgentService:
                 COALESCE(identity.custom_photo_url, identity.photo_url) AS photo_url,
                 {finance_directory.LOCATION_RIA_ANNOTATION_SQL} AS is_ria,
                 {finance_directory.FINANCE_ADVISOR_ANNOTATION_SQL} AS finance_advisor_eligible,
+                CASE
+                  WHEN EXISTS (
+                    SELECT 1 FROM one_location_recipient_keys active_key
+                    WHERE active_key.user_id = identity.user_id
+                      AND active_key.status = 'active'
+                  ) THEN 0
+                  ELSE 1
+                END AS readiness_rank,
+                CASE
+                  WHEN (
+                    BTRIM(COALESCE(identity.display_name, '')) <> ''
+                    AND BTRIM(identity.display_name) <> identity.user_id
+                    AND LOWER(BTRIM(identity.display_name)) NOT LIKE 'ria:%'
+                    AND BTRIM(identity.display_name) !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                    AND NOT (
+                      POSITION('@' IN BTRIM(identity.display_name)) = 0
+                      AND POSITION(' ' IN BTRIM(identity.display_name)) = 0
+                      AND LENGTH(BTRIM(identity.display_name)) >= 20
+                    )
+                  ) OR (
+                    POSITION('@' IN BTRIM(COALESCE(identity.email, ''))) > 1
+                    AND LOWER(BTRIM(SPLIT_PART(identity.email, '@', 1))) NOT LIKE 'ria:%'
+                    AND BTRIM(SPLIT_PART(identity.email, '@', 1)) !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                    AND NOT (
+                      POSITION(' ' IN BTRIM(SPLIT_PART(identity.email, '@', 1))) = 0
+                      AND LENGTH(BTRIM(SPLIT_PART(identity.email, '@', 1))) >= 20
+                    )
+                  ) THEN 0
+                  ELSE 1
+                END AS name_rank,
                 LOWER(CASE
                   WHEN BTRIM(COALESCE(identity.display_name, '')) <> ''
                    AND BTRIM(identity.display_name) <> identity.user_id
@@ -5330,7 +5411,7 @@ class OneLocationAgentService:
               SELECT COUNT(*)::BIGINT AS total_count FROM filtered
             ), page_rows AS (
               SELECT * FROM filtered
-              ORDER BY match_rank, normalized_name, user_id
+              ORDER BY match_rank, readiness_rank, name_rank, normalized_name, user_id
               OFFSET :offset LIMIT :limit
             )
             SELECT page_rows.user_id, page_rows.display_name, page_rows.email,
@@ -5360,7 +5441,8 @@ class OneLocationAgentService:
               WHERE key.user_id = page_rows.user_id AND key.status = 'active'
               ORDER BY key.created_at DESC LIMIT 1
             ) recipient_key ON TRUE
-            ORDER BY page_rows.match_rank, page_rows.normalized_name,
+            ORDER BY page_rows.match_rank, page_rows.readiness_rank,
+                     page_rows.name_rank, page_rows.normalized_name,
                      page_rows.user_id
             """  # nosec B608 # Static fragments only; all inputs remain bound.
         params = {
@@ -5387,6 +5469,7 @@ class OneLocationAgentService:
         )
         rows = self._execute_many(statement, {**params, "active_user_ids": sorted(active_ids)})
         total_count = int((rows[0] if rows else {}).get("total_count") or 0)
+        rows = self._hydrate_missing_recipient_profiles(rows)
         recipients = [
             payload
             for row in rows

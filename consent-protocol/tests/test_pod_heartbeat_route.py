@@ -317,3 +317,47 @@ async def test_the_beat_never_carries_key_material(monkeypatch, enabled):
     )
 
     assert set(seen[0]) <= {"hushh_id", "user_id", "status"}
+
+
+async def test_pod_capabilities_are_sanitized_to_allowlisted_booleans(monkeypatch, enabled):
+    _verifies_as(monkeypatch, "hushh-abc")
+    registry = _FakeRegistry()
+
+    class _JsonRequest(_FakeRequest):
+        def __init__(self, payload: dict) -> None:
+            super().__init__()
+            self._payload = payload
+
+        async def json(self):
+            return self._payload
+
+    await pod_heartbeat.record_pod_heartbeat(
+        _JsonRequest(
+            {
+                "imageTag": "dev-42",
+                "podCapabilities": {
+                    "desktop_device_platforms_v1": True,
+                    "unknown_cap": True,
+                },
+            }
+        ),
+        "Bearer t",
+        registry=registry,
+    )
+    assert registry.observed == {
+        "imageTag": "dev-42",
+        "podCapabilities": {"desktop_device_platforms_v1": True},
+    }
+
+    for spoofed in (
+        {"desktop_device_platforms_v1": "true"},
+        {"desktop_device_platforms_v1": 1},
+        {"unknown_cap": True},
+        ["desktop_device_platforms_v1"],
+    ):
+        await pod_heartbeat.record_pod_heartbeat(
+            _JsonRequest({"podCapabilities": spoofed}),
+            "Bearer t",
+            registry=registry,
+        )
+        assert registry.observed is None

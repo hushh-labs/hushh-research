@@ -75,7 +75,7 @@ it("shows a question from another device that is saved after its answer starts",
   await answer.push("message", {
     author: "one", partial: true, id: "a1", content: { parts: [{ text: "Half an answer" }] },
   });
-  await screen.findByText(/Half an answer/);
+  await screen.findByText(/Half an answer/, undefined, { timeout: 7_000 });
   expect(screen.queryByText("asked on the phone")).toBeNull();
 
   pod.saved = [...before, question];
@@ -93,4 +93,92 @@ it("shows a question from another device that is saved after its answer starts",
   pod.busy = false;
   await waitFor(() => expect(screen.getByText("The saved answer")).toBeInTheDocument(), { timeout: 8_000 });
   expect(screen.getAllByText("asked on the phone")).toHaveLength(1);
+}, 20_000);
+
+it("shows a question from another device that repeats the one before", async () => {
+  const { events, pod } = openMainChat();
+  pod.saved = [row("m1", "user", "yes"), row("m2", "assistant", "first answer")];
+  await screen.findByText("first answer");
+  await events.push("snapshot", { active: [] });
+  await events.push("run_started", run);
+  expect(screen.getAllByText("yes")).toHaveLength(1);
+  pod.saved = [...pod.saved, row("m3", "user", "yes")];
+  await waitFor(() => expect(screen.getAllByText("yes")).toHaveLength(2), { timeout: 5_000 });
+}, 20_000);
+
+it("shows a question once when the chat reloads at the same moment", async () => {
+  const { events, answer, pod } = openMainChat();
+  pod.saved = [row("m1", "user", "yes"), row("m2", "assistant", "first answer")];
+  await screen.findByText("first answer");
+  await events.push("snapshot", { active: [] });
+  await events.push("run_started", run);
+  await answer.push("start", { sessionId: "main" });
+  await answer.push("message", {
+    author: "one", partial: false, id: "a1", content: { parts: [{ text: "second answer" }] },
+  });
+  let reload!: (response: Response) => void;
+  const reloading = new Promise<Response>((resolve) => { reload = resolve; });
+  vi.mocked(ApiService.getAgentChatHistory).mockReturnValue(reloading);
+  await answer.push("done", {});
+  await events.push("run_finished", run);
+  // The next look for the question waits for the same response as the reload.
+  await act(() => new Promise((resolve) => window.setTimeout(resolve, 2_500)));
+  await act(async () => reload(Response.json({
+    conversation_id: "main",
+    messages: [...pod.saved, row("m3", "user", "yes"), row("m4", "assistant", "second answer")],
+  })));
+  await waitFor(() => expect(screen.getAllByText("yes").length).toBeGreaterThan(1));
+  expect(screen.getAllByText("yes")).toHaveLength(2);
+}, 20_000);
+
+const words = (text: string) => ({
+  author: "one", partial: true, id: "a1", content: { parts: [{ text }] },
+});
+const wait = (ms: number) => act(() => new Promise((resolve) => window.setTimeout(resolve, ms)));
+
+it("keeps an answer back until its question is there", async () => {
+  const { events, answer, pod } = openMainChat();
+  await screen.findByText("first answer");
+  await events.push("snapshot", { active: [] });
+  await events.push("run_started", run);
+  await answer.push("start", { sessionId: "main" });
+  await answer.push("message", words("Half an answer"));
+  await wait(300);
+  expect(screen.queryByText(/Half an answer/)).toBeNull();
+
+  pod.saved = [...before, question];
+  const shown = await screen.findByText(/Half an answer/, undefined, { timeout: 2_000 });
+  expect(screen.getByText("asked on the phone").compareDocumentPosition(shown))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+}, 20_000);
+
+it("shows a finished answer with its question when the agent was busy", async () => {
+  const { events, answer, pod } = openMainChat();
+  await screen.findByText("first answer");
+  await events.push("snapshot", { active: [] });
+  pod.busy = true;
+  await events.push("run_started", run);
+  await answer.push("start", { sessionId: "main" });
+  await answer.push("message", { ...words("The full answer"), partial: false });
+  await answer.push("done", {});
+  await events.push("run_finished", run);
+  await wait(300);
+  expect(screen.queryByText("The full answer")).toBeNull();
+
+  pod.saved = [...before, question, row("m4", "assistant", "The full answer")];
+  pod.busy = false;
+  const shown = await screen.findByText("The full answer", undefined, { timeout: 4_000 });
+  expect(screen.getByText("asked on the phone").compareDocumentPosition(shown))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+}, 20_000);
+
+it("shows an answer without its question when the agent stays busy", async () => {
+  const { events, answer, pod } = openMainChat();
+  await screen.findByText("first answer");
+  await events.push("snapshot", { active: [] });
+  pod.busy = true;
+  await events.push("run_started", run);
+  await answer.push("start", { sessionId: "main" });
+  await answer.push("message", words("Half an answer"));
+  await screen.findByText(/Half an answer/, undefined, { timeout: 7_000 });
 }, 20_000);

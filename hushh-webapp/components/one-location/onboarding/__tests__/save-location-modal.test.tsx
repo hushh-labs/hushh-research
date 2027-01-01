@@ -1945,9 +1945,33 @@ describe("SaveLocationModal", () => {
       await screen.findByRole("heading", { name: "Build your circle" });
       fireEvent.click(screen.getByRole("button", { name: "Go back" }));
       await screen.findByRole("heading", { level: 1, name: "Save your first place" });
+      expect(screen.getByRole("button", { name: "Edit address details" })).toBeEnabled();
       fireEvent.click(screen.getByRole("button", { name: "Continue", exact: true }));
       await screen.findByRole("heading", { name: "Build your circle" });
       expect(onSave).toHaveBeenCalledTimes(2);
+
+      // Returning again lets the owner edit the saved location and re-save.
+      onSave.mockResolvedValueOnce(true);
+      fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+      await screen.findByRole("heading", { level: 1, name: "Save your first place" });
+      fireEvent.click(screen.getByRole("button", { name: "Edit address details" }));
+      fireEvent.change(screen.getByLabelText("Address"), {
+        target: { value: "99 Edited Lane, Pune 411045" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Done", exact: true }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save & continue" })).toBeEnabled(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save & continue" }));
+      await screen.findByRole("heading", { name: "Build your circle" });
+      expect(onSave).toHaveBeenCalledTimes(3);
+      expect(onSave).toHaveBeenLastCalledWith(
+        "home",
+        "Home",
+        expect.anything(),
+        "99 Edited Lane, Pune 411045",
+        mapPickerMockState.picked,
+      );
     });
 
     it("renders the updated onboarding subtitle, left-aligned error, and 3-step recovery card when blocked", () => {
@@ -1966,9 +1990,12 @@ describe("SaveLocationModal", () => {
 
       expect(
         screen.getByText(
-          "Save places like home and work. Then you can share your location and check in with one tap.",
+          "Allow location access to detect your address automatically.",
         ),
       ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Enter address manually" }),
+      ).toBeEnabled();
       // Do not show or pre-select Home before a location fix is captured.
       expect(screen.queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
       const errorText = screen.getByText("Couldn't find your location.");

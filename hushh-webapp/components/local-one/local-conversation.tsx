@@ -16,6 +16,9 @@ import { ArrowBendUpLeft, ChevronDown, Plus, StopSquare, X } from "@/components/
 import { Attachment, LocalMessage } from "@/components/local-one/local-message";
 import { modelInUse, VisionDownload } from "@/components/local-one/local-pictures";
 import { isPicture, readAttachment, READABLE_FILES, readPicture } from "@/components/local-one/read-attachment";
+import { useLocalDrafts } from "@/components/local-one/use-local-drafts";
+import { LocalVoiceBar, LocalVoiceButton } from "@/components/local-one/local-voice";
+import { useLocalVoice } from "@/components/local-one/use-local-voice";
 import { computeChatTimeSeparators } from "@/lib/agent/chat-time-separators";
 import { shouldCaptureLargePaste } from "@/lib/agent/large-text-attachment";
 import { LOCAL_ATTACHMENTS_MAX, LOCAL_PICTURES_MAX } from "@/lib/desktop/agent";
@@ -23,6 +26,7 @@ import type {
   LocalAgentBridge,
   LocalAttachment,
   LocalChatMessage,
+  LocalChatSummary,
   LocalRating,
 } from "@/lib/desktop/agent";
 import { LOCAL_PAGES } from "@/lib/desktop/local-pages";
@@ -49,6 +53,8 @@ interface Waiting {
   /** Its chat. Not the open one, when the person has moved on. */
   place: string;
   createdAtMs: number;
+  /** Voice waits for this: whether One got the message. */
+  onSent?: (sent: boolean) => void;
 }
 
 /** Stands for a reply this page hasn't heard of, such as a scheduled one. */
@@ -60,6 +66,10 @@ const isNew = (place: string) => place.startsWith("new:");
 export interface LocalConversationHandle {
   openChat(id: string, messageId?: string | null): Promise<void>;
   newChat(): void;
+  /** Opens the chat with the newest unsent message, or else the newest chat. */
+  openLast(chats: LocalChatSummary[]): Promise<void>;
+  /** Keeps what was typed a moment ago. Call it before a lock. */
+  keepDraft(): Promise<void>;
   /** Sends a message in a new chat. */
   ask(text: string): void;
   /** Adds a file to a new chat, for a question about it. */
@@ -74,6 +84,7 @@ export function LocalConversation({
   onChat,
   onChanged,
   onChangeModel,
+  onVoiceSetUp,
 }: {
   agent: LocalAgentBridge;
   /** Whether the chat page is showing. */
@@ -83,9 +94,11 @@ export function LocalConversation({
   /** The list of chats is different now. */
   onChanged: () => Promise<void>;
   onChangeModel?: () => void;
+  /** Voice needs its download first. */
+  onVoiceSetUp: () => void;
 }) {
   const [messages, setMessages] = useState<LocalChatMessage[]>([]);
-  const [draft, setDraft] = useState("");
+  const { draftOf, setDraft, moveNewDraft, loadDrafts, keepDrafts } = useLocalDrafts(agent);
   const [attached, setAttached] = useState<LocalAttachment[]>([]);
   const [reading, setReading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -103,22 +116,34 @@ export function LocalConversation({
   const goal = useRef<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  /** The person is at the end, so the chat moves along with new messages. */
+  const following = useRef(true);
   const picker = useRef<HTMLInputElement>(null);
   /** The same as `place`, for work that ends later. */
   const shown = useRef(place);
   const chatId = isNew(place) ? undefined : place;
+  const draft = draftOf(chatId);
   const running = messages.some(({ status }) => status === "running");
+  const voiceBridge = typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__?.voice;
+  const voice = useLocalVoice({ voice: voiceBridge, messages, onSend: (text) => new Promise((resolve) => send(text, [], resolve)) });
+  const stopVoice = voice.stop;
+  // Another page or another chat ends a spoken conversation.
+  useEffect(() => {
+    if (!active) stopVoice();
+  }, [active, stopVoice]);
 
   const goTo = useCallback((next: string) => {
     shown.current = next;
     setPlace(next);
   }, []);
   const show = useCallback((id: string | undefined, next: LocalChatMessage[]) => {
+    stopVoice();
     goTo(id ?? newPlace());
     setMessages(next);
     setReplyTo(null);
-    setAway(false);
-  }, [goTo]);
+    following.current = !goal.current;
+  }, [goTo, stopVoice]);
 
   const open = useCallback(
     async (id: string, messageId?: string | null) => {
@@ -132,10 +157,16 @@ export function LocalConversation({
 
   useEffect(() => onChat(chatId), [chatId, onChat]);
 
-  const toEnd = useCallback(
-    () => requestAnimationFrame(() => end.current?.scrollIntoView({ block: "end" })),
-    [],
-  );
+  /** Goes to the end, or offers the way there. */
+  const keepUp = useCallback(() => {
+    if (following.current) end.current?.scrollIntoView({ block: "end" });
+    setAway(!following.current && list.current !== null && !isAtEnd(list.current));
+  }, []);
+
+  const toEnd = useCallback(() => {
+    following.current = true;
+    keepUp();
+  }, [keepUp]);
 
   /** Shows what the agent added, unless another chat was opened meanwhile. */
   const add = useCallback(async (work: () => Promise<LocalChatMessage[]>, to = shown.current, replaced = 0) => {
@@ -146,23 +177,25 @@ export function LocalConversation({
       const [question, reply] = added as [LocalChatMessage, LocalChatMessage];
       const id = question.chatId;
       setAnswering(reply.id);
-      // What waits for the new chat goes there too.
+      // What waits for the new chat goes there too, and what was typed meanwhile.
       setQueue((now) => now.map((item) => (item.place === to ? { ...item, place: id } : item)));
       if (shown.current === to) {
         goTo(id);
+        if (isNew(to)) moveNewDraft(id);
+        following.current = true;
         setMessages((now) => [...now.slice(0, now.length - replaced), ...added]);
-        toEnd();
       }
       await onChanged();
     } finally {
       setSending(false);
     }
-  }, [goTo, onChanged, toEnd]);
+  }, [goTo, moveNewDraft, onChanged]);
 
   const deliver = useCallback(async (item: Waiting) => {
     const { text, files, place: to } = item;
     try {
       await add(() => agent.send(text, isNew(to) ? undefined : to, files), to);
+      item.onSent?.(true);
     } catch (error) {
       if (String(error).includes("AGENT_BUSY")) {
         // A scheduled prompt came first.
@@ -175,10 +208,12 @@ export function LocalConversation({
           ? "That chat was deleted, so your message is back here."
           : "That wasn't sent. Try again.",
       );
-      setDraft((now) => [text, now].filter((part) => part.trim()).join("\n\n"));
+      const here = isNew(shown.current) ? undefined : shown.current;
+      setDraft(here, (now) => [text, now].filter((part) => part.trim()).join("\n\n"));
       setAttached((now) => [...files, ...now]);
+      item.onSent?.(false);
     }
-  }, [add, agent]);
+  }, [add, agent, setDraft]);
 
   // Everything typed meanwhile goes out one by one, in order.
   useEffect(() => {
@@ -200,16 +235,21 @@ export function LocalConversation({
   );
 
   useEffect(() => {
+    if (!content.current) return;
+    const sizes = new ResizeObserver(keepUp);
+    sizes.observe(content.current);
+    return () => sizes.disconnect();
+  }, [active, keepUp]);
+
+  useEffect(() => {
     const box = list.current;
     const found = goal.current && box?.querySelector(`[data-message-id="${CSS.escape(goal.current)}"]`);
     if (found) {
       goal.current = null;
       found.scrollIntoView({ block: "center" });
-      return;
     }
-    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END)
-      end.current?.scrollIntoView({ block: "end" });
-  }, [messages]);
+    keepUp();
+  }, [keepUp, messages]);
 
   async function attach(files: Iterable<File>) {
     setProblem("");
@@ -241,15 +281,15 @@ export function LocalConversation({
   }
 
   /** Goes out now, or when One has finished its answer. */
-  function send(text: string, files: LocalAttachment[] = []) {
-    if (!text.trim() && !files.length) return;
-    const item = { id: crypto.randomUUID(), text, files, place: shown.current, createdAtMs: Date.now() };
+  function send(text: string, files: LocalAttachment[] = [], onSent?: Waiting["onSent"]) {
+    if (!text.trim() && !files.length) return onSent?.(false);
+    const item = { id: crypto.randomUUID(), text, files, place: shown.current, createdAtMs: Date.now(), onSent };
     setQueue((now) => [...now, item]);
   }
 
   function sendDraft() {
     send(replyTo ? formatReplyDraftText(replyTo, draft) : draft, attached);
-    setDraft("");
+    setDraft(chatId, "");
     setAttached([]);
     setReplyTo(null);
   }
@@ -262,6 +302,11 @@ export function LocalConversation({
           : "That didn't work. Try again.",
       ),
     );
+  }
+
+  function removeQueued(id: string) {
+    queue.find((item) => item.id === id)?.onSent?.(false);
+    setQueue((now) => now.filter((item) => item.id !== id));
   }
 
   function saveQueued(id: string) {
@@ -321,6 +366,13 @@ export function LocalConversation({
   useImperativeHandle(ref, () => ({
     openChat: open,
     newChat: () => show(undefined, []),
+    openLast: async (chats) => {
+      const unsent = await loadDrafts();
+      if (!isNew(shown.current) || unsent === null) return;
+      const last = chats.find(({ id }) => id === unsent) ?? chats[0];
+      if (last) await open(last.id);
+    },
+    keepDraft: keepDrafts,
     ask: (text) => {
       show(undefined, []);
       send(text);
@@ -348,11 +400,12 @@ export function LocalConversation({
       <div
         ref={list}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-6"
-        onScroll={({ currentTarget: box }) =>
-          setAway(box.scrollHeight - box.scrollTop - box.clientHeight >= NEAR_END)
-        }
+        onScroll={({ currentTarget: box }) => {
+          following.current = isAtEnd(box);
+          setAway(!following.current);
+        }}
       >
-        <div className="mx-auto flex max-w-2xl flex-col gap-5">
+        <div ref={content} className="mx-auto flex max-w-2xl flex-col gap-5">
           {messages.map((message, index) => {
             const separator = separators.get(message.id);
             const last = index === messages.length - 1 && !running;
@@ -373,10 +426,9 @@ export function LocalConversation({
                   onRetry={
                     last
                       ? () =>
-                          send(
-                            messages[index - 1]?.text ?? "",
-                            messages[index - 1]?.attachments,
-                          )
+                          message.cards.length
+                            ? send(messages[index - 1]?.text ?? "", messages[index - 1]?.attachments)
+                            : void regenerate(message.id)
                       : undefined
                   }
                   onAsk={last ? send : undefined}
@@ -435,7 +487,7 @@ export function LocalConversation({
           onEditChange={(text) => setEditing((now) => now && { ...now, text })}
           onEditSave={saveQueued}
           onEditCancel={() => setEditing(null)}
-          onRemove={(id) => setQueue((now) => now.filter((item) => item.id !== id))}
+          onRemove={removeQueued}
           onSendNow={() => void agent.stop()}
         />
         {needsVision ? <VisionDownload model={model} /> : null}
@@ -484,10 +536,16 @@ export function LocalConversation({
             event.target.value = "";
           }}
         />
+        {voice.problem ? (
+          <p role="alert" className="pb-2 text-sm text-destructive">
+            {voice.problem}
+          </p>
+        ) : null}
+        {voice.phase === "idle" ? null : <LocalVoiceBar voice={voice} />}
         <ConversationComposer
           variant="pill"
           value={draft}
-          onChange={setDraft}
+          onChange={(text) => setDraft(chatId, text)}
           onSend={sendDraft}
           onPaste={paste}
           maxLength={MESSAGE_MAX - (replyTo ? QUOTE_MAX : 0)}
@@ -506,17 +564,22 @@ export function LocalConversation({
             </button>
           }
           trailingAction={
-            onChangeModel ? (
-              <button
-                type="button"
-                data-testid="local-composer-model-switcher"
-                onClick={onChangeModel}
-                className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
-              >
-                <span className="max-w-[9rem] text-left leading-4 [overflow-wrap:anywhere]">{model?.displayName ?? "Model"}</span>
-                <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
-              </button>
-            ) : undefined
+            <>
+              {onChangeModel ? (
+                <button
+                  type="button"
+                  data-testid="local-composer-model-switcher"
+                  onClick={onChangeModel}
+                  className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                >
+                  <span className="max-w-[9rem] text-left leading-4 [overflow-wrap:anywhere]">{model?.displayName ?? "Model"}</span>
+                  <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+                </button>
+              ) : null}
+              {voiceBridge && voice.phase === "idle" ? (
+                <LocalVoiceButton bridge={voiceBridge} onStart={voice.start} onSetUp={onVoiceSetUp} />
+              ) : null}
+            </>
           }
           showSend={!running || hasDraft}
           emptyAction={
@@ -535,3 +598,6 @@ export function LocalConversation({
     </div>
   );
 }
+
+const isAtEnd = (box: HTMLElement) =>
+  box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;

@@ -299,7 +299,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
   it("revoked: says so and names the way back", async () => {
     await mount(link({ state: "revoked" }));
     const card = await screen.findByTestId("puppy-pairing-card");
-    expect(card).toHaveTextContent("This Mac was unlinked.");
+    expect(card).toHaveTextContent("This computer was unlinked.");
     expect(card).toHaveTextContent("/hussh-one connect dev");
     // Unlinking can be done from another session or by someone else on the
     // account, so this is news, and the Profile detail is the only surface that
@@ -405,7 +405,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     await waitFor(() => expect(mocks.refreshPuppyLink).toHaveBeenCalledTimes(1));
     expect(
       await screen.findByText(
-        "No linked Mac found yet. Run /hussh-one connect dev in Hermes on your Mac first, signed in with this account.",
+        "No linked computer found yet. Run /hussh-one connect dev in Hermes on your computer first, signed in with this account.",
       ),
     ).toBeInTheDocument();
 

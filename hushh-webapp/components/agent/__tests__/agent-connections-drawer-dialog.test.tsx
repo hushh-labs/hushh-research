@@ -259,4 +259,48 @@ describe("chat drawer dialog layering", () => {
     fireEvent.keyDown(workspaceControl, { key: "Escape" });
     expect(close).toHaveBeenCalledExactlyOnceWith(false);
   });
+
+  it("unifies the left history drawer onto RetainedSidePane while preserving data-agent-history and keyboard-inset contracts", async () => {
+    const trigger = { current: null };
+    const view = render(
+      <AgentConnectionsDrawer
+        open
+        onOpenChange={vi.fn()}
+        mode="chats"
+        triggerRef={trigger}
+        externalModalOpen={false}
+        chats={<button type="button">New chat</button>}
+        connections={null}
+      />,
+    );
+    const panel = await screen.findByRole("dialog", { name: "Agent chat history" });
+    const scrim = document.querySelector<HTMLElement>("[data-agent-history-scrim]");
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute("data-retained-side-pane-scrim", "");
+    expect(scrim).toHaveAttribute("data-state", "open");
+    expect(panel).toHaveAttribute("data-agent-history-drawer", "");
+    expect(panel).toHaveAttribute("data-retained-side-pane", "left");
+    expect(panel).toHaveAttribute("data-app-side-pane", "");
+    expect(panel).toHaveAttribute("data-side-pane-side", "left");
+    expect(panel).toHaveAttribute("data-native-panel-group", "history");
+    expect(panel).toHaveAttribute("data-state", "open");
+    expect(panel).toHaveAttribute("aria-hidden", "false");
+    expect(panel.style.getPropertyValue("--kb-height")).toBe("");
+
+    view.rerender(
+      <AgentConnectionsDrawer
+        open={false}
+        onOpenChange={vi.fn()}
+        mode="chats"
+        triggerRef={trigger}
+        externalModalOpen={false}
+        chats={<button type="button">New chat</button>}
+        connections={null}
+      />,
+    );
+    expect(panel).toHaveAttribute("data-state", "closed");
+    expect(panel).toHaveAttribute("aria-hidden", "true");
+    expect(panel).toHaveAttribute("inert", "");
+    expect(panel.style.getPropertyValue("--kb-height")).toBe("0px");
+  });
 });

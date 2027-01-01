@@ -15351,25 +15351,10 @@ input[type="password"]::-ms-clear,
   right: 0;
 }
 
-/* Headerless routes keep the device inset. On a shell route, the top bar
- * and its extension own the space above the first notice. */
-html[data-mark-top-bar] .toaster {
-  --notice-top: max(
-    var(--top-inset, 0px),
-    var(--top-shell-mask-solid-height, var(--top-shell-reserved-height))
-  );
-}
-
-/* Chat has its own header in place of the top bar. The portrait one also holds
- * One's picture and name, which a notice must not cover. */
-html[data-mark-chat-active]:not([data-mark-top-bar]) .toaster {
-  --notice-top: var(--agent-chat-header-height);
-}
-html[data-mark-chat-active][data-mark-chat-portrait]:not([data-mark-top-bar]) .toaster {
-  --notice-top: calc(
-    var(--one-header-body-height) + var(--one-header-subtitle-height) + var(--agent-chat-header-safe-top)
-  );
-}
+/* Web notices anchor at true top-center (safe-area + 8px on mobile matching
+ * NativeFeedbackPresentation.swift, safe-area + 12px on desktop) via
+ * components/ui/sonner.tsx so transient toasts never drop 130-206px down
+ * over page headings, maps, or content cards. */
 
 /* Save errors must stay visible above sheets and dialogs. */
 [data-sonner-toaster] {

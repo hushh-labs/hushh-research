@@ -6,6 +6,10 @@ import type { LocalModelsBridge } from "./models";
 import type { LocalAgentBridge } from "./agent";
 import type { LocalLibraryBridge } from "./library";
 import type { LocalVaultBridge } from "./vault";
+import type { DesktopBankBridge } from "./bank";
+import type { DesktopLocationBridge } from "./location";
+import type { DesktopNotifications } from "./notifications";
+import type { LocalVoiceBridge } from "./voice";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
@@ -42,6 +46,10 @@ export interface DesktopBridge {
   readonly vault: LocalVaultBridge;
   readonly agent: LocalAgentBridge;
   readonly library: LocalLibraryBridge;
+  readonly bank: DesktopBankBridge;
+  readonly location: DesktopLocationBridge;
+  readonly voice: LocalVoiceBridge;
+  readonly notifications: DesktopNotifications;
 }
 
 declare global {
@@ -86,4 +94,10 @@ export function isDesktopRuntime(): boolean {
     return true;
   }
   return process.env.NEXT_PUBLIC_DESKTOP_BUILD === "true";
+}
+
+/** Whether this build of the desktop app can sign in, which it does in the browser. */
+export function canSignIn(): boolean {
+  const bridge = typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__;
+  return Boolean(bridge && "account" in bridge);
 }

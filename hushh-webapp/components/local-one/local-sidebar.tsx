@@ -11,6 +11,7 @@ import {
   ClipboardList,
   Download,
   FileText,
+  Globe,
   Lock,
   PanelLeftCloseIcon,
   Plus,
@@ -45,6 +46,7 @@ export function LocalSidebar({
   onProfile,
   onTasks,
   onFiles,
+  onTools,
   onBackUp,
   onLock,
 }: {
@@ -62,6 +64,7 @@ export function LocalSidebar({
   onProfile?: () => void;
   onTasks: () => void;
   onFiles: () => void;
+  onTools: () => void;
   /** Retained for caller compatibility; model selection lives inline in the composer. */
   onChangeModel?: () => void;
   onBackUp: () => void;
@@ -92,18 +95,30 @@ export function LocalSidebar({
 
   const runMenuAction = (action: () => void) => () => {
     setProfileMenuOpen(false);
+    // A sheet gives the keyboard back to what had it, and the menu line is gone by then.
+    footerRef.current?.querySelector<HTMLElement>("[aria-haspopup=menu]")?.focus();
     action();
   };
+  const box = useRef<HTMLDivElement>(null);
+  const opened = chats?.some(({ id }) => id === chatId) ? chatId : undefined;
+
+  // The open chat may be out of view, such as a new one at the top of a list that is scrolled down.
+  useEffect(() => {
+    if (opened)
+      box.current
+        ?.querySelector("[data-agent-history-row][data-state=active]")
+        ?.scrollIntoView({ block: "nearest" });
+  }, [opened]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[color:var(--one-chat-sidebar)]" data-one-chat-surface>
+    <div ref={box} className="flex h-full min-h-0 flex-col bg-[color:var(--one-chat-sidebar)]" data-one-chat-surface>
       <div className="flex shrink-0 items-center justify-between px-2.5 pb-1 pt-2.5">
         {onToggleSidebar ? (
           <button
             type="button"
             onClick={onToggleSidebar}
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
+            aria-label="Close sidebar"
+            title="Close sidebar"
             className="grid size-8 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
           >
             <PanelLeftCloseIcon aria-hidden className="size-4" />
@@ -114,6 +129,7 @@ export function LocalSidebar({
         <button
           type="button"
           data-chat-new-button
+          aria-label="New chat"
           onClick={onNewChat}
           className="inline-flex h-7 items-center justify-center gap-1 rounded-[8px] border border-[color:color-mix(in_oklab,var(--foreground)_12%,transparent)] bg-[color:var(--app-card-surface-default-solid,var(--background))] px-2.5 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
         >
@@ -171,6 +187,7 @@ export function LocalSidebar({
             ) : null}
             <PopoverMenuRow icon={ClipboardList} label="Tasks" onClick={runMenuAction(onTasks)} />
             <PopoverMenuRow icon={FileText} label="Your files" active={page === "files"} onClick={runMenuAction(onFiles)} />
+            <PopoverMenuRow icon={Globe} label="Search and voice" onClick={runMenuAction(onTools)} />
             <PopoverMenuRow icon={Download} label="Back up" onClick={runMenuAction(onBackUp)} />
             <div className="my-1 h-px bg-[color:var(--one-chat-divider)]" role="separator" />
             <PopoverMenuRow icon={Lock} label="Lock" onClick={runMenuAction(onLock)} />
@@ -229,7 +246,7 @@ function SidebarRow({
       )}
     >
       <Icon aria-hidden className="size-4 shrink-0" />
-      {label}
+      <span className="min-w-0">{label}</span>
     </button>
   );
 }

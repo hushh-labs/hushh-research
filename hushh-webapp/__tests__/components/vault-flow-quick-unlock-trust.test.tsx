@@ -324,6 +324,29 @@ describe("VaultFlow quick-unlock trust (native: automatic only after a success o
     stored.mockRestore();
   });
 
+  it("puts the cursor after a filled password, and leaves one the person placed", async () => {
+    nativePasskeyPrimary();
+    trustLoadMock.mockResolvedValue(null);
+    render(<VaultFlow user={user} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
+    const field = await screen.findByLabelText<HTMLInputElement>("Vault password");
+    field.focus();
+    expect([field.value, field.selectionStart]).toEqual(["", 0]);
+
+    // Dots on screen, text withheld: no cursor in front of them.
+    autofill(field);
+    expect(field.style.caretColor).toBe("transparent");
+
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "a-passphrase");
+    field.setSelectionRange(0, 0);
+    autofill(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([12, 12]);
+    expect(field.style.caretColor).toBe("");
+
+    field.setSelectionRange(4, 4);
+    autofill(field);
+    expect(field.selectionStart).toBe(4);
+  });
+
   it("turns Unlock off again when the filled password is cleared", async () => {
     nativePasskeyPrimary();
     trustLoadMock.mockResolvedValue(null);

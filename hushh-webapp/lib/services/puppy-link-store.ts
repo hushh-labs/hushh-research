@@ -1,6 +1,10 @@
 /** Owner-scoped trusted-device observation shared by Puppy surfaces. */
 import { ApiService } from "@/lib/services/api-service";
 import { registerPeriodicTask } from "@/lib/perf/idle-scheduler";
+import {
+  defaultDesktopDeviceName,
+  isDesktopDevicePlatform,
+} from "@/lib/trusted-device/desktop-platform";
 import { HEARTBEAT_FRESH_MS } from "@/lib/trusted-device/sync-display";
 import { withAbortDeadline } from "@/lib/utils/request-timeouts";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
@@ -158,11 +162,12 @@ function readRow(value: unknown): TrustedDeviceRow | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   const id = typeof row.device_id === "string" ? row.device_id.trim() : "";
-  if (!id || row.platform !== "macos") return null;
+  const platform = typeof row.platform === "string" ? row.platform.trim().toLowerCase() : "";
+  if (!id || !isDesktopDevicePlatform(platform)) return null;
   const name =
     typeof row.device_name === "string" && row.device_name.trim()
       ? row.device_name.trim()
-      : "your Mac";
+      : defaultDesktopDeviceName(platform);
   const heartbeat =
     row.heartbeat && typeof row.heartbeat === "object"
       ? (row.heartbeat as PuppyLinkHeartbeat)

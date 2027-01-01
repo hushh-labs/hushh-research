@@ -148,8 +148,85 @@ describe("AgentBubble Muse reply interactions", () => {
     // Reopen and Escape closes menu
     fireEvent.click(firstMenuBtn);
     expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy whole message" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Copy whole message" }));
+    await waitFor(() => {
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(reply);
+    });
+    expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+
+    fireEvent.click(firstMenuBtn);
+    expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+  });
+
+  it("unifies desktop ... menu and desktop right-click into one anchored popover and enforces single-open", () => {
+    const media = window.matchMedia("all");
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      ...media,
+      media: query,
+      matches: false,
+    }));
+    try {
+      const reply = "First paragraph.\n\nSecond paragraph.";
+      render(
+        <AgentBubble
+          message={{
+            id: "muse-parity",
+            role: "assistant",
+            text: reply,
+            timestamp: "10:15",
+            status: "done",
+          }}
+          conversationId="conv-parity"
+          onReplyMessage={vi.fn()}
+          onRate={vi.fn()}
+          onRetry={vi.fn()}
+          onDeleteMessage={vi.fn()}
+        />,
+      );
+
+      const firstMore = screen.getByRole("button", { name: "More actions for section 1" });
+      const secondMore = screen.getByRole("button", { name: "More actions for section 2" });
+      fireEvent.click(firstMore);
+      const moreMenuLabels = within(screen.getByRole("group", { name: "Actions for section 1" }))
+        .getAllByRole("button")
+        .map((btn) => btn.textContent);
+      expect(moreMenuLabels).toEqual([
+        "Copy",
+        "Copy whole message",
+        "Like",
+        "Dislike",
+        "Regenerate",
+        "Delete",
+      ]);
+
+      // Opening a second block's menu closes the first (single-open invariant).
+      fireEvent.click(secondMore);
+      expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+      expect(screen.getByRole("group", { name: "Actions for section 2" })).toBeInTheDocument();
+      expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(1);
+
+      // Right-clicking block 1 on desktop opens the same anchored popover mode (no dimmed sheet, no preview bubble, no Select/Cancel, no white focus outline).
+      const firstBlockText = screen.getByText("First paragraph.");
+      fireEvent.contextMenu(firstBlockText, { clientX: 240, clientY: 180 });
+      expect(screen.queryByRole("group", { name: "Actions for section 2" })).toBeNull();
+      const layer = screen.getByTestId("one-message-long-press-sheet");
+      expect(layer).toHaveAttribute("data-message-menu-mode", "popover");
+      expect(layer.className).toContain("bg-transparent");
+      const dialog = within(layer).getByRole("dialog", { name: "Message actions" });
+      expect(dialog.className).toContain("outline-none");
+      expect(within(layer).queryByText("First paragraph.")).toBeNull();
+      const contextMenuLabels = within(dialog)
+        .getAllByRole("button")
+        .map((btn) => btn.textContent);
+      expect(contextMenuLabels).toEqual(["Reply", ...moreMenuLabels]);
+      expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([

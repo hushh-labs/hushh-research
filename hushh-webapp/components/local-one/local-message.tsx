@@ -21,6 +21,7 @@ import {
 import type { LongPressTarget } from "@/components/agent/workspace/muse-reply-blocks";
 import { FileText, X } from "@/components/icons";
 import { LocalPicture } from "@/components/local-one/local-pictures";
+import { LocalSources } from "@/components/local-one/local-sources";
 import { applyA2uiMessage } from "@/lib/a2ui/surface-store";
 import type { LocalAgentBridge, LocalAttachment, LocalCard, LocalChatMessage, LocalRating } from "@/lib/desktop/agent";
 import { Button } from "@hushh/morphy/ui/morphy";
@@ -37,6 +38,9 @@ const FAILURES: Record<string, string> = {
   too_many_steps: "One needed too many steps for this.",
   not_saved: "This answer couldn't be saved. Check that the disk isn't full.",
 };
+
+/** As formatReplyDraftText writes it. */
+const QUOTED = /^> (You|One): (.+)\n\n([\s\S]+)$/;
 
 export interface LocalMessageActions {
   onReply: (detail: OneChatReplyMessageDetail) => void;
@@ -69,6 +73,7 @@ export function LocalMessage({
   const isUser = role === "user";
   const running = status === "running";
   const followUps = visibleFollowUps({ ...message, status: status === "done" ? "done" : "error" }, id, false);
+  const quoted = isUser ? QUOTED.exec(text) : null;
   const ended =
     status === "stopped"
       ? "You stopped this answer."
@@ -125,7 +130,13 @@ export function LocalMessage({
                 className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"
                 {...holdProps}
               >
-                {text}
+                {quoted ? (
+                  <span className="mb-1.5 block border-l-2 border-current/40 pl-2.5 text-sm opacity-80">
+                    <span className="block font-medium">{quoted[1]}</span>
+                    {quoted[2]}
+                  </span>
+                ) : null}
+                {quoted ? quoted[3] : text}
               </OneChatBubble>
               <MuseBlockActionMenu
                 id="your-message"
@@ -177,6 +188,7 @@ export function LocalMessage({
       {cards.map((card) => (
         <Card key={card.id} card={card} onIntent={onIntent} />
       ))}
+      {message.searches ? <LocalSources searches={message.searches} /> : null}
       {running && (activity || !text) ? (
         <div className="flex items-center gap-2">
           <OneThinkingMascot phase={activity ? "working" : "thinking"} />

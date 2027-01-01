@@ -3495,7 +3495,7 @@ export class ApiService {
   static async registerPushToken(
     userId: string,
     token: string,
-    platform: "web" | "ios" | "android",
+    platform: "web" | "ios" | "android" | "desktop",
     idToken: string,
     isCurrent?: () => boolean,
   ): Promise<Response> {
@@ -3508,7 +3508,7 @@ export class ApiService {
     if (isCurrent && !isCurrent() || device.keyId && activeNotificationKeyId() !== device.keyId) throw new Error("Notification session changed");
     const { detectLocalIanaTimeZone } = await import("@/lib/services/lifecycle-email-preference-service");
     const detectedTimeZone = detectLocalIanaTimeZone() ?? undefined;
-    if (Capacitor.isNativePlatform()) {
+    if (Capacitor.isNativePlatform() && platform !== "desktop") {
       try {
         const backendUrl = this.getDirectBackendUrl();
         const result = await HushhNotifications.registerPushToken({
@@ -4827,7 +4827,15 @@ export class ApiService {
         body: JSON.stringify({ enabled }),
       },
     );
-    if (!response.ok) throw new Error(`PUPPY_ACCESS_CHANGE_FAILED:${response.status}`);
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as {
+        detail?: { code?: unknown };
+      } | null;
+      if (body?.detail?.code === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM") {
+        throw new Error("TRUSTED_DEVICE_UNSUPPORTED_PLATFORM");
+      }
+      throw new Error(`PUPPY_ACCESS_CHANGE_FAILED:${response.status}`);
+    }
     if (!enabled) {
       const changed = (await response.json()) as { bindingVersion?: number };
       if (changed.bindingVersion === 0) return { enabled, revocationPending: false };

@@ -3,21 +3,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
-import { Menu, PanelLeftOpenIcon } from "@/components/icons";
 import { LocalBackupDialog } from "@/components/local-one/local-backup-dialog";
 import { LocalConversation } from "@/components/local-one/local-conversation";
 import type { LocalConversationHandle } from "@/components/local-one/local-conversation";
-import { LocalPage } from "@/components/local-one/local-page";
+import { type FilesTab, LocalPage } from "@/components/local-one/local-page";
 import type { PersonalDrafts } from "@/components/local-one/local-personal-files";
 import { LocalPlansSheet } from "@/components/local-one/local-plans-sheet";
+import { LocalShell } from "@/components/local-one/local-shell";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { LocalToolsSheet } from "@/components/local-one/local-tools-sheet";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import { localPageOf, openLocalPage } from "@/lib/desktop/local-pages";
-import { Button } from "@hushh/morphy/ui/morphy";
 
 /** One on this computer: the sidebar, and the chat or page beside it. */
 export function LocalChat({
@@ -33,9 +31,9 @@ export function LocalChat({
   const [chatId, setChatId] = useState<string>();
   const [drafts, setDrafts] = useState<PersonalDrafts>({});
   const [backupOpen, setBackupOpen] = useState(false);
+  const [filesTab, setFilesTab] = useState<FilesTab>("files");
   const [plansOpen, setPlansOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const page = localPageOf(usePathname()) ?? "chat";
   const conversation = useRef<LocalConversationHandle>(null);
 
@@ -47,7 +45,7 @@ export function LocalChat({
   const refresh = useCallback(async () => void (await readChats()), [readChats]);
 
   useEffect(() => {
-    void readChats().then(([newest]) => newest && conversation.current?.openChat(newest.id));
+    void readChats().then((found) => conversation.current?.openLast(found));
     return agent.onNotice(() => void readChats());
   }, [agent, readChats]);
 
@@ -55,7 +53,12 @@ export function LocalChat({
     await work.finally(refresh);
   }
 
-  const sidebar = (close?: () => void) => {
+  function openFiles(tab: FilesTab) {
+    setFilesTab(tab);
+    if (page !== "files") openLocalPage("files");
+  }
+
+  const sidebar = (close?: () => void, toggle?: () => void) => {
     const go = (work: () => void) => () => {
       work();
       close?.();
@@ -67,54 +70,35 @@ export function LocalChat({
         chatId={chatId}
         page={page}
         onPage={(name) => go(() => openLocalPage(name))()}
-        onToggleSidebar={close ?? (() => setSidebarOpen(false))}
-        onNewChat={go(() => {
+        onToggleSidebar={close ?? toggle}
+        onNewChat={() => {
           conversation.current?.newChat();
           openLocalPage("chat");
-        })}
-        onOpenChat={(id, messageId) =>
-          go(() => {
-            void conversation.current?.openChat(id, messageId);
-            openLocalPage("chat");
-          })()
-        }
+          close?.();
+        }}
+        onOpenChat={(id, messageId) => {
+          void conversation.current?.openChat(id, messageId);
+          openLocalPage("chat");
+          close?.();
+        }}
         onRenameChat={(id, title) => change(agent.renameChat(id, title))}
         onDeleteChat={async (id) => {
           await change(agent.deleteChat(id));
           if (chatId === id) conversation.current?.newChat();
         }}
         onTasks={go(() => setPlansOpen(true))}
-        onFiles={go(() => openLocalPage("files"))}
+        onTools={go(() => setToolsOpen(true))}
+        onFiles={go(() => openFiles("files"))}
         onChangeModel={onChangeModel}
         onBackUp={go(() => setBackupOpen(true))}
-        onLock={onLock}
+        onLock={() => void conversation.current?.keepDraft().finally(onLock)}
       />
     );
   };
 
   return (
-    <div className="flex h-dvh min-h-0 bg-background text-foreground">
-      <SidePanels sidebar={sidebar} desktopOpen={sidebarOpen} open={menuOpen} onOpenChange={setMenuOpen} />
-
-      <main data-one-chat-surface className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 p-2">
-          <div className="md:hidden">
-            <Button variant="muted" size="icon" aria-label="Menu" onClick={() => setMenuOpen(true)}>
-              <Menu aria-hidden className="size-5" />
-            </Button>
-          </div>
-          {!sidebarOpen ? (
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Open sidebar"
-              title="Open sidebar"
-              className="hidden size-8 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground md:grid"
-            >
-              <PanelLeftOpenIcon aria-hidden className="size-4" />
-            </button>
-          ) : null}
-        </div>
+    <LocalShell sidebar={sidebar}>
+      <main data-one-chat-surface className="flex min-h-0 min-w-0 flex-1 flex-col">
         <LocalConversation
           ref={conversation}
           agent={agent}
@@ -122,6 +106,7 @@ export function LocalChat({
           onChat={setChatId}
           onChanged={refresh}
           onChangeModel={onChangeModel}
+          onVoiceSetUp={() => setToolsOpen(true)}
         />
         {page === "chat" ? null : (
           <LocalPage
@@ -129,12 +114,15 @@ export function LocalChat({
             agent={agent}
             onAsk={(prompt) => {
               openLocalPage("chat");
-              conversation.current?.ask(prompt);
+              void conversation.current?.ask(prompt);
             }}
             onAttach={(file) => {
               openLocalPage("chat");
               conversation.current?.attach(file);
             }}
+            onFiles={openFiles}
+            filesTab={filesTab}
+            onTasks={() => setPlansOpen(true)}
             drafts={drafts}
             onDrafts={setDrafts}
           />
@@ -142,47 +130,12 @@ export function LocalChat({
       </main>
       <LocalBackupDialog open={backupOpen} onOpenChange={setBackupOpen} />
       <LocalPlansSheet agent={agent} open={plansOpen} onOpenChange={setPlansOpen} />
-    </div>
-  );
-}
-
-/** The sidebar beside the page, and as a menu in a narrow window. */
-function SidePanels({
-  sidebar,
-  desktopOpen,
-  open,
-  onOpenChange,
-}: {
-  sidebar: (close?: () => void) => ReactNode;
-  desktopOpen: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  // A wider window shows the sidebar beside the page again, so the one over it must not stay behind.
-  useEffect(() => {
-    const wide = window.matchMedia("(min-width: 768px)");
-    const onChange = () => onOpenChange(false);
-    wide.addEventListener("change", onChange);
-    return () => wide.removeEventListener("change", onChange);
-  }, [onOpenChange]);
-
-  return (
-    <>
-      {desktopOpen ? (
-        <div className="hidden w-56 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
-      ) : null}
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        {/* The same panel as beside the page: as wide, with square corners. */}
-        <SheetContent
-          side="left"
-          showCloseButton={false}
-          className="w-56 gap-0 rounded-none border-border/60 p-0 md:hidden"
-        >
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
-          {sidebar(() => onOpenChange(false))}
-        </SheetContent>
-      </Sheet>
-    </>
+      <LocalToolsSheet
+        agent={agent}
+        voice={window.__HUSHH_DESKTOP__?.voice}
+        open={toolsOpen}
+        onOpenChange={setToolsOpen}
+      />
+    </LocalShell>
   );
 }

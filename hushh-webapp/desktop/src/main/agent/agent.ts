@@ -13,6 +13,7 @@ import type {
   LocalAttachment,
   LocalChatMessage,
   LocalChatSummary,
+  LocalDraft,
   LocalFileName,
   LocalFileSave,
   LocalPlans,
@@ -33,10 +34,11 @@ import {
   readFiles,
   taskChange,
 } from "./records";
-import type { Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
+import type { Draft, Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
 import { excerpt, oneLine } from "./text";
 import { FILE_MAX, runTool } from "./tools";
 import { reviewChat, runTurn, warmUp } from "./turn";
+import { choose, readChoice } from "./web-search";
 
 const SHOW_EVERY = 40;
 const SAVE_EVERY = 1_000;
@@ -61,17 +63,39 @@ export class LocalAgent {
   private active: ActiveTurn | null = null;
   /** Work nobody waits for. A question ends it. */
   private background = new AbortController();
+  /** The versions of the files that the model has read. */
+  private read = "";
   private changing: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly vault: LocalVault,
     private readonly engine: LocalInferenceEngine,
     private readonly tell: (message: LocalChatMessage) => void,
+    private readonly request: typeof fetch = fetch,
   ) {}
 
-  /** Lets the model read the fixed instructions before the first question. */
+  /** Lets the model read the instructions and the files before the next question. */
   async warmUp() {
-    await warmUp(this.engine, this.background.signal).catch(() => {});
+    const files = await this.listFiles();
+    const { service } = await readChoice(this.opened);
+    const versions = [service !== null, ...files.map(({ version }) => version)].join();
+    if (this.active || versions === this.read) return;
+    this.read = versions;
+    // The model reads one thing at a time, so an older version would hold this one up.
+    this.background.abort();
+    await warmUp(this.engine, this.opened, files, this.whenIdle()).catch(() => {
+      if (this.read === versions) this.read = "";
+    });
+  }
+
+  private whenIdle() {
+    if (this.background.signal.aborted) this.background = new AbortController();
+    return this.background.signal;
+  }
+
+  /** The answer is out already, so nobody waits for this. */
+  private readFilesAgain() {
+    void this.warmUp().catch(() => {});
   }
 
   async listChats() {
@@ -156,6 +180,7 @@ export class LocalAgent {
     attachments: LocalAttachment[] = [],
     title?: string,
     replaced: StoredMessage[] = [],
+    scheduled = false,
   ) {
     const text = given.trim().slice(0, MESSAGE_MAX);
     if (!text && !attachments.length) throw new Error("MESSAGE_EMPTY");
@@ -176,6 +201,7 @@ export class LocalAgent {
     if (this.active) throw new Error("AGENT_BUSY");
     const question = message(chat.id, "user", text, "done");
     if (attachments.length) question.attachments = pictures.attachments;
+    if (scheduled) question.scheduled = true;
     const reply = message(chat.id, "assistant", "", "running");
     const stop = new AbortController();
     const turn: ActiveTurn = { reply, stop, finished: Promise.resolve() };
@@ -203,7 +229,7 @@ export class LocalAgent {
 
   /** Runs in a chat of its own. Says whether an answer came. */
   async runScheduled({ title, prompt }: Schedule) {
-    const [, { id }] = await this.send(prompt, undefined, [], title);
+    const [, { id }] = await this.send(prompt, undefined, [], title, [], true);
     await this.active?.finished;
     return (await this.opened.get<StoredMessage>(id))?.status === "done";
   }
@@ -216,11 +242,10 @@ export class LocalAgent {
         reviewedAt !== updatedAt && now.getTime() - Date.parse(updatedAt) > REVIEW_AFTER,
     );
     if (!chat || this.active) return false;
-    this.background = new AbortController();
-    const { signal } = this.background;
+    const signal = this.whenIdle();
     const history = await this.messages(chat.id);
     const last = history.findLast(({ role }) => role === "assistant");
-    const found = last?.status === "done" ? await reviewChat(this.engine, this.opened, history, signal) : null;
+    const found = last?.status === "done" ? await this.review(history, signal) : null;
     await this.inOrder(async () => {
       const now = await this.opened.get<StoredChat>(chat.id);
       if (signal.aborted || !now) return;
@@ -254,6 +279,16 @@ export class LocalAgent {
     if (!change || signal.aborted) return false;
     await this.change([change]);
     return true;
+  }
+
+  /** A question that comes first ends it, and that is not an error. */
+  private async review(history: StoredMessage[], signal: AbortSignal) {
+    try {
+      return await reviewChat(this.engine, this.opened, history, signal);
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
+    }
   }
 
   async listPlans(): Promise<LocalPlans> {
@@ -307,6 +342,26 @@ export class LocalAgent {
       Object.assign(found, settled);
       this.tell(forPage(found));
     });
+    this.readFilesAgain();
+  }
+
+  /** Newest first. */
+  async listDrafts(): Promise<LocalDraft[]> {
+    const drafts = await this.opened.list<Draft>("draft");
+    return drafts
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+      .map(({ chatId, text }) => ({ chatId, text }));
+  }
+
+  async saveDraft(chatId: string | null, text: string) {
+    await this.inOrder(async () => {
+      if (chatId && !(await this.opened.get<StoredChat>(chatId))) return;
+      const id = `draft:${chatId ?? "new"}`;
+      const value: Draft = { chatId, text: text.slice(0, MESSAGE_MAX), savedAt: new Date().toISOString() };
+      await this.opened.write([
+        text ? { id, kind: "draft", parent: chatId ?? "", value } : { id, remove: true },
+      ]);
+    });
   }
 
   listFiles() {
@@ -317,11 +372,28 @@ export class LocalAgent {
     if (!LOCAL_FILE_NAMES.includes(name)) throw new Error("FILE_UNKNOWN");
     if (text.length > FILE_MAX) return { status: "refused", reason: "too_long" };
     if (containsSecretSpan(text)) return { status: "refused", reason: "secret" };
-    return this.inOrder(async () => {
+    const result = await this.inOrder<LocalFileSave>(async () => {
       const file = await readFile(this.opened, name);
       if (file.version !== version) return { status: "changed", file };
       await this.opened.write([fileChange(file, text)]);
       return { status: "saved", file: await readFile(this.opened, name) };
+    });
+    this.readFilesAgain();
+    return result;
+  }
+
+  getWebSearch() {
+    return readChoice(this.opened);
+  }
+
+  setWebSearch(service: unknown, key?: unknown) {
+    return this.inOrder(async () => {
+      const before = await readChoice(this.opened);
+      await this.opened.write([await choose(this.opened, service, key)]);
+      const now = await readChoice(this.opened);
+      // The instructions differ now, and reading them takes a slow computer many seconds.
+      if (Boolean(before.service) !== Boolean(now.service) && !this.active) void this.warmUp();
+      return now;
     });
   }
 
@@ -408,6 +480,7 @@ export class LocalAgent {
     };
     try {
       await runTurn({
+        request: this.request,
         engine: this.engine,
         vault: this.opened,
         history,
@@ -436,6 +509,7 @@ export class LocalAgent {
     }
     this.active = null;
     this.tell(forPage(reply));
+    this.readFilesAgain();
   }
 
   private change(changes: Change[], reply?: StoredMessage) {
@@ -465,7 +539,7 @@ function message(
 const removal = (message: StoredMessage): Change[] =>
   [message.id, ...picturesOf(message)].map((id) => ({ id, remove: true }));
 
-const forPage = ({ offers: _offers, steps: _steps, ...shown }: StoredMessage): LocalChatMessage => shown;
+const forPage = ({ offers: _offers, steps: _steps, scheduled: _scheduled, ...shown }: StoredMessage): LocalChatMessage => shown;
 
 /** The first words of the chat. Cut between words. */
 function titleOf(text: string) {

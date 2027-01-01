@@ -232,6 +232,7 @@ export function ChatUiDemo() {
             onProfile={() => setStatusNote("Opened Profile & Settings")}
             onTasks={() => setStatusNote("Opened Tasks")}
             onFiles={() => setStatusNote("Opened Your files")}
+            onTools={() => setStatusNote("Opened Search and voice")}
             onChangeModel={() => setModelMenuOpen(true)}
             onBackUp={() => setStatusNote("Opened Back up")}
             onLock={() => setStatusNote("Vault lock clicked")}

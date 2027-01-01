@@ -36,7 +36,8 @@ EXPANSION = (
     "507_information_subscriptions.sql",
     "508_mixed_writer_erasure_hooks.sql",
 )
-TAIL.extend(EXPANSION)
+DESKTOP = "509_desktop_push.sql"
+TAIL.extend((*EXPANSION, DESKTOP))
 # 26.12.9 prepared 495-503 while dark and never served public traffic. Keeping its
 # record avoids re-stamping rows by hand. Checksums still pin the exact SQL.
 PRIOR_DARK_SHA = "b137804cbe0e682d97392237aa84706e16042e1c"
@@ -64,8 +65,8 @@ def dark_view(
     if (
         c["contract_name"] != "prod_core_schema"
         or c["migration_version_policy"] != "exact"
-        or c["expected_migration_version"] != 508
-        or c["expected_schema_head"] != 508
+        or c["expected_migration_version"] != 509
+        or c["expected_schema_head"] != 509
         or base[-len(TAIL) :] != TAIL
         or any(iam.count(name) != 1 for name in EXPANSION[:2])
         or iam.count(EXPANSION[3]) != 1
@@ -84,6 +85,9 @@ def dark_view(
             "subscription_id",
             "status",
         }.issubset(c["required_tables"].get("information_subscriptions", ()))
+        or not {"token", "slot", "message", "expires_at"}.issubset(
+            c["required_tables"].get("desktop_push_inbox", ())
+        )
         or "time_zone" not in c["required_tables"].get("user_push_installations", ())
         or any("user_id" not in c["required_tables"].get(t, ()) for t in PUSH_TABLES)
         or hashlib.sha256("\n".join(base[: -len(TAIL)]).encode()).hexdigest()
@@ -103,7 +107,7 @@ def dark_view(
             for name in TAIL
         )
     ):
-        raise ValueError("unexpected canonical 508 release contract")
+        raise ValueError("unexpected canonical 509 release contract")
     base.remove(STRICT)
     iam.remove(STRICT)
     overlay.insert(-1, STRICT)
@@ -233,10 +237,35 @@ async def verify_push_expansion(conn: asyncpg.Connection) -> None:
         raise ValueError("incompatible 504 push expansion")
 
 
+async def verify_desktop_push(conn: asyncpg.Connection) -> None:
+    """Check that the 509 inbox is private and is emptied with its installation."""
+    compatible = await conn.fetchval("""
+        SELECT EXISTS (
+            SELECT FROM pg_class c WHERE c.oid = to_regclass('public.desktop_push_inbox')
+              AND c.relkind = 'r' AND c.relrowsecurity
+              AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid = c.oid)
+        ) AND EXISTS (
+            SELECT FROM pg_constraint
+            WHERE conrelid = 'public.user_push_installations'::regclass
+              AND conname = 'user_push_installations_platform_check'
+              AND contype = 'c' AND convalidated
+              AND pg_get_constraintdef(oid) LIKE '%''desktop''%'
+        ) AND EXISTS (
+            SELECT FROM pg_trigger
+            WHERE tgrelid = 'public.user_push_installations'::regclass
+              AND tgname = 'push_desktop_inbox_cleared'
+              AND tgfoid = to_regprocedure('public.clear_desktop_push_inbox()')
+              AND tgenabled = 'O' AND tgtype = 9 AND NOT tgisinternal
+        )
+    """)
+    if compatible is not True:
+        raise ValueError("incompatible 509 desktop push")
+
+
 async def verify_preparation(
     conn: asyncpg.Connection, db: Path, target_sha: str
 ) -> None:
-    """Require twelve rows. Only the historical 495–503, 504 and 505–508 groups may carry forward."""
+    """Require thirteen rows. Only the historical 495–503, 504 and 505–508 groups may carry forward."""
     if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
         raise ValueError("missing preparation source")
     expected = {
@@ -254,16 +283,18 @@ async def verify_preparation(
         """
         SELECT migration_id, filename, checksum_sha256, status, applied_at IS NOT NULL, deploy_sha
         FROM public.schema_migrations
-        WHERE migration_id = ANY($1::text[]) OR filename ~ '^(491|49[5-9]|50[0-8])_'
+        WHERE migration_id = ANY($1::text[]) OR filename ~ '^(491|49[5-9]|50[0-9])_'
     """,
-        ["491", *(str(n) for n in range(495, 509))],
+        ["491", *(str(n) for n in range(495, 510))],
     )
     sources = {tuple(row)[1]: tuple(row)[5] for row in rows}
     push_source = sources.pop(PUSH, None)
+    desktop_source = sources.pop(DESKTOP, None)
     expansion_sources = {sources.pop(name, None) for name in EXPANSION}
     if (
         len(rows) != len(expected)
         or {tuple(row)[:5] for row in rows} != expected
+        or desktop_source != target_sha
         or expansion_sources not in ({target_sha}, {PRIOR_EXPANSION_SHA})
         or push_source not in (target_sha, PRIOR_PUSH_SHA)
         or set(sources.values()) not in ({target_sha}, {PRIOR_DARK_SHA})
@@ -359,6 +390,7 @@ async def observe(output: Path, target_sha: str) -> None:
             await verify_expansion(conn)
             await verify_push_expansion(conn)
             await verify_owner_expansion(conn)
+            await verify_desktop_push(conn)
     finally:
         await conn.close()
     output.mkdir(mode=0o700)
