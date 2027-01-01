@@ -448,12 +448,11 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(within(emptySummary).queryByTestId("one-location-circles-preview-chips")).toBeNull();
   });
 
-  it("wires the add-people plus button directly to Invite to One and separates secondary actions", () => {
+  it("omits the inline Invite pill beside Search people and separates secondary actions", () => {
     const onInvite = vi.fn();
     renderPeopleHub({ onInvite });
-    const inviteButton = screen.getByRole("button", { name: "Invite to One" });
-    fireEvent.click(inviteButton);
-    expect(onInvite).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Invite to One" })).toBeNull();
+    expect(screen.queryByTestId("one-location-add-people")).toBeNull();
 
     const secondaryActions = screen.getByTestId(
       "one-location-people-secondary-actions",
