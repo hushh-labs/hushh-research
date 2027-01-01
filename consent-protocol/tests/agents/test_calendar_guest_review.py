@@ -414,7 +414,7 @@ async def test_an_early_lookup_keeps_to_my_connections_when_asked(chat, monkeypa
     monkeypatch.setattr(person_lookup, "_directory", directory)
     text = "meet Ari and Drew, only my connections"
     chat.reader.people[text] = ["Ari", "Drew"]
-    asked = await chat.say(text, attendee_names=["Ari", "Drew"])
+    asked = await chat.say(text, attendee_names=["Ari", "Drew"], people_scope="connections")
     assert asked["status"] == "input_required"
     directory.assert_not_awaited()
 

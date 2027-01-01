@@ -62,9 +62,11 @@ def remember_person(
 
 def settled_people(context: Any, owner: str) -> dict[str, dict[str, Any]]:
     """The people settled in this chat, by the name the owner used for them."""
+    scope = search_scope(context)
     return {
         one["key"]: {key: one[key] for key in ("name", "email", "connection")}
         for one in _entries(context, owner)
+        if one["connection"] or scope not in {"connections", "mutuals"}
     }
 
 
@@ -74,7 +76,7 @@ def reach(
     """The owner's limits and own sources, as the arguments ``lookup_people`` takes."""
     scope = search_scope(context)
     settled = settled_people(context, owner)
-    if relationship or scope in {"connections", "mutuals"}:
+    if relationship:
         # An address used for a meeting or draft establishes a recipient only.
         # Connection choices are checked against the current roster in lookup_people.
         settled = {key: one for key, one in settled.items() if one["connection"]}

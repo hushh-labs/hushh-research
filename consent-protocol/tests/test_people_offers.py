@@ -434,7 +434,7 @@ async def test_always_allow_covers_only_people_the_owner_asked_to_connect_with(c
 
 async def test_no_card_where_the_owner_limited_the_search_or_spoke(chat):
     limited = chat.context("only in my connections, do you know Menasri")
-    await action_tools.list_my_connections(limited, query="Menasri")
+    await action_tools.list_my_connections(limited, query="Menasri", people_scope="connections")
     assert cards(chat) is None
     chat.state["temp:one_execution_surface"] = "live_voice"
     await action_tools.list_my_connections(chat.context("find Menasri"), query="Menasri")
@@ -695,6 +695,11 @@ async def test_address_review_is_private_grant_bound_and_replica_safe(chat, monk
         return await review.reveal(context, snapshot, owner, chat_id, handle)
 
     assert await read() == person["email"]
+    # An old review cannot read meetings again after the owner excludes them.
+    person_lookup.apply_people_scope(chat.context("only in my connections"), "connections")
+    reader.reset_mock()
+    assert await review.reveal(context, chat.state, "owner", "chat", token) is None
+    reader.assert_not_awaited()
     assert await read(owner="other") is None
     assert await read(chat_id="other") is None
     assert await read(handle="0" * 32) is None

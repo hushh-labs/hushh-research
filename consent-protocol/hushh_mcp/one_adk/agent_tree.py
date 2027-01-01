@@ -219,6 +219,7 @@ from hushh_mcp.one_adk.message_reactions import react_to_message, reaction_instr
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT
 from hushh_mcp.one_adk.one_persona import build_one_persona_grounding
 from hushh_mcp.one_adk.owner_style import propose_style_settings
+from hushh_mcp.one_adk.person_lookup import PeopleScope, apply_people_scope
 from hushh_mcp.one_adk.pod_connector_tools import (
     owner_cloud_agent,
     pod_connector_roster,
@@ -1837,6 +1838,7 @@ async def open_gmail_email_draft(
     primary_action: str = "send",
     scheduled_send_at: str = "",
     another_email: bool | None = None,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -1867,6 +1869,7 @@ async def open_gmail_email_draft(
     recipients, subject and body never enter persisted state, and only the owner's
     explicit tap sends, saves, or schedules.
     """
+    apply_people_scope(tool_context, people_scope)
 
     removable = {"cc": cc, "bcc": bcc, "drive_file_id": drive_file_id}
     emptied = {k for k, value in removable.items() if isinstance(value, str) and not value.strip()}

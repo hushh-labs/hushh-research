@@ -66,6 +66,7 @@ from hushh_mcp.agents.calendar.read_offer import (
     make_calendar_read_offer,
 )
 from hushh_mcp.one_adk.approval_policy import runs_note
+from hushh_mcp.one_adk.person_lookup import PeopleScope, apply_people_scope
 from hushh_mcp.services.calendar_opening_selection import SpacedSearch, instant
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_service import (
@@ -2030,6 +2031,7 @@ async def calendar_availability(
     time_zone: str | None = None,
     attendee_emails: list[str] | None = None,
     attendee_names: list[str] | None = None,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Check busy periods in an exact ISO-8601 interval without changing events.
 
@@ -2042,6 +2044,7 @@ async def calendar_availability(
     owner typed. private_attendees are people whose calendar is not visible: their time is
     unknown, not free. Anyone in people still needs the owner's answer.
     """
+    apply_people_scope(tool_context, people_scope)
     found: list[SearchPeople] = []
 
     async def _people() -> SearchPeople:
@@ -2187,6 +2190,7 @@ async def calendar_free_slots(
     attendee_names: list[str] | None = None,
     as_soon_as_possible: bool = False,
     their_time_zone: str | None = None,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Find open times on the owner's calendar, for them alone or with other people.
 
@@ -2209,6 +2213,7 @@ async def calendar_free_slots(
     so in one short line. ``suggestions_limited`` only means more times are open.
     Once a time is chosen, use the proposal tool: the owner still confirms.
     """
+    apply_people_scope(tool_context, people_scope)
 
     search = _OpeningSearch(tool_context)
     soon: asyncio.Task[list[dict[str, Any]]] | None = None
@@ -2979,6 +2984,7 @@ async def propose_calendar_event(
     attendee_names: list[str] | None = None,
     removed_guests: list[str] | None = None,
     new_meeting: bool = False,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Prepare review only. Creation requires owner confirmation. With a time, call first:
     checks guests and conflicts itself. Prose and slot attachments grant no authority.
@@ -3006,6 +3012,7 @@ async def propose_calendar_event(
     guest-safe details with verified inviter, date, time range and zone. Name only
     guests. Never guess the inviter.
     """
+    apply_people_scope(tool_context, people_scope)
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
             execute_resumed_scheduled_pod_action,
@@ -3195,6 +3202,7 @@ async def propose_calendar_reschedule(
     add_meet_link: bool | None = None,
     attendee_names: list[str] | None = None,
     removed_guests: list[str] | None = None,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Prepare a reschedule for a real event id. It is not changed until confirmed.
 
@@ -3216,6 +3224,7 @@ async def propose_calendar_reschedule(
     effective existing reminders; reminder_minutes explicitly replaces them.
     Set add_meet_link=True to attach a Google Meet video link to an existing event.
     """
+    apply_people_scope(tool_context, people_scope)
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
             execute_resumed_scheduled_pod_action,

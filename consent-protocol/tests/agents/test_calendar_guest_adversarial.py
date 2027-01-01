@@ -422,12 +422,20 @@ async def test_a_connections_only_limit_holds_on_later_turns_and_for_invented_na
         return person_lookup._Directory("observed")
 
     monkeypatch.setattr(person_lookup, "_directory", directory)
-    first = await chat.say("Meet Drew, only in my Hussh connections", attendee_names=["Drew"])
+    first = await chat.say(
+        "Meet Drew, only in my Hussh connections",
+        attendee_names=["Drew"],
+        people_scope="connections",
+    )
     assert first["people"][0]["unchecked"] == [person_lookup.DIRECTORY]
     await chat.say("5 PM", attendee_names=["Drew", "Quinn"])
     await chat.say("6 PM")
     assert searched == []
-    await chat.say("ok, search the directory for Drew", attendee_names=["Drew", "Quinn"])
+    await chat.say(
+        "ok, search the directory for Drew",
+        attendee_names=["Drew", "Quinn"],
+        people_scope="anywhere",
+    )
     assert searched == ["Drew"]  # Quinn was only ever the model's word.
 
 
