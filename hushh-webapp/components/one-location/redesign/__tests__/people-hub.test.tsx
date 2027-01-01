@@ -379,7 +379,7 @@ describe("PeopleHub requests sent manage surface", () => {
     ).toBeEnabled();
   });
 
-  it("keeps the Circles summary free of stacked system identity icons and shows clear people counts per circle", () => {
+  it("renders up to three stacked circle initial avatars and an overflow pill inline before Manage", () => {
     renderPeopleHub({
       viewModel: vm({
         circles: [
@@ -392,24 +392,20 @@ describe("PeopleHub requests sent manage surface", () => {
     });
 
     const summary = screen.getByTestId("one-location-circles-summary");
-    expect(summary.querySelector("[data-circle-identity-stack]")).toBeNull();
-    expect(summary.querySelector("[data-circle-overflow-count]")).toBeNull();
+    expect(summary.querySelector("[data-circle-identity-stack]")).toBeTruthy();
     expect(within(summary).getByText("Circles")).toBeTruthy();
     expect(within(summary).getByTestId("one-location-circles-total-count")).toHaveTextContent("4");
     expect(within(summary).getByText("3 created · 1 joined")).toBeTruthy();
     expect(within(summary).getByText("Manage")).toBeTruthy();
-
-    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
-    expect(chips).toHaveTextContent("Family");
-    expect(chips).toHaveTextContent("3 people");
-    expect(chips).toHaveTextContent("Friends");
-    expect(chips).toHaveTextContent("5 people");
-    expect(chips).toHaveTextContent("Neighbors");
-    expect(chips).toHaveTextContent("Only you");
-    expect(within(summary).getByTestId("one-location-circles-extra-count")).toHaveTextContent("+1 more");
+    expect(summary.querySelectorAll("[data-circle-avatar]")).toHaveLength(3);
+    expect(summary.querySelector('[data-circle-avatar="a"]')).toHaveTextContent("F");
+    expect(summary.querySelector('[data-circle-avatar="b"]')).toHaveTextContent("F");
+    expect(summary.querySelector('[data-circle-avatar="c"]')).toHaveTextContent("N");
+    expect(within(summary).getByTestId("one-location-circles-extra-count")).toHaveTextContent("+1");
+    expect(summary.querySelector("[data-circle-overflow-count]")).toHaveTextContent("+1");
   });
 
-  it("shows contact counts for SMS Circle instead of misleading member counts", () => {
+  it("shows stacked initial avatars for SMS circles without a bottom chip strip", () => {
     renderPeopleHub({
       viewModel: vm({
         circles: [
@@ -434,13 +430,15 @@ describe("PeopleHub requests sent manage surface", () => {
     });
 
     const summary = screen.getByTestId("one-location-circles-summary");
-    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
-    expect(chips).toHaveTextContent("No contacts yet");
-    expect(chips).toHaveTextContent("1 contact");
-    expect(chips).not.toHaveTextContent("1 member");
+    expect(summary.querySelector("[data-circle-identity-stack]")).toBeTruthy();
+    expect(summary.querySelectorAll("[data-circle-avatar]")).toHaveLength(2);
+    expect(summary.querySelector('[data-circle-avatar="sms_empty"]')).toHaveTextContent("S");
+    expect(summary.querySelector('[data-circle-avatar="sms_one"]')).toHaveTextContent("B");
+    expect(within(summary).queryByTestId("one-location-circles-extra-count")).toBeNull();
+    expect(within(summary).queryByTestId("one-location-circles-preview-chips")).toBeNull();
   });
 
-  it("omits the circle count pill and chip strip when no circles exist", () => {
+  it("omits the circle count pill and avatar stack when no circles exist", () => {
     renderPeopleHub({
       viewModel: vm({ circles: [] }),
     });
@@ -449,6 +447,7 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(within(emptySummary).getByText("Create or join a Circle")).toBeTruthy();
     expect(within(emptySummary).getByText("Open")).toBeTruthy();
     expect(within(emptySummary).queryByTestId("one-location-circles-total-count")).toBeNull();
+    expect(emptySummary.querySelector("[data-circle-identity-stack]")).toBeNull();
     expect(within(emptySummary).queryByTestId("one-location-circles-preview-chips")).toBeNull();
   });
 
