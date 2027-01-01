@@ -57,6 +57,23 @@ describe("owner Google account inventory", () => {
     expect(await privateMailAccounts()).toMatchObject([local]);
   });
 
+  it.each([true, false])("recovers only a current account list when a late save retires it (%s)", async (mounted) => {
+    const request = vi.mocked(ApiService.ownerPodRequest);
+    request.mockClear();
+    let finish!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+    let current = true;
+    const pending = privateGoogleAccounts("calendar", undefined, { isCurrent: () => current });
+    const { invalidatePrivateGoogleConnectionCache } = await import("@/lib/services/private-google-connections");
+    invalidatePrivateGoogleConnectionCache("calendar");
+    current = mounted;
+    if (mounted) serve(local);
+    finish(Response.json({ accounts: [] }));
+    if (mounted) await expect(pending).resolves.toMatchObject([local]);
+    else await expect(pending).rejects.toThrow("account list changed");
+    expect(request).toHaveBeenCalledTimes(mounted ? 2 : 1);
+  });
+
   it("keeps a revoked Calendar grant out of both caches when earlier reads settle last", async () => {
     const request = vi.mocked(ApiService.ownerPodRequest);
     let finishAccounts!: (response: Response) => void;

@@ -123,11 +123,11 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const [backgroundConfig, setBackgroundConfig] = useState<PodBackgroundConfig>(DEFAULT_POD_BACKGROUND_CONFIG);
   const [backgroundBusy, setBackgroundBusy] = useState<GoogleConnector | null>(null);
   const activeDetailConnector = GOOGLE_CONNECTORS.find(item => item === visitKey) ?? null;
-  const loadConnectorAccounts = useCallback(async (connector: GoogleConnector, signal?: AbortSignal) => {
-    return privateGoogleAccounts(connector, signal).catch(() => null);
-  }, []);
+  const loadConnectorAccounts = useCallback(async (connector: GoogleConnector, current = isCurrent) => {
+    return privateGoogleAccounts(connector, undefined, { isCurrent: current }).catch(() => null);
+  }, [isCurrent]);
   const refresh = useCallback(async (options?: { force?: boolean; includeAccounts?: boolean; connector?: GoogleConnector }) => {
-    if (!enabled || !userId || !isOwnerCurrent()) return;
+    if (!enabled || !userId || authUserId !== userId || !isCurrent()) return;
     clearReview();
     const sequence = ++reads.current;
     setCheckingDetail(activeDetailConnector);
@@ -139,25 +139,32 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (options?.connector) delete next[options.connector];
       return next;
     });
-    const current = () => isOwnerCurrent() && reads.current === sequence;
+    const current = () => isCurrent() && reads.current === sequence;
     const target = options?.connector ?? activeDetailConnector;
     const refreshRow = async (connector: GoogleConnector) => {
-      const snapshot = await fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch, {
-        connector, isCurrent: isOwnerCurrent,
-        force: options?.force === true && (!target || options.includeAccounts || connector === target),
+      const read = (force: boolean) => fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch, {
+        connector, isCurrent: current, force,
       });
-      if (!snapshot || !current()) return;
-      const status = snapshot.statuses[connector];
+      let snapshot = await read(options?.force === true && (!target || options.includeAccounts || connector === target));
+      if (!current()) return;
+      // A late save in a previous chat silently retires the in-flight row.
+      // Recheck only this detail once, without announcing a sign-in or restarting sibling reads.
+      if (!snapshot) {
+        if (connector !== activeDetailConnector) return;
+        snapshot = await read(true);
+        if (!current()) return;
+      }
+      const status = snapshot?.statuses[connector] ?? 'unavailable';
       if (connector === activeDetailConnector) setCheckingDetail(null);
       setStatuses(prev => ({ ...prev, [connector]: status }));
-      setManaged(prev => ({ ...prev, [connector]: snapshot.managed[connector] }));
-      setReadable(prev => ({ ...prev, [connector]: snapshot.readable[connector] }));
+      setManaged(prev => ({ ...prev, [connector]: snapshot?.managed[connector] ?? false }));
+      setReadable(prev => ({ ...prev, [connector]: snapshot?.readable[connector] ?? false }));
       if (status === 'unavailable' || (status === 'absent' && connector !== 'calendar')) return;
       // The summary covers the primary only. Another account may still work, or need reconnecting.
       const verifyCalendar = overview && connector === "calendar";
       if (!verifyCalendar && connector !== activeDetailConnector && connector !== options?.connector &&
           !(options?.includeAccounts && status === 'connected')) return;
-      const accounts = await loadConnectorAccounts(connector);
+      const accounts = await loadConnectorAccounts(connector, current);
       if (!current()) return;
       const checkedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       setAccountChecks(prev => ({ ...prev, [connector]: accounts ? { accounts, checkedAt } : null }));
@@ -167,7 +174,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     const rows = GOOGLE_CONNECTORS.map(refreshRow);
     if (target) await rows[GOOGLE_CONNECTORS.indexOf(target)];
     else await Promise.all(rows);
-  }, [enabled, userId, vaultEpoch, isOwnerCurrent, activeDetailConnector, loadConnectorAccounts, clearReview]);
+  }, [enabled, userId, authUserId, vaultEpoch, isCurrent, activeDetailConnector, loadConnectorAccounts, clearReview]);
   useEffect(() => {
     if (!enabled || !userId) return;
     const onChanged = (event?: Event) => {

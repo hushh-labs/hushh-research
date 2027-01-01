@@ -1,11 +1,14 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(),
   accounts: vi.fn(),
   statuses: vi.fn(),
+  probe: vi.fn(),
+  authCurrent: true,
+  vaultCurrent: true,
 }));
 
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner-1" }) }));
@@ -14,11 +17,13 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => 1,
-  isVaultSessionEpochCurrent: () => true,
+  snapshotVaultUnlockGeneration: () => 1,
+  isVaultSessionEpochCurrent: () => mocks.vaultCurrent,
+  subscribeVaultSessionEpoch: () => () => {},
 }));
 vi.mock("@/lib/auth/session-owner", () => ({
   snapshotValidatedAuthSessionOwner: () => ({ userId: "owner-1", generation: 1 }),
-  isValidatedAuthSessionOwnerCurrent: () => true,
+  isValidatedAuthSessionOwnerCurrent: () => mocks.authCurrent,
 }));
 vi.mock("@/lib/cache/connector-status-cache", () => ({
   fetchPrivateGoogleConnectorStatuses: (...args: unknown[]) => mocks.statuses(...args),
@@ -27,6 +32,7 @@ vi.mock("@/lib/cache/connector-status-cache", () => ({
 vi.mock("@/lib/services/private-google-connections", async (original) => ({
   ...(await original<typeof import("@/lib/services/private-google-connections")>()),
   privateGoogleAccounts: (...args: unknown[]) => mocks.accounts(...args),
+  privateGoogleStatus: (...args: unknown[]) => mocks.probe(...args),
 }));
 vi.mock("@/lib/services/pod-background-config", async (original) => ({
   ...(await original<typeof import("@/lib/services/pod-background-config")>()),
@@ -68,6 +74,7 @@ vi.mock("@/components/agent/custom-connectors-settings", () => ({
   }) => <>{renderProp(null, null)}</>,
 }));
 
+import { PRIVATE_GOOGLE_CONNECTOR_CHANGED, PRIVATE_MAIL_GRANTS_CHANGED } from "@/lib/services/private-google-connections";
 import { PrivateMailState } from "@/components/gmail/private-mail-state";
 import { PrivateOwnerConnectorsPanel } from "@/components/connections/private-owner-connectors-panel";
 import { PrivateGoogleConnectorsPanel } from "@/components/connections/private-google-connectors-panel";
@@ -131,6 +138,8 @@ describe("hub-bridged Google connector upgrade path", () => {
   };
 
   beforeEach(() => {
+    mocks.authCurrent = true;
+    mocks.vaultCurrent = true;
     mocks.connect.mockReset().mockResolvedValue({ ok: true, status: "connected" });
     mocks.statuses.mockReset().mockResolvedValue({
       statuses: { gmail: "connected", calendar: "absent", drive: "absent", contacts: "absent" },
@@ -141,6 +150,89 @@ describe("hub-bridged Google connector upgrade path", () => {
       connector === "gmail" ? [hubGmailAccount] : [],
     );
   });
+
+  it("recovers a cold Gmail detail read retired by a late chat save without publishing sign-in", async () => {
+    const cache = await vi.importActual<typeof import("@/lib/cache/connector-status-cache")>(
+      "@/lib/cache/connector-status-cache",
+    );
+    cache.purgePrivateGoogleConnectorStatuses();
+    mocks.statuses.mockImplementation(cache.fetchPrivateGoogleConnectorStatuses);
+    let finish!: () => void;
+    const old = new Promise<void>((resolve) => { finish = resolve; });
+    let gmailReads = 0;
+    mocks.probe.mockReset().mockImplementation(async (connector: string) => {
+      if (connector === "gmail" && ++gmailReads === 1) await old;
+      const linked = connector === "gmail" && gmailReads === 2;
+      return {
+        connectorId: connector,
+        status: linked ? "connected" : "absent",
+        capabilities: { read: linked, manage: linked },
+      };
+    });
+    const changed = vi.fn();
+    window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, changed);
+    window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, changed);
+    try {
+      expect(cache.peekPrivateGoogleConnectorStatuses("owner-1", 1)).toBeNull();
+      render(<PrivateOwnerConnectorsPanel open surface="profile" activeConnector="gmail" onBack={vi.fn()} />);
+      expect(screen.getByText("Checking connection")).toBeInTheDocument();
+      expect(gmailReads).toBe(1);
+      // The old chat saved after this detail mounted. Its result must never resume either chat.
+      cache.invalidatePrivateGoogleConnectorStatus("owner-1", 1, "gmail");
+      await act(async () => { finish(); });
+      expect(await screen.findByTestId("private-gmail-account-" + hubGmailAccount.accountId)).toBeInTheDocument();
+      expect(screen.queryByText("Checking connection")).toBeNull();
+      expect(gmailReads).toBe(2);
+      expect(mocks.probe.mock.calls.filter(([id]) => id !== "gmail")).toHaveLength(3);
+      expect(mocks.accounts).toHaveBeenCalledOnce();
+      expect(mocks.connect).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, changed);
+      window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, changed);
+      cache.purgePrivateGoogleConnectorStatuses();
+    }
+  });
+
+  it("settles repeated invalidations without retrying forever or offering stale actions", async () => {
+    mocks.statuses.mockResolvedValue(null);
+    render(<PrivateOwnerConnectorsPanel open surface="profile" activeConnector="gmail" onBack={vi.fn()} />);
+    expect(await screen.findByText("Your agent could not verify this connection")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh connection" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^(Connect|Reconnect|Disconnect)$/ })).toBeNull();
+    expect(mocks.statuses.mock.calls.filter(([, , options]) => options.connector === "gmail")).toHaveLength(2);
+    expect(mocks.accounts).not.toHaveBeenCalled();
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
+
+  it.each(["close", "switch", "refresh", "session", "vault"])(
+    "does not retry a retired Gmail read after a %s change",
+    async (change) => {
+      let retire!: () => void;
+      const retired = new Promise<null>((resolve) => { retire = () => resolve(null); });
+      let gmailReads = 0;
+      mocks.statuses.mockImplementation(async (_, __, options) => {
+        if (options.connector === "gmail" && ++gmailReads === 1) return retired;
+        return { statuses: { gmail: "absent", calendar: "absent" }, managed: {}, readable: {} };
+      });
+      const detail = (id: string) => (
+        <PrivateOwnerConnectorsPanel open surface="profile" activeConnector={id} onBack={vi.fn()} />
+      );
+      const view = render(detail("gmail"));
+      expect(screen.getByText("Checking connection")).toBeInTheDocument();
+      if (change === "close") view.unmount();
+      if (change === "switch") view.rerender(detail("calendar"));
+      if (change === "session") mocks.authCurrent = false;
+      if (change === "vault") mocks.vaultCurrent = false;
+      if (change === "refresh") {
+        await act(async () => { window.dispatchEvent(new Event(PRIVATE_GOOGLE_CONNECTOR_CHANGED)); });
+        expect(screen.getByText("Not connected")).toBeInTheDocument();
+      }
+      await act(async () => { retire(); });
+      expect(gmailReads).toBe(change === "switch" || change === "refresh" ? 2 : 1);
+      expect(mocks.accounts.mock.calls.some(([id]) => id === "gmail")).toBe(false);
+    },
+  );
 
   it("renders a Reconnect button in PrivateOwnerConnectorsPanel (web + native presentation) and triggers custody upgrade", async () => {
     let presentation: ConnectorsPanelPresentation | undefined;

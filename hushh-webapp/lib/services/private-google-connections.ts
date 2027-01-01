@@ -19,6 +19,9 @@ const statusCache = new Map<string, CacheEntry<PrivateGoogleStatus>>();
 const statusInFlight = new Map<string, Promise<PrivateGoogleStatus>>();
 const accountsCache = new Map<string, CacheEntry<PrivateGoogleAccount[]>>();
 const accountsInFlight = new Map<string, Promise<PrivateGoogleAccount[]>>();
+// A result can still reach a mounted reader after its cache slot is retired.
+// The private inventory has four connector keys, independent of login count.
+const inventoryRevisions = new Map<GoogleConnector, number>();
 let cacheSubscribed = false;
 
 function ensureConnectionCacheSubscribed(): void {
@@ -40,8 +43,10 @@ export function invalidatePrivateGoogleConnectionCache(connector?: GoogleConnect
     statusInFlight.clear();
     accountsCache.clear();
     accountsInFlight.clear();
+    inventoryRevisions.clear();
     return;
   }
+  inventoryRevisions.set(connector, (inventoryRevisions.get(connector) ?? 0) + 1);
   const prefix = `${connector}:`;
   for (const key of Array.from(statusCache.keys())) if (key.startsWith(prefix)) statusCache.delete(key);
   for (const key of Array.from(statusInFlight.keys())) if (key.startsWith(prefix)) statusInFlight.delete(key);
@@ -225,6 +230,22 @@ export class PrivateGoogleAccountListUnsupportedError extends Error {
 const ACCOUNT_LIST_ABSENT = [404, 405, 501];
 
 export async function privateGoogleAccounts(
+  connector: GoogleConnector,
+  signal?: AbortSignal,
+  options?: { force?: boolean; cacheTtlMs?: number; isCurrent?: () => boolean },
+): Promise<PrivateGoogleAccount[]> {
+  if (!options?.isCurrent) return readAccountRows(connector, signal, options);
+  const scope = connectionCacheScope(connector);
+  const current = () => !signal?.aborted && options.isCurrent?.() && scope === connectionCacheScope(connector);
+  for (let attempt = 0; attempt < 2 && current(); attempt++) {
+    const revision = inventoryRevisions.get(connector);
+    const rows = await readAccountRows(connector, signal, options);
+    if (current() && revision === inventoryRevisions.get(connector)) return rows;
+  }
+  throw new Error("The Google account list changed. Check again.");
+}
+
+async function readAccountRows(
   connector: GoogleConnector,
   signal?: AbortSignal,
   options?: { force?: boolean; cacheTtlMs?: number },
