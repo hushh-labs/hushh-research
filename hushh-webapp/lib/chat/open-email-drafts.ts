@@ -64,6 +64,12 @@ export function newEmailDraft(
   };
 }
 
+/** A rewrite of a draft the owner said not to send stays unsendable until they ask to send or schedule it. */
+export const keepUnsent = (
+  rewrites: OpenEmailDraft | null, options: OpenEmailDraft["options"] = {},
+): OpenEmailDraft["options"] => !options.primaryAction && rewrites?.options.primaryAction === "save_draft"
+  ? { ...options, primaryAction: "save_draft" } : options;
+
 /** The order they were opened in, whichever was read first. Older ones can share a time, never a place. */
 export const byOpened = (a: OpenEmailDraft, b: OpenEmailDraft) => a.openedAt - b.openedAt || a.slot - b.slot;
 

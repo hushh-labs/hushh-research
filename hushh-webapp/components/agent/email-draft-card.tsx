@@ -151,7 +151,8 @@ function newIdempotencyKey(): string {
 
 export function EmailDraftCard(props: EmailDraftCardProps) {
   // Reading Gmail status needs the signed-in owner, so only hosts that can connect opt in.
-  return props.onEnableGmailSend
+  // A draft to keep unsent never asks for permission to send.
+  return props.onEnableGmailSend && props.primaryAction !== "save_draft"
     ? <GmailAwareEmailDraftCard {...props} />
     : <EmailDraftCardView {...props} gmailGap={null} />;
 }
@@ -265,8 +266,10 @@ function EmailDraftCardView({
       active = false;
     };
   }, []);
+  // "Don't send it" must not leave Send or Schedule one tap away, whatever is attached.
+  const draftOnly = primaryAction === "save_draft";
   const [showSchedulePicker, setShowSchedulePicker] = useState(
-    () => primaryAction === "schedule" || Boolean(initialScheduledSendAt),
+    () => !draftOnly && (primaryAction === "schedule" || Boolean(initialScheduledSendAt)),
   );
   const [scheduleInput, setScheduleInput] = useState(() =>
     toLocalDatetimeInputValue(initialScheduledSendAt),
@@ -552,6 +555,7 @@ function EmailDraftCardView({
   };
 
   const send = () => {
+    if (draftOnly) return;
     if (sendUnavailable || (reviewedSend && (reviewChangedRef.current ||
         Date.parse(reviewedSend.expiresAt) <= Date.now()))) return;
     // A Send that cannot work yet starts the connect instead; the draft stays open.
@@ -668,16 +672,15 @@ function EmailDraftCardView({
 
   const canSaveToGmailDrafts = !draft.driveFileId && (!sourceBoundReply || Boolean(draft.sourceMailRef));
   const canScheduleSend =
+    !draftOnly &&
     !privateConnectorCustody &&
     !draft.driveFileId &&
     !reviewedSend &&
     (!sourceBoundReply || Boolean(draft.sourceMailRef));
   // A time was asked for that this card cannot keep, so Send must not look like it will.
   const cannotKeepTime =
-    !canScheduleSend && !scheduledSummary && (primaryAction === "schedule" || Boolean(initialScheduledSendAt));
+    !draftOnly && !canScheduleSend && !scheduledSummary && (primaryAction === "schedule" || Boolean(initialScheduledSendAt));
   const primary = cannotKeepTime ? (canSaveToGmailDrafts ? "save_draft" : "none") : primaryAction;
-  // "Don't send it" must not leave Send or Schedule one tap away. Saving is the whole action then.
-  const saveOnly = primary === "save_draft" && !cannotKeepTime && canSaveToGmailDrafts && !reviewedSend;
   const hasCredentialWarning = Boolean(
     credentialWarning || OUTBOUND_CREDENTIAL_PATTERN.test(`${draft.subject}\n${draft.body}`),
   );
@@ -920,8 +923,12 @@ function EmailDraftCardView({
               {sourceBoundReply ? "Review reply" : "Review Mail Draft"}
             </h2>
             <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
-              {saveOnly
-                ? "Nothing is sent. Save it to your Gmail drafts."
+              {draftOnly
+                ? canSaveToGmailDrafts
+                  ? "Nothing is sent. Save it to your Gmail drafts."
+                  : draft.driveFileId
+                    ? "Nothing is sent. Gmail can't save a draft with a Drive file, so ask One to remove the file first."
+                    : "Nothing is sent from here."
                 : sourceBoundReply
                 ? "Goes in the original thread when you tap Send reply"
                 : "Verify recipients and content before sending"}
@@ -1332,7 +1339,7 @@ function EmailDraftCardView({
           {isDrafting ? "Close draft" : "Decline"}
         </Button>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          {canScheduleSend && !scheduledSummary && !saveOnly ? (
+          {canScheduleSend && !scheduledSummary ? (
             <Button
               type="button"
               variant="ghost"
@@ -1357,7 +1364,7 @@ function EmailDraftCardView({
               {savedToGmail ? "Saved in Gmail Drafts" : busy === "save" ? "Saving" : "Save to Gmail Drafts"}
             </Button>
           )}
-          {!scheduledSummary && !saveOnly ? (
+          {!scheduledSummary && !draftOnly ? (
           <Button
           type="button"
           variant={primary === "send" ? "default" : "outline"}

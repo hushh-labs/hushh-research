@@ -507,6 +507,26 @@ describe("EmailDraftCard", () => {
     expect(screen.getByText("Nothing is sent. Save it to your Gmail drafts.")).toBeVisible();
   });
 
+  it.each([
+    ["with a Drive file", { driveFileId: "drive-file-1" }],
+    ["without one", {}],
+  ])("has no way to send a draft to keep unsent, %s", (_name, file) => {
+    const onEnableGmailSend = vi.fn();
+    render(<EmailDraftCard initialInstruction="Draft it. Don't send it."
+      initialDraft={{ to: "pat@example.com", cc: "", bcc: "", subject: "Brief", body: "Hello", ...file }}
+      primaryAction="save_draft" initialScheduledSendAt="2099-01-01T09:00:00Z" gmailSend="connect_required"
+      onEnableGmailSend={onEnableGmailSend}
+      getAuth={getAuth} onRequireVault={vi.fn()} onDismiss={vi.fn()} onSent={vi.fn()} />);
+    expect(screen.queryByTestId("one-email-draft-send")).toBeNull();
+    expect(screen.queryByTestId("one-email-draft-schedule-toggle")).toBeNull();
+    expect(screen.queryByRole("button", { name: /send|schedule|review attachment/i })).toBeNull();
+    const save = screen.queryByTestId("one-email-draft-save-gmail");
+    if ("driveFileId" in file) {
+      expect(save).toBeNull();
+      expect(screen.getByText(/ask One to remove the file first/)).toBeVisible();
+    } else expect(save).toBeEnabled();
+  });
+
   it("keeps Save usable when the draft was refused before Gmail was asked", async () => {
     vi.mocked(EmailDeliveryService.saveGmailDraft).mockRejectedValueOnce(
       new EmailDeliveryError("The prepared message differs.", 409, "PRIVATE_EMAIL_REVIEW_REQUIRED"),

@@ -36,6 +36,7 @@ _STATE_TIMEZONE = "hussh:timezone"
 _STATE_DRAFT_OFFER = "hussh:mail_draft_offer"
 _STATE_SCHEDULED_OFFER = "hussh:mail_scheduled_offer"
 _STATE_PREPARED_DRAFT_PROPOSALS = "hussh:mail_prepared_draft_proposals"
+_UNSENT_CARDS_LIMIT = 20
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive:gmail_mailbox"
 _PROPOSAL_ID_RE = re.compile(r"^gmod_[A-Za-z0-9_-]{16,64}$")
 
@@ -263,6 +264,56 @@ def _owner_local_time(tool_context: ToolContext, value: Any) -> str:
         return format_schedule_echo(moment, ZoneInfo(zone), now=datetime.now(timezone.utc))
     except (ZoneInfoNotFoundError, ValueError):
         return ""
+
+
+def keep_unsent(
+    tool_context: ToolContext, primary_action: str, *, card: str = "email", beside: bool = False
+) -> bool:
+    """Whether this draft is one the owner said not to send, so nothing about it may send.
+
+    Changing the draft on screen keeps that, even when the call does not repeat it. Only an
+    explicit ``send`` or ``schedule`` lifts it. ``card`` names a reply by the email it answers.
+    """
+    from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
+        STATE_PENDING_EMAIL_DRAFT,
+        STATE_UNSENT_CARDS,
+        several_cards_open,
+    )
+
+    asked = str(primary_action or "").strip().lower()
+    state = tool_context.state
+    raw = state.get(STATE_UNSENT_CARDS)
+    held = [name for name in raw if name != card] if isinstance(raw, list) else []
+    was_held = isinstance(raw, list) and card in raw
+    card_open = bool(state.get(STATE_PENDING_EMAIL_DRAFT))
+    unsent = asked == "save_draft" or (
+        asked not in {"send", "schedule"} and was_held and card_open and not beside
+    )
+    # With more cards open, another one may be the draft that must stay unsent.
+    if unsent or (was_held and card_open and (beside or several_cards_open(state.get))):
+        held.append(card)
+    if raw is not None or held:
+        state[STATE_UNSENT_CARDS] = held[-_UNSENT_CARDS_LIMIT:]
+    if unsent:
+        # A typed yes to an earlier version is not a yes to send this one.
+        prepared = state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
+        if isinstance(prepared, dict) and prepared:
+            state[_STATE_PREPARED_DRAFT_PROPOSALS] = {
+                pid: entry
+                for pid, entry in prepared.items()
+                if isinstance(entry, dict) and entry.get("draft_id")
+            }
+    return unsent
+
+
+DRAFT_ONLY_FLAGS = {"primary_action": "save_draft", "draft_only": True, "allow_send": False}
+DRAFT_ONLY_SCHEDULE_CONFLICT = {
+    "status": "clarification_required",
+    "code": "draft_only_schedule_conflict",
+    "message": (
+        "Clarify whether you want an unsent draft only or a scheduled send before I open the email."
+    ),
+}
 
 
 async def _attach_prepared_draft_proposal(

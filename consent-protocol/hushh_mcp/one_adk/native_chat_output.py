@@ -262,8 +262,8 @@ def _validate_client_directive(
         return None
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
-    mail_review = payload.get("type") in {"gmail.create_todos", _MAILBOX_REVIEW}
     raw_type = payload.get("type")
+    mail_review = isinstance(raw_type, str) and raw_type in {"gmail.create_todos", _MAILBOX_REVIEW}
     calendar_state_type = (
         raw_type
         if isinstance(raw_type, str) and raw_type in _CALENDAR_STATE_PROVENANCE_DIRECTIVES
@@ -271,7 +271,7 @@ def _validate_client_directive(
     )
     action_key: str | None = None
     if mail_review:
-        mailbox_review = payload["type"] == _MAILBOX_REVIEW
+        mailbox_review = raw_type == _MAILBOX_REVIEW
         if mailbox_review:
             from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
 
@@ -2129,6 +2129,17 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
     return value.strip()[:limit]
 
 
+def _hold_unsent(payload: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
+    """A draft the owner said not to send reaches the app with nothing that could send it."""
+    if payload.get("allow_send") is not False:
+        return out
+    for field in ("gmail_send", "scheduled_send_at", "scheduled_send_display"):
+        out.pop(field, None)
+    if isinstance(out.get("draft"), dict):
+        out["draft"].pop("proposalId", None)
+    return {**out, "primary_action": "save_draft", "draft_only": True, "allow_send": False}
+
+
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
     """Project bounded live-only fields that open, or close, the interactive EmailDraftCard."""
     if tool_name not in _MAIL_DRAFT_TOOLS and tool_name != _TYPED_MAIL_SEND_TOOL:
@@ -2177,7 +2188,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
         if scheduled_display:
             out["scheduled_send_display"] = scheduled_display
-        return out
+        return _hold_unsent(payload, out)
 
     if tool_name == "open_gmail_information_request_reply":
         body = _bounded_draft_str(payload.get("body"), 12_000)
@@ -2254,7 +2265,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         ]
         if omitted:
             out["attachments_omitted"] = omitted
-    return out
+    return _hold_unsent(payload, out)
 
 
 def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | None:

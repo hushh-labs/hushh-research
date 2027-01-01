@@ -79,7 +79,12 @@ from hushh_mcp.agents.email.mailbox_tools import (
     propose_gmail_mailbox_change,
     propose_gmail_todo,
 )
-from hushh_mcp.agents.email.workspace_tools import GMAIL_WORKSPACE_TOOLS
+from hushh_mcp.agents.email.workspace_tools import (
+    DRAFT_ONLY_FLAGS,
+    DRAFT_ONLY_SCHEDULE_CONFLICT,
+    GMAIL_WORKSPACE_TOOLS,
+    keep_unsent,
+)
 from hushh_mcp.agents.onboarding.agent import (
     OnboardingAssessmentV1,
     OnboardingJourneyContext,
@@ -2115,7 +2120,7 @@ async def open_gmail_email_draft(
     cc_names: str = "",
     recipient_choices: str = "",
     to_self: bool = False,
-    primary_action: str = "send",
+    primary_action: str = "",
     scheduled_send_at: str = "",
     another_email: bool | None = None,
     people_scope: PeopleScope = "inherit",
@@ -2143,8 +2148,9 @@ async def open_gmail_email_draft(
     never guesses an address, and reports an ambiguous or unknown name instead of
     opening the draft. If it offers choices, put the numbers (or refs) the owner picks in
     recipient_choices, comma-separated. to_self=True addresses the owner's own connected
-    Gmail. Pass primary_action="save_draft" to save a Gmail draft without sending, also
-    when they say not to send it, or
+    Gmail. Pass primary_action="save_draft" to save a Gmail draft, also when they say not
+    to send it: it then cannot be sent, and neither can a revision. Pass "send" only when they
+    now ask to send a draft they had kept unsent, or
     scheduled_send_at (owner-local ISO-8601, e.g. "2026-11-28T09:00:00") to schedule it.
     The result says whether Gmail can send. This never contacts Gmail or sends; the
     recipients, subject and body never enter persisted state, and only the owner's
@@ -2201,6 +2207,8 @@ async def open_gmail_email_draft(
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
     cleaned_schedule = str(scheduled_send_at or "").strip()
+    if cleaned_schedule and action_mode == "save_draft":
+        return dict(DRAFT_ONLY_SCHEDULE_CONFLICT)
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -2231,8 +2239,15 @@ async def open_gmail_email_draft(
         # A model-selected ID is only an untrusted draft hint. The owner must
         # review the server-resolved file metadata before any Gmail send.
         payload["drive_file_id"] = file_id
-    if action_mode != "send":
+    is_draft_only = keep_unsent(
+        tool_context,
+        "schedule" if scheduled_iso else primary_action,
+        beside=another_email is True,
+    )
+    if primary_action or scheduled_iso:
         payload["primary_action"] = action_mode
+    if is_draft_only:
+        payload |= DRAFT_ONLY_FLAGS
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -2255,13 +2270,9 @@ async def open_gmail_email_draft(
         # Which card it goes on. The app decides from the words when One did not say.
         **({} if another_email is None else {"another_email": another_email is True}),
     }
-    if action_mode != "send":
+    # Said only when it was asked for, so the app can keep a revision unsent.
+    if primary_action or scheduled_iso:
         result["primary_action"] = action_mode
-        if action_mode == "save_draft":
-            result["message"] = (
-                "An editable draft is open. It is saved only when the person reviews it "
-                "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
-            )
     if scheduled_iso:
         result["scheduled_send_at"] = scheduled_iso
         result["scheduled_send_display"] = scheduled_display
@@ -2270,9 +2281,22 @@ async def open_gmail_email_draft(
             "the person taps Schedule. If the card says their private agent can't schedule "
             "email, Send sends it right away. Never say it is scheduled." + DRAFT_CARD_OWNS_STATUS
         )
-    if (
+    if is_draft_only:
+        result.pop("gmail_send", None)
+        result |= DRAFT_ONLY_FLAGS
+        result["message"] = (
+            "An editable draft is open, and it cannot be sent from here. "
+            + (
+                "Gmail cannot save a draft with a Drive file attached. Offer to remove the file, "
+                "so the person can save it."
+                if file_id
+                else "It is saved only when the person taps Save to Gmail Drafts."
+            )
+            + DRAFT_CARD_OWNS_STATUS
+        )
+    elif (
         not file_id
-        and action_mode in {"send", "save_draft"}
+        and action_mode == "send"
         and not scheduled_iso
         and result.get("gmail_send") in {"ready", "unknown"}
         and result["draft"]["to"]
@@ -2298,17 +2322,10 @@ async def open_gmail_email_draft(
             result["draft"]["proposalId"] = sealed_pid
         # With more than one email open, only a tap says which one to send.
         if sealed_pid and not another_email:
-            if action_mode == "save_draft":
-                result["message"] = (
-                    "An editable draft is open. The person can tap Save draft or Send on "
-                    "the card, or reply 'Confirm and send' to send it directly."
-                    + DRAFT_CARD_OWNS_STATUS
-                )
-            else:
-                result["message"] = (
-                    "An editable draft is open. The person can tap Send on the card, or "
-                    "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
-                )
+            result["message"] = (
+                "An editable draft is open. The person can tap Send on the card, or "
+                "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
+            )
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
         result["cleared"] = cleared

@@ -1819,6 +1819,13 @@ async def test_mailbox_insights_forward_draft_and_friendly_mailbox_aliases(monke
         "pod_mailbox_actions",
         lambda: SimpleNamespace(propose_prepared_draft=prepare),
     )
+    kept = await chat_tools.open_gmail_forward_draft(
+        ordinal=1, to="ca@example.com", tool_context=ctx, primary_action="save_draft"
+    )
+    assert kept["allow_send"] is False and kept["primary_action"] == "save_draft"
+    assert "proposal_id" not in kept and "taps Send" not in kept["message"]
+    prepare.assert_not_awaited()
+    state.pop("hussh:mail_unsent_cards")
     on_pod = await chat_tools.open_gmail_forward_draft(
         ordinal=1, to="ca@example.com", tool_context=ctx
     )
@@ -2089,6 +2096,16 @@ async def test_reply_all_and_sent_followup_seal_typed_chat_surface_and_cc(monkey
     )
     assert opened["status"] == "draft_opened"
     assert opened["primary_action"] == "save_draft"
+    assert opened["draft_only"] is True and opened["allow_send"] is False
+    held = state["hussh:pending_directive:gmail_reply_draft"]["payload"]
+    assert held["draft_only"] is True and held["allow_send"] is False
+    # Changing that reply keeps it unsent. Only asking to send it brings Send back.
+    state["temp:hussh:pending_email_draft"] = "card-on-screen"
+    for asked, sendable in (("", False), ("send", True), ("", True)):
+        again = await chat_tools.open_gmail_reply_draft(
+            ordinal=1, body="Shorter.", tool_context=ctx, reply_all=True, primary_action=asked
+        )
+        assert (again.get("allow_send") is not False) is sendable
     assert "maya@example.com" in opened["cc"] and "sam@example.com" in opened["cc"]
     assert (
         reply_source.inspect_reply_source_surface(opened["source_mail_ref"], owner_user_id=OWNER)

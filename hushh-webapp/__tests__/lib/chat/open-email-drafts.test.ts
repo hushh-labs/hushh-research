@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { buildPendingEmailDraftContext, emailDraftForAgent, soleEmailDraft } from "@/lib/chat/email-agent-contract";
-import { byOpened, draftToRewrite, newEmailDraft, openedNow, replyToRewrite } from "@/lib/chat/open-email-drafts";
+import { byOpened, draftToRewrite, keepUnsent, newEmailDraft, openedNow, replyToRewrite } from "@/lib/chat/open-email-drafts";
 
 const email = (to: string, subject: string, body = "Words") => ({ to, cc: "", bcc: "", subject, body });
 const open = (to: string, subject: string, anchorMessageId = "first") => newEmailDraft({
@@ -71,4 +71,13 @@ it("tells only an agent that knows several cards about a draft that is not the o
     expect(soleEmailDraft(several)).toEqual({});
     expect(emailDraftForAgent(several, true)).toEqual(several);
   }
+});
+
+it("keeps a draft unsendable through a rewrite until they ask to send it", () => {
+  const held = newEmailDraft({ slot: 0, openedAt: 0, instruction: "", initialValue: email("maya@example.test", "Lunch"),
+    options: { primaryAction: "save_draft" } });
+  expect(keepUnsent(held, undefined).primaryAction).toBe("save_draft");
+  expect(keepUnsent(held, { primaryAction: "send" }).primaryAction).toBe("send");
+  expect(keepUnsent(maya, undefined).primaryAction).toBeUndefined();
+  expect(keepUnsent(null, {}).primaryAction).toBeUndefined();
 });

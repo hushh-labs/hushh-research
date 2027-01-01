@@ -779,7 +779,6 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
         to="alex@example.com",
         subject="Dev E2E Check",
         body="Draft body ready for explicit confirmation.",
-        primary_action="save_draft",
     )
     assert opened["status"] == "draft_opened"
     assert opened["sent"] is False
@@ -1206,3 +1205,87 @@ def test_pending_email_draft_instruction_supports_typed_send_drops_edited_propos
     assert valid_pid not in edited_instruction
     assert "send_prepared" not in edited_instruction
     assert "—" not in edited_instruction
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("file_id", ["", "drive-file-1"])
+async def test_a_draft_they_said_not_to_send_has_nothing_to_send(monkeypatch, file_id) -> None:
+    """Review of PR 12587: with a Drive file the card still offered Send."""
+    from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+
+    draft = _open_draft_harness(monkeypatch, ())
+    earlier = (await draft.open())["proposal_id"]
+    fields = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    draft.show(**fields)
+
+    async def open_again(**changes):
+        return await agent_tree.open_gmail_email_draft(
+            request="Keep it as a draft", tool_context=draft.ctx, **{**fields, **changes}
+        )
+
+    kept = await open_again(primary_action="save_draft", drive_file_id=file_id)
+    # A revision that says nothing about sending is still one not to send, edited card or not.
+    draft.show(**{**fields, "to": "sam@example.com", "body": "Edited by hand"})
+    revised = await open_again(body="At 8?", drive_file_id=file_id)
+    for opened in (kept, revised):
+        assert opened["status"] == "draft_opened"
+        assert opened["primary_action"] == "save_draft"
+        assert opened["draft_only"] is True and opened["allow_send"] is False
+        assert not opened.get("proposal_id") and "proposalId" not in opened["draft"]
+        assert "gmail_send" not in opened and "Confirm and send" not in opened["message"]
+        assert ("remove the file" in opened["message"]) is bool(file_id)
+        shown = _mail_draft_tool_response("open_gmail_email_draft", opened)
+        assert shown["allow_send"] is False and shown["primary_action"] == "save_draft"
+    payload = draft.ctx.state["hussh:pending_directive:gmail_email_draft"]["payload"]
+    assert payload["draft_only"] is True and payload["allow_send"] is False
+    # Typing sends neither this draft nor the version from before they said so.
+    draft.show(**fields)
+    assert await draft.typed(earlier) == "failed"
+    unnamed = await workspace_tools.gmail_manage_drafts(draft.ctx, action="send_prepared")
+    assert unnamed["status"] == "invalid_argument"
+    assert draft.accepted == []
+
+
+@pytest.mark.asyncio
+async def test_only_asking_to_send_lets_a_kept_draft_be_sent(monkeypatch) -> None:
+    from hushh_mcp.one_adk import agent_tree
+
+    draft = _open_draft_harness(monkeypatch, ())
+    fields = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+
+    async def open_it(**changes):
+        draft.show(**fields)
+        return await agent_tree.open_gmail_email_draft(
+            request="Dinner", tool_context=draft.ctx, **{**fields, **changes}
+        )
+
+    await open_it(primary_action="save_draft")
+    clash = await open_it(primary_action="save_draft", scheduled_send_at="2099-01-01T09:00:00")
+    assert clash["status"] == "clarification_required"
+    # One more email beside it is its own, and the first stays unsent.
+    other = await open_it(to="sam@example.com", another_email=True)
+    assert other.get("allow_send") is not False and other["proposal_id"]
+    assert (await open_it())["allow_send"] is False
+    assert "has Save and no Send" in pending_email_draft_instruction(draft.ctx.state.get)
+
+    lifted = await open_it(primary_action="send")
+    assert lifted["primary_action"] == "send" and lifted["proposal_id"]
+    assert (await open_it()).get("allow_send") is not False
+
+
+@pytest.mark.asyncio
+async def test_a_kept_draft_does_not_hold_back_a_later_email(monkeypatch) -> None:
+    from hushh_mcp.one_adk import agent_tree
+
+    draft = _open_draft_harness(monkeypatch, ())
+    fields = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    await agent_tree.open_gmail_email_draft(
+        request="Dinner", tool_context=draft.ctx, primary_action="save_draft", **fields
+    )
+    # Its card was closed, so this is a new email.
+    draft.ctx.state[STATE_PENDING_EMAIL_DRAFT] = ""
+    opened = await agent_tree.open_gmail_email_draft(
+        request="Lunch", tool_context=draft.ctx, **fields
+    )
+    assert opened["proposal_id"] and opened.get("allow_send") is not False

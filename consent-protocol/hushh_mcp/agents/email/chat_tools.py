@@ -3373,7 +3373,7 @@ async def open_gmail_reply_draft(
     tool_context: ToolContext,
     reply_all: bool = False,
     follow_up: bool = False,
-    primary_action: str = "send",
+    primary_action: str = "",
     scheduled_send_at: str = "",
 ) -> dict[str, Any]:
     """Open a source-bound editable reply, reply-all, or Sent follow-up draft to an email shown in chat.
@@ -3391,7 +3391,8 @@ async def open_gmail_reply_draft(
     server-side via ``gmail_reply_source_service`` so untrusted email text can
     NEVER retarget a reply to another address. Nothing sends until the owner
     taps Send, Save draft, or Schedule. When they say not to send it, pass
-    primary_action="save_draft".
+    primary_action="save_draft": it then cannot be sent, and neither can a revision.
+    Pass "send" only when they now ask to send a reply they had kept unsent.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -3412,10 +3413,18 @@ async def open_gmail_reply_draft(
             "message": "Keep the reply within the supported size and try again.",
         }
 
+    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+        DRAFT_ONLY_FLAGS,
+        DRAFT_ONLY_SCHEDULE_CONFLICT,
+        keep_unsent,
+    )
+
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
     cleaned_schedule = str(scheduled_send_at or "").strip()
+    if cleaned_schedule and action_mode == "save_draft":
+        return dict(DRAFT_ONLY_SCHEDULE_CONFLICT)
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -3497,6 +3506,9 @@ async def open_gmail_reply_draft(
             "message": "I couldn't verify that email's reply details just now. Try again.",
         }
 
+    is_draft_only = keep_unsent(
+        tool_context, "schedule" if scheduled_iso else primary_action, card=message_id
+    )
     cc_list = list(source.cc_list)
     payload: dict[str, Any] = {
         "kind": "gmail_reply_draft",
@@ -3504,8 +3516,10 @@ async def open_gmail_reply_draft(
     }
     if cc_list:
         payload["cc"] = ", ".join(cc_list)
-    if action_mode != "send":
+    if primary_action or scheduled_iso:
         payload["primary_action"] = action_mode
+    if is_draft_only:
+        payload |= DRAFT_ONLY_FLAGS
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -3518,8 +3532,11 @@ async def open_gmail_reply_draft(
         if reply_mode == "reply_all"
         else ("follow-up" if reply_mode == "follow_up" else "reply")
     )
-    if action_mode == "save_draft":
-        action_note = "It will not send or save until the person reviews it and presses Save draft."
+    if is_draft_only:
+        action_note = (
+            "It cannot be sent from here. It is saved only when the person taps "
+            "Save to Gmail Drafts."
+        )
     elif action_mode == "schedule" and scheduled_display:
         action_note = (
             f"It is ready to schedule for {scheduled_display}, and will not schedule or "
@@ -3543,8 +3560,10 @@ async def open_gmail_reply_draft(
     }
     if cc_list:
         result_out["cc"] = ", ".join(cc_list)
-    if action_mode != "send":
+    if primary_action or scheduled_iso:
         result_out["primary_action"] = action_mode
+    if is_draft_only:
+        result_out |= DRAFT_ONLY_FLAGS
     if scheduled_iso:
         result_out["scheduled_send_at"] = scheduled_iso
         result_out["scheduled_send_display"] = scheduled_display
@@ -3560,6 +3579,7 @@ async def open_gmail_forward_draft(
     recipient_names: str = "",
     cc_names: str = "",
     recipient_choices: str = "",
+    primary_action: str = "",
 ) -> dict[str, Any]:
     """Open an editable forward draft for an email already shown in this chat.
 
@@ -3567,7 +3587,8 @@ async def open_gmail_forward_draft(
     resolves named ``hussh`` connections in ``to``/``recipient_names``/``cc_names``
     when needed, prepends the owner's optional ``note``, formats a standard
     ``Fwd:`` subject and quoted original block, and opens the editable Mail draft
-    card. Nothing sends until the owner reviews and taps Send. Notes any original
+    card. Nothing sends until the owner reviews and taps Send. When they say not to send
+    it, pass primary_action="save_draft": it then cannot be sent. Notes any original
     attachments that cannot be re-attached automatically.
     """
     owner = await _admitted_owner(tool_context)
@@ -3669,20 +3690,31 @@ async def open_gmail_forward_draft(
         "subject": fwd_subject,
         "body": full_body[:12_000],
     }
+    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+        DRAFT_ONLY_FLAGS,
+        _attach_prepared_draft_proposal,
+        keep_unsent,
+    )
+
+    unsent = keep_unsent(tool_context, primary_action, card=f"forward:{message_id}")
+    # Later changes to a forward go through the personal-email tool, so it holds there too.
+    keep_unsent(tool_context, "save_draft" if unsent else "", beside=True)
+    flags = DRAFT_ONLY_FLAGS if unsent else {}
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:gmail_email_draft"] = {
         "kind": "prompt",
         "payload": {
             "kind": "gmail_email_draft",
             "envelope": envelope,
+            **flags,
         },
     }
     # The draft's id. Sending it from the card or by typing leaves a receipt under it.
-    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
-        _attach_prepared_draft_proposal,
-    )
-
-    prepared = await _attach_prepared_draft_proposal(
-        tool_context=tool_context, user_id=user_id, draft_result={}, **envelope
+    prepared = (
+        {}
+        if flags
+        else await _attach_prepared_draft_proposal(
+            tool_context=tool_context, user_id=user_id, draft_result={}, **envelope
+        )
     )
     draft_id = {"proposal_id": prepared["proposal_id"]} if prepared.get("proposal_id") else {}
     attachments = orig.get("attachments") or []
@@ -3701,9 +3733,16 @@ async def open_gmail_forward_draft(
             **({"proposalId": draft_id["proposal_id"]} if draft_id else {}),
         },
         "attachments_omitted": list(attachments),
+        **flags,
         "message": (
             f"An editable forwarded draft to {recipient} ({fwd_subject}) is open. "
-            f"Nothing sends until the person reviews it and taps Send.{att_note}"
+            + (
+                "It cannot be sent from here. It is saved only when the person taps "
+                "Save to Gmail Drafts."
+                if unsent
+                else "Nothing sends until the person reviews it and taps Send."
+            )
+            + att_note
         ),
     }
 

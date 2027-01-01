@@ -366,7 +366,7 @@ import { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { changeKeptEmails, dropKeptEmailDraft, isKeptEmailSending, isKeptEmailSlotFree, KEPT_EMAIL_NOT_NOTED, keepEmailDraft, keptEmailNeverLeft, keptEmailDraftVersion, keptEmailSlotId, markKeptEmailPrepared,
   onKeptEmailOfferedAgain, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend,
   type KeptEmailDraft, type KeptEmailDraftChat } from "@/lib/chat/kept-email-draft";
-import { byOpened, draftToRewrite, EMAIL_DRAFT_SLOTS, newEmailDraft, openedNow, replyToRewrite, type OpenEmailDraft } from "@/lib/chat/open-email-drafts";
+import { byOpened, draftToRewrite, EMAIL_DRAFT_SLOTS, keepUnsent, newEmailDraft, openedNow, replyToRewrite, type OpenEmailDraft } from "@/lib/chat/open-email-drafts";
 import { scheduleMissing } from "@/components/agent/email-draft-delivery";
 import { type EmailDraftPrimaryAction } from "@/lib/agent/email-draft-tool-result";
 import {
@@ -1288,7 +1288,8 @@ export function getGmailReplyDraftPayload(
   const subject =
     (typeof parsed.subject === "string" && parsed.subject.trim()) ||
     "Reply in original thread";
-  const rawPrimary = typeof parsed.primary_action === "string" ? parsed.primary_action.trim() : "";
+  const rawPrimary = parsed.allow_send === false ? "save_draft"
+    : typeof parsed.primary_action === "string" ? parsed.primary_action.trim() : "";
   const primaryAction: EmailDraftPrimaryAction | undefined =
     rawPrimary === "save_draft" || rawPrimary === "schedule" || rawPrimary === "send"
       ? rawPrimary
@@ -5716,7 +5717,7 @@ export function AgentChatWorkspace({
     if (rewrites?.cardId && rewrites.cardId !== opened.cardId) markChatCardAnswered(applicationOwnerId, rewrites.cardId);
     const reply = messagesRef.current.find(({ id, role }) => id === opened.anchorMessageId && role === "assistant");
     const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? askedInMailRef.current, from: reply ? replyIds(reply) : [], ...opened,
-      slot, openedAt: openedNow(drafts) });
+      options: keepUnsent(rewrites, opened.options), slot, openedAt: openedNow(drafts) });
     askedInMailRef.current = false;
     // The newest one is what "make it shorter" is about, so it goes last.
     updateEmailDrafts((current) => [...current.filter((item) => item.key !== rewrites?.key), draft]);
