@@ -59,7 +59,7 @@ export function ConversationComposer({
   return (
     <form
       data-conversation-composer
-      className="flex min-h-[52px] w-full min-w-0 items-center gap-1.5 rounded-[26px] border border-[color:color-mix(in_oklab,var(--foreground)_12%,transparent)] bg-[color:var(--app-card-surface-default-solid,var(--background))] px-2 py-1.5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.12)] transition-[border-color,box-shadow] focus-within:border-[color:var(--app-accent)]/45 focus-within:ring-2 focus-within:ring-[color:var(--app-accent)]/15 dark:shadow-none"
+      className="flex min-h-12 w-full min-w-0 items-center gap-1.5 rounded-3xl border border-[color:color-mix(in_oklab,var(--foreground)_12%,transparent)] bg-[color:var(--app-card-surface-default-solid,var(--background))] px-2 py-[5px] shadow-[0_4px_20px_-8px_rgba(15,23,42,0.12)] transition-[border-color,box-shadow] focus-within:border-[color:var(--app-accent)]/45 focus-within:ring-2 focus-within:ring-[color:var(--app-accent)]/15 dark:shadow-none"
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || sendDisabled) return;
