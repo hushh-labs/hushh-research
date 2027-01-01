@@ -82,6 +82,11 @@ const bridge: Partial<DesktopBridge> = {
   },
   getLocalPrincipalState: call("profile:state"),
   startLocal: call("profile:start"),
+  bank: { connect: call("bank:connect") },
+  location: {
+    access: call("location:access"),
+    change: call("location:change"),
+  },
   relay: {
     getStatus: call("relay:status"),
     onStatus: on("relay:status"),

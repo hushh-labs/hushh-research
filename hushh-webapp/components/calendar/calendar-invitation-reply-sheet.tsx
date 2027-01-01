@@ -21,11 +21,15 @@ export type InvitationReply = { scope: Scope; reason: string; /** The email as t
  * The owner's answer and the email that tells the organizer. Nothing is saved or sent before Send,
  * which does both. The answer alone is always possible, so a Mail that can't send never blocks it.
  */
-export function InvitationReplySheet({ event, answer, when, zone, ownerName, series, incomplete, started, clashes, unchecked, mail, notice, busy, onRetryMail, onReply, onClose }: {
+export function InvitationReplySheet({ event, answer, when, zone, ownerName, series, following, blocked, incomplete, started, clashes, unchecked, mail, notice, busy, onRetryMail, onReply, onClose }: {
   event: CalendarInvitation; answer: Decision; when: string; zone: string; ownerName?: string | null;
   /** One tap can answer every date of this repeating invitation. */
   series: boolean;
-  /** Some calendars could not be read, so accepting every date at once would be a guess. */
+  /** The later dates alone can be answered too. */
+  following: boolean;
+  /** This agent can't answer more than one date while a calendar is unread. */
+  blocked: boolean;
+  /** Some calendars could not be read, which the owner sees before a Yes to every date. */
   incomplete: boolean;
   /** The next date has already begun, so only the whole series is left to answer. */
   started: boolean;
@@ -36,14 +40,16 @@ export function InvitationReplySheet({ event, answer, when, zone, ownerName, ser
   onRetryMail: () => void; onReply: (reply: InvitationReply) => void; onClose: () => void;
 }) {
   const field = useId();
-  const blocked = answer === "accepted" && incomplete;
   const [scope, setScope] = useState<Scope>(series && !(blocked && !started) ? "series" : "instance");
   const [reason, setReason] = useState("");
   const [edited, setEdited] = useState<string | null>(null);
   const body = edited ?? answerBody({ event, answer, scope, zone, ownerName, reason });
   const problem = mail && "problem" in mail ? mail.problem : null;
   const off = busy || (scope !== "instance" && blocked);
-  const one = answer === "accepted" && scope === "instance", { timed, allDay } = splitClashes(clashes);
+  const many = scope !== "instance", { timed, allDay } = splitClashes(clashes);
+  // Clashes across the dates, in the server's words. Without them, the ones on this date.
+  const across = many && event.conflicts?.length ? event.conflict_summary : null;
+  const one = answer === "accepted" && !across;
   const alone = (className: string) => <button type="button" className={className} disabled={off} onClick={() => onReply({ scope, reason, body: null })}>
     {busy && problem ? "Sending" : "Reply without email"}
   </button>;
@@ -58,12 +64,12 @@ export function InvitationReplySheet({ event, answer, when, zone, ownerName, ser
         : <button type="submit" form={`${field}-form`} className={styles.primary} disabled={off || !mail || !body.trim()}>{busy ? "Sending" : "Send"}</button>}
     </div>}>
     <p className={styles.sheetCopy}><strong>{event.title?.trim() || "Untitled invitation"}</strong>{when ? <> · <span className="whitespace-nowrap">{when}</span></> : null}</p>
-    {series ? <SeriesScope scope={scope} date={nextDate(event)} busy={busy} onScope={setScope} following={event.following_available === true}
+    {series ? <SeriesScope scope={scope} date={nextDate(event)} busy={busy} onScope={setScope} following={following}
       off={[...(started ? ["instance", "following"] as const : []), ...(blocked ? ["series", "following"] as const : [])]} /> : null}
     {one && timed.length ? <><p className={styles.sheetCopy}>{`You already have ${timed.length === 1 ? "this meeting" : "these meetings"} at that time.`}</p><ClashList clashes={timed} zone={zone} /></> : null}
     {one && allDay.length ? <><p className={styles.sheetCopy}>{`${allDay.length === 1 ? "This lasts" : "These last"} all day.`}</p><ClashList clashes={allDay} zone={zone} /></> : null}
-    {one && unchecked ? <p className={styles.sheetCopy} role="status">I couldn’t confirm you’re free.</p> : null}
-    {answer === "accepted" && series && scope !== "instance" && event.conflicts?.length ? <p className={styles.sheetCopy}>{event.conflict_summary}</p> : null}
+    {one && (unchecked || (many && incomplete)) ? <p className={styles.sheetCopy} role="status">{many ? "I couldn’t check every calendar." : "I couldn’t confirm you’re free."}</p> : null}
+    {answer === "accepted" && across ? <p className={styles.sheetCopy}>{across}</p> : null}
     {blocked && series ? <p className={styles.sheetCopy}>I couldn’t confirm every date in this series.</p> : null}
     {answer === "declined" ? <div className={styles.reasons} role="group" aria-label="Reason">
       {DECLINE_REASONS.map(({ label }) => <button key={label} type="button" aria-pressed={reason === label} disabled={busy} onClick={() => setReason(reason === label ? "" : label)}>{label}</button>)}

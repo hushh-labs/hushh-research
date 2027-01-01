@@ -18,6 +18,26 @@ test("addresses open the matching file of the static export", () => {
   assert.equal(at("/_next/static/a%20b.js"), path.join(root, "_next/static/a b.js"));
 });
 
+test("every person and client opens the one page exported for them", () => {
+  const client = path.join(root, "ria/clients/native-audit-fixture");
+  assert.equal(at("/ria/clients/ab%2Fc/?tab=kai"), path.join(client, "index.html"));
+  assert.equal(at("/ria/clients/abc/index.txt"), path.join(client, "index.txt"));
+  assert.equal(
+    at("/ria/clients/abc/accounts/a1"),
+    path.join(client, "accounts/acct_demo_taxable_main/index.html"),
+  );
+  assert.equal(
+    at("/ria/clients/abc/requests/r1/__next._tree.txt"),
+    path.join(client, "requests/request_demo_kai_specialized_bundle/__next._tree.txt"),
+  );
+  assert.equal(at("/ria/clients"), path.join(root, "ria/clients/index.html"));
+  assert.equal(at("/ria/clients/index.txt"), path.join(root, "ria/clients/index.txt"));
+  assert.equal(
+    at("/people/abc"),
+    path.join(root, "people/00000000-0000-4000-8000-000000000001/index.html"),
+  );
+});
+
 test("no address reaches a file outside the export", () => {
   for (const address of [
     "/..%2f..%2fsecret.txt",

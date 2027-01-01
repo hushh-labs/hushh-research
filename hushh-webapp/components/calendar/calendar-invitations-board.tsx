@@ -39,7 +39,8 @@ import {
   allDayInvitationLabel, civilDate, compactRange, dayLabel, intervalOf, invitationStatus, occursOnDay, offerMode, offerRange, organizerFirstName, organizerName,
   type InvitationCheck, type InvitationClash, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
-import { answerSeries, canAnswerSeries, reviewExpired, seriesFailure, seriesNotice, seriesReview } from "@/lib/calendar/invitation-series";
+import { answerMeeting } from "@/lib/calendar/calendar-meeting-reply";
+import { answerSeries, reviewExpired, seriesDoor, seriesFailure, seriesNotice, seriesReview } from "@/lib/calendar/invitation-series";
 import type { Decision } from "@/lib/calendar/invitation-review";
 import { shiftDate, todayIn } from "@/lib/calendar/calendar-schedule-model";
 import { availabilityFor, type Availability } from "@/lib/calendar/calendar-invitation-availability";
@@ -383,7 +384,8 @@ export function CalendarInvitationsBoard(props: Props) {
   };
 
   const review = useMemo(() => seriesReview(data?.review), [data?.review]);
-  const isSeries = (event: CalendarInvitation) => canAnswerSeries(event, review);
+  const door = (event: CalendarInvitation, answer: Decision) => data ? seriesDoor(event, answer, { events: data.events, complete: data.complete, review }) : null;
+  const isSeries = (event: CalendarInvitation) => Boolean(door(event, "tentative"));
   const hasStarted = (event: CalendarInvitation) => { const span = intervalOf(event.start, event.end); return Boolean(span && span.start <= now); };
   /** Answer more than one date of a repeating invitation at once. `saved` only when Calendar confirmed every date. */
   const answerAll = async (event: CalendarInvitation, response: Decision, scope: "following" | "series", note: string): Promise<{ saved: boolean; text: string }> => {
@@ -403,6 +405,17 @@ export function CalendarInvitationsBoard(props: Props) {
       void load(true);
       return { saved: false, text: seriesFailure(failure) };
     }
+  };
+  /** The same answer through the Schedule's door, for what the signed list can't do. A refusal is thrown in plain words. */
+  const answerDates = async (event: CalendarInvitation, response: Decision, scope: "following" | "series"): Promise<{ saved: boolean; text: string }> => {
+    const context = proposalContext(event), span = intervalOf(event.start, event.end);
+    const outcome = await answerMeeting({
+      userId, accountId, accountEmail: emailOf ?? "", event, date: span ? civilDate(span.start, zone) : event.start?.date ?? "", zone,
+      getIdToken: context.getIdToken, answered: event.response_status,
+      check: () => { if (!context.isEffectCurrent()) throw new Error("This list changed, so nothing was sent. Reply again."); },
+    }, response, scope) ?? seriesNotice(response);
+    notifyCalendarChanged(userId);
+    return { saved: outcome.ok, text: outcome.text };
   };
   const startReply = (event: CalendarInvitation, answer: Decision, from?: "detail") => { setNotice(null); setSheet({ kind: "reply", event, answer, ...(from ? { from } : {}) }); };
   const proposalContext = (event: CalendarInvitation) => {
@@ -481,8 +494,16 @@ export function CalendarInvitationsBoard(props: Props) {
       if (result) finish(FINAL.includes(result.calendar) ? { ...result, email: await deliver() } : result, event);
       return;
     }
+    const through = door(event, open.answer);
+    if (through === "meeting" && open.answer === "accepted") {
+      // This door accepts over a clash, so what is known about this date has to be on screen first.
+      const signal = controller.current?.signal;
+      const facts = shown ?? (signal ? acceptFacts(await checkTime(event, signal)) : null);
+      if (!facts || signal?.aborted) return;
+      if (!alreadySeen(shown, facts)) { setSheet(now => now?.kind === "reply" ? { ...now, facts } : now); setNotice(SEE_FIRST); return; }
+    }
     if (!(await lock())) return;
-    const answered = await answerAll(event, open.answer, scope, reason);
+    const answered = through === "meeting" ? await answerDates(event, open.answer, scope) : await answerAll(event, open.answer, scope, reason);
     const sent = answered.saved ? await deliver() : "not_sent";
     const mailed = body === null || (!answered.saved && sent === "not_sent") ? ""
       : sent === "sent" ? ` Reply sent to ${first}.`
@@ -587,7 +608,7 @@ export function CalendarInvitationsBoard(props: Props) {
       case "reply": {
         const known = sheet.facts ?? (active.check || active.failed ? acceptFacts(active.check ?? "failed") : null);
         return <InvitationReplySheet key={sheet.answer} event={event} answer={sheet.answer} when={allDayInvitationLabel(event) || when} zone={zone} ownerName={props.ownerName}
-          series={isSeries(event)} incomplete={!data?.complete} started={hasStarted(event)} clashes={known?.clashes ?? []} unchecked={known?.unchecked ?? false}
+          series={isSeries(event)} following={event.following_available === true || door(event, sheet.answer) === "meeting"} blocked={!door(event, sheet.answer)} incomplete={!data?.complete} started={hasStarted(event)} clashes={known?.clashes ?? []} unchecked={known?.unchecked ?? false}
           mail={sheet.mail} notice={notice} busy={held} onRetryMail={() => setSheet({ ...sheet, mail: undefined })}
           onReply={answer => void sendReply(sheet, event, answer, known)}
           onClose={() => { if (!working) setSheet(sheet.from ? { kind: "detail", event } : null); }} />;
