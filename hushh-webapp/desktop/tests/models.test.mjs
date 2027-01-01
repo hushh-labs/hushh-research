@@ -120,6 +120,22 @@ test("a broken connection continues where it stopped, from the mirror", async ()
   assert.ok(asked.some((range) => range !== "bytes=0-"));
 });
 
+test("a second source goes on from the byte where the first one broke off", async () => {
+  const sources = [];
+  answer = (request, response) => {
+    sources.push(`${request.url} ${request.headers.range}`);
+    sendFrom(bytes, request.url === "/primary" ? 1_000_000 : bytes.length)(request, response);
+  };
+  const { models, finished } = open({ mirrorUrls: [`${address}/mirror`] });
+  await models.download("small");
+  assert.equal((await finished()).state, "ready");
+  const [first, second, ...rest] = sources;
+  assert.equal(first, "/primary bytes=0-");
+  assert.match(second, /^\/mirror bytes=[1-9]\d*-$/);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(await readFile(path.join(dataDir, `${sha256}.gguf`)), bytes);
+});
+
 test("a stopped download keeps what it has", async () => {
   answer = (_request, response) => {
     response.writeHead(206);
