@@ -65,6 +65,13 @@ describe("what the owner decided about their mail, for one chat turn", () => {
     expect(sent.tracked[0]!.quote).toBe("é".repeat(80));
   });
 
+  it("names a follow-up's conversation only to an agent that reads it", async () => {
+    const session = { userId: "u", vaultKey: "k", vaultOwnerToken: "t" };
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({ _private: { tasks: [followup("one")] } } as never);
+    expect((await loadMailChoices(session))?.followups[0]).not.toHaveProperty("thread");
+    expect((await loadMailChoices(session, true))?.followups[0]).toMatchObject({ thread: source("one") });
+  });
+
   it("never holds a message up", async () => {
     const session = { userId: "u", vaultKey: "k", vaultOwnerToken: "t" };
     const load = vi.spyOn(PersonalKnowledgeModelService, "loadDomainData");

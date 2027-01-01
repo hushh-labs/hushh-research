@@ -3,6 +3,10 @@ import { createRoot } from "react-dom/client";
 
 import { AgentMarkdown } from "../../components/agent/agent-markdown";
 import { MailRowActions, MailRowsProvider } from "../../components/agent/mail-answer-rows";
+import { CalendarUndoButton } from "../../components/agent/calendar-undo-button";
+import { EmailDraftCard } from "../../components/agent/email-draft-card";
+import { SpecialistDirectiveCard } from "../../components/agent/specialist-directive-card";
+import { gmailMailboxDetails } from "../../lib/agent/gmail-mailbox-directive-runtime";
 import { OneChatBubble } from "../../components/agent/chat-message-styles";
 import { parseMailRows } from "../../lib/agent/mail-rows";
 
@@ -28,6 +32,14 @@ const ANSWER = [
   "**Harbor Vet** · [Biscuit's visit](#one-mail-read-1), Dec 22, 2026",
 ].join("\n");
 
+const CHANGE = { messages: [
+  { subject: "Your weekly digest", sender: "Harbor News <news@harbor.example>" },
+  { subject: "Forty percent off every pair of walking shoes until Sunday at midnight, in store and online", sender: "manish.sainani.partnerships.team@averylongcompanyname.example" },
+] };
+const UNDO = { proposalId: "gmod_undo", expiresAt: "2099-01-01T00:00:00Z", title: "Archived 2 emails." };
+const DRAFT = { to: "maya@example.com", cc: "", bcc: "", subject: "Re: Agreement for your signature", body: "Hi Maya,\n\nI will sign it by Friday.", sourceMailRef: `rs1.${"a".repeat(40)}` };
+const nothing = () => {};
+
 const act = (prompt: string) => { document.body.dataset.asked = prompt; };
 
 createRoot(document.getElementById("root")!).render(
@@ -37,5 +49,13 @@ createRoot(document.getElementById("root")!).render(
     </OneChatBubble>
     {/* The sources list shows the same row outside the answer's own text style. */}
     <MailRowsProvider rows={rows} onChatAction={act}><MailRowActions number={4} onAction={act} /></MailRowsProvider>
+    <div data-mail-cards="" className="space-y-5 pt-5">
+      <SpecialistDirectiveCard brand="gmail" summary="Archive 2 emails. Starred, important and still open emails are left out."
+        items={gmailMailboxDetails(CHANGE)} confirmLabel="Archive" onConfirm={nothing} onCancel={nothing} />
+      <CalendarUndoButton undo={UNDO as never} onUndo={async () => {}} />
+      <EmailDraftCard initialInstruction="Draft a reply. Don't send it." initialDraft={DRAFT} primaryAction="save_draft"
+        sourceBoundReply={{ send: async () => ({ outcomeUnknown: false }), reportsSendStart: true }}
+        getAuth={async () => null} onRequireVault={nothing} onDismiss={nothing} onSent={nothing} />
+    </div>
   </main>,
 );

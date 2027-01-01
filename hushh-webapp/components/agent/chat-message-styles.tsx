@@ -37,6 +37,14 @@ export const ONE_CHAT_MUSE_BUBBLE_CLASSNAME =
 export const ONE_CHAT_MUSE_CARD_CLASSNAME =
   `w-full min-w-0 max-w-[32rem] overflow-hidden ${ONE_CHAT_MUSE_SURFACE_CLASSNAME} [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)]`;
 
+/** The strip that names where a structured card comes from, and one item listed inside it. */
+export const CHAT_CARD_HEADER_CLASSNAME =
+  "flex items-center gap-2 border-b border-[color:color-mix(in_oklab,var(--foreground)_10%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-4 py-2.5";
+export const CHAT_CARD_LABEL_CLASSNAME =
+  "text-xs font-semibold uppercase tracking-[0.05em] text-muted-foreground";
+export const CHAT_CARD_ROW_CLASSNAME =
+  "min-w-0 space-y-0.5 break-words rounded-[8px] border border-[color:color-mix(in_oklab,var(--foreground)_10%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_2.5%,var(--background))] px-3.5 py-2.5 [overflow-wrap:anywhere]";
+
 type OneChatBubbleProps = Omit<ComponentPropsWithoutRef<"div">, "children"> & {
   children: ReactNode;
   tone: "user" | "assistant" | "plain";

@@ -1,5 +1,6 @@
-import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import type { DelegateResult, SpecialistDirective } from "@/lib/agent/specialist-directive-runtime";
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 
 export type GmailMailboxAction =
   | "archive"
@@ -37,14 +38,44 @@ export function gmailMailboxAction(payload: Record<string, unknown>): GmailMailb
   return action in GMAIL_MAILBOX_ACTION_COPY ? (action as GmailMailboxAction) : null;
 }
 
+/** The agent's ready-made way back from one mailbox change. It works once, for a few minutes. */
+export type GmailUndo = { proposalId: string; expiresAt: string; title: string };
+
+function readGmailUndo(value: unknown, title: string): GmailUndo | null {
+  const { proposal_id: proposalId, expires_at: expiresAt } =
+    (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return typeof proposalId === "string" && proposalId && typeof expiresAt === "string" &&
+    Date.parse(expiresAt) > Date.now() ? { proposalId, expiresAt, title } : null;
+}
+
+export async function runGmailUndo(
+  undo: GmailUndo,
+  auth: { firebaseIdToken: string; vaultOwnerToken: string },
+): Promise<string> {
+  const { count } = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId: undo.proposalId });
+  return `Undone. ${count === 1 ? "1 email is back as it was" : `${count} emails are back as they were`}.`;
+}
+
+/** Why an Undo did not go through, and whether tapping it again could still help. */
+export function gmailUndoFailure(error: unknown): { text: string; over: boolean } {
+  if ((error as { reasonCode?: string } | null)?.reasonCode === "vault_locked") {
+    return { text: vaultUnlockPrompt("and try again."), over: false };
+  }
+  if (error instanceof EmailDeliveryError && error.code !== "GMAIL_MAILBOX_OUTCOME_UNKNOWN" && error.status < 500) {
+    return { text: "This can’t be undone any more. You can change these emails in Mail.", over: true };
+  }
+  // It may still have gone through, so a second tap must not be the next step.
+  return { text: "Gmail didn’t confirm this. Check Mail before trying again.", over: true };
+}
+
 /** One review line per exact message the change touches. */
-export function gmailMailboxDetails(payload: Record<string, unknown>): string[] {
+export function gmailMailboxDetails(payload: Record<string, unknown>): { title: string; note: string }[] {
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
   return messages.slice(0, 25).map((raw) => {
     const message = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const subject = String(message.subject || "(no subject)");
     const sender = String(message.sender || "Unknown sender");
-    return `${sender} · ${subject}`;
+    return { title: subject, note: sender };
   });
 }
 
@@ -60,12 +91,15 @@ export async function runGmailMailboxDirective(
     throw new Error("Mailbox confirmation is invalid.");
   }
   const result = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId });
+  const detail = GMAIL_MAILBOX_ACTION_COPY[action].done(result.count, String(payload.label ?? ""));
+  const gmailUndo = readGmailUndo(result.undo, detail);
   return {
+    ...(gmailUndo ? { gmailUndo } : {}),
     delegate_agent_id: "agent_email",
     kind: "action",
     id: proposalId,
     type: `gmail.${action}`,
     status: "completed",
-    detail: GMAIL_MAILBOX_ACTION_COPY[action].done(result.count, String(payload.label ?? "")),
+    detail,
   };
 }

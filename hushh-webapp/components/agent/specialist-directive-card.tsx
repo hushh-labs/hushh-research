@@ -3,7 +3,12 @@
 import type { ReactNode } from "react";
 import React from "react";
 import { useEffect, useId, useState } from "react";
-import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import {
+  CHAT_CARD_HEADER_CLASSNAME,
+  CHAT_CARD_LABEL_CLASSNAME,
+  CHAT_CARD_ROW_CLASSNAME,
+  ONE_CHAT_MUSE_CARD_CLASSNAME,
+} from "@/components/agent/chat-message-styles";
 import { ArrowUpRight, ConsentAgentIcon, ExternalLink, ShieldCheck, ShieldOff, WalletAgentIcon } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
@@ -34,7 +39,7 @@ export type SpecialistCardProps = {
   /** Exact reviewed terms, one labelled line each, shown under the summary. */
   details?: { label: string; value: string }[];
   /** Exact items the action touches (e.g. one line per email), shown for review. */
-  items?: string[];
+  items?: (string | { title: string; note: string })[];
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
@@ -63,15 +68,23 @@ export function SpecialistDirectiveCard({
   reviewNudge = null,
   footer,
 }: SpecialistCardProps) {
+  const mail = brand === "gmail";
   return (
     <div
-      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} ${ONE_CHAT_MUSE_CARD_CLASSNAME} p-4`}
+      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} ${ONE_CHAT_MUSE_CARD_CLASSNAME} ${mail ? "" : "p-4"}`}
       data-testid="specialist-directive-card"
       data-review-pulse={reviewPulse ? "true" : undefined}
       data-connect-type-scale={brand === "calendar" ? "page" : undefined}
     >
+      {mail ? (
+        <div className={CHAT_CARD_HEADER_CLASSNAME}>
+          <ConnectorBrandMark brand="gmail" size="sm" />
+          <span className={CHAT_CARD_LABEL_CLASSNAME}>Mail</span>
+        </div>
+      ) : null}
+      <div className={mail ? "p-4" : "contents"}>
       <div className="flex items-center gap-3">
-        {brand ? <ConnectorBrandMark brand={brand} /> : null}
+        {brand && !mail ? <ConnectorBrandMark brand={brand} /> : null}
         <p className={`min-w-0 text-foreground/90 ${brand === "calendar" ? calendarPresentation.windowPrimary : "text-sm font-medium"}`}>{summary}</p>
       </div>
       {details && details.length > 0 ? (
@@ -88,12 +101,18 @@ export function SpecialistDirectiveCard({
       ) : null}
       {items && items.length > 0 ? (
         <ul
-          className={`mt-2 space-y-1 text-foreground/70 ${brand === "calendar" ? calendarPresentation.support : "text-xs"}`}
+          className={mail ? "mt-3 space-y-2"
+            : `mt-2 space-y-1 text-foreground/70 ${brand === "calendar" ? calendarPresentation.support : "text-xs"}`}
           data-testid="specialist-directive-items"
         >
           {items.map((item, index) => (
-            <li key={index} className="break-words">
-              {item}
+            <li key={index} className={mail ? CHAT_CARD_ROW_CLASSNAME : "break-words"}>
+              {typeof item === "string" ? item : (
+                <>
+                  <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                  <p className="text-xs text-muted-foreground">{item.note}</p>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -114,6 +133,7 @@ export function SpecialistDirectiveCard({
         reviewPulse={reviewPulse}
       />
       {footer}
+      </div>
     </div>
   );
 }

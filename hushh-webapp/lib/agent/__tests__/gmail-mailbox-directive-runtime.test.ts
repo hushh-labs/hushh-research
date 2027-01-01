@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { runGmailMailboxDirective } from "@/lib/agent/gmail-mailbox-directive-runtime";
-import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import { gmailUndoFailure, runGmailMailboxDirective, runGmailUndo } from "@/lib/agent/gmail-mailbox-directive-runtime";
+import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
 
-vi.mock("@/lib/services/email-delivery-service", () => ({
+vi.mock("@/lib/services/email-delivery-service", async (original) => ({
+  ...(await original<typeof import("@/lib/services/email-delivery-service")>()),
   EmailDeliveryService: { executeMailboxProposal: vi.fn() },
 }));
 
@@ -39,6 +40,29 @@ describe("runGmailMailboxDirective", () => {
       status: "completed",
       detail: "Added the label “Receipts” to 2 emails.",
     });
+  });
+
+  it("offers the agent's Undo, and runs it by its own id", async () => {
+    const execute = vi.mocked(EmailDeliveryService.executeMailboxProposal);
+    const payload = { type: "gmail.execute_mailbox_proposal", proposalId: "gmod_x", action: "archive" };
+    const expires_at = new Date(Date.now() + 60_000).toISOString();
+    execute.mockResolvedValueOnce({ action: "archive", count: 2, undo: { proposal_id: "gmod_undo", expires_at } });
+    const { gmailUndo } = await runGmailMailboxDirective({ kind: "action", payload }, auth);
+    expect(gmailUndo).toEqual({ proposalId: "gmod_undo", expiresAt: expires_at, title: "Archived 2 emails." });
+    execute.mockResolvedValueOnce({ action: "undo", count: 2 });
+    await expect(runGmailUndo(gmailUndo!, auth)).resolves.toBe("Undone. 2 emails are back as they were.");
+    expect(execute).toHaveBeenLastCalledWith({ ...auth, proposalId: "gmod_undo" });
+    // An agent from before Undo, or one whose time is up, offers nothing.
+    for (const undo of [undefined, { proposal_id: "gmod_undo", expires_at: "2001-01-01T00:00:00Z" }]) {
+      execute.mockResolvedValueOnce({ action: "archive", count: 2, undo });
+      expect(await runGmailMailboxDirective({ kind: "action", payload }, auth)).not.toHaveProperty("gmailUndo");
+    }
+  });
+
+  it("offers Undo again only when nothing can have changed", () => {
+    expect(gmailUndoFailure(Object.assign(new Error("x"), { reasonCode: "vault_locked" })).over).toBe(false);
+    expect(gmailUndoFailure(new EmailDeliveryError("used", 409, "GMAIL_ACTION_NOT_PENDING")).text).toMatch(/can’t be undone any more/);
+    expect(gmailUndoFailure(new EmailDeliveryError("?", 409, "GMAIL_MAILBOX_OUTCOME_UNKNOWN")).text).toMatch(/didn’t confirm/);
   });
 
   it("never reaches Gmail for a directive that is not a reviewed proposal", async () => {

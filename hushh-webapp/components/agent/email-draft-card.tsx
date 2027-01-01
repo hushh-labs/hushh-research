@@ -3,7 +3,7 @@ import { PersonSelectionSurface } from "@/components/connections/person-selectio
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Clock, FilePenLine, Loader2, Mail, Send, ShieldAlert, X } from "@/components/icons";
+import { Clock, FilePenLine, Loader2, Send, ShieldAlert, X } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +34,8 @@ import {
 import { knownConnectorCustody, ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
+import { CHAT_CARD_HEADER_CLASSNAME, ONE_CHAT_MUSE_SURFACE_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { ConnectorBrandMark } from "@/components/agent/connector-brand-mark";
 import { deliveryFailure, recipientProblem, scheduleMissing, scheduleRefused } from "@/components/agent/email-draft-delivery";
 import { EmailDraftGmailNotice, useGmailSendGap, type GmailSendGap } from "@/components/agent/email-draft-gmail-readiness";
 
@@ -674,6 +676,8 @@ function EmailDraftCardView({
   const cannotKeepTime =
     !canScheduleSend && !scheduledSummary && (primaryAction === "schedule" || Boolean(initialScheduledSendAt));
   const primary = cannotKeepTime ? (canSaveToGmailDrafts ? "save_draft" : "none") : primaryAction;
+  // "Don't send it" must not leave Send or Schedule one tap away. Saving is the whole action then.
+  const saveOnly = primary === "save_draft" && !cannotKeepTime && canSaveToGmailDrafts && !reviewedSend;
   const hasCredentialWarning = Boolean(
     credentialWarning || OUTBOUND_CREDENTIAL_PATTERN.test(`${draft.subject}\n${draft.body}`),
   );
@@ -905,20 +909,20 @@ function EmailDraftCardView({
       data-one-type-scale="16-14-12"
       aria-label="Mail draft"
       ref={dropdownContainerRef}
-      className="mb-5 overflow-hidden rounded-[calc(var(--app-card-radius-compact)+4px)] border border-border/80 bg-card shadow-[var(--app-card-shadow-standard)]"
+      className={`mb-5 overflow-hidden ${ONE_CHAT_MUSE_SURFACE_CLASSNAME}`}
     >
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border/60 bg-muted/40 px-4 py-3.5 sm:px-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Mail className="h-4 w-4" />
-          </div>
+      <div className={`${CHAT_CARD_HEADER_CLASSNAME} justify-between sm:px-5`}>
+        <div className="flex items-center gap-3">
+          <ConnectorBrandMark brand="gmail" size="sm" />
           <div>
             <h2 data-one-type-role="heading" className="text-one-heading font-semibold text-foreground">
               {sourceBoundReply ? "Review reply" : "Review Mail Draft"}
             </h2>
             <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
-              {sourceBoundReply
+              {saveOnly
+                ? "Nothing is sent. Save it to your Gmail drafts."
+                : sourceBoundReply
                 ? "Goes in the original thread when you tap Send reply"
                 : "Verify recipients and content before sending"}
             </p>
@@ -1328,7 +1332,7 @@ function EmailDraftCardView({
           {isDrafting ? "Close draft" : "Decline"}
         </Button>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          {canScheduleSend && !scheduledSummary ? (
+          {canScheduleSend && !scheduledSummary && !saveOnly ? (
             <Button
               type="button"
               variant="ghost"
@@ -1353,7 +1357,7 @@ function EmailDraftCardView({
               {savedToGmail ? "Saved in Gmail Drafts" : busy === "save" ? "Saving" : "Save to Gmail Drafts"}
             </Button>
           )}
-          {!scheduledSummary ? (
+          {!scheduledSummary && !saveOnly ? (
           <Button
           type="button"
           variant={primary === "send" ? "default" : "outline"}

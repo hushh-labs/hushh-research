@@ -3,14 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { calendarUndoFailure, type CalendarUndo } from "@/lib/agent/calendar-undo";
 
-type Props = {
-  undo: CalendarUndo;
+type Undo = Pick<CalendarUndo, "title" | "expiresAt"> & Partial<Pick<CalendarUndo, "action" | "tellsGuests">>;
+type Props<T extends Undo> = {
+  undo: T;
   /** Runs the Undo and shows its outcome in place of the line above. */
-  onUndo: (undo: CalendarUndo) => Promise<void>;
+  onUndo: (undo: T) => Promise<void>;
+  failure?: (error: unknown) => { text: string; over: boolean };
 };
 
-/** Under the line that says what changed on the owner's calendar: the one tap that puts it back. */
-export function CalendarUndoButton({ undo, onUndo }: Props) {
+/** Under the line that says what changed in the owner's calendar or mail: the one tap that puts it back. */
+export function CalendarUndoButton<T extends Undo>({ undo, onUndo, failure = calendarUndoFailure }: Props<T>) {
   const [state, setState] = useState<{ busy?: boolean; text?: string; over?: boolean }>({});
   const [expired, setExpired] = useState(() => Date.parse(undo.expiresAt) <= Date.now());
   const running = useRef(false);
@@ -31,7 +33,7 @@ export function CalendarUndoButton({ undo, onUndo }: Props) {
       await onUndo(undo);
       setState({ over: true });
     } catch (error) {
-      setState(calendarUndoFailure(error));
+      setState(failure(error));
     } finally {
       running.current = false;
     }

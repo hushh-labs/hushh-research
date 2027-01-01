@@ -497,6 +497,16 @@ describe("EmailDraftCard", () => {
     expect(onDraftingChange).not.toHaveBeenCalledWith(true);
   });
 
+  it("offers no Send when the owner said not to send", () => {
+    render(<EmailDraftCard initialInstruction="Draft a reply. Don't send it."
+      initialDraft={{ to: "ravi@example.com", cc: "", bcc: "", subject: "Re: Launch", body: "Thanks.", sourceMailRef: "rs1." + "a".repeat(40) }}
+      sourceBoundReply={{ send: vi.fn(), reportsSendStart: true }} primaryAction="save_draft"
+      getAuth={vi.fn()} onRequireVault={vi.fn()} onDismiss={vi.fn()} onSent={vi.fn()} />);
+    expect(screen.queryByTestId("one-email-draft-send")).toBeNull();
+    expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+    expect(screen.getByText("Nothing is sent. Save it to your Gmail drafts.")).toBeVisible();
+  });
+
   it("keeps Save usable when the draft was refused before Gmail was asked", async () => {
     vi.mocked(EmailDeliveryService.saveGmailDraft).mockRejectedValueOnce(
       new EmailDeliveryError("The prepared message differs.", 409, "PRIVATE_EMAIL_REVIEW_REQUIRED"),

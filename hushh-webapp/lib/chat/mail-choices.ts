@@ -43,6 +43,7 @@ export function mailChoices(all: readonly TodoItem[], now: Date) {
       quotes: [saved!, ...(saved!.next ? [saved!.next] : [])].map((ask) => [ask.source, quoteKey(ask.quote)]),
       owed: column === "To Do" && Boolean(item.arrived || !item.scheduleId),
       holds: Boolean(item.arrived || item.draft),
+      thread: saved!.thread,
     }];
   });
   return {
@@ -51,10 +52,14 @@ export function mailChoices(all: readonly TodoItem[], now: Date) {
   };
 }
 
-export async function loadMailChoices(session: { userId: string; vaultKey: string; vaultOwnerToken: string }) {
+/** An older agent refuses a follow-up that names its conversation, so `threads` says whether this one reads it. */
+export async function loadMailChoices(session: { userId: string; vaultKey: string; vaultOwnerToken: string }, threads = false) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const read = PersonalKnowledgeModelService.loadDomainData({ ...session, domain: TODO_LIST_PKM_DOMAIN })
-    .then((data) => mailChoices(readTodoListState(data).tasks, new Date()))
+    .then((data) => {
+      const choices = mailChoices(readTodoListState(data).tasks, new Date());
+      return threads ? choices : { ...choices, followups: choices.followups.map(({ thread: _thread, ...item }) => item) };
+    })
     .catch(() => null);
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LOAD_BUDGET_MS); });
   return Promise.race([read, late]).finally(() => clearTimeout(timer));

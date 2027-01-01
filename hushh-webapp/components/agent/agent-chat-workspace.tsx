@@ -703,6 +703,9 @@ import {
   GMAIL_MAILBOX_ACTION_COPY,
   gmailMailboxAction,
   gmailMailboxDetails,
+  gmailUndoFailure,
+  runGmailUndo,
+  type GmailUndo,
   runGmailMailboxDirective,
 } from "@/lib/agent/gmail-mailbox-directive-runtime";
 import {
@@ -15463,6 +15466,7 @@ export function AgentChatWorkspace({
             actionReceipt: "completed" as const,
             actionArea: directiveArea(directive.delegateAgentId),
             ...(result.calendarUndo ? { calendarUndo: result.calendarUndo } : {}),
+            ...(result.gmailUndo ? { gmailUndo: result.gmailUndo } : {}),
           }));
         } catch (error) {
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
@@ -15535,6 +15539,15 @@ export function AgentChatWorkspace({
     const text = await runCalendarUndo(undo, token, applicationOwnerId);
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     updateMessage(messageId, message => ({ ...message, text, calendarUndo: undefined }));
+  };
+
+  const undoGmailChange = async (messageId: string, undo: GmailUndo) => {
+    const chatEpoch = chatSessionRef.current.value;
+    const token = getVaultOwnerToken();
+    if (!token || !user?.getIdToken) throw Object.assign(new Error("Vault locked"), { reasonCode: "vault_locked" });
+    const text = await runGmailUndo(undo, { firebaseIdToken: await user.getIdToken(), vaultOwnerToken: token });
+    if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+    updateMessage(messageId, message => ({ ...message, text, gmailUndo: undefined }));
   };
 
   const enqueueGmailMailboxDirective = (
@@ -20710,6 +20723,8 @@ export function AgentChatWorkspace({
                     <AgentBubble
                       calendarNote={message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
                         onUndo={undo => undoCalendarChange(message.id, undo)} />
+                        : message.gmailUndo ? <CalendarUndoButton key={message.gmailUndo.proposalId} undo={message.gmailUndo}
+                          failure={gmailUndoFailure} onUndo={undo => undoGmailChange(message.id, undo)} />
                         : message.calendarOutdated ? <p className="mt-1 px-2 text-xs text-foreground/70" data-testid="calendar-outdated">
                           Your calendar changed after this.</p> : null}
                       message={
