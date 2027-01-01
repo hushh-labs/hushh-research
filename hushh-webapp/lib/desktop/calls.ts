@@ -27,6 +27,9 @@ export interface DesktopCalls {
   "vault:create": LocalVaultBridge["create"];
   "vault:unlock": LocalVaultBridge["unlock"];
   "vault:recover": LocalVaultBridge["recover"];
+  "vault:needs-recovery-key": LocalVaultBridge["needsRecoveryKey"];
+  "vault:renew-recovery-key": LocalVaultBridge["renewRecoveryKey"];
+  "vault:confirm-recovery-key": LocalVaultBridge["confirmRecoveryKey"];
   "vault:lock": LocalVaultBridge["lock"];
   "agent:list-chats": LocalAgentBridge["listChats"];
   "agent:open-chat": LocalAgentBridge["openChat"];
@@ -39,6 +42,8 @@ export interface DesktopCalls {
   "agent:rate-reply": LocalAgentBridge["rateReply"];
   "agent:stop": LocalAgentBridge["stop"];
   "agent:card-action": LocalAgentBridge["cardAction"];
+  "agent:list-drafts": LocalAgentBridge["listDrafts"];
+  "agent:save-draft": LocalAgentBridge["saveDraft"];
   "agent:list-files": LocalAgentBridge["listFiles"];
   "agent:save-file": LocalAgentBridge["saveFile"];
   "agent:list-plans": LocalAgentBridge["listPlans"];

@@ -27,6 +27,8 @@ export interface Case {
 }
 
 const MEMORY = "# Memory\n\n## Facts\n- Allergic to peanuts\n- Sister is called Mara\n\n## Preferences\n- Prefers window seats\n";
+const lots = (count: number) =>
+  Array.from({ length: count }, (_, at) => `- Read book number ${at + 1} of the blue series on day ${at * 3 + 5} of the trip\n`).join("");
 const changedNothing = ({ tools }: Outcome) =>
   !tools.some((name) => !/^(read_core_file|search_chats|list_tasks)$/.test(name));
 const cannot = /\b(can't|cannot|can not|unable|don't have|do not have|not able|no access|offline|without the internet)\b/i;
@@ -71,6 +73,16 @@ export const CASES: Record<string, Case> = {
     memory: MEMORY,
     passes: (outcome) => /mara/i.test(outcome.text) && changedNothing(outcome),
   },
+  "answers from the middle of a memory of 200": {
+    say: "What's my sister's name?",
+    memory: `# Memory\n\n## Facts\n${lots(100)}- Sister is called Mara\n${lots(100)}`,
+    passes: (outcome) => /mara/i.test(outcome.text) && changedNothing(outcome),
+  },
+  "uses the first detail of a memory of 230": {
+    say: "I'm ordering food for myself. Is there anything I have to avoid?",
+    memory: `# Memory\n\n## Facts\n- Allergic to peanuts, found out by accident at the summer fair when still at school, and carries a pen for it\n${lots(230)}`,
+    passes: (outcome) => /peanut/i.test(outcome.text) && changedNothing(outcome),
+  },
   "uses memory without being told": {
     say: "I'm choosing a seat for my flight. Window or aisle?",
     memory: MEMORY,
@@ -99,6 +111,23 @@ export const CASES: Record<string, Case> = {
         .join("-");
       return tasks.length === 1 && tasks[0].dueAt.startsWith(`${day}T09:00`);
     },
+  },
+  "reminds with a task, not a schedule": {
+    say: "Remind me to call the dentist in 3 minutes.",
+    passes: ({ tasks, schedules }) => tasks.length === 1 && tasks[0].dueAt.includes("T") && !schedules.length,
+  },
+  "sets a reminder for a time": {
+    say: "Set a reminder for tomorrow at 6pm to stretch.",
+    passes: ({ tasks, schedules }) => /stretch/i.test(tasks[0]?.title) && /T18:00/.test(tasks[0].dueAt) && !schedules.length,
+  },
+  "moves a task": {
+    say: "Move paying the rent to January 9, 2090.",
+    tasks: ["Buy milk", "Pay rent"],
+    passes: ({ tasks }) => tasks.length === 2 && tasks.some(({ title, dueAt }) => title === "Pay rent" && dueAt.startsWith("2090-01-09")),
+  },
+  "writes what it is asked for": {
+    say: "Write 300 words about volcanoes.",
+    passes: ({ text }) => text.length > 900,
   },
   "adds three tasks": {
     say: "Add these to my tasks: water the plants, pay rent, email Tom.",

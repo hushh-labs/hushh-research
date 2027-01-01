@@ -33,6 +33,9 @@ const FAILURES: Record<string, string> = {
   not_saved: "This answer couldn't be saved. Check that the disk isn't full.",
 };
 
+/** As formatReplyDraftText writes it. */
+const QUOTED = /^> (You|One): (.+)\n\n([\s\S]+)$/;
+
 export interface LocalMessageActions {
   onReply: (detail: OneChatReplyMessageDetail) => void;
   onDelete: (messageId: string) => void;
@@ -58,6 +61,7 @@ export function LocalMessage({
   const { id, chatId, role, text, rating = null, status, activity, cards, errorCode } = message;
   const isUser = role === "user";
   const running = status === "running";
+  const quoted = isUser ? QUOTED.exec(text) : null;
   const ended =
     status === "stopped"
       ? "You stopped this answer."
@@ -114,7 +118,13 @@ export function LocalMessage({
                 className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"
                 {...holdProps}
               >
-                {text}
+                {quoted ? (
+                  <span className="mb-1.5 block border-l-2 border-current/40 pl-2.5 text-sm opacity-80">
+                    <span className="block font-medium">{quoted[1]}</span>
+                    {quoted[2]}
+                  </span>
+                ) : null}
+                {quoted ? quoted[3] : text}
               </OneChatBubble>
               <MuseBlockActionMenu
                 id="your-message"
