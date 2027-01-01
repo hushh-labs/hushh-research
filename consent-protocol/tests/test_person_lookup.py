@@ -89,6 +89,24 @@ async def test_similar_missing_and_unavailable_are_three_different_answers(world
     assert unknown.searched == ("connections",) and not unknown.unchecked
 
 
+async def test_only_saved_task_addresses_need_no_roster_and_do_not_claim_it(monkeypatch):
+    """A settled recipient is reusable for this task without rereading connections."""
+    roster = AsyncMock()
+    monkeypatch.setattr(person_lookup, "active_connections", roster)
+    held = {"ankit": {"name": "Ankit", "email": "ankit@example.com", "connection": False}}
+    [found] = await person_lookup.lookup_people(OWNER, ["Ankit"], settled=held)
+    assert found.address == held["ankit"]["email"]
+    assert found.public()["searched"] == [person_lookup.THIS_CHAT]
+    roster.assert_not_awaited()
+
+    # A settled connection still needs a live check and cannot survive revocation.
+    held["ankit"]["connection"] = True
+    roster.return_value = []
+    [gone] = await person_lookup.lookup_people(OWNER, ["Ankit"], settled=held)
+    assert gone.status == "not_found" and gone.address is None
+    roster.assert_awaited_once_with(OWNER)
+
+
 async def test_a_name_the_owner_did_not_say_never_leaves_the_roster(world):
     [person] = await person_lookup.lookup_people(OWNER, ["Dev"], directory_names=[])
     assert person.status == "not_found" and person.searched == ("connections",)
@@ -96,7 +114,7 @@ async def test_a_name_the_owner_did_not_say_never_leaves_the_roster(world):
     world.assert_not_called()
 
 
-def _said(*texts, surface="typed_chat"):
+def _said(*texts, surface="typed_chat", scope="inherit"):
     events = [
         SimpleNamespace(
             author="user",
@@ -105,35 +123,95 @@ def _said(*texts, surface="typed_chat"):
         )
         for index, text in enumerate(texts)
     ]
-    return SimpleNamespace(
+    context = SimpleNamespace(
         state={"temp:one_execution_surface": surface},
         invocation_id=events[-1].invocation_id,
         user_content=events[-1].content,
         session=SimpleNamespace(events=events),
     )
+    person_lookup.apply_people_scope(context, scope)
+    return context
 
 
 @pytest.mark.parametrize(
-    ("texts", "allowed"),
+    ("text", "scope", "allowed"),
     [
-        (["find Lani"], True),
-        (["I meant Lani, only in my Hussh connections"], False),
-        (["look for Lani in my connections only"], False),
-        (["search only my connections on Hussh for Lani"], False),
-        (["find Lani, but don't search the directory"], False),
-        (["find Lani, not outside my connections"], False),
-        # The limit stays until the owner lifts it.
-        (["only my connections please", "what about Lani?"], False),
-        (["only my connections please", "ok check the directory for Lani"], True),
-        (["only my connections please", "look for Lani outside my connections"], True),
-        (["is Lani in the directory, not just my connections"], True),
-        (["is Lani one of my connections?"], True),
+        ("find Lani", "inherit", True),
+        ("meet Lani outside work hours", "inherit", True),
+        ("find Lani in my connections, nowhere else", "connections", False),
+        ("sirf mere connections mein Lani ko dhoondo", "connections", False),
+        ("I meant Lani, only in my Hussh connections", "connections", False),
+        ("look for Lani in my connections only", "connections", False),
+        ("search only my connections on Hussh for Lani", "connections", False),
+        ("find Lani, but don't search the directory", "no_directory", False),
+        ("find Lani, not outside my connections", "connections", False),
+        ("is Lani in the directory, not just my connections", "anywhere", True),
+        ("is Lani one of my connections?", "inherit", True),
     ],
 )
-def test_the_owners_limit_on_where_to_look_is_kept_in_code(texts, allowed):
-    context = _said(*texts)
+def test_the_owners_limit_on_where_to_look_is_kept_in_code(text, scope, allowed):
+    """Enforce One's typed scope without interpreting the owner's wording in the host."""
+    context = _said(text, scope=scope)
     assert person_lookup.owner_said(context, ["Lani"]) == (["Lani"] if allowed else [])
     assert person_lookup.owner_said(context, ["Invented"]) == []
+
+
+@pytest.mark.parametrize(
+    ("follow_up", "scope", "allowed"),
+    [
+        ("what about Lani?", "inherit", False),
+        ("ok check the directory for Lani", "anywhere", True),
+        ("look for Lani outside my connections", "anywhere", True),
+    ],
+)
+def test_only_a_later_owner_turn_can_lift_the_limit(follow_up, scope, allowed):
+    earlier = _said("only my connections please", scope="connections")
+    person_lookup.apply_people_scope(earlier, "anywhere")
+    assert person_lookup.connections_only(earlier)
+    context = _said("only my connections please", follow_up)
+    context.state = earlier.state
+    person_lookup.apply_people_scope(context, scope)
+    assert person_lookup.owner_said(context, ["Lani"]) == (["Lani"] if allowed else [])
+
+
+@pytest.mark.parametrize("taint", ["external_read", "continuation"])
+async def test_untrusted_content_cannot_lift_a_thread_limit(world, past, taint):
+    """A hidden or externally influenced turn cannot switch on additional sources."""
+    from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
+    first = _said("my connections only", scope="connections")
+    context = _said("my connections only", "find Jhumma")
+    context.state = first.state
+    if taint == "external_read":
+        context.state[STATE_EXTERNAL_READ] = context.invocation_id
+    else:
+        context.state[STATE_CONNECTOR_CONTINUATION] = {"provider": "calendar"}
+    person_lookup.apply_people_scope(context, "anywhere")
+    await _look(context, "Jhumma")
+    world.assert_not_called()
+    past.assert_not_awaited()
+
+
+def test_a_directory_selection_cannot_override_a_later_roster_limit():
+    """An older picker handle must match an active connection by identity, not just name."""
+    context = _said("find Lani")
+    context.session.id = "chat"
+    action_tools._remember_information_person(context, OWNER, "original", "Lani", "Lani")
+    later = _said("find Lani", "my connections only")
+    later.state = context.state
+    later.session.id = "chat"
+    person_lookup.apply_people_scope(later, "connections")
+    row = {"displayName": "Lani", "publicPersonRef": "other"}
+    service = SimpleNamespace(list_connections=lambda user_id: [row])
+    with pytest.raises(action_tools.ConsentLifecycleError) as refused:
+        action_tools._resolve_person_for_information(service, OWNER, "Lani", later)
+    assert refused.value.code == "PERSON_NOT_FOUND"
+    row["publicPersonRef"] = "original"
+    assert action_tools._resolve_person_for_information(service, OWNER, "Lani", later) == (
+        "original",
+        "Lani",
+    )
 
 
 def test_a_roster_name_that_is_an_address_never_matches():
@@ -207,7 +285,7 @@ async def test_one_limit_holds_on_every_surface(monkeypatch, world, text):
 
     directory = Mock(return_value=([], True))
     monkeypatch.setattr(action_tools, "_directory_candidates", directory)
-    context = _said(text)
+    context = _said(text, scope="connections")
     general = await action_tools._connection_query_people(context, OWNER, ROSTER, "Lani")
     fields = {**dict.fromkeys(email_draft_tool._FIELD_LIMITS, ""), "recipient_names": "Lani"}
     refusal = await email_draft_tool.draft_envelope(OWNER, fields, {})
@@ -219,8 +297,10 @@ async def test_one_limit_holds_on_every_surface(monkeypatch, world, text):
         )
     chat = Chat(monkeypatch)
     chat.reader.people[text] = ["Lani"]
+    calendar_context = chat.context(text)
+    person_lookup.apply_people_scope(calendar_context, "connections")
     calendar = await guest_review.review_guests(
-        chat.context(text), user_id=OWNER, action="create", attendee_names=["Lani"]
+        calendar_context, user_id=OWNER, action="create", attendee_names=["Lani"]
     )
     world.assert_not_called()
     directory.assert_not_called()
@@ -531,17 +611,19 @@ async def _look(context, *names):
 
 
 @pytest.mark.parametrize(
-    ("limit", "directory", "history"),
+    ("limit", "scope", "directory", "history"),
     [
-        ("", True, True),
-        (", no directory", False, True),
-        (", only in my connections", False, False),
-        (", no one outside my connections", False, False),
-        (", mutuals only", True, False),
+        ("", "inherit", True, True),
+        (", no directory", "no_directory", False, True),
+        (", only in my connections", "connections", False, False),
+        (", no one outside my connections", "connections", False, False),
+        (", mutuals only", "mutuals", True, False),
     ],
 )
-async def test_each_limit_decides_which_sources_are_asked(world, past, limit, directory, history):
-    [person] = await _look(_said(f"find Jhumma{limit}"), "Jhumma")
+async def test_each_limit_decides_which_sources_are_asked(
+    world, past, limit, scope, directory, history
+):
+    [person] = await _look(_said(f"find Jhumma{limit}", scope=scope), "Jhumma")
     assert world.called is directory
     assert bool(_asked_past(past)) is history
     assert (person.status == "address_from_history") is history
@@ -555,12 +637,12 @@ async def test_mutuals_only_never_shows_a_stranger(monkeypatch, world):
         {"name": "Dev Patel", "relationship": "none", "mutualConnections": 2},
     ]
     world.side_effect = lambda *_a, **_k: {"projection": {"status": "observed", "items": rows}}
-    [person] = await _look(_said("find Dev, only my mutuals"), "Dev")
+    [person] = await _look(_said("find Dev, only my mutuals", scope="mutuals"), "Dev")
     assert [p["name"] for p in person.directory] == ["Dev Patel"]
     # Without the counts nobody can be ruled in or out, so it is not an answer.
     for row in rows:
         row.pop("mutualConnections")
-    [person] = await _look(_said("find Dev, only my mutuals"), "Dev")
+    [person] = await _look(_said("find Dev, only my mutuals", scope="mutuals"), "Dev")
     assert person.status == "search_unavailable_or_timeout"
 
 
@@ -579,6 +661,18 @@ async def test_a_connection_is_never_replaced_by_an_old_address(world, past):
     past.side_effect = lambda *_a: PAST_ARI
     [ari] = await _look(_said("email Ari"), "Ari")
     assert (ari.status, ari.address, ari.history) == ("matched_unique", "ari@example.com", ())
+    past.assert_not_awaited()
+
+
+async def test_a_connections_limit_overrides_an_older_recipient_address(world, past):
+    """An earlier task cannot expand the owner's new limit on available sources."""
+    from hushh_mcp.one_adk.people_context import remember_person
+
+    context = _said("find Lani, only in my connections", scope="connections")
+    remember_person(context, OWNER, "Lani", "lani@example.com")
+    [lani] = await _look(context, "Lani")
+    assert lani.address is None and lani.searched == (person_lookup.CONNECTIONS,)
+    world.assert_not_called()
     past.assert_not_awaited()
 
 
@@ -604,12 +698,22 @@ def test_no_people_reply_may_claim_someone_is_not_on_hussh():
     lookup = SimpleNamespace(
         list_connections=lambda user_id: [], search_directory=lambda *a, **k: {"items": []}
     )
-    for text, said in [
-        ("find Roop's address", "couldn't find Roop in your connections or among people"),
-        ("find Roop's address, only my connections", "only checked your connections"),
+    for text, scope, said in [
+        (
+            "find Roop's address",
+            "inherit",
+            "couldn't find Roop in your connections or among people",
+        ),
+        (
+            "find Roop's address, only my connections",
+            "connections",
+            "only checked your connections",
+        ),
     ]:
         with pytest.raises(action_tools.ConsentLifecycleError) as refused:
-            action_tools._resolve_person_for_information(lookup, OWNER, "Roop", _said(text))
+            action_tools._resolve_person_for_information(
+                lookup, OWNER, "Roop", _said(text, scope=scope)
+            )
         message = str(refused.value)
         assert said in message
         assert "directory" not in message.lower() and "not on Hussh" not in message

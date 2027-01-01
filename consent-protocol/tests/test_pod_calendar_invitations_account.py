@@ -22,11 +22,12 @@ from hushh_mcp.services.pod_google_connections import PodGoogleConnections
 
 OWNER = "ha1_invitations_owner"
 EMAIL = "owner@example.com"
+CLIENT = "1001-fixtureweb.apps.googleusercontent.com"
 SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 
 
 def _login(
-    *, email: str = EMAIL, status: str = store.STATUS_CONNECTED
+    *, email: str = EMAIL, status: str = store.STATUS_CONNECTED, can_refresh: bool = True
 ) -> store.ConnectorCredential:
     return store.ConnectorCredential(
         credential_id="calendar-login",
@@ -35,7 +36,8 @@ def _login(
         account_subject="google-subject",
         granted_scopes=(SCOPE,),
         client_profile="hussh_web",
-        client_id="client",
+        client_id=CLIENT,
+        refresh_token="fixture" if can_refresh else "",
         generation=1,
         status=status,
         connected_at_ms=1,
@@ -47,6 +49,7 @@ def _login(
 @pytest.fixture(autouse=True)
 def _held(monkeypatch):
     monkeypatch.setenv("HUSSH_ID", OWNER)
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_ID", CLIENT)
     store.set_active_connector_credentials({})
     yield
     store.set_active_connector_credentials({})
@@ -144,8 +147,11 @@ async def test_a_login_that_never_recorded_its_address_still_asks_to_reconnect()
     assert str(refused.value) == "Reconnect Calendar to verify your account."
 
 
-async def test_a_login_that_needs_reauth_never_names_an_account():
-    _hold(_login(status=store.STATUS_NEEDS_REAUTH))
+@pytest.mark.parametrize(
+    "credential", [_login(status=store.STATUS_NEEDS_REAUTH), _login(can_refresh=False)]
+)
+async def test_a_login_that_needs_reauth_never_names_an_account(credential):
+    _hold(credential)
 
     status = await PodGoogleConnections(owner_user_id=OWNER).status(
         user_id=OWNER, service="calendar"

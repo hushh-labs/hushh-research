@@ -148,7 +148,18 @@ async def search_people(
         question = guest_question([one for one in people if one.name not in looked_up])
         if question is not None:
             question = await offer_cards(context, owner, question, resume=True)
-            found.question = {"people": question["people"], "next_step": _ASK_NEXT}
+            # The calendar read succeeded even when the people check did not.
+            # Keep the card evidence and the actual source of an outage without
+            # replacing the calendar's status with the guest review's status.
+            found.question = {
+                key: question[key]
+                for key in ("people", "profile_card", "no_card_for")
+                if key in question
+            }
+            if question["reason_code"] == "recipient_lookup_unavailable":
+                found.question.update(message=question["message"], next_step=question["next_step"])
+            else:
+                found.question["next_step"] = _ASK_NEXT
         if found.looked_at:
             found.question = {
                 **(found.question or {}),
