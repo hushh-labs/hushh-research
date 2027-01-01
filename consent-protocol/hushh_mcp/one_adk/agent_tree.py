@@ -83,7 +83,12 @@ from hushh_mcp.agents.email.workspace_tools import (
     DRAFT_ONLY_FLAGS,
     DRAFT_ONLY_SCHEDULE_CONFLICT,
     GMAIL_WORKSPACE_TOOLS,
+    _safe_envelope_digest,
+    asked_action,
+    clear_draft_only_restriction,
+    is_revising_draft_only_compose_card,
     keep_personal_unsent,
+    record_draft_only_restriction,
 )
 from hushh_mcp.agents.onboarding.agent import (
     OnboardingAssessmentV1,
@@ -2124,6 +2129,7 @@ async def open_gmail_email_draft(
     scheduled_send_at: str = "",
     another_email: bool | None = None,
     people_scope: PeopleScope = "inherit",
+    draft_only: bool | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -2203,12 +2209,19 @@ async def open_gmail_email_draft(
             }
         resolved_to = own_address = owner_addr
 
-    action_mode = str(primary_action or "send").strip().lower()
-    if action_mode not in {"send", "save_draft", "schedule"}:
-        action_mode = "send"
+    asked = asked_action(primary_action, draft_only)
+    action_mode = asked or "send"
     cleaned_schedule = str(scheduled_send_at or "").strip()
-    if cleaned_schedule and action_mode == "save_draft":
+    if cleaned_schedule and asked == "save_draft":
         return dict(DRAFT_ONLY_SCHEDULE_CONFLICT)
+    if (
+        not asked
+        and not cleaned_schedule
+        and is_revising_draft_only_compose_card(
+            tool_context, to=resolved_to, another_email=another_email
+        )
+    ):
+        asked = "save_draft"
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -2241,13 +2254,13 @@ async def open_gmail_email_draft(
         payload["drive_file_id"] = file_id
     is_draft_only = keep_personal_unsent(
         tool_context,
-        "schedule" if scheduled_iso else primary_action,
+        "schedule" if scheduled_iso else asked,
         to=str(envelope.get("to") or ""),
         subject=subject,
         whole=bool(body.strip()),
         another=another_email,
     )
-    if primary_action or scheduled_iso:
+    if asked or scheduled_iso:
         payload["primary_action"] = action_mode
     if is_draft_only:
         payload |= DRAFT_ONLY_FLAGS
@@ -2258,7 +2271,12 @@ async def open_gmail_email_draft(
         "kind": "prompt",
         "payload": payload,
     }
-    result = await draft_opened_result(user_id, envelope, prefilled=bool(body.strip()))
+    result = await draft_opened_result(
+        user_id,
+        envelope,
+        prefilled=bool(body.strip()),
+        draft_only=is_draft_only,
+    )
     # Transient live-only draft fields for the native SSE editable card;
     # external_read_projection replaces the entire tool response with a
     # redaction marker before durable session persistence.
@@ -2274,7 +2292,7 @@ async def open_gmail_email_draft(
         **({} if another_email is None else {"another_email": another_email is True}),
     }
     # Said only when it was asked for, so the app can keep a revision unsent.
-    if primary_action or scheduled_iso:
+    if asked or scheduled_iso:
         result["primary_action"] = action_mode
     if scheduled_iso:
         result["scheduled_send_at"] = scheduled_iso
@@ -2284,8 +2302,14 @@ async def open_gmail_email_draft(
             "the person taps Schedule. If the card says their private agent can't schedule "
             "email, Send sends it right away. Never say it is scheduled." + DRAFT_CARD_OWNS_STATUS
         )
+    mark = record_draft_only_restriction if is_draft_only else clear_draft_only_restriction
+    mark(
+        tool_context,
+        envelope_digest=_safe_envelope_digest(
+            **{key: result["draft"][key] for key in ("to", "cc", "bcc", "subject", "body")}
+        ),
+    )
     if is_draft_only:
-        result.pop("gmail_send", None)
         result |= DRAFT_ONLY_FLAGS
         result["message"] = (
             "An editable draft is open, and it cannot be sent from here. "

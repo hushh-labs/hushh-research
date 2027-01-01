@@ -2129,15 +2129,58 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
     return value.strip()[:limit]
 
 
-def _hold_unsent(payload: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
-    """A draft the owner said not to send reaches the app with nothing that could send it."""
-    if payload.get("allow_send") is not False:
-        return out
-    for field in ("gmail_send", "scheduled_send_at", "scheduled_send_display"):
-        out.pop(field, None)
-    if isinstance(out.get("draft"), dict):
-        out["draft"].pop("proposalId", None)
-    return {**out, "primary_action": "save_draft", "draft_only": True, "allow_send": False}
+_OPAQUE_MAIL_REV_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
+)
+
+
+def _mail_revision_value(raw: Any) -> str | int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int) and raw >= 0:
+        return raw
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if (
+            (cleaned.startswith("off_") or cleaned.startswith("drf_"))
+            and 12 <= len(cleaned) <= 68
+            and all(ch in _OPAQUE_MAIL_REV_CHARS for ch in cleaned)
+        ):
+            return cleaned
+    return None
+
+
+def _attach_mail_draft_interop(
+    payload: dict[str, Any], out: dict[str, Any], *, is_reply: bool = False
+) -> None:
+    """Project typed draft-only flags and bounded opaque/integer revisions cleanly."""
+    is_restricted = payload.get("draft_only") is True or payload.get("allow_send") is False
+    if is_restricted:
+        out["draft_only"] = True
+        out["allow_send"] = False
+        out["primary_action"] = "save_draft"
+        out.pop("gmail_send", None)
+        out.pop("scheduled_send_at", None)
+        out.pop("scheduled_send_display", None)
+        if not is_reply and isinstance(out.get("draft"), dict):
+            out["draft"].pop("proposalId", None)
+        raw_aff = payload.get("affordances")
+        if isinstance(raw_aff, dict):
+            out["affordances"] = {
+                "allow_send": False,
+                "allow_save_draft": bool(raw_aff.get("allow_save_draft", True)),
+                "rendered_actions": (
+                    [str(a) for a in raw_aff["rendered_actions"][:4] if isinstance(a, str)]
+                    if isinstance(raw_aff.get("rendered_actions"), list)
+                    else ["save_draft"]
+                ),
+            }
+    offer_rev = _mail_revision_value(payload.get("offer_revision"))
+    if offer_rev is not None:
+        out["offer_revision"] = offer_rev
+    draft_rev = _mail_revision_value(payload.get("draft_revision"))
+    if draft_rev is not None:
+        out["draft_revision"] = draft_rev
 
 
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
@@ -2188,7 +2231,8 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
         if scheduled_display:
             out["scheduled_send_display"] = scheduled_display
-        return _hold_unsent(payload, out)
+        _attach_mail_draft_interop(payload, out, is_reply=True)
+        return out
 
     if tool_name == "open_gmail_information_request_reply":
         body = _bounded_draft_str(payload.get("body"), 12_000)
@@ -2265,7 +2309,8 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         ]
         if omitted:
             out["attachments_omitted"] = omitted
-    return _hold_unsent(payload, out)
+    _attach_mail_draft_interop(payload, out, is_reply=False)
+    return out
 
 
 def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | None:

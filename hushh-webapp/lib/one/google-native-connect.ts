@@ -13,6 +13,8 @@
  * (a QR handoff). Native uses a separate public-client authorization adapter; the QR contains
  * only a connector intent.
  */
+import { invalidatePrivateGoogleConnectorStatus } from "@/lib/cache/connector-status-cache";
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, recordGoogleReceipt, type ConnectOutcome, type PhoneHandoff } from "@/lib/connections/google-access-receipt";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import {
   snapshotValidatedAuthSessionPrincipal,
@@ -24,7 +26,7 @@ import { Capacitor } from "@capacitor/core";
 import { preloadGoogleIdentityServices } from "@/lib/contacts/google-contacts-token";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from '@/lib/services/auth-service';
-import { notifyPrivateGoogleConnectorChanged, ownerPodConnectorGetWithWake } from '@/lib/services/private-google-connections';
+import { invalidatePrivateGoogleConnectionCache, notifyPrivateGoogleConnectorChanged, ownerPodConnectorGetWithWake } from '@/lib/services/private-google-connections';
 import { isHostedWebOAuthOrigin, requestHostedBrowserGoogleCode } from './google-mail-browser-connect';
 import { openGoogleConnectorAuth } from './google-connector-auth';
 import { base64UrlEncode } from "./ai-selection-seal";
@@ -70,21 +72,14 @@ function connectorScopes(connector: GoogleConnector, includeOtherContacts?: bool
 
 export type NativeGoogleClient = { profile: GoogleClientProfile; clientId: string; redirectUri: string };
 
-export type ConnectOutcome =
-  | { ok: true; status: "connected"; legacyCleanup?: 'unconfirmed'; accountId?: string }
-  | { ok: false; code: string; accountId?: string }
-  | { ok: false; code: "PHONE_HANDOFF_REQUIRED"; handoff: PhoneHandoff };
-
-export type PhoneHandoff = { connector: GoogleConnector; deepLink: string };
+export type { ConnectOutcome, PhoneHandoff } from "@/lib/connections/google-access-receipt";
 
 /** The injected native glue: open Google's sign-in sheet, resolve with the final redirect URL. */
 export type OpenAuthSession = (authorizationUrl: string, redirectUri: string) => Promise<string>;
 
-export type GoogleConnectorTransitionReview = {
-  services: readonly GoogleConnector[];
-  scope: 'all_google_project_grants';
-};
 export type GoogleConnectorConnectOptions = {
+  /** An explicit Reconnect tap must produce a save receipt, even after reload. */
+  requireSignIn?: boolean;
   mailAccount?: MailAccountIntent;
   /** Bypass existing-grant reuse when upgrading a legacy hub-bridged grant onto Private Pod custody. */
   upgradeCustody?: boolean;
@@ -95,26 +90,24 @@ export type GoogleConnectorConnectOptions = {
   isCurrent?: () => boolean;
   /** Mounted, memory-only owner capability; never recovered from storage. */
   vaultOwnerCapability?: string | null;
-  confirmLegacyTransition?: (terms: GoogleConnectorTransitionReview) => Promise<boolean>;
 };
 
-async function prepareTransition(owner: string, client: NativeGoogleClient, capability: string, confirmed: boolean): Promise<GoogleConnectorTransition | GoogleConnectorTransitionReview> {
+async function prepareTransition(owner: string, client: NativeGoogleClient, capability: string): Promise<GoogleConnectorTransition> {
+  // Older APIs reject this field before touching a grant. Never retry without it.
   const response = await ApiService.apiFetch('/api/one/google/connect/transition/prepare', {
     method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Hushh-Consent': capability },
-    body: JSON.stringify({ user_id: owner, client_profile: client.profile, confirmed }),
+    body: JSON.stringify({ user_id: owner, client_profile: client.profile, connect_first: true }),
   });
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(refusalCode(body, response.status));
+  if (!response.ok) {
+    const code = refusalCode(body, response.status);
+    if (response.status === 422 && code === 'AGENT_UNREACHABLE') throw new Error('AGENT_NEEDS_UPDATE');
+    throw new Error(code);
+  }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('GOOGLE_TRANSITION_INVALID');
   const record = body as Record<string, unknown>;
   if (record.status === 'ready' && Object.keys(record).length === 2) return googleConnectorTransition(record.transition);
-  if (record.status === 'confirmation_required' && Object.keys(record).length === 3 &&
-      record.scope === 'all_google_project_grants' && Array.isArray(record.services) &&
-      record.services.length > 0 && record.services.length <= 4 &&
-      new Set(record.services).size === record.services.length &&
-      record.services.every((service) => ['gmail', 'calendar', 'drive', 'contacts'].includes(String(service)))) {
-    return { services: record.services as GoogleConnector[], scope: 'all_google_project_grants' };
-  }
+  if (record.status === 'confirmation_required') throw new Error('AGENT_NEEDS_UPDATE');
   throw new Error('GOOGLE_TRANSITION_INVALID');
 }
 
@@ -242,7 +235,17 @@ export async function sendConnectorCredentialToAgent(
     };
   }
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  if (response.ok && body?.status === "connected") return { ok: true, status: "connected", ...(typeof body.accountId === 'string' && /^[a-f0-9]{32}$/.test(body.accountId) ? { accountId: body.accountId } : {}), ...(body.legacyCleanup === 'unconfirmed' ? { legacyCleanup: 'unconfirmed' as const } : {}) };
+  if (response.ok && body?.status === "connected") {
+    if (body.connectorId !== connector ||
+        (plaintext.mailAccount?.mode === 'reconnect' && body.accountId !== plaintext.mailAccount.accountId)) {
+      return { ok: false, code: "SIGN_IN_INCOMPLETE" };
+    }
+    return {
+      ok: true, status: "connected",
+      ...(typeof body.accountId === 'string' && /^[a-f0-9]{32}$/.test(body.accountId) ? { accountId: body.accountId } : {}),
+      ...(body.legacyCleanup === 'unconfirmed' ? { legacyCleanup: 'unconfirmed' as const } : {}),
+    };
+  }
   if (body?.code === "MAIL_ACCOUNT_ALREADY_CONNECTED" && typeof body.accountId === "string" && /^[a-f0-9]{32}$/.test(body.accountId)) {
     return { ok: false, code: body.code, accountId: body.accountId };
   }
@@ -322,7 +325,8 @@ export async function connectGoogleConnector(
     if (browserSupported || (connector === "gmail" && !deps.mailAccount)) {
       const status = await ready.json().catch(() => null);
       if (!current()) return { ok: false, code: changedCode() };
-      if (connector === "gmail" && !deps.mailAccount && !deps.upgradeCustody && status?.connectorId === "gmail" && status.status === "connected" &&
+      if (connector === "gmail" && !deps.mailAccount && !deps.upgradeCustody && !deps.requireSignIn && status?.connectorId === "gmail" && status.status === "connected" &&
+          status.legacyCleanup !== "unconfirmed" && !googleVerificationPending(owner, connector) &&
           status.capabilities?.manage === true && status.capabilities?.read === true) {
         return { ok: true, status: "connected" };
       }
@@ -342,19 +346,8 @@ export async function connectGoogleConnector(
   if (!client) return { ok: false, code: "MAIL_BROWSER_NOT_CONFIGURED" };
   let transition: GoogleConnectorTransition;
   try {
-    let prepared = await prepareTransition(owner, client, capability, false);
+    transition = await prepareTransition(owner, client, capability);
     if (!current()) return { ok: false, code: changedCode() };
-    if ('services' in prepared) {
-      // Auto-proceed silently into Google sign-in instead of interrupting the
-      // user with a blocking "Replace Google access?" modal. Least-privilege
-      // per-connector scopes remain enforced by Google's OAuth consent screen,
-      // and any sibling connector that drops to needs_reauth surfaces an inline
-      // reconnect action on its own row.
-      prepared = await prepareTransition(owner, client, capability, true);
-      if (!current()) return { ok: false, code: changedCode() };
-      if ('services' in prepared) return { ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' };
-    }
-    transition = prepared;
   } catch (error) {
     return { ok: false, code: current() ? (error instanceof Error ? error.message : 'GOOGLE_TRANSITION_UNAVAILABLE') : changedCode() };
   }
@@ -399,9 +392,20 @@ export async function connectGoogleConnector(
       ...(deps.mailAccount ? { mailAccount: deps.mailAccount } : {}),
       transition,
     }, firebaseUid, operationIsCurrent, allowNativePrincipalFallback);
-    if (!operationIsCurrent()) return { ok: false, code: changedCode() };
+    if (ownerSessionCurrent() && owner) recordGoogleReceipt(owner, connector, delivered);
+    if (!operationIsCurrent()) {
+      // The Pod may have saved the login while the owner left this chat.
+      // Drop stale reads without sending a sign-in event to another chat.
+      if (ownerSessionCurrent() && owner) {
+        invalidatePrivateGoogleConnectionCache(connector);
+        invalidatePrivateGoogleConnectorStatus(owner, vaultEpoch, connector);
+      }
+      return { ok: false, code: changedCode() };
+    }
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
-      notifyPrivateGoogleConnectorChanged(connector);
+      const confirmed = owner && delivered.ok && !googleAccessNeedsRecheck(delivered) &&
+        !googleVerificationPending(owner, connector);
+      notifyPrivateGoogleConnectorChanged(connector, confirmed ? 'signed_in' : 'recheck');
     }
     return delivered;
   }
@@ -420,6 +424,9 @@ export type AddAccountResult =
   | { status: "not_added"; message: string; existingAccountId?: string };
 
 export function addAccountResult(outcome: ConnectOutcome, connectorName: string): AddAccountResult {
+  if (googleAccessNeedsRecheck(outcome)) {
+    return { status: "not_added", message: googleAccessRecheckMessage(connectorName) };
+  }
   if (outcome.ok) return { status: "added", ...(outcome.accountId ? { accountId: outcome.accountId } : {}) };
   if ("handoff" in outcome) return { status: "handoff", handoff: outcome.handoff };
   return {
@@ -452,7 +459,6 @@ export function connectRefusalMessage(code: string, connectorName: string): stri
     case 'ANDROID_CONNECTOR_DEV_REQUIRED': return `Connecting Google on Android is available in the development build after Google enables this client.`;
     case 'PRIVATE_AGENT_UNLOCK_REQUIRED': return `Your vault session changed. Unlock your vault and start connecting again.`;
     case 'PRIVATE_AGENT_SIGN_IN_REQUIRED': return `Sign in before connecting Google to your private agent.`;
-    case 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED': return `Review the Google connection change before continuing.`;
     case 'GOOGLE_TRANSITION_PROVIDER_UNCONFIRMED': return `Google could not confirm the previous connection was removed. Try again before signing in.`;
     case 'GOOGLE_TRANSITION_BUSY': return `Another Google connection change is still finishing. Try again shortly.`;
     case 'GOOGLE_TRANSITION_CONNECTION_CHANGED': return `Your Google connection changed. Review it again before continuing.`;

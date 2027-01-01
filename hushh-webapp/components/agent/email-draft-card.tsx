@@ -88,6 +88,10 @@ type EmailDraftCardProps = {
   sourceBoundEnvelope?: { to: string; cc?: string; subject: string } | null;
   /** Primary action highlighted by the owner's request (send, save_draft, or schedule). */
   primaryAction?: EmailDraftPrimaryAction;
+  /** Typed draft-only restriction: omits Send, Schedule, and send-setup controls completely. */
+  draftOnly?: boolean;
+  /** Deterministic send affordance from capability contract (`false` enforces draft-only). */
+  allowSend?: boolean;
   /** Optional ISO-8601 send time proposed by One when scheduling an email. */
   initialScheduledSendAt?: string | null;
   /** Human-readable scheduled time label (e.g. "Tomorrow, 9:00 AM IST"). */
@@ -150,9 +154,10 @@ function newIdempotencyKey(): string {
 }
 
 export function EmailDraftCard(props: EmailDraftCardProps) {
-  // Reading Gmail status needs the signed-in owner, so only hosts that can connect opt in.
-  // A draft to keep unsent never asks for permission to send.
-  return props.onEnableGmailSend && props.primaryAction !== "save_draft"
+  const isDraftOnly =
+    Boolean(props.draftOnly) || props.allowSend === false || props.primaryAction === "save_draft";
+  // Reading Gmail send status needs the signed-in owner and is omitted on draft-only cards.
+  return props.onEnableGmailSend && !isDraftOnly
     ? <GmailAwareEmailDraftCard {...props} />
     : <EmailDraftCardView {...props} gmailGap={null} />;
 }
@@ -188,6 +193,8 @@ function EmailDraftCardView({
   sourceBoundReply = null,
   sourceBoundEnvelope = null,
   primaryAction = "send",
+  draftOnly = false,
+  allowSend,
   initialScheduledSendAt = null,
   initialScheduledSendDisplay = null,
   credentialWarning = false,
@@ -266,10 +273,10 @@ function EmailDraftCardView({
       active = false;
     };
   }, []);
-  // "Don't send it" must not leave Send or Schedule one tap away, whatever is attached.
-  const draftOnly = primaryAction === "save_draft";
+  const isDraftOnly =
+    Boolean(draftOnly) || allowSend === false || primaryAction === "save_draft";
   const [showSchedulePicker, setShowSchedulePicker] = useState(
-    () => !draftOnly && (primaryAction === "schedule" || Boolean(initialScheduledSendAt)),
+    () => !isDraftOnly && (primaryAction === "schedule" || Boolean(initialScheduledSendAt)),
   );
   const [scheduleInput, setScheduleInput] = useState(() =>
     toLocalDatetimeInputValue(initialScheduledSendAt),
@@ -555,7 +562,7 @@ function EmailDraftCardView({
   };
 
   const send = () => {
-    if (draftOnly) return;
+    if (isDraftOnly) return;
     if (sendUnavailable || (reviewedSend && (reviewChangedRef.current ||
         Date.parse(reviewedSend.expiresAt) <= Date.now()))) return;
     // A Send that cannot work yet starts the connect instead; the draft stays open.
@@ -672,15 +679,22 @@ function EmailDraftCardView({
 
   const canSaveToGmailDrafts = !draft.driveFileId && (!sourceBoundReply || Boolean(draft.sourceMailRef));
   const canScheduleSend =
-    !draftOnly &&
+    !isDraftOnly &&
     !privateConnectorCustody &&
     !draft.driveFileId &&
     !reviewedSend &&
     (!sourceBoundReply || Boolean(draft.sourceMailRef));
   // A time was asked for that this card cannot keep, so Send must not look like it will.
   const cannotKeepTime =
-    !draftOnly && !canScheduleSend && !scheduledSummary && (primaryAction === "schedule" || Boolean(initialScheduledSendAt));
-  const primary = cannotKeepTime ? (canSaveToGmailDrafts ? "save_draft" : "none") : primaryAction;
+    !isDraftOnly &&
+    !canScheduleSend &&
+    !scheduledSummary &&
+    (primaryAction === "schedule" || Boolean(initialScheduledSendAt));
+  const primary = isDraftOnly
+    ? (canSaveToGmailDrafts ? "save_draft" : "none")
+    : cannotKeepTime
+      ? (canSaveToGmailDrafts ? "save_draft" : "none")
+      : primaryAction;
   const hasCredentialWarning = Boolean(
     credentialWarning || OUTBOUND_CREDENTIAL_PATTERN.test(`${draft.subject}\n${draft.body}`),
   );
@@ -743,7 +757,7 @@ function EmailDraftCardView({
   };
 
   const scheduleSend = async () => {
-    if (busy || !canScheduleSend) return;
+    if (isDraftOnly || busy || !canScheduleSend) return;
     if (unsureSchedule) {
       const auth = await withAuth();
       if (!auth) return;
@@ -909,6 +923,7 @@ function EmailDraftCardView({
   return (
     <section
       data-testid="one-email-draft-card"
+      data-draft-only={isDraftOnly ? "true" : undefined}
       data-one-type-scale="16-14-12"
       aria-label="Mail draft"
       ref={dropdownContainerRef}
@@ -923,15 +938,15 @@ function EmailDraftCardView({
               {sourceBoundReply ? "Review reply" : "Review Mail Draft"}
             </h2>
             <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
-              {draftOnly
+              {isDraftOnly
                 ? canSaveToGmailDrafts
-                  ? "Nothing is sent. Save it to your Gmail drafts."
+                  ? "Draft only. Edit or save to Gmail Drafts without sending."
                   : draft.driveFileId
                     ? "Nothing is sent. Gmail can't save a draft with a Drive file, so ask One to remove the file first."
                     : "Nothing is sent from here."
                 : sourceBoundReply
-                ? "Goes in the original thread when you tap Send reply"
-                : "Verify recipients and content before sending"}
+                  ? "Goes in the original thread when you tap Send reply"
+                  : "Verify recipients and content before sending"}
             </p>
           </div>
         </div>
@@ -1248,7 +1263,7 @@ function EmailDraftCardView({
                     </Link>
                   )
                 ) : null}
-                {error.needsGmailSendingEnabled ? (
+                {!isDraftOnly && error.needsGmailSendingEnabled ? (
                   onOpenConnections ? (
                     <button
                       type="button"
@@ -1322,7 +1337,7 @@ function EmailDraftCardView({
         </div>
       )}
 
-      {gmailGap && onEnableGmailSend ? (
+      {!isDraftOnly && gmailGap && onEnableGmailSend ? (
         <div className="px-4 pb-3.5 sm:px-5">
           <EmailDraftGmailNotice gap={gmailGap} enabling={enablingGmailSend}
             onConnect={onEnableGmailSend} messageId={`${idPrefix}-gmail-send`} />
@@ -1364,7 +1379,7 @@ function EmailDraftCardView({
               {savedToGmail ? "Saved in Gmail Drafts" : busy === "save" ? "Saving" : "Save to Gmail Drafts"}
             </Button>
           )}
-          {!scheduledSummary && !draftOnly ? (
+          {!isDraftOnly && !scheduledSummary ? (
           <Button
           type="button"
           variant={primary === "send" ? "default" : "outline"}

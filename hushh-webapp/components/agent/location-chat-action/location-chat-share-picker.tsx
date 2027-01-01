@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon, UserCircleIcon, UsersThreeIcon } from "@/components/icons";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { MainLocationTarget } from "@/lib/agent/main-chat-location";
@@ -181,7 +182,7 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
     </button>;
   }
 
-  return <section aria-label={requesting ? "Choose whose location to request" : "Choose who can see your location"} className="space-y-3 rounded-2xl border bg-card p-4 text-card-foreground">
+  return <section aria-label={requesting ? "Choose whose location to request" : "Choose who can see your location"} className={cn(ONE_CHAT_MUSE_CARD_CLASSNAME, "space-y-3 p-4 text-foreground")}>
     <div>
       <h3 className="text-base font-semibold">{requesting ? "Ask for location" : "Share privately"}</h3>
       <p className="text-sm text-muted-foreground">{requesting ? "Choose people or Circles, then review your request. They decide whether to share." : "Choose people or Circles, then review who can see your location."}</p>

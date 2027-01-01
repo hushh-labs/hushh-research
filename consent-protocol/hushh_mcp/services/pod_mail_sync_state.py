@@ -755,7 +755,10 @@ class MailboxLedger:
             if card.get("kind") == "reply":
                 continue
             if asks := card.get("obligations"):
-                card = {**card, "obligations": [a for a in asks if a.get("kind") != "reply"]}
+                remaining = [a for a in asks if a.get("kind") != "reply"]
+                if not remaining:
+                    continue
+                card = {**card, "obligations": remaining}
             cards.append(card)
         entry[0], entry[1], entry[2], entry[4] = signature, now, cards, None
         getattr(self, "waiting", {}).pop(thread, None)

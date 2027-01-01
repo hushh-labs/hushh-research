@@ -8,6 +8,7 @@ before they are used.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -43,6 +44,12 @@ class SavedMailbox:
     # Newer mail that is not read yet, by sender and subject. None when it could not be listed.
     new: list[dict[str, Any]] | None = None
     more_new: bool = False
+    # Credential generation bound when this snapshot was frozen.
+    generation: Any = None
+    # True once a post-history frame reconciled changed threads (replies, withdrawals, deletions).
+    reconciled: bool = True
+    # True when live reconciliation failed before settling; stale items cannot pass as complete.
+    refresh_failed: bool = False
 
 
 def _readable(held: Any) -> bool:
@@ -55,6 +62,18 @@ def _readable(held: Any) -> bool:
     )
 
 
+def _same_binding(before: Any, after: Any) -> bool:
+    """Confirm access, credential, mailbox, account subject, and generation all stayed intact."""
+    if not _readable(after):
+        return False
+    return (
+        getattr(after, "credential_id", None) == getattr(before, "credential_id", None)
+        and getattr(after, "account_subject", None) == getattr(before, "account_subject", None)
+        and getattr(after, "gmail_mailbox_id", None) == getattr(before, "gmail_mailbox_id", None)
+        and getattr(after, "generation", None) == getattr(before, "generation", None)
+    )
+
+
 async def _open(owner: str, held: Any) -> SavedMailbox:
     box = SavedMailbox(
         held.credential_id,
@@ -63,12 +82,14 @@ async def _open(owner: str, held: Any) -> SavedMailbox:
         held.account_email or "",
         held.account_id or "default",
         needs_reconnect=not _readable(held),
+        generation=getattr(held, "generation", None),
+        reconciled=False,
     )
     if box.needs_reconnect:
         return box
     ledger = await _ledger(owner, held)
     if ledger.threads:
-        box.picture = ledger.picture(time.time())
+        box.picture = copy.deepcopy(ledger.picture(time.time()))
     return box
 
 
@@ -108,11 +129,20 @@ async def _refresh(
     from hushh_mcp.services.pod_mail_followups import BriefSelection, run_mail
 
     account = public_account_id(held)
+    live_picture: dict[str, Any] | None = None
+    live_current = False
+    live_reconciled = False
+    frozen = False
 
     async def follow() -> None:
+        nonlocal live_picture, live_current, live_reconciled
         frames = await run_mail(
             "brief",
-            BriefSelection(account=account, connection=held.credential_id),
+            BriefSelection(
+                account=account,
+                connection=held.credential_id,
+                read_now=True,
+            ),
             owner=owner,
             check=check,
             consent_token=consent_token,
@@ -121,20 +151,59 @@ async def _refresh(
         )
         async with aclosing(frames):
             async for frame in frames:
-                box.picture = frame
+                if frozen:
+                    # A late background refresh may persist for the next read only;
+                    # never mutate the frozen snapshot already returned to this turn.
+                    continue
+                scan = frame.get("scan") if isinstance(frame.get("scan"), dict) else {}
                 waiting = (frame.get("pending") or {}).get("count")
-                box.current = frame["scan"]["complete"] and not waiting
+                live_picture = frame
+                if not scan.get("saved"):
+                    live_reconciled = True
+                live_current = bool(scan.get("complete")) and not waiting
 
     task = asyncio.create_task(follow())
     _checks.add(task)
     task.add_done_callback(_checks.discard)
     await asyncio.wait({task}, timeout=wait)
-    if task.done() and (error := task.exception()):
-        # What is saved is still true. The answer says that newer mail is missing.
-        logger.info("mail_saved_findings.check_unfinished reason=%s", type(error).__name__[:23])
+    # Detach immediately so any late frame from the background task cannot mutate this box.
+    frozen = True
+
+    refresh_failed = False
+    if task.done():
+        if task.cancelled():
+            refresh_failed = True
+        elif (error := task.exception()) is not None:
+            if isinstance(error, PermissionError):
+                raise error
+            refresh_failed = True
+            logger.info("mail_saved_findings.check_unfinished reason=%s", type(error).__name__[:23])
+
+    await check()
     after = await store.read_login(store.active_mail_account, account)
-    if not _readable(after) or after.credential_id != held.credential_id:
-        box.picture, box.needs_reconnect = {}, True
+    if not _same_binding(held, after):
+        box.picture = {}
+        box.current = False
+        box.reconciled = False
+        box.refresh_failed = True
+        box.needs_reconnect = True
+        return
+
+    if live_picture is not None:
+        box.picture = copy.deepcopy(live_picture)
+        box.reconciled = live_reconciled and not refresh_failed
+        box.current = live_current and box.reconciled
+    else:
+        box.picture = copy.deepcopy(box.picture)
+        box.reconciled = False
+        box.current = False
+    box.refresh_failed = refresh_failed
+    box.generation = getattr(after, "generation", None)
+
+    if box.refresh_failed:
+        # Never invent an empty new-mail list on a failed reconciliation.
+        box.new = None
+        box.more_new = False
         return
     await _name_conversations(box, owner, after)
     if not box.current:
@@ -214,4 +283,5 @@ async def saved_mailboxes(
         logger.warning("mail_saved_findings.unavailable reason=%s", type(exc).__name__[:23])
         return None
     await check()
-    return list(boxes) if any(box.picture for box in boxes) else None
+    usable = [box for box in boxes if box.picture and not box.refresh_failed]
+    return list(boxes) if usable else None

@@ -348,7 +348,8 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
         thread_id="thr-99",
     )
     assert created["status"] == "draft_saved"
-    assert created["draft_only"] is True
+    assert created["draft_only"] is False
+    assert created["allow_send"] is True
     assert created["sent"] is False
     assert created["draft_id"] == "r-brief-1"
     assert created["thread_id"] == "thr-99"
@@ -363,7 +364,8 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
         body="Refined reply for your review.",
     )
     assert updated["status"] == "draft_saved"
-    assert updated["draft_only"] is True
+    assert updated["draft_only"] is False
+    assert updated["allow_send"] is True
     assert updated["sent"] is False
     assert updated["proposal_id"].startswith("gmod_")
     assert updated["proposal_id"] != first_pid
@@ -782,7 +784,8 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
     )
     assert opened["status"] == "draft_opened"
     assert opened["sent"] is False
-    assert opened["draft_only"] is True
+    assert opened["draft_only"] is False
+    assert opened["allow_send"] is True
     pid = opened.get("proposal_id", "")
     assert pid.startswith("gmod_")
     assert opened["draft"]["proposalId"] == pid
@@ -1233,17 +1236,21 @@ async def test_a_draft_they_said_not_to_send_has_nothing_to_send(monkeypatch, fi
         assert opened["primary_action"] == "save_draft"
         assert opened["draft_only"] is True and opened["allow_send"] is False
         assert not opened.get("proposal_id") and "proposalId" not in opened["draft"]
-        assert "gmail_send" not in opened and "Confirm and send" not in opened["message"]
+        assert not opened.get("gmail_send") and "Confirm and send" not in opened["message"]
         assert ("remove the file" in opened["message"]) is bool(file_id)
         shown = _mail_draft_tool_response("open_gmail_email_draft", opened)
         assert shown["allow_send"] is False and shown["primary_action"] == "save_draft"
+        assert "gmail_send" not in shown
     payload = draft.ctx.state["hussh:pending_directive:gmail_email_draft"]["payload"]
     assert payload["draft_only"] is True and payload["allow_send"] is False
     # Typing sends neither this draft nor the version from before they said so.
     draft.show(**fields)
     assert await draft.typed(earlier) == "failed"
     unnamed = await workspace_tools.gmail_manage_drafts(draft.ctx, action="send_prepared")
-    assert unnamed["status"] == "invalid_argument"
+    assert unnamed["status"] == "blocked"
+    # Saving it is not a yes to send it either.
+    saved = await workspace_tools.gmail_manage_drafts(draft.ctx, action="create", **fields)
+    assert saved["allow_send"] is False and "proposal_id" not in saved
     assert draft.accepted == []
 
 

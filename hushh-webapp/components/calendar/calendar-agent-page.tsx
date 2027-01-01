@@ -4,7 +4,6 @@ import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useVault } from '@/lib/vault/vault-context';
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
-import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { knownConnectorCustody, ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { connectGoogleConnector, connectRefusalMessage, preloadHostedGoogleConnect } from '@/lib/one/google-native-connect';
 import { privateGoogleAccounts } from '@/lib/services/private-google-connections';
@@ -120,7 +119,6 @@ export function CalendarAgentPage({
   const [unlockOwner, setUnlockOwner] = useState<ReturnType<typeof snapshotValidatedAuthSessionPrincipal>>(null);
   const unlockActive = unlockOwner && unlockOwner.ownerId === userId && isValidatedAuthSessionOwnerCurrent(unlockOwner);
   const nativeFrame = useRef<HTMLDivElement | null>(null);
-  const { confirmTransition, transitionDialog, transitionPending } = useGoogleConnectorTransitionReview(userId ?? undefined, snapshotVaultSessionEpoch());
   const renderedOwnerId = userId;
   const latestUserRef = useRef(user);
   const latestOwnerIdRef = useRef(userId);
@@ -394,7 +392,6 @@ export function CalendarAgentPage({
         ...(includeCalendarList ? { includeCalendarList: true } : {}),
         ...(mailAccount ? { mailAccount } : {}),
         vaultOwnerCapability: vaultOwnerToken,
-        confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
         isCurrent,
       });
       if (!isCurrent()) return;
@@ -794,7 +791,7 @@ export function CalendarAgentPage({
   }] });
   // The illustrated connection hero owns both the permission disclosure and its Google action.
   const nativeModel = { owner: userId, onboarding: journeyVariant === "onboarding", rootOnly: !hasWorkspace && !showConnectHero, root: nativeRoot,
-    webChild: popupWaiting || transitionPending || Boolean(unlockDialog), confirmation: disconnectConfirmOpen ? {
+    webChild: popupWaiting || Boolean(unlockDialog), confirmation: disconnectConfirmOpen ? {
       title: "Disconnect Google Calendar?", description: `${disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : "This disconnects the selected Calendar account. "}Your Gmail connection and other Calendar accounts stay available.`,
       confirm: { key: "confirm-disconnect", label: "Disconnect", destructive: true, enabled: !busy, pending: busy, run: () => disconnect(disconnectAccountId, disconnectReview) },
       cancelLabel: "Cancel", cancel: () => setDisconnectConfirmOpen(false),
@@ -833,7 +830,6 @@ export function CalendarAgentPage({
         connectionNotice={statusNotice || popupWaitingNotice ? <>{statusNotice}{popupWaitingNotice}</> : null} getIdToken={() => user.getIdToken()} connectionRevision={connectionRevision} />
       {disconnectDialog}
       {unlockDialog}
-      {transitionDialog}
     </NativeCalendarRoute>;
   }
 
@@ -862,7 +858,6 @@ export function CalendarAgentPage({
     >
       <AppPageContentRegion className={`${CALENDAR_SETUP_REGION_CLASSNAME} ${presentationStyles.setup}`} data-calendar-presentation>
         {unlockDialog}
-        {transitionDialog}
         {checkingConnection && !connected ? (
           // On the Calendar tab the check is one quick read whose answer is either the schedule (which
           // has its own placeholder in its final shape) or setup. A spinner here was a third shape that

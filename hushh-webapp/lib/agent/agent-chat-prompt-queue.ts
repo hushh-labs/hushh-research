@@ -68,7 +68,7 @@ export function editQueuedAgentPrompt(
   // made explicitly again instead of silently following the revised text, and
   // a copy the running turn held was withdrawn, so it waits again.
   return queue.map((prompt) =>
-    prompt.id === id
+    prompt.id === id && !prompt.connectorContinuation
       ? { ...prompt, text, driveSearchSelection: undefined, timeZoneOverride: undefined, placement: "waiting" }
       : prompt,
   );
@@ -85,6 +85,7 @@ export function removeQueuedAgentPrompt(
 export function canJoinAgentTurn(prompt: QueuedAgentPrompt): boolean {
   return (
     prompt.joinable === true &&
+    !prompt.connectorContinuation &&
     Boolean(prompt.text) &&
     !prompt.attachments?.length &&
     !prompt.driveSearchSelection &&
@@ -132,9 +133,33 @@ export function takeJoinableRun<T extends { prompt?: QueuedAgentPrompt }>(
   return { taken: items.slice(0, end), rest: items.slice(end) };
 }
 
+/** Only owner text can be restored to the composer after a failed start or unlock. */
+export function promptDraftText(prompt: Pick<QueuedAgentPrompt, "text" | "connectorContinuation">): string {
+  return prompt.connectorContinuation ? "" : prompt.text.trim();
+}
+
+type ConnectorRetryScope = {
+  ownerId: string;
+  conversationId: string;
+  messageId: string;
+  unlock: number;
+};
+
+/** Only the last live turn retains this envelope. History cannot grant replay authority. */
+export type ConnectorRetry = ConnectorRetryScope & { continuation: ConnectorContinuationWirePayload };
+
+export function connectorRetryFor(
+  retry: ConnectorRetry | null,
+  scope: ConnectorRetryScope,
+): ConnectorContinuationWirePayload | undefined {
+  if (!retry || retry.ownerId !== scope.ownerId || retry.conversationId !== scope.conversationId ||
+      retry.messageId !== scope.messageId || retry.unlock !== scope.unlock) return undefined;
+  return retry.continuation;
+}
+
 /** Several queued messages as one turn's text, in order, each its own paragraph. */
 export function combineQueuedPromptText(prompts: readonly QueuedAgentPrompt[]): string {
-  return prompts.map((prompt) => prompt.text.trim()).filter(Boolean).join("\n\n");
+  return prompts.map(promptDraftText).filter(Boolean).join("\n\n");
 }
 
 /**

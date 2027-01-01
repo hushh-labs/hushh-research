@@ -11,34 +11,15 @@ import { HistoryConnectorsPage } from "@/components/agent/history-connectors-pag
 
 import { Capacitor } from "@capacitor/core";
 import { ConnectorsPanel, type ConnectorsPanelPresentation } from "@/components/agent/connectors-panel";
-import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { purgePrivateGoogleConnectorStatuses } from '@/lib/cache/connector-status-cache';
-import { snapshotVaultSessionEpoch, advanceVaultSessionEpoch } from '@/lib/vault/session-epoch';
+import { advanceVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useNativeConnectors } from '@/components/profile/use-native-connectors';
 import type { NativeDrawerChoice } from '@/lib/capacitor/native-drawers';
 
 vi.mock('@/lib/capacitor/session-privacy', () => ({ nativePrivacyObservation: () => ({ state: { appIsActive: true, shielded: false } }) }));
 
-describe('private Google transition owner review', () => {
-  const terms = { services: ['gmail', 'drive'] as const, scope: 'all_google_project_grants' as const };
-  function ReviewHarness({ ownerId, epoch, result }: { ownerId: string; epoch: number; result: (approved: boolean) => void }) {
-    const { confirmTransition, transitionDialog } = useGoogleConnectorTransitionReview(ownerId, epoch);
-    return <><button onClick={() => void confirmTransition(terms).then(result)}>Review Google</button>{transitionDialog}</>;
-  }
+describe("connector navigation", () => {
   afterEach(cleanup);
-
-  it("proceeds silently without mounting a blocking review dialog or pending native callback", async () => {
-    const { result } = renderHook(() => useGoogleConnectorTransitionReview("owner-a", snapshotVaultSessionEpoch()));
-    expect(result.current.transitionDialog).toBeNull();
-    expect(result.current.transitionPending).toBe(false);
-    expect(result.current.review).toBeNull();
-    const first = vi.fn();
-    await act(async () => {
-      const approved = await result.current.confirmTransition(terms);
-      first(approved);
-    });
-    expect(first).toHaveBeenCalledWith(true);
-  });
 
   it("keeps connector setup state while the access overview hides for details and returns on Back", () => {
     render(<HistoryConnectorsPage open native={false} owner="owner-a" context="chat"
@@ -57,26 +38,6 @@ describe('private Google transition owner review', () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to connectors" }));
     expect(screen.getByRole("heading", { name: "What One knows" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Connector setup draft" })).toHaveValue("Unfinished setup");
-  });
-  it('resolves silently for the active owner without rendering Replace Google access dialog', async () => {
-    const result = vi.fn();
-    render(<ReviewHarness ownerId="owner-a" epoch={snapshotVaultSessionEpoch()} result={result} />);
-    fireEvent.click(screen.getByText('Review Google'));
-    expect(screen.queryByRole('dialog', { name: 'Replace Google access?' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Replace and sign in' })).toBeNull();
-    await waitFor(() => expect(result).toHaveBeenCalledWith(true));
-  });
-  it('refuses silent transition approval after vault lock or missing owner', async () => {
-    const result = vi.fn();
-    const lockedEpoch = snapshotVaultSessionEpoch();
-    const view = render(<ReviewHarness ownerId="owner-a" epoch={lockedEpoch} result={result} />);
-    advanceVaultSessionEpoch();
-    fireEvent.click(screen.getByText('Review Google'));
-    await waitFor(() => expect(result).toHaveBeenLastCalledWith(false));
-    view.rerender(<ReviewHarness ownerId={undefined as unknown as string} epoch={snapshotVaultSessionEpoch()} result={result} />);
-    fireEvent.click(screen.getByText('Review Google'));
-    await waitFor(() => expect(result).toHaveBeenCalledTimes(2));
-    expect(result).toHaveBeenLastCalledWith(false);
   });
 });
 

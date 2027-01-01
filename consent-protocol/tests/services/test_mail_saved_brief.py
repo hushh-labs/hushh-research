@@ -106,11 +106,11 @@ def test_numbers_name_the_emails_shown():
 
 
 def test_two_requests_in_one_email_share_one_item_with_no_bullet():
-    """UAT 26 Dec: the second request showed as a stray sub-bullet."""
+    """UAT 26 Dec + P0 #4: count numbered emails (2) while retaining both distinct asks under #1."""
     second = {**card("m1", "Send the file"), "id": "card-m1-again"}
     text = brief([box([card("m1", "Pick a date"), second, card("m2", "Sign it")])]).text
     listed = text.split("**Needs your attention**\n")[1].splitlines()
-    assert text.startswith("3 things need you, in 2 emails.")
+    assert text.startswith("2 things need you.")
     assert [line[:3] for line in listed[:3]] == ["1. ", "   ", "2. "]
     assert listed[0].endswith("  ")  # A Markdown line break, not a new list.
     assert listed[1].startswith("   [Send the file](#one-mail-read-1)")
@@ -433,11 +433,10 @@ def test_one_id_in_two_mailboxes_gets_no_number(scope):
 
 def test_the_day_counts_what_it_lists():
     boxes = [box([card(f"m{n}", f"Task {n}") for n in range(12)])]
-    items, more = day_mail(
+    items, needing = day_mail(
         boxes, owner_choices(json.dumps(NONE)), NOW, 9, key=KEY, owner_user_id=OWNER
     )
-    listed = sum(item["state"] == "needs the owner" for item in items)
-    assert listed + more == 12 and more
+    assert len(items) == 9 and needing == 12
 
 
 async def test_a_checked_mailbox_still_knows_which_conversation_each_item_is_in(monkeypatch):
@@ -507,51 +506,26 @@ def test_a_follow_up_leads_only_when_it_matters_more():
     assert text.index("Pay the balance") < text.index("Confirm the call")
 
 
-def asks(message, *titles, quote="", **changes):
-    found = card(message, titles[0], quote="ask", **changes)
-    [ask] = found["obligations"]
-    proof = [{**ask["evidence"][0], "quote": quote or titles[0]}]
-    found["obligations"] = [{**ask, "title": title, "evidence": proof} for title in titles]
-    return found
-
-
 def test_one_request_in_two_emails_is_listed_once():
-    """Dev 1 Jan: the same bank confirmation was listed twice in different words."""
-    both = asks("m1", "Confirm wire purpose to the bank", "Send the invoice")
-    answer = brief([box([asks("m2", "Confirm wire purpose with the bank"), both])])
+    """Dev 1 Jan: the same bank confirmation was listed twice. The Mail page's own rule decides."""
+    words = "Please confirm the purpose of the 500 wire with the bank"
+
+    def asked(message, said=words, **changes):
+        found = card(message, "Confirm wire purpose", quote=said, **changes)
+        found["evidence"] = [{**found["evidence"][0], "quote": said}]
+        return found
+
+    again = [asked("m1"), asked("m2")]
+    answer = brief([box(again)])
     assert answer.text.startswith("1 thing needs you.")
-    assert answer.message_ids == ["m1"] and "Asked in 2 emails." in answer.text
-    items, more = day_mail(
-        [box([both, asks("m2", "Confirm wire purpose with the bank")])],
-        None,
-        NOW,
-        9,
-        key=KEY,
-        owner_user_id=OWNER,
-    )
-    assert len(items) == 1 and items[0]["asked_in_emails"] == 2 and not more
-
-
-@pytest.mark.parametrize(
-    "other",
-    [
-        asks("m2", "Confirm wire purpose with the bank", quote="confirm the 900 wire"),
-        asks("m2", "Confirm wire purpose with the bank", due="2026-12-30"),
-        {**asks("m2", "Confirm wire purpose with the bank"), "person": "Sam Lee"},
-        asks("m2", "Reject wire purpose with the bank"),
-        asks("m2", "Confirm wire purpose from the bank"),
-        {
-            **asks("m2", "Confirm wire purpose with the bank"),
-            "evidence": [{"source_id": sid("m2"), "on": "2026-12-16"}],
-        },
-    ],
-    ids=["amount", "date", "person", "verb", "direction", "a week later"],
-)
-def test_requests_that_differ_stay_apart(other):
-    one = asks(
-        "m1", "Confirm wire purpose to the bank", quote="confirm the 500 wire", due="2026-12-26"
-    )
-    assert brief([box([one, other])]).text.startswith("2 things need you.")
+    assert len(answer.message_ids) == 1 and "Asked in 2 emails." in answer.text
+    items, needing = day_mail([box(again)], None, NOW, 9, key=KEY, owner_user_id=OWNER)
+    assert len(items) == needing == 1 and items[0]["asked_in_emails"] == 2
+    again[1] = asked("m2", words.replace("500", "900"))
+    assert brief([box(again)]).text.startswith("2 things need you.")
+    # A copy that cannot be opened hides nothing.
+    again[1] = asked("m2", account="box-2")
+    assert brief([box(again)]).message_ids == ["m1"]
 
 
 def test_a_request_to_many_people_says_so():

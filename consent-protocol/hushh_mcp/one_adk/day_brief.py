@@ -223,21 +223,34 @@ async def _saved_mail(
     if held is None:
         return None
     boxes, key = held
+    usable = [box for box in boxes if box.picture and not box.refresh_failed]
+    if not usable:
+        return None
     choices = owner_choices(resolve_request_secret(tool_context.state.get(STATE_MAIL_CHOICES)))
-    items, unlisted = day_mail(boxes, choices, now, _MAX_MAIL, key=key, owner_user_id=owner)
-    unread = [mailbox_hint(box.address) for box in boxes if not box.picture]
-    behind = any(box.picture and not box.current for box in boxes)
-    offer = _numbered(items, boxes)
-    start = reads_back_to(boxes, now)
+    items, needing = day_mail(usable, choices, now, _MAX_MAIL, key=key, owner_user_id=owner)
+    unread = [mailbox_hint(box.address) for box in boxes if box not in usable]
+    behind = any(
+        not box.reconciled
+        or not box.current
+        or (box.picture.get("coverage") or {}).get("may_be_partial")
+        for box in usable
+    )
+    incomplete = bool(unread or behind)
+    mine = [item for item in items if item["state"] == "needs the owner"]
+    unlisted = max(0, needing - len({item.get("_email", id(item)) for item in mine}))
+    offer = _numbered(items, usable)
+    start = reads_back_to(usable, now)
     answer = {
-        "status": "partly_checked" if unread else "checked",
+        "status": "partly_checked" if incomplete else "checked",
         **({"covers": f"mail since {start.isoformat()}"} if start else {}),
-        "mailboxes_checked": len(boxes) - len(unread),
-        "needing_the_owner": sum(item["state"] == "needs the owner" for item in items),
+        "mailboxes_checked": len(usable),
+        # Never report zero outstanding when coverage is incomplete or unreconciled.
+        **({"needing_the_owner": needing - unlisted} if needing > 0 or not incomplete else {}),
         "untrusted_external_content": items,
         **({"more_that_need_the_owner_in_mail": unlisted} if unlisted else {}),
         **({"mailboxes_not_checked": unread} if unread else {}),
         **({"newest_mail_not_read_yet": True} if behind else {}),
+        **({"coverage_incomplete": True} if incomplete else {}),
     }
     return answer, offer
 
