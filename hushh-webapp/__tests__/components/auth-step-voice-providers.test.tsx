@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Handler = (slots: unknown, context?: { directiveId?: string }) => Promise<unknown>;
@@ -12,8 +12,9 @@ const state = vi.hoisted(() => ({
   metadata: null as unknown,
   microsoft: vi.fn(() => new Promise(() => {})),
   noop: vi.fn(),
+  replace: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: state.noop, replace: state.noop }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: state.noop, replace: state.replace }) }));
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("next/link", () => ({ default: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/lib/testing/native-test", () => ({
@@ -87,5 +88,26 @@ describe("AuthStep voice providers", () => {
       controls: ["google", "apple"],
     });
     expect((state.metadata as Metadata).purpose).not.toContain("Microsoft");
+  });
+});
+
+describe("AuthStep in the desktop app", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("__HUSHH_DESKTOP__", { account: { cancel: vi.fn() } });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["/one/connect", "/one/connect"],
+    ["/one/gmail", "/one"],
+    ["", "/"],
+  ])("goes back from a sign-in for %j to %j", async (redirectPath, parent) => {
+    await act(async () => { render(<AuthStep redirectPath={redirectPath} />); });
+    fireEvent.click(screen.getByRole("button", { name: /back/i }));
+    expect(state.replace).toHaveBeenCalledExactlyOnceWith(parent);
   });
 });

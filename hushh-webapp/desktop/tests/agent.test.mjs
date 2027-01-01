@@ -108,6 +108,17 @@ test("the vault opens with the password or the recovery key, and nothing else", 
   vault.close();
 });
 
+test("a reply says how fast the model was, over all its steps", async () => {
+  const timing = { readTokens: 8, readMs: 40, cachedTokens: 90, writtenTokens: 5, writeMs: 50 };
+  const engine = scripted(
+    [{ ...call("list_tasks", {}), timing }],
+    [say("Nothing to do."), { finishReason: "stop", timing }],
+  );
+  const { firstTokenMs, ...rest } = (await ask((await start(engine)).agent, "My tasks?")).timing;
+  assert.ok(firstTokenMs > 0);
+  assert.deepEqual(rest, { steps: 2, readTokens: 16, readMs: 80, cachedTokens: 180, writtenTokens: 10, writeMs: 100 });
+});
+
 test("a question, a tool, a card, and the chat after closing the vault", async () => {
   const engine = scripted(
     [call("add_to_memory", { memory_text: "Prefers window seats", section: "Preferences" })],
