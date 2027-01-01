@@ -91,7 +91,8 @@ async def brokered_access_token(
     if status == store.STATUS_ABSENT:
         raise ConnectorTokenError(NOT_CONNECTED)
     token = result.get("accessToken")
-    ttl = result.get("expiresInS", 900)
+    # An older broker may omit the lifetime. Its token is for this call only.
+    ttl = result.get("expiresInS", 1)
     if (
         status != store.STATUS_CONNECTED
         or result.get("credentialId") != credential.credential_id
@@ -288,12 +289,16 @@ class PodGoogleTokenSource:
                     self.forget(service, account_id=credential.account_id)
                 raise
             expires_at = now + ttl
-            self._cache[(credential_key(service, credential.account_id), scopes)] = (
-                credential.credential_id,
-                credential.generation,
-                token_val,
-                expires_at,
-            )
+            key = (credential_key(service, credential.account_id), scopes)
+            if expires_at - SKEW_S > self._clock():
+                self._cache[key] = (
+                    credential.credential_id,
+                    credential.generation,
+                    token_val,
+                    expires_at,
+                )
+            else:
+                self._cache.pop(key, None)
             return token_val
 
         try:

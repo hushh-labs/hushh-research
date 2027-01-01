@@ -471,6 +471,34 @@ async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, acco
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lifetime", [120, None])
+async def test_pod_never_extends_brokered_token_lifetime(monkeypatch, lifetime):
+    from hushh_mcp.services.pod_connector_tokens import PodGoogleTokenSource
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    _activate_empty_broker_store(monkeypatch)
+    tokens = iter(("short", "fresh"))
+
+    def respond(self, path, *, json):
+        body = _connected_grant()
+        if json["action"] == "access_token":
+            body["accessToken"] = next(tokens)
+            if lifetime is not None:
+                body["expiresInS"] = lifetime
+        return SimpleNamespace(status_code=200, json=lambda: body)
+
+    monkeypatch.setattr(PodHubClient, "post", respond)
+    now = 0.0
+    source = PodGoogleTokenSource(clock=lambda: now)
+    assert await source.access_token("calendar", "read_calendar_list") == "short"
+    if lifetime:
+        now = 10.0
+        assert await source.access_token("calendar", "read_calendar_list") == "short"
+    now = 180.0
+    assert await source.access_token("calendar", "read_calendar_list") == "fresh"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "change",
     [
