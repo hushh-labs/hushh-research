@@ -5,7 +5,8 @@ import { createRequire } from "node:module";
 
 const NOT_ASKED = 0;
 const ALLOWED = [3, 4];
-const ANSWER_WITHIN = 5 * 60_000;
+/** After this the page hears no. A later yes in the Mac's own question counts the next time. */
+const ANSWER_WITHIN = 60_000;
 
 export interface MacLocation {
   status(): number;
@@ -38,9 +39,9 @@ export function macAnswer(): boolean | undefined {
   }
 }
 
-export async function waitForAnswer(system: MacLocation, step = 250) {
+export async function waitForAnswer(system: MacLocation, step = 250, limit = ANSWER_WITHIN) {
   if (system.status() === NOT_ASKED) system.request();
-  const end = Date.now() + ANSWER_WITHIN;
+  const end = Date.now() + limit;
   while (system.status() === NOT_ASKED && Date.now() < end)
     await new Promise((resolve) => setTimeout(resolve, step));
   return ALLOWED.includes(system.status());

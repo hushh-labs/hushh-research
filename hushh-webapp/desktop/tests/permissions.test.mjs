@@ -49,4 +49,5 @@ test("the Mac is asked for the location only when it hasn't answered", async () 
   const refused = mac(2);
   assert.equal(await waitForAnswer(refused, 1), false);
   assert.equal(refused.asked, 0);
+  assert.equal(await waitForAnswer(mac(0, 0), 1, 5), false);
 });
