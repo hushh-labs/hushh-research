@@ -408,6 +408,8 @@ export function reconcileMemorySensitivity(params: {
   previous: unknown;
   markdown: string;
   pageIdsBySlug?: Readonly<Record<string, string>>;
+  /** Optional explicit privacy levels for core pages (memory/identity/soul/style); stricter "private" wins. */
+  corePagePrivacy?: Readonly<Record<string, MemoryPageSensitivity>>;
 }): MemorySensitivitySlot {
   const existing = readMemorySensitivity(params.previous)?.pages ?? {};
   const parsed = params.markdown ? parseMemoryV2(repairMemoryV2(params.markdown)) : null;
@@ -431,6 +433,21 @@ export function reconcileMemorySensitivity(params: {
       }
     }
   }
+  const coreSlugs = new Set<string>(Object.keys(params.corePagePrivacy ?? {}));
+  for (const slug of Object.keys(existing)) {
+    if (isMemoryV2CorePage(slug)) coreSlugs.add(slug);
+  }
+  for (const rawSlug of coreSlugs) {
+    const slug = rawSlug.trim().toLowerCase();
+    if (!isMemoryV2CorePage(slug)) continue;
+    const prev = existing[slug];
+    const requested = params.corePagePrivacy?.[slug] ?? params.corePagePrivacy?.[rawSlug];
+    if (prev === "private" || requested === "private") {
+      pages[slug] = "private";
+    } else if (prev === "standard" || requested === "standard") {
+      pages[slug] = "standard";
+    }
+  }
   return { schema_version: MEMORY_SENSITIVITY_SCHEMA, pages };
 }
 
@@ -438,6 +455,7 @@ export function reconcileMemorySensitivity(params: {
 export async function reconcileMemorySensitivityWithIds(params: {
   previous: unknown;
   markdown: string;
+  corePagePrivacy?: Readonly<Record<string, MemoryPageSensitivity>>;
 }): Promise<MemorySensitivitySlot> {
   const parsed = params.markdown ? parseMemoryV2(repairMemoryV2(params.markdown)) : null;
   const pageIdsBySlug: Record<string, string> = {};

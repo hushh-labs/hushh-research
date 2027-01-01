@@ -12,15 +12,18 @@ export function LocalAccountPlacementBanner({
   onOpenLocal,
   onOpenCloud,
   onSetupCloud,
+  onMigrateToCloud,
 }: {
   placement?: AccountPlacementState;
   mode: "local" | "cloud";
   onOpenLocal?: () => void;
   onOpenCloud?: () => void;
   onSetupCloud?: () => void;
+  onMigrateToCloud?: () => void;
 }) {
   const resolved = placement?.status === "resolved" ? placement : null;
   const showSetupCloud = Boolean(resolved?.canSetUpCloud && onSetupCloud);
+  const showMigrateToCloud = Boolean(resolved?.canOpenCloud && onMigrateToCloud);
   const showOpenLocal = mode === "cloud" && Boolean(onOpenLocal);
   const showOpenCloud = mode === "local" && Boolean(onOpenCloud);
 
@@ -53,6 +56,11 @@ export function LocalAccountPlacementBanner({
         {showSetupCloud ? (
           <Button type="button" variant="muted" size="sm" onClick={onSetupCloud}>
             Set up cloud
+          </Button>
+        ) : null}
+        {showMigrateToCloud ? (
+          <Button type="button" variant="muted" size="sm" onClick={onMigrateToCloud}>
+            Move to cloud
           </Button>
         ) : null}
         {showOpenLocal ? (
