@@ -151,6 +151,7 @@ from hushh_mcp.one_adk.capability_contract import (
     ReversibleUntil,
     ToolCapability,
     attach_tool_capability,
+    get_attached_capability,
     tool_capability,
 )
 from hushh_mcp.one_adk.card_answer import answer_waiting_card
@@ -297,7 +298,13 @@ from hushh_mcp.one_adk.workspace_mcp_tools import (
 from hushh_mcp.one_adk.workspace_mcp_tools import (
     STATE_DRIVE_SEARCH_SELECTION as STATE_DRIVE_SEARCH_SELECTION,
 )
-from hushh_mcp.one_adk.workspace_toolsets import settle_pod_workspace_providers
+from hushh_mcp.one_adk.workspace_toolsets import (
+    CalendarToolset,
+    ContactsToolset,
+    DriveToolset,
+    GmailToolset,
+    settle_pod_workspace_providers,
+)
 from hushh_mcp.operons.voice.live_plugins import (
     LiveConsentBoundaryPlugin as _PrivateLiveAccessPlugin,
 )
@@ -1186,8 +1193,70 @@ for _read_tool in (
     show_portfolio_card,
     show_portfolio_upload,
     show_market_gainers,
+    discover_workspace_tools,
+    POD_DRIVE_DISCOVERY_TOOL,
+    READ_WORKSPACE_TOOL,
 ):
     attach_tool_capability(_read_tool, READ_ONLY_PRIVATE_CAPABILITY)
+for _ws_cap_map, _ws_tools in (
+    (
+        CalendarToolset.TOOL_CAPABILITIES,
+        (
+            calendar_summary,
+            calendar_insights,
+            calendar_changes,
+            calendar_invitations,
+            open_calendar_invitation,
+            calendar_calendars,
+            calendar_events,
+            calendar_event_detail,
+            calendar_availability,
+            calendar_schedules,
+            calendar_booking_links,
+            propose_calendar_schedule,
+            propose_calendar_booking_link,
+            calendar_free_slots,
+            calendar_shared_free_slots,
+            calendar_opening_detail,
+            calendar_meeting_notes,
+            calendar_evidence_check,
+            propose_calendar_event,
+            propose_calendar_reschedule,
+            propose_calendar_cancellation,
+            confirm_prepared_calendar_proposal,
+        ),
+    ),
+    (
+        GmailToolset.TOOL_CAPABILITIES,
+        (
+            *GMAIL_CHAT_TOOLS,
+            *GMAIL_WORKSPACE_TOOLS,
+            propose_gmail_mailbox_change,
+            propose_gmail_todo,
+        ),
+    ),
+    (
+        DriveToolset.TOOL_CAPABILITIES,
+        (
+            inspect_selected_drive_files,
+            read_selected_drive_search_result,
+            create_drive_file,
+            copy_drive_file,
+            move_drive_file,
+            comment_on_drive_file,
+            propose_drive_file_share,
+            propose_drive_share,
+            propose_drive_bulk_share,
+            propose_drive_file_trash,
+        ),
+    ),
+):
+    for _ws_tool in _ws_tools:
+        if get_attached_capability(_ws_tool) is not None:
+            continue
+        _ws_name = str(getattr(_ws_tool, "name", None) or getattr(_ws_tool, "__name__", ""))
+        if _ws_name in _ws_cap_map:
+            attach_tool_capability(_ws_tool, _ws_cap_map[_ws_name], name=_ws_name)
 attach_tool_capability(
     show_share_login_card,
     ToolCapability(
@@ -3015,13 +3084,6 @@ def _one_roster_tools(
         # The one memory.md has its own page lookup, below.
         memory_available = False
     memory_tools = memory_recall_tools(memory_available)
-
-    from hushh_mcp.one_adk.workspace_toolsets import (
-        CalendarToolset,
-        ContactsToolset,
-        DriveToolset,
-        GmailToolset,
-    )
 
     # Full roster below. Workspace domains are wrapped inside connection-gated
     # ADK 2.15 BaseToolsets so disconnected owners and legacy hosted pods pay

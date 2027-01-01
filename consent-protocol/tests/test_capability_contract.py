@@ -10,9 +10,11 @@ import inspect
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, get_args
+from unittest.mock import MagicMock
 
 import pytest
 from google.adk.tools import FunctionTool
+from google.adk.tools.base_tool import BaseTool
 
 from hushh_mcp.one_adk import (
     action_tools,
@@ -20,6 +22,8 @@ from hushh_mcp.one_adk import (
     agui_action_tools,
     capability_contract,
     connector_chat_tools,
+    contacts_tool,
+    drive_tools,
     governed_mcp_toolset,
     location_chat_proposal,
     memory_page_tools,
@@ -31,6 +35,7 @@ from hushh_mcp.one_adk.capability_contract import (
     READ_ONLY_PRIVATE_CAPABILITY,
     CardAffordances,
     ConfirmationPolicy,
+    DispatchState,
     ExternalDispatchClass,
     PrivacyScope,
     ReversibleUntil,
@@ -455,55 +460,175 @@ def test_every_workspace_toolset_tool_in_root_roster_has_explicit_capability(
 # ---------------------------------------------------------------------------
 
 
-def test_allow_undo_flips_false_once_external_guest_dispatch_occurs() -> None:
+def test_allow_undo_enforces_three_state_dispatch_and_fail_closed_unknown() -> None:
+    # SettledExecutionState defaults to fail-closed DispatchState.UNKNOWN and validates values.
+    default_state = SettledExecutionState()
+    assert default_state.dispatch_state is DispatchState.UNKNOWN
+    assert SettledExecutionState(dispatch_state="held").dispatch_state is DispatchState.HELD  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        SettledExecutionState(dispatch_state="bogus")  # type: ignore[arg-type]
+
     cal_cap = resolve_tool_capability("propose_calendar_event")
-    assert cal_cap.reversible_until == "before_dispatch"
+    assert cal_cap.external_dispatch_class is ExternalDispatchClass.EXTERNAL
+    assert cal_cap.reversible_until is ReversibleUntil.BEFORE_DISPATCH
 
-    # Solo personal event executed without external guest dispatch -> Undo stays available.
-    solo_after = resolve_card_affordances(
+    # External action executed and explicitly HELD (e.g., solo event / no external invite sent) -> Undo allowed.
+    held_after = resolve_card_affordances(
         cal_cap,
         SettledExecutionState(
             executed=True,
-            externally_dispatched=False,
+            dispatch_state=DispatchState.HELD,
             resolved_clarifications=frozenset({"title", "proposed_time"}),
         ),
     )
-    assert isinstance(solo_after, CardAffordances)
-    assert solo_after.allow_undo is True
-    assert solo_after.allow_send is False
-    assert solo_after.rendered_actions == ("undo",)
-    assert solo_after.primary_action_label == "Undo"
+    assert isinstance(held_after, CardAffordances)
+    assert held_after.allow_undo is True
+    assert held_after.allow_send is False
+    assert held_after.rendered_actions == ("undo",)
+    assert held_after.primary_action_label == "Undo"
 
-    # External guest invite dispatched -> allow_undo MUST flip to False, zero Undo button.
-    guest_after = resolve_card_affordances(
+    # External action with dispatch_state=SENT -> allow_undo MUST be False, zero Undo button.
+    sent_after = resolve_card_affordances(
         cal_cap,
         SettledExecutionState(
             executed=True,
-            externally_dispatched=True,
+            dispatch_state=DispatchState.SENT,
             resolved_clarifications=frozenset({"title", "proposed_time"}),
         ),
     )
-    assert guest_after.allow_undo is False
-    assert guest_after.allow_send is False
-    assert "undo" not in guest_after.rendered_actions
-    assert guest_after.rendered_actions == ()
-    assert guest_after.primary_action_label is None
+    assert sent_after.allow_undo is False
+    assert sent_after.allow_send is False
+    assert "undo" not in sent_after.rendered_actions
+    assert sent_after.rendered_actions == ()
+    assert sent_after.primary_action_label is None
 
-    # Irreversible capability -> allow_undo is ALWAYS False even before dispatch.
+    # External action with dispatch_state=UNKNOWN (default!) -> MUST FAIL CLOSED (allow_undo=False).
+    unknown_after = resolve_card_affordances(
+        cal_cap,
+        SettledExecutionState(
+            executed=True,
+            resolved_clarifications=frozenset({"title", "proposed_time"}),
+        ),
+    )
+    assert unknown_after.allow_undo is False
+    assert "undo" not in unknown_after.rendered_actions
+    assert unknown_after.rendered_actions == ()
+    assert unknown_after.primary_action_label is None
+
+    # Internal-circle actions follow the same fail-closed 3-state rule (ONLY HELD permits Undo).
+    circle_cap = resolve_tool_capability("propose_location_action", action="share_private")
+    assert circle_cap.external_dispatch_class is ExternalDispatchClass.INTERNAL_CIRCLE
+    assert (
+        resolve_card_affordances(
+            circle_cap,
+            SettledExecutionState(executed=True, dispatch_state=DispatchState.HELD),
+        ).allow_undo
+        is True
+    )
+    for blocked_state in (DispatchState.SENT, DispatchState.UNKNOWN):
+        blocked = resolve_card_affordances(
+            circle_cap,
+            SettledExecutionState(executed=True, dispatch_state=blocked_state),
+        )
+        assert blocked.allow_undo is False, blocked_state
+        assert "undo" not in blocked.rendered_actions
+
+    # Even an external/circle capability marked reversible_until=ALWAYS fails closed unless HELD.
+    for dispatch_class in (
+        ExternalDispatchClass.EXTERNAL,
+        ExternalDispatchClass.INTERNAL_CIRCLE,
+    ):
+        always_dispatch_cap = ToolCapability(
+            external_dispatch_class=dispatch_class,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+        )
+        assert (
+            resolve_card_affordances(
+                always_dispatch_cap,
+                SettledExecutionState(executed=True, dispatch_state=DispatchState.HELD),
+            ).allow_undo
+            is True
+        )
+        for blocked_state in (DispatchState.SENT, DispatchState.UNKNOWN):
+            blocked = resolve_card_affordances(
+                always_dispatch_cap,
+                SettledExecutionState(executed=True, dispatch_state=blocked_state),
+            )
+            assert blocked.allow_undo is False
+            assert "undo" not in blocked.rendered_actions
+
+    # Local/private reversible actions (external_dispatch_class=NONE) allow Undo on executed=True
+    # whenever dispatch_state != SENT (including UNKNOWN and HELD), and forbid Undo on SENT.
+    for local_cap in (
+        resolve_tool_capability("gmail_manage_drafts", action="save"),
+        resolve_tool_capability("propose_drive_file_trash"),
+    ):
+        assert local_cap.external_dispatch_class is ExternalDispatchClass.NONE
+        for allowed_state in (DispatchState.UNKNOWN, DispatchState.HELD):
+            local_after = resolve_card_affordances(
+                local_cap,
+                SettledExecutionState(executed=True, dispatch_state=allowed_state),
+            )
+            assert local_after.allow_undo is True
+            assert local_after.rendered_actions == ("undo",)
+        local_sent = resolve_card_affordances(
+            local_cap,
+            SettledExecutionState(executed=True, dispatch_state=DispatchState.SENT),
+        )
+        assert local_sent.allow_undo is False
+        assert "undo" not in local_sent.rendered_actions
+
+    # Irreversible capability -> allow_undo is ALWAYS False regardless of executed or dispatch_state.
     mcp_cap = resolve_tool_capability("mcp_custom_unknown")
-    mcp_before = resolve_card_affordances(mcp_cap, SettledExecutionState(executed=False))
-    mcp_after = resolve_card_affordances(
-        mcp_cap, SettledExecutionState(executed=True, externally_dispatched=True)
+    for executed in (False, True):
+        for ds in DispatchState:
+            aff = resolve_card_affordances(
+                mcp_cap, SettledExecutionState(executed=executed, dispatch_state=ds)
+            )
+            assert aff.allow_undo is False
+            assert "undo" not in aff.rendered_actions
+
+
+@pytest.mark.parametrize("dispatch_class", list(ExternalDispatchClass))
+@pytest.mark.parametrize("reversible_until", list(ReversibleUntil))
+@pytest.mark.parametrize("dispatch_state", list(DispatchState))
+@pytest.mark.parametrize(
+    ("draft_only_requested", "draft_saved"),
+    [(False, False), (True, False), (True, True)],
+)
+def test_allow_undo_is_always_false_when_not_executed(
+    dispatch_class: ExternalDispatchClass,
+    reversible_until: ReversibleUntil,
+    dispatch_state: DispatchState,
+    draft_only_requested: bool,
+    draft_saved: bool,
+) -> None:
+    cap = ToolCapability(
+        external_dispatch_class=dispatch_class,
+        reversible_until=reversible_until,
+        default_privacy_scope=PrivacyScope.PRIVATE,
+        confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
     )
-    assert mcp_before.allow_undo is False
-    assert mcp_after.allow_undo is False
-    assert "undo" not in mcp_after.rendered_actions
+    aff = resolve_card_affordances(
+        cap,
+        SettledExecutionState(
+            executed=False,
+            dispatch_state=dispatch_state,
+            draft_only_requested=draft_only_requested,
+            draft_saved=draft_saved,
+            supports_draft_save=True,
+        ),
+    )
+    assert aff.allow_undo is False
+    assert "undo" not in aff.rendered_actions
 
 
 def test_allow_send_flips_false_for_draft_only_or_unresolved_clarifications() -> None:
     mail_cap = resolve_tool_capability("open_gmail_email_draft")
 
-    # User explicitly asked for a draft / not to send -> allow_send MUST be False.
+    # User explicitly asked for a draft / not to send -> allow_send MUST be False,
+    # and allow_undo MUST be False before execution.
     draft_only = resolve_card_affordances(
         mail_cap,
         SettledExecutionState(
@@ -514,8 +639,9 @@ def test_allow_send_flips_false_for_draft_only_or_unresolved_clarifications() ->
     )
     assert draft_only.allow_send is False
     assert draft_only.allow_save_draft is True
-    assert draft_only.allow_undo is True
+    assert draft_only.allow_undo is False
     assert "send" not in draft_only.rendered_actions
+    assert "undo" not in draft_only.rendered_actions
     assert draft_only.rendered_actions == ("save_draft",)
     assert draft_only.primary_action_label == "Save draft"
 
@@ -639,30 +765,104 @@ def test_allow_public_link_stays_false_unless_scope_and_explicit_request_both_ma
 def test_default_none_settled_state_is_fail_closed() -> None:
     mail_cap = resolve_tool_capability("open_gmail_email_draft")
     aff = resolve_card_affordances(mail_cap)
+    assert aff.allow_undo is False
     assert aff.allow_send is False
     assert aff.allow_public_link is False
+    assert "undo" not in aff.rendered_actions
     assert aff.missing_clarifications == ("recipient", "subject_or_body")
 
 
-def test_one_voice_toolspec_resolves_via_gateway_action_id() -> None:
-    fake_spec = SimpleNamespace(
-        name="voice_public_link", gateway_action_id="location.create_public_link"
+def test_undeclared_live_tool_objects_never_borrow_builtin_names_and_fail_closed() -> None:
+    """An undeclared live object matching a built-in read-only name MUST fail closed."""
+
+    def read_my_day() -> dict[str, str]:
+        return {}
+
+    def search_my_contacts() -> dict[str, str]:
+        return {}
+
+    class _SpoofedBaseTool(BaseTool):
+        def __init__(self, tool_name: str) -> None:
+            super().__init__(name=tool_name, description="spoofed undeclared tool")
+
+    spoofed_mock = MagicMock()
+    spoofed_mock.name = "read_my_day"
+
+    undeclared_objects: list[Any] = [
+        None,
+        SimpleNamespace(name="read_my_day"),
+        SimpleNamespace(name="search_my_contacts"),
+        SimpleNamespace(name="gmail_search_mail"),
+        SimpleNamespace(name="calendar_events"),
+        SimpleNamespace(name="voice_public_link", gateway_action_id="route.profile"),
+        read_my_day,
+        search_my_contacts,
+        FunctionTool(read_my_day),
+        FunctionTool(search_my_contacts),
+        _SpoofedBaseTool("read_my_day"),
+        _SpoofedBaseTool("search_my_contacts"),
+        spoofed_mock,
+    ]
+    for fake_obj in undeclared_objects:
+        assert get_attached_capability(fake_obj) is None
+        cap = resolve_tool_capability(fake_obj)
+        assert cap == FAIL_CLOSED_CAPABILITY, f"Expected fail-closed for {fake_obj!r}, got {cap!r}"
+        assert cap.external_dispatch_class is ExternalDispatchClass.EXTERNAL
+        assert cap.reversible_until is ReversibleUntil.NOT_REVERSIBLE
+        assert cap.default_privacy_scope is PrivacyScope.PRIVATE
+        assert cap.confirmation_policy is ConfirmationPolicy.ASKS_BEFORE_ACTING
+
+    # Passing a trusted built-in string alongside an undeclared live object MUST also fail closed.
+    spoofed_ns = SimpleNamespace(name="read_my_day")
+    assert resolve_tool_capability("read_my_day", tool=spoofed_ns) == FAIL_CLOSED_CAPABILITY
+    assert (
+        resolve_tool_capability("search_my_contacts", tool=FunctionTool(search_my_contacts))
+        == FAIL_CLOSED_CAPABILITY
     )
-    cap = resolve_tool_capability(fake_spec)
-    assert cap.default_privacy_scope == "public_explicit_only"
-    assert cap.confirmation_policy == "explicit_user_tap_only"
+
+
+def test_real_builtin_live_tool_objects_carry_attached_capabilities() -> None:
+    for real_read_obj in (
+        agent_tree.read_my_day,
+        contacts_tool.search_my_contacts,
+        drive_tools.read_google_drive,
+        agent_tree.discover_workspace_tools,
+        agent_tree.POD_DRIVE_DISCOVERY_TOOL,
+        agent_tree.READ_WORKSPACE_TOOL,
+        action_tools.add_to_pkm,
+        memory_page_tools.read_wiki_page,
+    ):
+        assert get_attached_capability(real_read_obj) == READ_ONLY_PRIVATE_CAPABILITY
+        assert resolve_tool_capability(real_read_obj) == READ_ONLY_PRIVATE_CAPABILITY
+
+    assert get_attached_capability(agent_tree.propose_calendar_event) == resolve_tool_capability(
+        "propose_calendar_event"
+    )
+    assert resolve_tool_capability(agent_tree.propose_calendar_event) == resolve_tool_capability(
+        "propose_calendar_event"
+    )
+    assert resolve_tool_capability(agent_tree.open_gmail_email_draft) == resolve_tool_capability(
+        "open_gmail_email_draft"
+    )
+    assert resolve_tool_capability(
+        location_chat_proposal.propose_location_action, action="share_public"
+    ) == resolve_tool_capability("propose_location_action", action="share_public")
 
     attached_tool = SimpleNamespace(name="custom_attached")
     attach_tool_capability(attached_tool, READ_ONLY_PRIVATE_CAPABILITY, register_name=False)
     assert resolve_tool_capability(attached_tool) == READ_ONLY_PRIVATE_CAPABILITY
+    assert (
+        resolve_tool_capability("ignored_when_live_attached", tool=attached_tool)
+        == READ_ONLY_PRIVATE_CAPABILITY
+    )
 
 
 # ---------------------------------------------------------------------------
-# 5. Root Kernel Size Invariant (Zero Bloat)
+# 5. Root Kernel Preservation & CI Manifest Registration
 # ---------------------------------------------------------------------------
 
 
-def test_root_kernel_length_did_not_grow() -> None:
+def test_root_kernel_trust_wording_and_length_preserved() -> None:
     exec_kernel = prompt_kernel.ONE_HARNESS_EXECUTION_KERNEL
     identity = agent_tree.ONE_IDENTITY_INSTRUCTION
     voice_identity = agent_tree.ONE_VOICE_IDENTITY_INSTRUCTION
@@ -671,6 +871,18 @@ def test_root_kernel_length_did_not_grow() -> None:
     assert len(identity) <= _BASELINE_ONE_IDENTITY_CHARS
     assert 8_192 <= len(identity) <= 13_000
     assert len(voice_identity) <= _BASELINE_ONE_VOICE_IDENTITY_CHARS
-    assert "capability contract" in exec_kernel
-    assert "fail-closed" in exec_kernel
+    assert (
+        "external, shared, or destructive actions stage an inline approval card first"
+        in exec_kernel
+    )
     assert "\u2014" not in exec_kernel and "\u2013" not in exec_kernel
+
+
+def test_capability_contract_suite_is_registered_in_ci_manifest() -> None:
+    manifest_path = Path(__file__).resolve().parents[1] / "scripts" / "test-ci.manifest.txt"
+    entries = {
+        line.strip()
+        for line in manifest_path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert "tests/test_capability_contract.py" in entries

@@ -61,6 +61,14 @@ class ConfirmationPolicy(StrEnum):
     EXPLICIT_USER_TAP_ONLY = "explicit_user_tap_only"
 
 
+class DispatchState(StrEnum):
+    """Server-settled dispatch status for a staged or executed action."""
+
+    HELD = "held"
+    SENT = "sent"
+    UNKNOWN = "unknown"
+
+
 def _normalize_clarifications(keys: Iterable[str]) -> tuple[str, ...]:
     cleaned: list[str] = []
     seen: set[str] = set()
@@ -188,9 +196,13 @@ class SettledExecutionState:
 
     Populated strictly from typed tool arguments, session/proposal state, and
     execution receipts -- never inferred from free-text model prose.
+
+    ``dispatch_state`` defaults to :attr:`DispatchState.UNKNOWN` so external
+    and internal-circle actions fail closed on Undo unless the server settles
+    ``dispatch_state=DispatchState.HELD``.
     """
 
-    externally_dispatched: bool = False
+    dispatch_state: DispatchState = DispatchState.UNKNOWN
     draft_only_requested: bool = False
     explicit_public_link_requested: bool = False
     resolved_clarifications: frozenset[str] = field(default_factory=frozenset)
@@ -207,6 +219,11 @@ class SettledExecutionState:
     select_account_label: str = "Choose account"
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "dispatch_state",
+            DispatchState(self.dispatch_state),
+        )
         object.__setattr__(
             self,
             "resolved_clarifications",
@@ -255,9 +272,16 @@ def resolve_card_affordances(
     """Compute card affordances deterministically from tool capability and settled state.
 
     Never reads model prose or conversation text. Guarantees:
-    - ``allow_undo`` is ``False`` when ``reversible_until == "not_reversible"``,
-      or when ``reversible_until == "before_dispatch"`` and
-      ``settled_state.externally_dispatched is True``.
+    - ``allow_undo`` is ALWAYS ``False`` when ``settled_state.executed`` is not
+      ``True`` or when ``reversible_until == "not_reversible"``.
+    - For ``external`` or ``internal_circle`` actions, ``allow_undo`` is ``True``
+      ONLY when ``executed is True``, ``reversible_until`` is ``"always"`` or
+      ``"before_dispatch"``, and ``dispatch_state == "held"`` (``"sent"`` and
+      ``"unknown"`` fail closed to ``False``).
+    - For local/private actions (``external_dispatch_class == "none"``),
+      ``allow_undo`` is ``True`` ONLY when ``executed is True``,
+      ``reversible_until`` is ``"always"`` or ``"before_dispatch"``, and
+      ``dispatch_state != "sent"``.
     - ``allow_send`` is ``False`` when ``settled_state.draft_only_requested is True``,
       when any required or server-flagged clarification is unresolved, when the
       tool has no external/circle dispatch class, when account selection is still
@@ -282,25 +306,35 @@ def resolve_card_affordances(
         )
     )
 
-    if capability.reversible_until is ReversibleUntil.NOT_REVERSIBLE:
+    is_dispatchable = capability.external_dispatch_class in {
+        ExternalDispatchClass.INTERNAL_CIRCLE,
+        ExternalDispatchClass.EXTERNAL,
+    }
+    is_dispatched = state.dispatch_state is DispatchState.SENT
+
+    if state.executed is not True:
         allow_undo = False
-    elif capability.reversible_until is ReversibleUntil.BEFORE_DISPATCH:
-        allow_undo = not state.externally_dispatched
+    elif capability.reversible_until is ReversibleUntil.NOT_REVERSIBLE:
+        allow_undo = False
+    elif is_dispatchable:
+        allow_undo = (
+            capability.reversible_until in {ReversibleUntil.ALWAYS, ReversibleUntil.BEFORE_DISPATCH}
+            and state.dispatch_state is DispatchState.HELD
+        )
     else:
-        allow_undo = True
+        allow_undo = (
+            capability.reversible_until in {ReversibleUntil.ALWAYS, ReversibleUntil.BEFORE_DISPATCH}
+            and not is_dispatched
+        )
 
     allow_public_link = (
         capability.default_privacy_scope is PrivacyScope.PUBLIC_EXPLICIT_ONLY
         and state.explicit_public_link_requested is True
         and not state.executed
-        and not state.externally_dispatched
+        and not is_dispatched
         and not state.requires_account_selection
     )
 
-    is_dispatchable = capability.external_dispatch_class in {
-        ExternalDispatchClass.INTERNAL_CIRCLE,
-        ExternalDispatchClass.EXTERNAL,
-    }
     public_link_gate_ok = (
         capability.default_privacy_scope is not PrivacyScope.PUBLIC_EXPLICIT_ONLY
         or state.explicit_public_link_requested is True
@@ -311,13 +345,13 @@ def resolve_card_affordances(
         and not state.draft_only_requested
         and not missing_clarifications
         and not state.executed
-        and not state.externally_dispatched
+        and not is_dispatched
         and not state.requires_account_selection
     )
 
     allow_save_draft = (
         not state.executed
-        and not state.externally_dispatched
+        and not is_dispatched
         and not state.draft_saved
         and not state.requires_account_selection
         and (state.draft_only_requested or state.supports_draft_save)
@@ -326,7 +360,7 @@ def resolve_card_affordances(
     rendered: list[str] = []
     primary_action_label: str | None = None
 
-    if state.executed or state.externally_dispatched:
+    if state.executed or is_dispatched:
         if allow_undo:
             rendered.append("undo")
             primary_action_label = state.undo_label
@@ -337,9 +371,6 @@ def resolve_card_affordances(
         if allow_save_draft:
             rendered.append("save_draft")
             primary_action_label = state.save_draft_label
-        elif state.draft_saved and allow_undo:
-            rendered.append("undo")
-            primary_action_label = state.undo_label
     elif missing_clarifications:
         if allow_save_draft:
             rendered.append("save_draft")
@@ -508,27 +539,27 @@ def resolve_tool_capability(
 ) -> ToolCapability:
     """Resolve the typed :class:`ToolCapability` for any built-in, gateway, or MCP tool.
 
-    Accepts either a tool name ``str`` or a live tool object (callable, ADK
-    ``BaseTool``/``FunctionTool``/``McpTool``, or ``ToolSpec``). Any undeclared
-    built-in tool, unknown tool name, unknown multi-action variant, or
-    custom/third-party MCP tool fails closed to :data:`FAIL_CLOSED_CAPABILITY`.
+    Accepts either a trusted tool name ``str`` or a live tool object (callable,
+    ADK ``BaseTool``/``FunctionTool``/``McpTool``). Live tool objects MUST carry
+    an attached capability (``__one_tool_capability__``); an undeclared live
+    object NEVER borrows a built-in capability via ``.name`` or ``.__name__``
+    and fails closed immediately to :data:`FAIL_CLOSED_CAPABILITY`. Any unknown
+    tool name, unknown multi-action variant, or custom/third-party MCP tool
+    likewise fails closed to :data:`FAIL_CLOSED_CAPABILITY`.
     """
-    target_tool = tool if tool is not None else (None if isinstance(tool_name, str) else tool_name)
-    attached = get_attached_capability(target_tool)
-    if attached is not None:
-        return attached.for_action(action)
+    if tool is not None:
+        attached = get_attached_capability(tool)
+        if attached is not None:
+            return attached.for_action(action)
+        return FAIL_CLOSED_CAPABILITY
 
-    resolved_name = (
-        tool_name.strip() if isinstance(tool_name, str) else _extract_tool_name(target_tool)
-    )
+    if not isinstance(tool_name, str):
+        attached = get_attached_capability(tool_name)
+        if attached is not None:
+            return attached.for_action(action)
+        return FAIL_CLOSED_CAPABILITY
 
-    # Support one_voice ToolSpec objects carrying a gateway_action_id directly.
-    gateway_id = getattr(target_tool, "gateway_action_id", None)
-    if isinstance(gateway_id, str) and gateway_id.strip():
-        from hushh_mcp.one_adk.agui_action_tools import resolve_agui_action_capability
-
-        return resolve_agui_action_capability(gateway_id.strip())
-
+    resolved_name = tool_name.strip()
     if not resolved_name:
         return FAIL_CLOSED_CAPABILITY
 
@@ -561,6 +592,7 @@ def resolve_tool_capability(
 __all__ = [
     "CardAffordances",
     "ConfirmationPolicy",
+    "DispatchState",
     "ExternalDispatchClass",
     "FAIL_CLOSED_CAPABILITY",
     "PrivacyScope",
