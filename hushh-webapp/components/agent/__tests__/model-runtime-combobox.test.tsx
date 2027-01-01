@@ -343,3 +343,9 @@ it("opens the computer without changing the cloud model or sending a Puppy reque
   expect(onModelChange).not.toHaveBeenCalled();
   expect(onSurfaceChange).not.toHaveBeenCalled();
 });
+
+it("says why this computer can't run models instead of offering it", async () => {
+  const { menu } = await openPicker({ onOpenComputer: vi.fn(), computerUnavailable: "No local models here." });
+  expect(menu.queryByRole("option", { name: "This computer" })).toBeNull();
+  expect(screen.getByText("No local models here.")).toBeVisible();
+});

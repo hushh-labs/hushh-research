@@ -34,7 +34,7 @@ export interface DesktopBridge {
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
   readonly account: DesktopAccountBridge;
-  /** Missing when this build has no model engine. */
+  /** Missing on a Mac with an Intel chip, which has no model engine. */
   readonly models?: LocalModelsBridge;
   getExecutionTarget(): Promise<DesktopExecutionTarget>;
   setExecutionTarget(target: DesktopExecutionTarget): Promise<DesktopExecutionTarget>;

@@ -31,6 +31,8 @@ type Props = {
   /** The linked computer's models, listed beside the cloud ones. */
   puppyModels?: PuppyModelMenu;
   onOpenComputer?: () => void;
+  /** Why this computer can't run models. Shown instead of offering it. */
+  computerUnavailable?: string | null;
   onOpenChange?: (open: boolean) => void;
 };
 
@@ -40,7 +42,7 @@ const pill = "shrink-0 rounded-full bg-foreground/[0.06] px-2 py-1 text-xs font-
 
 export function ModelRuntimeCombobox({
   surface, preference, saving, disabled, puppyLive, puppyState, puppyDeviceId,
-  onSurfaceChange, onModelChange, onPuppyHost, puppyModels, onOpenComputer, onOpenChange,
+  onSurfaceChange, onModelChange, onPuppyHost, puppyModels, onOpenComputer, computerUnavailable, onOpenChange,
 }: Props) {
   const popupId = useId();
   const [open, setOpen] = useState(false);
@@ -69,8 +71,8 @@ export function ModelRuntimeCombobox({
     ? "Open Puppy on your computer to reconnect."
     : live ? offer?.selected : null;
   const puppyName = unpaired ? "Connect your Puppy" : "Puppy One";
-  const computerShown = onOpenComputer && matchesModel(query, "This computer", "Local One");
-  const searchable = Number(Boolean(onOpenComputer)) + choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
+  const computerShown = onOpenComputer && !computerUnavailable && matchesModel(query, "This computer", "Local One");
+  const searchable = Number(Boolean(onOpenComputer && !computerUnavailable)) + choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
   const shown = choices.filter(choice => matchesModel(query, choice.label, choice.model_id));
   const cloudShown = !current && matchesModel(query, cloudLabel);
   const localShown = local.filter(id => matchesModel(query, id));
@@ -241,6 +243,7 @@ export function ModelRuntimeCombobox({
         </div>}
       </div>
       {!computerShown && !cloudShown && !puppyShown && shown.length === 0 && noModelMatch}
+      {computerUnavailable && <p className="px-3 py-2 text-xs leading-5 text-muted-foreground">{computerUnavailable}</p>}
       {offer && (offer.note || offer.loading) && (
         <div className="px-3 py-2 text-xs leading-5 text-muted-foreground">
           <p role="status">{offer.note || "Checking your computer for models."}</p>

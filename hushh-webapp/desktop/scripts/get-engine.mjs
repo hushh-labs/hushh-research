@@ -40,6 +40,10 @@ const NEEDED =
 
 const SYSTEMS = { darwin: "mac", win32: "win", linux: "linux" };
 const target = process.argv[2] ?? `${SYSTEMS[process.platform]}-${process.arch}`;
+if (target === "mac-x64") {
+  console.log("There is no model engine for Macs with an Intel chip. One says so to the person.");
+  process.exit();
+}
 if (!ARCHIVES[target]) throw new Error(`No model engine for ${target}.`);
 const [name, sha256] = ARCHIVES[target];
 

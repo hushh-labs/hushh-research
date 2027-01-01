@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { ModelScreen } from "@/components/one-ui/screens/desktop/LocalStart";
-import type { LocalModel, LocalModelError, LocalModelsStatus } from "@/lib/desktop/models";
+import { modelsUnavailable, type LocalModel, type LocalModelError, type LocalModelsStatus } from "@/lib/desktop/models";
 
 const GB = 1e9;
 export const modelSize = (bytes: number) =>
@@ -62,10 +62,13 @@ function nothingFits({ computer, models }: LocalModelsStatus) {
 export function LocalModelSetup({
   status,
   onDone,
+  onSignIn,
 }: {
   status: LocalModelsStatus | "missing";
   /** Goes back to One. Only there once a model is ready. */
   onDone?: () => void;
+  /** The way on for a person without an account when no model can run here. */
+  onSignIn?: () => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   return (
@@ -77,6 +80,15 @@ export function LocalModelSetup({
   );
 
   function screen() {
+    const unavailable = modelsUnavailable();
+    if (unavailable) {
+      return {
+        title: "Models aren’t available",
+        text: unavailable,
+        models: [],
+        main: onSignIn && { label: "Sign in to your One account", onClick: onSignIn },
+      };
+    }
     const bridge = window.__HUSHH_DESKTOP__?.models;
     if (status === "missing" || !bridge) {
       return {

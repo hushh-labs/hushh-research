@@ -1,19 +1,27 @@
 import Paper, { Key } from './Paper';
 
-/** The first step in the desktop app: start on this computer, or sign in. */
-export default function StartScreen({ busy, failed, termsHref, privacyHref, onStartLocal, onSignIn, onBack }) {
+/** The first step in the desktop app: start on this computer, or sign in. `unavailable` says why only signing in works. */
+export default function StartScreen({ unavailable, busy, failed, termsHref, privacyHref, onStartLocal, onSignIn, onBack }) {
   return (
     <Paper title="Start with One" onBack={onBack}>
       <p className="s">
-        Use One on this computer without an account. Your chats and files stay here, and it works without the internet.
+        {unavailable
+          ? `${unavailable} Sign in to use One in the cloud.`
+          : 'Use One on this computer without an account. Your chats and files stay here, and it works without the internet.'}
       </p>
       <div className="keys">
-        <Key disabled={busy} onClick={onStartLocal}>
-          Start Local
-        </Key>
-        <button type="button" className="plain" disabled={busy} onClick={onSignIn}>
-          Sign in to your One account
-        </button>
+        {unavailable ? (
+          <Key onClick={onSignIn}>Sign in to your One account</Key>
+        ) : (
+          <>
+            <Key disabled={busy} onClick={onStartLocal}>
+              Start Local
+            </Key>
+            <button type="button" className="plain" disabled={busy} onClick={onSignIn}>
+              Sign in to your One account
+            </button>
+          </>
+        )}
       </div>
       {failed ? (
         <p className="b" role="alert">

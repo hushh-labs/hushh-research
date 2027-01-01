@@ -45,6 +45,9 @@ const answers =
     };
   };
 
+/** The model engine has no build for these. See scripts/get-engine.mjs. */
+const intelMac = process.platform === "darwin" && process.arch === "x64";
+
 const bridge: Partial<DesktopBridge> = {
   bridgeVersion: 1,
   platform: PLATFORMS[process.platform],
@@ -60,15 +63,17 @@ const bridge: Partial<DesktopBridge> = {
     onReturn: on("account:return"),
     onLock: on("account:lock"),
   },
-  models: {
-    getStatus: call("models:status"),
-    onStatus: on("models:status"),
-    download: call("models:download"),
-    downloadVision: call("models:download-vision"),
-    cancelDownload: call("models:cancel-download"),
-    remove: call("models:remove"),
-    select: call("models:select"),
-  },
+  ...(!intelMac && {
+    models: {
+      getStatus: call("models:status"),
+      onStatus: on("models:status"),
+      download: call("models:download"),
+      downloadVision: call("models:download-vision"),
+      cancelDownload: call("models:cancel-download"),
+      remove: call("models:remove"),
+      select: call("models:select"),
+    },
+  }),
   vault: {
     status: call("vault:status"),
     create: call("vault:create"),

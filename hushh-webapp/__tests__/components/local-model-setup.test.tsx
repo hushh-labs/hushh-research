@@ -1,8 +1,15 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LocalStart } from "@/components/local-one/local-start";
 import { LocalModelSetup } from "@/components/local-one/local-model-setup";
 import type { LocalModel } from "@/lib/desktop/models";
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), usePathname: () => "/" }));
+vi.mock("@/components/onboarding/agent-one-intro", () => ({
+  AgentOneOnboardingFlow: ({ onFinish }: { onFinish: () => void }) => <button onClick={onFinish}>Next</button>,
+}));
 
 const GB = 1e9;
 const download = vi.fn();
@@ -79,5 +86,40 @@ describe("choosing a model", () => {
   it("keeps a stopped download in sight", () => {
     show([model("Best", { fit: "recommended" }), model("Half", { receivedBytes: 3 * GB })]);
     expect(underMore("Half")).toBe(false);
+  });
+});
+
+describe("a Mac with an Intel chip", () => {
+  const sentence = /Local models aren’t available on Macs with an Intel chip\./;
+  afterEach(() => Reflect.deleteProperty(window, "__HUSHH_DESKTOP__"));
+
+  it("offers no models, only the way to sign in", () => {
+    Object.assign(window, { __HUSHH_DESKTOP__: { platform: "macos" } });
+    const onSignIn = vi.fn();
+    render(<LocalModelSetup status="missing" onSignIn={onSignIn} />);
+    expect(screen.getByText(sentence)).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in to your One account" }));
+    expect(onSignIn).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't offer to start on this computer", () => {
+    Object.assign(window, { __HUSHH_DESKTOP__: { platform: "macos" } });
+    render(<LocalStart />);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText(sentence)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Local" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in to your One account" }));
+    expect(push).toHaveBeenCalledWith("/login");
+  });
+
+  it.each([
+    ["windows", undefined],
+    ["linux", undefined],
+    ["macos", {}],
+  ])("says nothing of the kind on %s", (platform, models) => {
+    Object.assign(window, { __HUSHH_DESKTOP__: { platform, models } });
+    render(<LocalModelSetup status="missing" />);
+    expect(screen.queryByText(sentence)).toBeNull();
   });
 });
