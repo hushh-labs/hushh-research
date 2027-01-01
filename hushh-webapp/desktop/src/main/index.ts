@@ -4,6 +4,9 @@
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import path from "node:path";
 
+import { addAccount } from "./account/account";
+import { addReturns } from "./account/returns";
+import { answerApi, limitRequests } from "./account/cloud";
 import { addAgent } from "./agent";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
@@ -25,13 +28,15 @@ const pages = packaged("pages", "../out");
 const icon = packaged("play-store-icon-512.png", "../assets/android/play-store-icon-512.png");
 
 const desktop = new Desktop();
+const account = addAccount(desktop);
+const returns = addReturns(desktop);
 let tray: Tray; // A tray that is garbage collected disappears.
 let quitting = false;
 
 app.enableSandbox();
 registerPageScheme();
 app.on("web-contents-created", (_event, contents) => {
-  keepOnOne(contents);
+  keepOnOne(contents, returns.leave);
   addContextMenu(contents);
 });
 
@@ -39,15 +44,16 @@ if (app.requestSingleInstanceLock()) start();
 else app.quit();
 
 function start() {
-  app.on("second-instance", showWindow);
-  app.on("activate", showWindow);
+  app.on("second-instance", () => desktop.show());
+  app.on("activate", () => desktop.show());
   app.on("before-quit", () => (quitting = true));
   app.on("will-quit", () => desktop.quit());
   app.on("window-all-closed", () => app.quit());
 
   void app.whenReady().then(() => {
     limitPermissions(session.defaultSession);
-    servePages(pages);
+    limitRequests(session.defaultSession, account);
+    servePages(pages, (request) => answerApi(account, request));
     addParts();
     addMenus();
     openWindow();
@@ -87,25 +93,17 @@ function openWindow() {
   void window.loadURL(`${DEFAULT_LOCAL_APP_ORIGIN}/`);
 }
 
-function showWindow() {
-  const { window } = desktop;
-  if (!window) return;
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
-}
-
 function addMenus() {
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: MAC ? 18 : 24 }));
   tray.setToolTip("One");
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Open One", click: showWindow },
+      { label: "Open One", click: () => desktop.show() },
       { type: "separator" },
       { label: "Quit One", click: () => app.quit() },
     ]),
   );
-  if (!MAC) tray.on("click", showWindow);
+  if (!MAC) tray.on("click", () => desktop.show());
 
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([

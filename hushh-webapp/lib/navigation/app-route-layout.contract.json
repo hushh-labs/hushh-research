@@ -8787,6 +8787,43 @@
     }
   },
   {
+    "route": "/desktop/sign-in",
+    "mode": "hidden",
+    "exemptionReason": "Desktop app sign-in approval intentionally suppresses the app shell while the person confirms which account to use.",
+    "voicePlaybook": {
+      "playbookId": "route.desktop.sign.in",
+      "purpose": "Let the person approve or leave a desktop app sign-in themselves.",
+      "screen": "app",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain that the approval cannot continue and return to the One desktop app.",
+        "cancelled": "Respect the cancellation. Nothing was approved.",
+        "failed": "Stay on this page and offer one safe retry.",
+        "timeout": "Return to the One desktop app and start sign-in again.",
+        "callbackError": "Return to the One desktop app without exposing the one-time code.",
+        "routeMismatch": "Use only the desktop sign-in route."
+      },
+      "completionBoundary": "The approval completes only after the signed-in person presses Approve and the browser opens the desktop app's listener on this computer.",
+      "nextRoute": null,
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/desktop/sign-in",
+          "expected": null
+        }
+      ],
+      "kind": "surface-owned",
+      "reason": "Desktop app sign-in approval intentionally suppresses the app shell while the person confirms which account to use."
+    }
+  },
+  {
     "route": "/products/hushh-tech/launch",
     "mode": "hidden",
     "exemptionReason": "Cross-product sign-in handoff intentionally suppresses the signed-in app shell while it validates and completes the one-time launch.",

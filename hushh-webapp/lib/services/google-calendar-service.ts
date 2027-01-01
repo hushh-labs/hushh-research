@@ -1,3 +1,4 @@
+import { oneWebOrigin } from "@/lib/desktop/account";
 import { MAX_CALENDAR_ACCOUNTS, calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { forgetCalendarCopies } from "@/lib/calendar/calendar-schedule-resource";
 import { reviewBoardBooking, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
@@ -327,7 +328,7 @@ export class GoogleCalendarService {
           ...(params.includeMeetingFiles ? { include_meeting_files: true } : {}),
           ...(params.includeMailAccess ? { include_mail_access: true } : {}),
           redirect_uri: typeof window === "undefined" ? undefined
-            : `${window.location.origin}/one/profile/google/oauth/return`,
+            : `${oneWebOrigin()}/one/profile/google/oauth/return`,
         }),
       },
     );
@@ -356,7 +357,7 @@ export class GoogleCalendarService {
           code: params.code,
           state: params.state,
           redirect_uri: typeof window === "undefined" ? undefined
-            : `${window.location.origin}/one/profile/google/oauth/return`,
+            : `${oneWebOrigin()}/one/profile/google/oauth/return`,
         }),
       },
     );

@@ -59,11 +59,13 @@ _TYPED_RATE_LIMIT_PATHS = (
     "/api/one/profile-research",
     "/api/one/messages",
     "/api/auth/sso/",
+    "/api/auth/desktop/",
 )
 
 _TYPED_RATE_LIMIT_MESSAGES = {
     _PUBLIC_BOOKING: "Please wait a minute before trying this booking link again.",
     "/api/auth/sso/": "Too many sign-in attempts. Give it a minute and try again.",
+    "/api/auth/desktop/": "Too many sign-in attempts. Give it a minute and try again.",
     "/api/marketplace/contacts/match": (
         "You have checked your contacts a few times just now. Give it a minute and try again."
     ),

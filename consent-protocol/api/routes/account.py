@@ -99,6 +99,7 @@ from hushh_mcp.services.actor_identity_service import (
     ActorIdentityService,
     ActorIdentitySyncUnavailableError,
 )
+from hushh_mcp.services.desktop_sign_in_service import DESKTOP_SESSION_CLAIM
 from hushh_mcp.services.phone_test_transport import (
     _SIMULATION_PHONE_PREFIX as _SIMULATION_PHONE_PREFIX,
 )
@@ -766,7 +767,9 @@ def _raise_trusted_device_error(exc: TrustedDeviceError) -> None:
     ) from exc
 
 
-async def _verify_browser_enrollment_identity(authorization: str | None) -> str:
+async def _browser_enrollment_claims(
+    authorization: str | None, *, approves_device: bool = False
+) -> dict[str, Any]:
     """Reject a device-minted Firebase session from approving another device."""
     raw_header = str(authorization or "").strip()
     if not raw_header.startswith("Bearer "):
@@ -775,7 +778,7 @@ async def _verify_browser_enrollment_identity(authorization: str | None) -> str:
     try:
         from firebase_admin import auth as firebase_auth
 
-        claims = await run_in_threadpool(
+        claims: dict[str, Any] = await run_in_threadpool(
             firebase_auth.verify_id_token,
             raw_token,
             app=get_firebase_auth_app(),
@@ -812,6 +815,20 @@ async def _verify_browser_enrollment_identity(authorization: str | None) -> str:
                 "message": "Approve a trusted device from your signed-in browser session.",
             },
         )
+    if approves_device and claims.get(DESKTOP_SESSION_CLAIM):
+        # A desktop session came from one browser approval and must not chain
+        # into approving others. It may still enroll its own installation.
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "DESKTOP_SESSION_BROWSER_APPROVAL_REQUIRED",
+                "message": "Approve this from One in your browser.",
+            },
+        )
+    return claims
+
+
+async def _browser_claims_owner(claims: dict[str, Any]) -> str:
     if os.getenv("ACCOUNT_GENERATION_ADMISSION_ENABLED", "").strip().lower() == "true":
         try:
             principal = await run_in_threadpool(
@@ -825,6 +842,13 @@ async def _verify_browser_enrollment_identity(authorization: str | None) -> str:
                 status_code=503, detail={"code": "AUTH_SESSION_STATUS_UNAVAILABLE"}
             ) from None
     return str(claims.get("uid") or claims.get("sub") or "").strip()
+
+
+async def _verify_browser_enrollment_identity(
+    authorization: str | None, *, approves_device: bool = False
+) -> str:
+    claims = await _browser_enrollment_claims(authorization, approves_device=approves_device)
+    return await _browser_claims_owner(claims)
 
 
 async def _verified_account_email(user_id: str) -> str:
@@ -898,7 +922,7 @@ async def create_trusted_device_authorization(
     # cannot later be shown as a verified local identity in Hermes.
     await _verified_account_email(firebase_uid)
     await _verified_account_phone(firebase_uid)
-    browser_uid = await _verify_browser_enrollment_identity(authorization)
+    browser_uid = await _verify_browser_enrollment_identity(authorization, approves_device=True)
     if browser_uid != firebase_uid:
         raise HTTPException(status_code=401, detail="Invalid Firebase ID token")
     try:
@@ -983,7 +1007,7 @@ async def attach_trusted_device_vault_handoff(
 ):
     """Attach ciphertext for atomic delivery through the PKCE exchange."""
     await _trusted_device_guard(firebase_uid)
-    browser_uid = await _verify_browser_enrollment_identity(authorization)
+    browser_uid = await _verify_browser_enrollment_identity(authorization, approves_device=True)
     if browser_uid != firebase_uid:
         raise HTTPException(status_code=401, detail="Invalid Firebase ID token")
     try:

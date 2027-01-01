@@ -32,10 +32,12 @@ export function registerPageScheme() {
   ]);
 }
 
-/** Serves One's static export from `root`. Nothing here reaches the network. */
-export function servePages(root: string) {
+/** Serves One's static export from `root`. Its /api requests go to `answerApi`. */
+export function servePages(root: string, answerApi: (request: Request) => Promise<Response>) {
   protocol.handle(SCHEME, async (request) => {
-    const file = isAllowedWindowNavigation(request.url) && pageFile(root, request.url);
+    const isOne = isAllowedWindowNavigation(request.url);
+    if (isOne && new URL(request.url).pathname.startsWith("/api/")) return answerApi(request);
+    const file = isOne && pageFile(root, request.url);
     if (!file) return new Response(null, { status: 404 });
     if (file.endsWith(".html")) return page(root, file);
     return net

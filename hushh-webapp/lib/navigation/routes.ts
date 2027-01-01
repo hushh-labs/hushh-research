@@ -17,6 +17,7 @@ export const FINANCE_MARKET_PATH = KAI_MARKET_PATH;
 export const DIRECT_MESSAGES_PATH = "/one/messages";
 /** Browser-only Firebase handoff; never part of signed-in app navigation. */
 export const HUSHH_TECH_LAUNCH_PATH = "/products/hushh-tech/launch";
+export const DESKTOP_SIGN_IN_PATH = "/desktop/sign-in";
 
 export type OneVaultTab = "all" | "logins" | "cards" | "keys";
 
@@ -645,7 +646,8 @@ export function isOnboardingAdmissionExemptRoute(pathname: string): boolean {
 /** Routes that require Firebase identity, but no setup or private-place state. */
 export function isFirebaseSessionOnlyRoute(pathname: string): boolean {
   const pathOnly = String(pathname || "/").split(/[?#]/, 1)[0] || "/";
-  return normalizeStaticExportPathname(pathOnly) === HUSHH_TECH_LAUNCH_PATH;
+  const normalized = normalizeStaticExportPathname(pathOnly);
+  return normalized === HUSHH_TECH_LAUNCH_PATH || normalized === DESKTOP_SIGN_IN_PATH;
 }
 
 /**

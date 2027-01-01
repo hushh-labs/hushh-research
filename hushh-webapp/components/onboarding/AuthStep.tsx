@@ -8,6 +8,9 @@ import { AuthService, type AuthResult } from "@/lib/services/auth-service";
 import { EmailSignInSection } from "@/components/onboarding/EmailSignInSection";
 import { InitialContactsOnboardingService } from "@/lib/services/initial-contacts-onboarding-service";
 import { hasEnterpriseSsoCallbackParams, isEnterpriseSsoEnabled } from "@/lib/auth/enterprise-sso";
+import { DesktopSignIn } from "@/components/onboarding/desktop-sign-in";
+import { desktopAccount } from "@/lib/desktop/account";
+import { localPageOf } from "@/lib/desktop/local-pages";
 import { preloadGoogleSignupAuth } from "@/lib/auth/google-signup-token";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
@@ -234,8 +237,10 @@ export function AuthStep({
   compact?: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
+  const desktop = desktopAccount();
+  const inBrowser = Boolean(desktop || browserHandoff);
   const [findInitialContacts, setFindInitialContacts] = useState(false);
-  const initialContactsEnabled = !browserHandoff && AuthService.canRequestInitialGoogleContacts();
+  const initialContactsEnabled = !inBrowser && AuthService.canRequestInitialGoogleContacts();
   const nativeTestConfig = useNativeTestConfig();
   const router = useRouter();
   const {
@@ -315,10 +320,10 @@ export function AuthStep({
   }, []);
 
   useEffect(() => {
-    if (isWeb() && !browserHandoff) {
+    if (isWeb() && !inBrowser) {
       void preloadGoogleSignupAuth().catch(() => undefined);
     }
-  }, [browserHandoff]);
+  }, [inBrowser]);
 
   useEffect(() => () => providerAbortRef.current?.abort(), []);
 
@@ -410,8 +415,11 @@ export function AuthStep({
   }, [providerBusy, redirectPath, router]);
 
   const handleBack = useCallback(() => {
-    void returnToWelcome();
-  }, [returnToWelcome]);
+    // The desktop app has pages without an account. An agent's own page has none: its parent is the Dashboard.
+    if (desktop && redirectPath && !providerBusy)
+      router.replace(localPageOf(redirectPath.split("?")[0]!) ? redirectPath : ROUTES.ONE_HOME);
+    else void returnToWelcome();
+  }, [desktop, providerBusy, redirectPath, returnToWelcome, router]);
 
   const resolveAndNavigate = useCallback(
     async (
@@ -807,7 +815,7 @@ export function AuthStep({
         directiveId?: string | null;
       },
     ) => {
-      if (browserHandoff) {
+      if (inBrowser) {
         return Promise.resolve({
           status: "blocked" as const,
           summary: "Open this page in your browser to use that sign-in option.",
@@ -940,7 +948,7 @@ export function AuthStep({
     [
       initialContactsEnabled,
       findInitialContacts,
-      browserHandoff,
+      inBrowser,
       emailExpanded,
       finishAuthentication,
       publishProviderAttempt,
@@ -996,7 +1004,7 @@ export function AuthStep({
       purpose:
         `This is the sign-in screen. Help the person sign in with ${microsoftOffered ? "Apple, Google or Microsoft" : "Apple or Google"} so they can open their private vault. Terms and Privacy Policy open as their own pages.`,
       actions: [
-        ...(!browserHandoff && !providerBusy && !emailExpanded
+        ...(!inBrowser && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth.sign_in_google",
@@ -1047,7 +1055,7 @@ export function AuthStep({
           : []),
       ],
       controls: [
-        ...(!browserHandoff && !providerBusy && !emailExpanded
+        ...(!inBrowser && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth_google",
@@ -1132,10 +1140,10 @@ export function AuthStep({
   const showSso =
     isEnterpriseSsoEnabled() &&
     isWeb() &&
-    (!browserHandoff || hasEnterpriseSsoCallbackParams(new URLSearchParams(window.location.search)));
+    (!inBrowser || hasEnterpriseSsoCallbackParams(new URLSearchParams(window.location.search)));
   const showReviewer = shouldAutoAuthenticateReviewer(nativeTestConfig) && nativeReviewerVisible;
   const recoveryProvider =
-    !browserHandoff &&
+    !inBrowser &&
     !providerAttempt &&
     providerRecovery?.actionProvider &&
     (providerRecovery.actionProvider !== "microsoft" || microsoftOffered)
@@ -1212,14 +1220,16 @@ export function AuthStep({
           recoveryProvider={recoveryProvider}
           attentionRequired={!emailExpanded && providerAttempt?.phase === "attention_required"}
           initialContacts={initialContactsNode}
-          browserHandoff={browserHandoff ?? null}
+          browserHandoff={desktop
+            ? <DesktopSignIn account={desktop} onAuthenticated={(token) => handleEmailAuthenticated(token)} />
+            : browserHandoff ?? null}
           ssoSlot={
             !emailExpanded && showSso ? (
               <EnterpriseSsoSection redirectPath={redirectPath} disabled={providerBusy} />
             ) : null
           }
           emailSlot={
-            isWeb() ? (
+            isWeb() && !desktop ? (
               <EmailSignInSection
                 disabled={Boolean(providerAttempt)}
                 onBusyChange={setEmailOperationBusy}
