@@ -313,7 +313,6 @@ export function PortfolioAgentReview({
   const { state, input, review, refresh } = controller;
   const disclosureId = useId();
   const activeModel = initialModel ?? input?.model;
-  const [personaOpen, setPersonaOpen] = useState(false);
   const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
   const preferences = savedPreferences ?? input?.preferences;
 
@@ -436,8 +435,6 @@ export function PortfolioAgentReview({
                 context={context}
                 preferences={preferences}
                 model={activeModel}
-                open={personaOpen}
-                onOpenChange={setPersonaOpen}
                 onSaved={(value) => {
                   setSavedPreferences(value);
                   onPersonaSaved?.(value);
@@ -455,17 +452,6 @@ export function PortfolioAgentReview({
                   </div>
                   {review.score !== null ? (
                     <PortfolioScoreGauge score={review.score} />
-                  ) : missing && preferences ? (
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      <p className="ui-text-helper-text">Add {missing}</p>
-                      <ShellActionSurface
-                        variant="pill"
-                        className="min-h-11 ui-text-compact-button-label"
-                        onClick={() => setPersonaOpen(true)}
-                      >
-                        Complete 3-step profile
-                      </ShellActionSurface>
-                    </div>
                   ) : (
                     <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>
                   )}
