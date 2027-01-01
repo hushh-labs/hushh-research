@@ -16,6 +16,10 @@ from typing import Any, NamedTuple
 from google.adk.tools.tool_context import ToolContext
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from hushh_mcp.one_adk.capability_contract import (
+    READ_ONLY_PRIVATE_CAPABILITY,
+    attach_tool_capability,
+)
 from hushh_mcp.one_adk.choice_answer import Offer
 from hushh_mcp.one_adk.request_secrets import (
     _PREFIX as REQUEST_SECRET_PREFIX,
@@ -624,5 +628,7 @@ async def search_my_contacts(
         found=True,
     )
 
+
+attach_tool_capability(search_my_contacts, READ_ONLY_PRIVATE_CAPABILITY)
 
 __all__ = ["search_my_contacts"]

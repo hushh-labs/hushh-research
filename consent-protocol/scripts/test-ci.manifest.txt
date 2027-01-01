@@ -2125,3 +2125,7 @@ tests/test_vault.py
 tests/test_superintelligence_memory_wiki_kpis.py
 tests/one_adk/test_superintelligence_memory_goals_telemetry_e2e.py
 tests/test_kgp_memory_core_pr7_hardening.py
+
+# Core Capability Contract & deterministic card affordance resolver (fail-closed defaults,
+# 3-state dispatch status, executed=False undo guard, zero undeclared live-object name borrowing).
+tests/test_capability_contract.py
