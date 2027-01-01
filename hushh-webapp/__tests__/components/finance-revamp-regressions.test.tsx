@@ -711,7 +711,8 @@ describe("Finance revamp regressions", () => {
 
     expect(screen.getByText("Growth-oriented · From holdings")).toBeVisible();
     expect(screen.getByTestId("portfolio-behavior-summary")).toHaveTextContent(/100% equities/);
-    expect(screen.getByRole("button", { name: "Complete 3-step profile" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Complete persona" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Complete 3-step profile" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Browse verified advisors/ }));
     expect(onConnectAdvisor).toHaveBeenCalledOnce();
   });

@@ -259,7 +259,6 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   circleMemberCountLabel,
-  circleOthersLabel,
   circleSharePickerCountLabel,
 } from "@/lib/one-location/circle-member-count";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
@@ -5126,14 +5125,15 @@ function circleFlowErrorMessage(error: unknown, fallback: string): string {
     : fallback;
 }
 
-function circleSummaryPeopleLabel(circle: OneLocationCircleSummary): string {
-  if (circle.systemKind === "sms" || circle.isSystem) {
-    return circleSharePickerCountLabel({
-      ...circle,
-      systemKind: "sms",
-    });
-  }
-  return circleOthersLabel(circle.memberCount);
+const CIRCLE_STACK_AVATAR_TONES = [
+  "bg-[color:var(--app-accent)] text-white",
+  "bg-pink-500 text-white",
+  "bg-[color:var(--app-success)] text-white",
+] as const;
+
+function circleStackInitial(name: string): string {
+  const first = name.trim().charAt(0);
+  return first ? first.toUpperCase() : "C";
 }
 
 export function CircleSummaryGroup({
@@ -5168,7 +5168,7 @@ export function CircleSummaryGroup({
           "hover:[&_[data-location-row-title]]:text-[color:var(--app-accent)]",
         )}
       >
-        <span className="flex min-h-[68px] w-full items-center justify-between gap-3 px-3 py-3 sm:px-3.5">
+        <span className="flex min-h-[68px] w-full items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-3.5">
           <span className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
               <UsersRound className="h-5 w-5" aria-hidden="true" />
@@ -5198,50 +5198,44 @@ export function CircleSummaryGroup({
               </span>
             </span>
           </span>
-          <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-accent)]">
-            <span>{personal.length > 0 ? "Manage" : "Open"}</span>
-            <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </span>
-        </span>
-        {visibleCircles.length > 0 ? (
-          <span
-            data-testid="one-location-circles-preview-chips"
-            className="flex w-full flex-wrap items-center gap-1.5 border-t border-[color:var(--app-separator)] px-3 py-2.5 sm:px-3.5"
-          >
-            {visibleCircles.map((circle) => {
-              const isSms =
-                circle.systemKind === "sms" || Boolean(circle.isSystem);
-              return (
-                <span
-                  key={circle.id}
-                  data-circle-preview-chip={circle.id}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[color:var(--app-secondary-surface)] px-2.5 py-1 text-[12px] leading-4 ring-1 ring-inset ring-[color:var(--app-separator)]"
-                >
-                  {isSms ? (
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--app-danger,#ff3b30)]"
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                  <span className="max-w-[140px] break-words font-medium text-foreground">
-                    {circle.name}
-                  </span>
-                  <span className="shrink-0 font-normal text-[color:var(--app-secondary-label)]">
-                    · {circleSummaryPeopleLabel(circle)}
-                  </span>
-                </span>
-              );
-            })}
-            {extraCircleCount > 0 ? (
+          <span className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+            {visibleCircles.length > 0 ? (
               <span
-                data-testid="one-location-circles-extra-count"
-                className="inline-flex items-center rounded-full px-1.5 py-1 text-[12px] font-medium leading-4 text-[color:var(--app-secondary-label)]"
+                data-circle-identity-stack=""
+                data-testid="one-location-circles-avatar-stack"
+                aria-hidden="true"
+                className="inline-flex shrink-0 items-center -space-x-2"
               >
-                +{extraCircleCount} more
+                {visibleCircles.map((circle, index) => (
+                  <span
+                    key={circle.id}
+                    data-circle-avatar={circle.id}
+                    title={circle.name}
+                    className={cn(
+                      "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold leading-none ring-2 ring-[color:var(--app-primary-surface)] sm:h-8 sm:w-8 sm:text-[12px]",
+                      CIRCLE_STACK_AVATAR_TONES[index % CIRCLE_STACK_AVATAR_TONES.length],
+                    )}
+                  >
+                    {circleStackInitial(circle.name)}
+                  </span>
+                ))}
+                {extraCircleCount > 0 ? (
+                  <span
+                    data-circle-overflow-count=""
+                    data-testid="one-location-circles-extra-count"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-secondary-surface)] text-[11px] font-semibold leading-none tabular-nums text-foreground ring-2 ring-[color:var(--app-primary-surface)] sm:h-8 sm:w-8 sm:text-[12px]"
+                  >
+                    +{extraCircleCount}
+                  </span>
+                ) : null}
               </span>
             ) : null}
+            <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-accent)]">
+              <span>{personal.length > 0 ? "Manage" : "Open"}</span>
+              <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </span>
           </span>
-        ) : null}
+        </span>
       </button>
       {invitationCount > 0 ? (
         <button
@@ -9408,7 +9402,7 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
   const inviteDuration = vm.inviteDurationHours ?? vm.durationHours;
   const setInviteDuration = vm.setInviteDurationHours ?? vm.setDurationHours;
   const ownedCircles = useMemo(
-    () => vm.circles.filter((circle) => circle.role === "owner" && !circle.isSystem && circle.systemKind !== "trusted"),
+    () => (vm.circles ?? []).filter((circle) => circle.role === "owner" && !circle.isSystem && circle.systemKind !== "trusted"),
     [vm.circles],
   );
   const [selectedCircleId, setSelectedCircleId] = useState<string>("");
