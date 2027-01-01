@@ -266,43 +266,97 @@ def _owner_local_time(tool_context: ToolContext, value: Any) -> str:
         return ""
 
 
-def keep_unsent(
-    tool_context: ToolContext, primary_action: str, *, card: str = "email", beside: bool = False
-) -> bool:
-    """Whether this draft is one the owner said not to send, so nothing about it may send.
+def keep_unsent(tool_context: ToolContext, primary_action: str, *, card: str) -> bool:
+    """Whether the owner said not to send this reply or forward, so nothing about it may send.
 
     Changing the draft on screen keeps that, even when the call does not repeat it. Only an
-    explicit ``send`` or ``schedule`` lifts it. ``card`` names a reply by the email it answers.
+    explicit ``send`` or ``schedule`` lifts it. ``card`` names the draft by the email it is about.
     """
     from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
         STATE_PENDING_EMAIL_DRAFT,
         STATE_UNSENT_CARDS,
-        several_cards_open,
     )
 
     asked = str(primary_action or "").strip().lower()
     state = tool_context.state
     raw = state.get(STATE_UNSENT_CARDS)
-    held = [name for name in raw if name != card] if isinstance(raw, list) else []
-    was_held = isinstance(raw, list) and card in raw
-    card_open = bool(state.get(STATE_PENDING_EMAIL_DRAFT))
+    names = raw if isinstance(raw, list) else []
     unsent = asked == "save_draft" or (
-        asked not in {"send", "schedule"} and was_held and card_open and not beside
+        asked not in {"send", "schedule"}
+        and card in names
+        and bool(state.get(STATE_PENDING_EMAIL_DRAFT))
     )
-    # With more cards open, another one may be the draft that must stay unsent.
-    if unsent or (was_held and card_open and (beside or several_cards_open(state.get))):
-        held.append(card)
+    held = [name for name in names if name != card] + ([card] if unsent else [])
     if raw is not None or held:
         state[STATE_UNSENT_CARDS] = held[-_UNSENT_CARDS_LIMIT:]
-    if unsent:
+    return unsent
+
+
+def keep_personal_unsent(
+    tool_context: ToolContext,
+    primary_action: str,
+    *,
+    to: str,
+    subject: str,
+    whole: bool = False,
+    another: bool | None = None,
+) -> bool:
+    """``keep_unsent`` for a personal email, which has no id, only who it is to and its subject.
+
+    The rule stays with the draft it was said about, so changing one card never takes it from
+    another. ``whole`` is an email with words of its own, ``another`` one more beside the rest.
+    """
+    from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
+        STATE_PERSONAL_DRAFTS,
+        addresses,
+        card_to_revise,
+        draft_name,
+        drafts_named,
+        kept_unsent,
+        personal_cards,
+        personal_drafts,
+        several_cards_open,
+    )
+
+    asked = str(primary_action or "").strip().lower()
+    state = tool_context.state
+    turn = getattr(tool_context, "invocation_id", None)
+    known = personal_drafts(state.get)
+    name = draft_name(to, subject)
+    cards = [] if another else personal_cards(state.get)
+    card = card_to_revise(cards or [], to, subject)
+    shown = draft_name(card.get("to"), card.get("subject")) if card else {}
+    if card:
+        was_kept = kept_unsent(known, shown)
+    else:
+        # A card is there and cannot be read, so it may be the one to keep.
+        was_kept = cards is None and any(item.get("unsent") is True for item in known)
+    unsent = asked == "save_draft" or (asked not in {"send", "schedule"} and was_kept)
+
+    there = addresses(card.get("to")) if card else set()
+    # The app opens a whole email to somebody else beside the card, which stays as it was.
+    beside = whole and another is None and bool(there) and there.isdisjoint(addresses(to) or there)
+    if card and not beside:
+        replaced = drafts_named(known, shown)
+        if replaced and not several_cards_open(state.get):
+            # It was the only card, so every other draft from before this turn is closed.
+            replaced = [item for item in known if item in replaced or item.get("turn") != turn]
+    else:
+        again = [item for item in known if name.items() <= item.items()]
+        replaced = [] if another or cards is None else again
+    others = [item for item in known if item not in replaced]
+    latest = {**name, "unsent": unsent, "turn": turn}
+    state[STATE_PERSONAL_DRAFTS] = [*others, latest][-_UNSENT_CARDS_LIMIT:]
+    prepared = state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
+    if unsent and isinstance(prepared, dict) and prepared:
         # A typed yes to an earlier version is not a yes to send this one.
-        prepared = state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
-        if isinstance(prepared, dict) and prepared:
-            state[_STATE_PREPARED_DRAFT_PROPOSALS] = {
-                pid: entry
-                for pid, entry in prepared.items()
-                if isinstance(entry, dict) and entry.get("draft_id")
-            }
+        beside_it = [{key: item.get(key) for key in name} for item in others]
+        state[_STATE_PREPARED_DRAFT_PROPOSALS] = {
+            pid: entry
+            for pid, entry in prepared.items()
+            if isinstance(entry, dict)
+            and (entry.get("draft_id") or name != entry.get("name") in beside_it)
+        }
     return unsent
 
 
@@ -330,6 +384,7 @@ async def _attach_prepared_draft_proposal(
     card_id: str = "",
 ) -> dict[str, Any]:
     """``card_id`` names the card this draft was saved from. The saved draft takes its place."""
+    from hushh_mcp.one_adk.pending_email_draft import draft_name  # noqa: PLC0415
     from hushh_mcp.services.pod_gmail_mailbox import pod_mailbox_actions  # noqa: PLC0415
 
     pod_actions = pod_mailbox_actions()
@@ -378,6 +433,7 @@ async def _attach_prepared_draft_proposal(
         "proposal_id": pid,
         "draft_id": draft_id,
         "envelope_sha256": digest,
+        "name": draft_name(to, subject),
         "prepared_in": getattr(tool_context, "invocation_id", None),
     }
     tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = updated_map

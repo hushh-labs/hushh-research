@@ -14,15 +14,19 @@ existing draft tools, and sending still needs the person's Send click.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import re
+from email.utils import getaddresses
 from typing import Any
 
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
 
 STATE_PENDING_EMAIL_DRAFT = "temp:hussh:pending_email_draft"
-# The cards the owner said not to send: "email", or the message a reply answers.
+# The replies and forwards the owner said not to send, by the message each one is about.
 STATE_UNSENT_CARDS = "hussh:mail_unsent_cards"
+# The personal emails opened in this chat, each with whether the owner said not to send it.
+STATE_PERSONAL_DRAFTS = "hussh:mail_personal_drafts"
 STATE_PREPARED_DRAFT_PROPOSALS = "hussh:mail_prepared_draft_proposals"
 FORWARDED_KEY = "pendingEmailDraft"
 # The same bounds open_gmail_email_draft accepts, so a revision always fits.
@@ -32,6 +36,8 @@ _PROPOSAL_ID_RE = re.compile(r"^gmod_[A-Za-z0-9_-]{16,64}$")
 _SCREEN_DIGEST_RE = re.compile(r"(?m)^Envelope SHA256: ([0-9a-f]{64})\n?")
 # The app keeps at most eight emails open at once.
 _OTHER_DRAFTS_LIMIT = 7
+_PERSONAL_KIND = "Kind: personal email"
+_KEPT_UNSENT = " that the owner said not to send"
 _OTHER_DRAFT = "\n\nOther open draft, on its own card:\n"
 _OTHER_CARD = "Another card waits beside this one"
 # What one turn can carry (`email_oss.prompts` refuses more), whatever the owner has open.
@@ -192,7 +198,10 @@ def admit_pending_email_draft(forwarded: dict) -> str:
     lines.append(fields["body"])
     draft = "\n".join(lines)
     if has_other_drafts:
+        # A card too long to describe here is still there.
         draft += _other_drafts(others, _TURN_LIMIT - len(draft))
+        if _OTHER_DRAFT not in draft:
+            draft = draft.replace("\nBody:\n", f"\n{_OTHER_CARD}\nBody:\n", 1)
     return store_request_secret(draft)
 
 
@@ -205,6 +214,74 @@ _CARD_LABELS = {
 }
 
 
+def addresses(value: Any) -> set[str]:
+    people = getaddresses([str(value or "").lower().replace(";", ",")])
+    return {address for _, address in people if "@" in address}
+
+
+def draft_name(to: Any, subject: Any) -> dict[str, str]:
+    """Which personal email this is, by who it is to and its subject, without keeping either."""
+    words = {
+        "to": " ".join(sorted(addresses(to))),
+        "subject": " ".join(str(subject or "").lower().split()),
+    }
+    return {
+        key: hashlib.sha256(value.encode()).hexdigest()[:32] if value else ""
+        for key, value in words.items()
+    }
+
+
+def personal_drafts(state_getter: Any) -> list[dict[str, Any]]:
+    raw = state_getter(STATE_PERSONAL_DRAFTS)
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+def drafts_named(known: list[dict[str, Any]], name: dict[str, str]) -> list[dict[str, Any]]:
+    """The known drafts that fit a card best. Editing one field by hand leaves the other to fit."""
+
+    def fit(item: dict[str, Any]) -> int:
+        return sum(bool(name[key]) and item.get(key) == name[key] for key in ("to", "subject"))
+
+    best = max(map(fit, known), default=0)
+    return [item for item in known if best and fit(item) == best]
+
+
+def kept_unsent(known: list[dict[str, Any]], name: dict[str, str]) -> bool:
+    """Whether the owner said not to send the draft on this card. When in doubt, they did."""
+    return any(item.get("unsent") is True for item in drafts_named(known, name) or known)
+
+
+def _card_fields(draft: str) -> dict[str, str]:
+    head = draft.partition("\nBody:\n")[0]
+    return {
+        key: match.group(1).strip()
+        for key, label in _CARD_LABELS.items()
+        if (match := re.search(rf"(?m)^{label}: (.*)$", head))
+    }
+
+
+def personal_cards(state_getter: Any) -> list[dict[str, str]] | None:
+    """The personal emails on screen, the newest first. None when that cannot be read."""
+    raw = state_getter(STATE_PENDING_EMAIL_DRAFT)
+    if not raw:
+        return []
+    if not (stored := resolve_request_secret(raw)):
+        return None
+    return [
+        _card_fields(draft)
+        for draft in stored.split(_OTHER_DRAFT)
+        if draft.startswith(_PERSONAL_KIND)
+    ]
+
+
+def card_to_revise(cards: list[dict[str, str]], to: str, subject: str) -> dict[str, str] | None:
+    """The card the app puts a revision on (``draftToRewrite``): the one to them, else the newest."""
+    theirs = [card for card in cards if addresses(to) & addresses(card.get("to"))]
+    words = draft_name("", subject)
+    same = [card for card in theirs if draft_name("", card.get("subject")) == words]
+    return next(iter(same or theirs or cards), None)
+
+
 def fields_left_on_card(
     state_getter: Any, revision: dict[str, Any], cleared: list[str]
 ) -> list[str]:
@@ -214,19 +291,10 @@ def fields_left_on_card(
     in a whole new email to someone else. One has to know, or it reports a removal that
     never happened.
     """
-    stored = resolve_request_secret(state_getter(STATE_PENDING_EMAIL_DRAFT))
-    if not isinstance(stored, str) or revision.get("another_email"):
+    if revision.get("another_email"):
         return []
     new_to = str(revision.get("to") or "").strip().lower()
-    cards = [
-        {
-            key: match.group(1).strip()
-            for key, label in _CARD_LABELS.items()
-            if (match := re.search(rf"(?m)^{label}: (.*)$", draft.partition("\nBody:\n")[0]))
-        }
-        for draft in stored.split(_OTHER_DRAFT)
-        if draft.startswith("Kind: personal email")
-    ]
+    cards = personal_cards(state_getter)
     if not cards:
         return []
     # The app revises the card already addressed to them, or else the newest one.
@@ -309,10 +377,23 @@ def pending_email_draft_instruction(state_getter: Any) -> str:
         if f"\n{_OTHER_CARD}" in head
         else ""
     )
-    if state_getter(STATE_UNSENT_CARDS):
+    cards = draft.split(_OTHER_DRAFT)
+    known = personal_drafts(state_getter)
+    kept = [
+        card.startswith(_PERSONAL_KIND)
+        and kept_unsent(known, draft_name(fields.get("to"), fields.get("subject")))
+        for card in cards
+        for fields in [_card_fields(card)]
+    ]
+    draft = _OTHER_DRAFT.join(
+        card.replace(_PERSONAL_KIND, _PERSONAL_KIND + _KEPT_UNSENT, 1) if unsent else card
+        for card, unsent in zip(cards, kept, strict=True)
+    )
+    replies = state_getter(STATE_UNSENT_CARDS) and any(c.startswith("Kind: reply") for c in cards)
+    if any(kept) or replies:
         several += (
             " The owner said not to send a draft in this chat, so its card has Save and no Send. "
-            "Never offer to send it. Only if they now ask to send it, open it again with "
+            "Never offer to send that one. Only if they now ask to send it, open it again with "
             "primary_action='send' (open_gmail_reply_draft for a reply), and they tap Send."
         )
     if "\nSource mail reference: rs1." in head:

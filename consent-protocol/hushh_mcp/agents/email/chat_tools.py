@@ -3693,12 +3693,22 @@ async def open_gmail_forward_draft(
     from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
         DRAFT_ONLY_FLAGS,
         _attach_prepared_draft_proposal,
+        keep_personal_unsent,
         keep_unsent,
     )
 
     unsent = keep_unsent(tool_context, primary_action, card=f"forward:{message_id}")
     # Later changes to a forward go through the personal-email tool, so it holds there too.
-    keep_unsent(tool_context, "save_draft" if unsent else "", beside=True)
+    asked = str(primary_action or "").strip().lower()
+    keep_personal_unsent(
+        tool_context,
+        "save_draft" if unsent else "send",
+        to=recipient,
+        subject=fwd_subject,
+        whole=True,
+        # Asking to send a forward kept unsent lifts that from its own card.
+        another=None if asked == "send" else True,
+    )
     flags = DRAFT_ONLY_FLAGS if unsent else {}
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:gmail_email_draft"] = {
         "kind": "prompt",

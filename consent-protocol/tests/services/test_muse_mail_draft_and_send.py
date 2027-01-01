@@ -1289,3 +1289,54 @@ async def test_a_kept_draft_does_not_hold_back_a_later_email(monkeypatch) -> Non
         request="Lunch", tool_context=draft.ctx, **fields
     )
     assert opened["proposal_id"] and opened.get("allow_send") is not False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edited", [{}, {"subject": "Lunch plan"}, {"to": "kim@example.com"}])
+async def test_a_draft_keeps_its_own_rule_about_sending(monkeypatch, edited) -> None:
+    """Review of PR 12587: changing one draft took Send away, for what was said about another."""
+    from hushh_mcp.one_adk import agent_tree
+
+    draft = _open_draft_harness(monkeypatch, ())
+    kept = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    free = {"to": "sam@example.com", "subject": "Lunch", "body": "Are you free on Monday?"}
+
+    async def open_it(fields, **changes):
+        return await agent_tree.open_gmail_email_draft(
+            request="Draft it", tool_context=draft.ctx, **{**fields, **changes}
+        )
+
+    await open_it(kept, primary_action="save_draft")
+    draft.show(**kept)
+    sealed = (await open_it(free, another_email=True))["proposal_id"]
+
+    # Both are open. Each revision follows its own card, whichever is newest.
+    draft.show(**free, others=[kept])
+    assert (await open_it(kept, body="At 8?"))["allow_send"] is False
+    # Keeping one unsent leaves the other ready to send.
+    assert sealed in draft.ctx.state["hussh:mail_prepared_draft_proposals"]
+    told = pending_email_draft_instruction(draft.ctx.state.get)
+    assert told.count("that the owner said not to send\nTo: alex@example.com") == 1
+    assert "said not to send\nTo: sam@example.com" not in told
+    assert (await open_it(free, body="Monday?")).get("allow_send") is not False
+
+    # The kept one is closed, and the owner may have edited the other by hand.
+    draft.show(**{**free, **edited})
+    assert "said not to send" not in pending_email_draft_instruction(draft.ctx.state.get)
+    shorter = await open_it({**free, **edited}, body="Monday?")
+    assert shorter["proposal_id"] and shorter.get("allow_send") is not False
+    assert "primary_action" not in shorter
+
+
+@pytest.mark.asyncio
+async def test_a_card_that_cannot_be_read_never_gets_send_back(monkeypatch) -> None:
+    from hushh_mcp.one_adk import agent_tree
+
+    draft = _open_draft_harness(monkeypatch, ())
+    fields = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    for changes in ({"primary_action": "save_draft"}, {}):
+        opened = await agent_tree.open_gmail_email_draft(
+            request="Dinner", tool_context=draft.ctx, **fields, **changes
+        )
+        assert opened["allow_send"] is False
+        draft.ctx.state[STATE_PENDING_EMAIL_DRAFT] = "one_secret_ref:expired"

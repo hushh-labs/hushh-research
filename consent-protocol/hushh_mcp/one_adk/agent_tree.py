@@ -83,7 +83,7 @@ from hushh_mcp.agents.email.workspace_tools import (
     DRAFT_ONLY_FLAGS,
     DRAFT_ONLY_SCHEDULE_CONFLICT,
     GMAIL_WORKSPACE_TOOLS,
-    keep_unsent,
+    keep_personal_unsent,
 )
 from hushh_mcp.agents.onboarding.agent import (
     OnboardingAssessmentV1,
@@ -2239,10 +2239,13 @@ async def open_gmail_email_draft(
         # A model-selected ID is only an untrusted draft hint. The owner must
         # review the server-resolved file metadata before any Gmail send.
         payload["drive_file_id"] = file_id
-    is_draft_only = keep_unsent(
+    is_draft_only = keep_personal_unsent(
         tool_context,
         "schedule" if scheduled_iso else primary_action,
-        beside=another_email is True,
+        to=str(envelope.get("to") or ""),
+        subject=subject,
+        whole=bool(body.strip()),
+        another=another_email,
     )
     if primary_action or scheduled_iso:
         payload["primary_action"] = action_mode
