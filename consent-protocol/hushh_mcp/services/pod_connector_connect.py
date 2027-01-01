@@ -33,6 +33,7 @@ from typing import Any, Iterable, Mapping, Optional
 from hushh_mcp.services import pod_connector_credentials as store
 from hushh_mcp.services import pod_google_oauth as google
 from hushh_mcp.services.pod_connector_credential_seal import (
+    CONNECTOR_SCOPES,
     GOOGLE_OWNER_CLIENT,
     KIND_AUTHORIZATION_CODE,
     KIND_MCP_OAUTH,
@@ -200,6 +201,74 @@ async def _redeem(
     return subject, grant.scopes, grant.refresh_token, email
 
 
+def google_login_constraints(
+    pod_id: str, service: str, subject_digest: str, scopes: Iterable[str]
+) -> dict[str, Any]:
+    """Bind the account comparison to one serving Pod and one Google service."""
+    permissions = set(scopes)
+    return {
+        "status": "connected",
+        "accountProof": hashlib.sha256(f"{pod_id}:{service}:{subject_digest}".encode()).hexdigest(),
+        "levels": [
+            level
+            for level, choices in CONNECTOR_SCOPES[service].items()
+            if any(permissions.issuperset(group) for group in choices)
+        ],
+    }
+
+
+async def _protect_bridged_login(
+    hushh_id: str,
+    opened: OpenedConnectorCredential,
+    held: Mapping[str, store.ConnectorCredential],
+    subject: str,
+    granted: tuple[str, ...],
+) -> None:
+    """A first local login hides the default broker login, including a first Add."""
+    from hushh_mcp.services.pod_hub_client import PodHubUnavailable, get_pod_hub_client
+    from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime, owner_cloud_agent
+
+    service = opened.connector_id
+    if (
+        service == "contacts"
+        or owner_cloud_agent()
+        or not hosted_ace_runtime()
+        or any(item.connector_id == service for item in held.values())
+    ):
+        return
+    kept = store.verified_google_scopes(opened, granted, None)
+    try:
+        async with asyncio.timeout(6):
+            prior = await asyncio.to_thread(
+                get_pod_hub_client(timeout_seconds=5).broker_google_connector_token,
+                service=service,
+                action="sign_in_check",
+            )
+    except (PodHubUnavailable, TimeoutError):
+        raise ConnectRefused("GOOGLE_TRANSITION_UNAVAILABLE") from None
+    if prior == {"status": "absent"}:
+        return
+    if prior == {"status": "additional_calendars"}:
+        raise ConnectRefused("GOOGLE_TRANSITION_ADDITIONAL_CALENDARS")
+    proposed = google_login_constraints(
+        hushh_id, service, hashlib.sha256(subject.encode()).hexdigest(), kept
+    )
+    if not isinstance(prior, dict) or set(prior) != set(proposed):
+        raise ConnectRefused("GOOGLE_TRANSITION_UNAVAILABLE")
+    selected_files = service == "drive" and prior["status"] == "selected" and prior["levels"] == []
+    if not selected_files and (
+        prior["status"] != "connected"
+        or not isinstance(prior["levels"], list)
+        or not 1 <= len(prior["levels"]) <= len(CONNECTOR_SCOPES[service])
+        or "read" not in prior["levels"]
+    ):
+        raise ConnectRefused("GOOGLE_TRANSITION_UNAVAILABLE")
+    if proposed["accountProof"] != prior["accountProof"]:
+        raise ConnectRefused("MAIL_ACCOUNT_MISMATCH")
+    if any(level not in proposed["levels"] for level in prior["levels"]):
+        raise ConnectRefused(SCOPE_NOT_GRANTED)
+
+
 async def _connect_google_code(
     log: Any,
     *,
@@ -221,6 +290,7 @@ async def _connect_google_code(
     subject, granted, refresh_token, email = await _redeem(
         opened=opened, client_secret=secret, post=post
     )
+    await _protect_bridged_login(hushh_id, opened, held, subject, granted)
     if before_save is not None:
         await before_save()
     recorded = await store.record_connector_credential(
@@ -492,6 +562,7 @@ __all__ = [
     "ConnectRefused",
     "connect",
     "disconnect",
+    "google_login_constraints",
     "revoke_all",
     "revoke_fenced",
 ]

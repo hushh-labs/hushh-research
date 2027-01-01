@@ -130,7 +130,9 @@ async def complete_connect(
 
 class PodGoogleAccessTokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
-    action: Literal["grant", "access_token", "accounts", "calendar_review"] = "access_token"
+    action: Literal["grant", "access_token", "accounts", "calendar_review", "sign_in_check"] = (
+        "access_token"
+    )
     calendar_review: dict | None = None
     private_inventory: dict | None = Field(default=None, max_length=3)
     service: Literal["calendar", "gmail", "drive"]
@@ -183,6 +185,58 @@ def _drive_grant_scopes(credential: dict, *, level: str | None) -> list[str]:
     return scopes
 
 
+async def _prior_mail_or_calendar(owner_id: str, pod_id: str, service: str) -> dict[str, Any]:
+    """Match the broker's default account without issuing tokens or returning identity."""
+    from hushh_mcp.services.pod_connector_connect import google_login_constraints
+
+    if service == "gmail":
+        from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
+
+        result = await get_gmail_receipts_service()._execute_raw_async(
+            """SELECT google_sub, scope_csv FROM kai_gmail_connections
+               WHERE user_id = :user_id AND status = 'connected' AND revoked = FALSE""",
+            {"user_id": owner_id},
+        )
+        if result.data:
+            row = result.data[0]
+            subject = str(row.get("google_sub") or "").strip()
+            if not subject:
+                raise HTTPException(409, detail={"code": "ACCOUNT_UNVERIFIED"})
+            return google_login_constraints(
+                pod_id,
+                service,
+                hashlib.sha256(subject.encode()).hexdigest(),
+                str(row.get("scope_csv") or "").replace(",", " ").split(),
+            )
+    inventory = await get_google_connection_service().calendar_accounts_status(
+        user_id=owner_id, include_pictures=False
+    )
+    accounts = [item for item in inventory["accounts"] if item["connected"]]
+    if service == "calendar":
+        # Local inventory supersedes the entire legacy Calendar list, including extras.
+        if any(item["account_id"] != "default" for item in accounts):
+            return {"status": "additional_calendars"}
+    else:
+        # Without a primary Gmail grant, the broker uses the first Mail-enabled calendar.
+        accounts = [
+            item
+            for item in accounts
+            if item["account_id"] != "default" and item.get("gmail_read_enabled")
+        ]
+    if not accounts:
+        return {"status": "absent"}
+    account = accounts[0]
+    proof = account.get("provider_subject_sha256")
+    if not isinstance(proof, str) or len(proof) != 64:
+        raise HTTPException(409, detail={"code": "ACCOUNT_UNVERIFIED"})
+    scopes = (
+        _normalize_calendar_scopes(account["scope_csv"].replace(",", " ").split())
+        if service == "calendar"
+        else list(GoogleConnectionService.scopes("gmail", "read"))
+    )
+    return google_login_constraints(pod_id, service, proof, scopes)
+
+
 @router.post("/pod-access-token")
 async def broker_pod_google_access_token(
     request: Request,
@@ -227,6 +281,13 @@ async def broker_pod_google_access_token(
         raise HTTPException(status_code=403, detail={"code": "GOOGLE_POD_TOKEN_REFUSED"})
 
     acct = (payload.account_id or "default").strip() or "default"
+
+    if payload.action == "sign_in_check":
+        if acct != "default":
+            raise HTTPException(422, detail={"code": "GOOGLE_POD_TOKEN_INVALID"})
+        if payload.service in {"gmail", "calendar"}:
+            return await _prior_mail_or_calendar(owner_id, principal.hushh_id, payload.service)
+        # Drive uses the existing read-only observation below. Never request a refresh.
 
     if payload.action == "calendar_review":
         from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
@@ -630,8 +691,20 @@ async def broker_pod_google_access_token(
                 raise HTTPException(409, detail={"code": "connection_changed"})
     except DriveOAuthError as derr:
         if str(derr) in {"reconnect_required", "token_expired"}:
+            if payload.action == "sign_in_check":
+                return {"status": "absent"}
             return {"status": "absent", "connected": False}
         raise HTTPException(status_code=derr.status_code, detail={"code": str(derr)}) from None
+    if payload.action == "sign_in_check":
+        from hushh_mcp.services.pod_connector_connect import google_login_constraints
+
+        result = google_login_constraints(
+            principal.hushh_id, "drive", hashlib.sha256(subject.encode()).hexdigest(), scopes
+        )
+        # A Picker-only grant proves the account but grants no account-wide level.
+        if dcred.get("profile", "selected") == "selected":
+            result["status"] = "selected"
+        return result
     email = str(dcred.get("email") or "")
     base = {
         "status": "connected",
