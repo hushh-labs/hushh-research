@@ -180,6 +180,7 @@ import {
   DirectMessagesService,
   DirectMessagesServiceRequestError,
   type DirectMessage,
+  type DirectMessageAnswerRequestPresentation,
   type DirectMessageConversation,
   type DirectMessageInboxFilter,
 } from "@/lib/services/direct-messages-service";
@@ -3042,6 +3043,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const sendOpaqueShareMessage = async (
     opaqueContent: string,
     clientMessageId: string,
+    requestPresentation?: DirectMessageAnswerRequestPresentation,
   ) => {
     const recipientPersonRef = thread.peerPersonRef ?? requestedPersonRef;
     if (!user || !userId || !recipientPersonRef || !canCompose) {
@@ -3065,10 +3067,20 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       clientMessageId,
     });
     assertCurrentSelection();
+    const sentMessage =
+      requestPresentation && !result.message.requestPresentation
+        ? { ...result.message, requestPresentation }
+        : result.message;
+    const latestFromConversation = result.conversation.latestMessage;
+    const latestMessage = latestFromConversation
+      ? requestPresentation && !latestFromConversation.requestPresentation
+        ? { ...latestFromConversation, requestPresentation }
+        : latestFromConversation
+      : sentMessage;
     atBottomRef.current = true;
     setAtBottom(true);
     loadGeneration.current += 1;
-    setMessages((current) => mergeMessages(current, [result.message]));
+    setMessages((current) => mergeMessages(current, [sentMessage]));
     setThread((current) =>
       threadFromConversation(result.conversation, {
         peerPersonRef: current.peerPersonRef ?? result.conversation.peerPersonRef,
@@ -3092,8 +3104,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         archivedAt: result.conversation.archivedAt ?? existing?.archivedAt ?? null,
         muted: result.conversation.muted ?? existing?.muted ?? false,
         favorite: result.conversation.favorite ?? existing?.favorite ?? false,
-        latestMessage: result.conversation.latestMessage ?? result.message,
-        lastMessageAt: result.conversation.lastMessageAt ?? result.message.createdAt,
+        latestMessage,
+        lastMessageAt: result.conversation.lastMessageAt ?? sentMessage.createdAt,
       };
       return {
         ownerId: userId,
