@@ -7,7 +7,7 @@ import type { LocalFile } from "../../lib/desktop/agent";
 import { fileId, pictureChange, readFiles } from "../src/main/agent/records";
 import type { Schedule, StoredMessage, Task } from "../src/main/agent/records";
 import { runTurn, warmUp } from "../src/main/agent/turn";
-import { TOOL_LIST } from "../src/main/agent/tools";
+import { toolList } from "../src/main/agent/tools";
 import { createLocalEngine } from "../src/main/models/engine";
 import type { OpenVault } from "../src/main/vault/store";
 import { CASES } from "./model-cases";
@@ -51,7 +51,7 @@ async function probe(engine: Engine) {
     for await (const chunk of engine.streamChat({ messages, maxTokens: 1_024, ...extra })) chunks.push(chunk);
     return chunks;
   };
-  const called = await ask("Add a task to buy stamps.", { tools: TOOL_LIST });
+  const called = await ask("Add a task to buy stamps.", { tools: toolList(false) });
   const call = called.at(-1)?.toolCalls?.[0];
   const schema = {
     type: "object",

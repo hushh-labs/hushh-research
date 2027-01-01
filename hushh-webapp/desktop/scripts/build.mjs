@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { build } from "esbuild";
+import { copyFile } from "node:fs/promises";
 
 import { oneSite } from "./site.mjs";
 
@@ -25,8 +26,9 @@ await Promise.all([
   // A sandboxed preload can only be CommonJS.
   build({
     ...shared,
-    entryPoints: { preload: "src/preload/one.ts" },
+    entryPoints: { preload: "src/preload/one.ts", ring: "src/preload/ring.ts" },
     format: "cjs",
     outExtension: { ".js": ".cjs" },
   }),
 ]);
+await copyFile("src/main/notifications/ring.html", "out/ring.html");

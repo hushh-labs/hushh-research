@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from api.middleware import require_firebase_auth
 from api.middlewares.rate_limit import limiter
 from api.routes.one.private_message_route import PrivateMessageRoute
-from hushh_mcp.services import direct_call_voip
+from hushh_mcp.services import desktop_push, direct_call_voip
 from hushh_mcp.services.direct_call_policy import CallError
 from hushh_mcp.services.direct_calls_service import DirectCallsService
 
@@ -159,6 +159,10 @@ async def command(
         )
         if operation == "offer" and direct_call_voip.available():
             background_tasks.add_task(direct_call_voip.deliver_after_offer)
+        if operation == "offer" or operation == "action" and payload["action"] != "connected":
+            background_tasks.add_task(
+                desktop_push.notify_call, payload["callId"], ringing=operation == "offer"
+            )
         return result
     except CallError as exc:
         raise HTTPException(exc.status, {"code": exc.code, "message": exc.message}) from None

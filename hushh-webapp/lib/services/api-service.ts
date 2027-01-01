@@ -3495,7 +3495,7 @@ export class ApiService {
   static async registerPushToken(
     userId: string,
     token: string,
-    platform: "web" | "ios" | "android",
+    platform: "web" | "ios" | "android" | "desktop",
     idToken: string,
     isCurrent?: () => boolean,
   ): Promise<Response> {
@@ -3508,7 +3508,7 @@ export class ApiService {
     if (isCurrent && !isCurrent() || device.keyId && activeNotificationKeyId() !== device.keyId) throw new Error("Notification session changed");
     const { detectLocalIanaTimeZone } = await import("@/lib/services/lifecycle-email-preference-service");
     const detectedTimeZone = detectLocalIanaTimeZone() ?? undefined;
-    if (Capacitor.isNativePlatform()) {
+    if (Capacitor.isNativePlatform() && platform !== "desktop") {
       try {
         const backendUrl = this.getDirectBackendUrl();
         const result = await HushhNotifications.registerPushToken({

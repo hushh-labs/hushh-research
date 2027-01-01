@@ -55,6 +55,8 @@ desktop/src/main/     the app's own process
   agent/              One's own work without the internet: tools, cards, files and folders, the Feed and backups
   bank/               Plaid, in a window of its own that can't reach One or its sign-in
   location/           where the person is: the Mac's own service, or Chromium's on Windows
+  voice/              the listening model, and turning speech into text
+  notifications/      One's messages and calls, also while the window is hidden
 desktop/src/preload/  what One's pages can see of the app
 ```
 
@@ -93,3 +95,15 @@ Everything is one sealed entry in `one.db`, with a kind and a parent. Removing a
 - **Downloads**. One accepts up to 64 GiB per model across all files. An expired list can still identify installed models offline. Update One for a fresh list before downloading more.
 - **Your server**. In the model picker, choose **Use my own server**, unlock the vault, then enter a port and model name. Confirm only if you trust the program to handle chats, files and scheduled requests. One sends streaming chat completions directly to `http://127.0.0.1:<port>/v1/chat/completions` without credentials or redirects. Disconnect in the picker or lock the vault to end access.
 - **Which engine:** the llama.cpp build and its checksums in `scripts/get-engine.mjs`. To update it, change both and run `npm run check` and a real chat. There is none for Macs with an Intel chip. On Linux it needs `libgomp1`, and `libvulkan1` for the graphics card: the .deb asks for both, the AppImage expects them on the computer.
+
+## Web search
+
+Off until the person picks a service in "Search and voice". The model gets the `web_search` tool only then, and only the search words leave the computer, never the chat. The choice and the keys are in the vault. To add a service, add it to `SERVICES` in `src/main/agent/web-search.ts` and to the sheet.
+
+## Voice
+
+`llama-server` turns speech into text with its own small model, on the processor, and only while someone talks. `lib/desktop/speech-turns.ts` finds the end of a sentence, and `lib/desktop/read-aloud.ts` reads the answer with one of the computer's own voices. Sound is never written to disk or sent.
+
+## Notifications and calls
+
+Web push does not work in Electron. The app registers as platform `desktop` and reads its inbox at `/api/notifications/desktop/inbox` with a credential the page never sees. The server can name a signal address, `DESKTOP_SIGNAL_DATABASE_URL`, that says "look now" without any content. Without one the app looks about every 10 seconds. One's page gets each message first, and a banner or the ring window appears when the page isn't in front. `tests/calls.e2e.mjs` rings the real app from a stand-in server.

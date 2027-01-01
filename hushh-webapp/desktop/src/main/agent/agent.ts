@@ -37,6 +37,7 @@ import type { Draft, Offer, Schedule, StoredChat, StoredMessage, Task } from "./
 import { excerpt, oneLine } from "./text";
 import { FILE_MAX, runTool } from "./tools";
 import { type ChatEngine, reviewChat, runTurn, warmUp } from "./turn";
+import { choose, readChoice } from "./web-search";
 
 const SHOW_EVERY = 40;
 const SAVE_EVERY = 1_000;
@@ -69,6 +70,7 @@ export class LocalAgent {
     private readonly vault: LocalVault,
     private engine: ChatEngine,
     private readonly tell: (message: LocalChatMessage) => void,
+    private readonly request: typeof fetch = fetch,
   ) {}
 
   /** Never switch the recipient of a turn in progress. */
@@ -82,12 +84,13 @@ export class LocalAgent {
   /** Lets the model read the instructions and the files before the next question. */
   async warmUp() {
     const files = await this.listFiles();
-    const versions = files.map(({ version }) => version).join();
+    const { service } = await readChoice(this.opened);
+    const versions = [service !== null, ...files.map(({ version }) => version)].join();
     if (this.active || versions === this.read) return;
     this.read = versions;
     // The model reads one thing at a time, so an older version would hold this one up.
     this.background.abort();
-    await warmUp(this.engine, files, this.whenIdle()).catch(() => {
+    await warmUp(this.engine, this.opened, files, this.whenIdle()).catch(() => {
       if (this.read === versions) this.read = "";
     });
   }
@@ -386,6 +389,21 @@ export class LocalAgent {
     return result;
   }
 
+  getWebSearch() {
+    return readChoice(this.opened);
+  }
+
+  setWebSearch(service: unknown, key?: unknown) {
+    return this.inOrder(async () => {
+      const before = await readChoice(this.opened);
+      await this.opened.write([await choose(this.opened, service, key)]);
+      const now = await readChoice(this.opened);
+      // The instructions differ now, and reading them takes a slow computer many seconds.
+      if (Boolean(before.service) !== Boolean(now.service) && !this.active) void this.warmUp();
+      return now;
+    });
+  }
+
   private get opened() {
     if (!this.vault.opened) throw new Error("VAULT_LOCKED");
     return this.vault.opened;
@@ -469,6 +487,7 @@ export class LocalAgent {
     };
     try {
       await runTurn({
+        request: this.request,
         engine: this.engine,
         vault: this.opened,
         history,
