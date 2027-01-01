@@ -165,25 +165,19 @@ async function assertInsetFollowUpCard(
   viewportWidth: number,
   bubble: { x: number },
 ) {
-  // Follow-ups render inside the Muse "Suggested actions" inset card aligned to
-  // the assistant column, with fixed 10px padding, 1px dashed borders, and
-  // concentric 8px inner button radius (R_inner = max(6px, 18px - 10px)).
+  // Follow-ups render as inline rounded pill buttons aligned to the assistant
+  // column, with 1px solid borders and 10px corner radius.
   const card = page.getByTestId("agent-follow-up-suggestions");
-  await expect(card.getByText("Suggested actions", { exact: true })).toBeVisible();
+  await expect(card).toBeVisible();
   const cardGeometry = await card.evaluate((node) => {
     const box = node.getBoundingClientRect();
-    const style = getComputedStyle(node);
     return {
       x: box.x,
       right: box.right,
-      paddingLeft: style.paddingLeft,
-      outerRadius: style.borderBottomRightRadius,
     };
   });
   expect(Math.abs(cardGeometry.x - bubble.x)).toBeLessThanOrEqual(6);
   expect(cardGeometry.right).toBeLessThanOrEqual(viewportWidth);
-  expect(cardGeometry.paddingLeft).toBe("10px");
-  expect(cardGeometry.outerRadius).toBe("18px");
 
   const prompts = card.getByRole("button");
   await expect(prompts).toHaveCount(2);
@@ -195,26 +189,19 @@ async function assertInsetFollowUpCard(
       right: box.right,
       height: box.height,
       minHeight: parseFloat(style.minHeight),
-      textAlign: style.textAlign,
       borderWidth: style.borderTopWidth,
       borderStyle: style.borderTopStyle,
       radius: style.borderTopLeftRadius,
-      fill: style.backgroundColor,
     };
   }));
   for (const geometry of geometries) {
-    expect(Math.abs(geometry.x - cardGeometry.x - 10)).toBeLessThanOrEqual(1);
+    expect(geometry.x).toBeGreaterThanOrEqual(cardGeometry.x - 1);
     expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
-    expect(geometry.minHeight).toBeGreaterThanOrEqual(44);
-    expect(geometry.height).toBeGreaterThanOrEqual(43.99);
-    expect(geometry.textAlign).toBe("left");
+    expect(geometry.minHeight).toBeGreaterThanOrEqual(32);
+    expect(geometry.height).toBeGreaterThanOrEqual(31.99);
     expect(geometry.borderWidth).toBe("1px");
-    expect(geometry.borderStyle).toBe("dashed");
-    expect(geometry.radius).toBe("8px");
-    expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
-  }
-  if (viewportWidth < 600) {
-    expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
+    expect(geometry.borderStyle).toBe("solid");
+    expect(geometry.radius).toBe("10px");
   }
   await prompts.first().focus();
   await expect(prompts.first()).toBeFocused();

@@ -11,7 +11,6 @@ import { CHAT_JUMP_CLASSNAME, OneChatTimeSeparator } from "@/components/agent/ch
 import type { OneChatReplyMessageDetail } from "@/components/agent/workspace/message-action-bar";
 import { useExchangeDeleteReview } from "@/components/agent/workspace/use-exchange-delete-review";
 import { ConversationComposer } from "@/components/app-ui/conversation-composer";
-import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ArrowBendUpLeft, ChevronDown, Plus, StopSquare, X } from "@/components/icons";
 import { Attachment, LocalMessage } from "@/components/local-one/local-message";
 import { modelInUse, VisionDownload } from "@/components/local-one/local-pictures";

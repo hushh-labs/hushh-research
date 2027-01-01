@@ -1,6 +1,6 @@
 ---
 name: hussh-chat-ui
-description: Use when creating, restyling, or reviewing One chat reply cards, embedded markdown tables, code/callout/details blocks, one-tap follow-up pills, inline cards, persistent compact sidebar, or inline composer model switchers.
+description: Use when restyling or building reply cards, embedded markdown tables, callout/details blocks, one-tap action pills, compact sidebars, or unified composer pills in hushh-webapp.
 ---
 
 # Hussh Chat UI Skill
@@ -8,7 +8,7 @@ description: Use when creating, restyling, or reviewing One chat reply cards, em
 ## Purpose and Trigger
 
 - Primary scope: `hussh-chat-ui`
-- Trigger on changing One chat reply bubbles, Markdown rendering (tables, code blocks, callouts, blockquotes, collapsible details, sources), follow-up action pills, inline structured cards, the persistent chat sidebar, or the chat composer model switcher.
+- Trigger on visual styling updates to reply bubbles, Markdown rendering (tables, code blocks, callouts, blockquotes, collapsible details, sources), follow-up action pills, inline structured cards, the persistent sidebar, or the unified composer pill.
 - Avoid overlap with `profile-ui` (Profile typography scale) and `mobile-native` (native plugin bridges).
 
 ## Coverage and Ownership

@@ -111,6 +111,9 @@
     ".agents/skills/hushh-icon-theme/SKILL.md": {
       "classification": "portable_practice"
     },
+    ".agents/skills/hussh-chat-ui/SKILL.md": {
+      "classification": "portable_practice"
+    },
     ".agents/skills/imagegen-frontend-mobile/SKILL.md": {
       "classification": "portable_practice"
     },

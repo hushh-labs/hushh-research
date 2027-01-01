@@ -794,7 +794,7 @@ export function AgentHistorySidebar({
     );
   }, [
     activeConversationId, actionPendingId, renameAllowed, renamingId, renameValue, renameChanged,
-    collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId, subscribeTime,
+    collapsed, compactRows, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId, subscribeTime,
   ]);
 
   const railMode = collapsed && !isMobileMode;
@@ -829,7 +829,7 @@ export function AgentHistorySidebar({
         ))}
       </div>
     );
-  }, [searchingMessages, railMode, filteredConversations, groupedConversations, renderConversationItem]);
+  }, [searchingMessages, railMode, compactRows, filteredConversations, groupedConversations, renderConversationItem]);
 
   const searchField = (
     <div className="relative min-w-0 flex-1">

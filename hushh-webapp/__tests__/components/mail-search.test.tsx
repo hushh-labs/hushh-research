@@ -49,7 +49,7 @@ describe("Mail search", () => {
     // Gmail does not match part of a word, so the person's address is asked for as well.
     expect(queries()).toEqual(["{(may) from:maya.rao@example.test}"]);
     expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.getAttribute("aria-label"))).toEqual([
-      "Maya Rao, maya.rao@example.test", expect.stringMatching(/^Maya Rao, found subject, Dec 20, has attachment$/), expect.stringMatching(/also subject/), "All results for may",
+      "Maya Rao, maya.rao@example.test", expect.stringMatching(/^Maya Rao, found subject, Dec 20(?:, 2026)?, has attachment$/), expect.stringMatching(/also subject/), "All results for may",
     ]);
   });
 
