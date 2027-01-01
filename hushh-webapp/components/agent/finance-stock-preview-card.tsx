@@ -2,7 +2,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { SurfaceCard, SurfaceCardContent, SurfaceInset } from "@/components/app-ui/surfaces";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { SurfaceCardContent, SurfaceInset } from "@/components/app-ui/surfaces";
 import { CardTitle, MediumRowLabel, RowDescription } from "@/components/app-ui/typography";
 import { ChevronDown } from "@/components/icons";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
@@ -308,14 +309,14 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, defaultOpe
 
   if (!allowStart && !currentRun) {
     return (
-      <p className="rounded-xl border border-border p-3 text-sm">
+      <p className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} p-3 text-sm`}>
         {ticker} stock analysis preview
       </p>
     );
   }
 
   return (
-    <SurfaceCard>
+    <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <details
         className="group"
         open={open}
@@ -366,6 +367,6 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, defaultOpe
           </SurfaceCardContent>
         ) : null}
       </details>
-    </SurfaceCard>
+    </div>
   );
 }

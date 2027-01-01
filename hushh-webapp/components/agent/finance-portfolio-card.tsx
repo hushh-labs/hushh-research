@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PortfolioSourceDetails } from "@/components/agent/finance-portfolio-source-details";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { SurfaceCard, SurfaceCardContent, SurfaceInset } from "@/components/app-ui/surfaces";
 import { BriefcaseBusiness, ChevronDown, TrendingDown, TrendingUp } from "@/components/icons";
 import { PortfolioAllocationBar } from "@/components/finance/charts/portfolio-allocation-bar";
@@ -593,7 +594,7 @@ export function FinancePortfolioCard({ section, conversationId, defaultOpen = fa
   const [manualToggle, setManualToggle] = useState<{ section: FinancePortfolioSection; open: boolean } | null>(null);
   const open = manualToggle?.section === section ? manualToggle.open : Boolean(defaultOpen);
   return (
-    <SurfaceCard>
+    <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <details
         className="group"
         open={open}
@@ -619,6 +620,6 @@ export function FinancePortfolioCard({ section, conversationId, defaultOpen = fa
           </SurfaceCardContent>
         ) : null}
       </details>
-    </SurfaceCard>
+    </div>
   );
 }
