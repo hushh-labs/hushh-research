@@ -84,6 +84,53 @@ describe("authoritative location mutation publication", () => {
     expect(consentEvents).toEqual([{ reconcile: true, source: "location_stop" }]);
   });
 
+  it("settles revoked SMS grants and public links immediately after Stop all (revokeAllOwnerGrants)", async () => {
+    OneLocationStateResource.write("actor", {
+      ...state([grant("sos-1", { shareKind: "sos" }), grant("sos-2", { shareKind: "sos" })]),
+      publicInvites: [{ id: "pub-1", status: "active" }],
+    } as OneLocationState);
+    vi.mocked(apiJson).mockResolvedValueOnce({
+      revokedCount: 2,
+      revokedGrantIds: ["sos-1", "sos-2"],
+      revokedLinkIds: ["pub-1"],
+    });
+    const consentEvents: unknown[] = [];
+    const onConsent = (event: Event) => consentEvents.push((event as CustomEvent).detail);
+    window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onConsent);
+    await OneLocationService.revokeAllOwnerGrants({
+      vaultOwnerToken: "synthetic-token",
+      includeSos: true,
+      includePublicLinks: true,
+    });
+    window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onConsent);
+    const saved = OneLocationStateResource.readPresentation("actor")!;
+    expect(saved.ownerGrants.map(row => [row.id, row.status])).toEqual([
+      ["sos-1", "revoked"],
+      ["sos-2", "revoked"],
+    ]);
+    expect(saved.publicInvites.map(row => [row.id, row.status])).toEqual([
+      ["pub-1", "revoked"],
+    ]);
+    expect(consentEvents).toEqual([{ reconcile: true, source: "location_stop" }]);
+  });
+
+  it.each(["account", "vault"])("does not repopulate a retired %s session after Stop all", async boundary => {
+    OneLocationStateResource.write("actor", state([grant("sos-1", { shareKind: "sos" })]));
+    let finish!: (value: unknown) => void;
+    vi.mocked(apiJson).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = OneLocationService.revokeAllOwnerGrants({
+      vaultOwnerToken: "synthetic-token",
+      includeSos: true,
+    });
+    if (boundary === "account") publishValidatedAuthSessionOwner("next-actor");
+    else advanceVaultSessionEpoch();
+    OneLocationStateResource.discard("actor");
+    finish({ revokedCount: 1, revokedGrantIds: ["sos-1"], revokedLinkIds: [] });
+    await pending;
+    expect(OneLocationStateResource.readPresentation("actor")).toBeNull();
+    expect(OneLocationStateResource.readPresentation("next-actor")).toBeNull();
+  });
+
   it.each(["account", "vault"])("does not repopulate a retired %s session after creating a share", async boundary => {
     OneLocationStateResource.write("actor", state([]));
     let finish!: (value: unknown) => void;
