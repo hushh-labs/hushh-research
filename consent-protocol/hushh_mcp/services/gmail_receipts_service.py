@@ -2009,7 +2009,9 @@ class GmailReceiptsService:
         # owner's Mail connector or silently drop an already granted scope.
         existing = await asyncio.to_thread(self._fetch_connection_row, user_id=user_id)
         active = self._derive_connection_state(existing) == "connected"
-        if existing and active:
+        # A provider error does not release the account binding or its history.
+        # Only an explicit disconnect permits a different Google identity.
+        if existing and existing.get("status") != "disconnected":
             old_sub = _clean_text(existing.get("google_sub"))
             if not old_sub or old_sub != new_sub:
                 raise GmailApiError(
