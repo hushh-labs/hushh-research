@@ -66,6 +66,7 @@ from hushh_mcp.agents.calendar.read_offer import (
     make_calendar_read_offer,
 )
 from hushh_mcp.one_adk.approval_policy import runs_note
+from hushh_mcp.one_adk.person_lookup import PeopleScope, apply_people_scope
 from hushh_mcp.services.calendar_opening_selection import SpacedSearch, instant
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_service import (
@@ -2030,6 +2031,7 @@ async def calendar_availability(
     time_zone: str | None = None,
     attendee_emails: list[str] | None = None,
     attendee_names: list[str] | None = None,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Check busy periods in an exact ISO-8601 interval without changing events.
 
@@ -2042,6 +2044,7 @@ async def calendar_availability(
     owner typed. private_attendees are people whose calendar is not visible: their time is
     unknown, not free. Anyone in people still needs the owner's answer.
     """
+    apply_people_scope(tool_context, people_scope)
     found: list[SearchPeople] = []
 
     async def _people() -> SearchPeople:
@@ -2106,6 +2109,29 @@ async def calendar_availability(
     )
 
 
+class _OpeningSearch:
+    """Only the latest search in a chat can publish positional choices.
+
+    Concurrent ADK tool calls have separate state deltas, so reading our own
+    delta cannot detect a replacement. Keep an identity only while a read runs.
+    """
+
+    _latest: WeakValueDictionary[tuple[str, str], _OpeningSearch] = WeakValueDictionary()
+
+    @staticmethod
+    def _key(context: ToolContext) -> tuple[str, str]:
+        return str(context.state.get(_STATE_USER_ID) or ""), _conversation_id(context)
+
+    def __init__(self, context: ToolContext) -> None:
+        self._latest[self._key(context)] = self
+        # Even an invalid or failed replacement must retire the old selection.
+        context.state[STATE_OPENING_OFFER] = None
+        note_list(context, ())
+
+    def current(self, context: ToolContext) -> bool:
+        return self._latest.get(self._key(context)) is self
+
+
 def _opening_window(
     start_at: str, end_at: str, tool_context: ToolContext, time_zone: str | None
 ) -> tuple[str, str]:
@@ -2164,6 +2190,7 @@ async def calendar_free_slots(
     attendee_names: list[str] | None = None,
     as_soon_as_possible: bool = False,
     their_time_zone: str | None = None,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Find open times on the owner's calendar, for them alone or with other people.
 
@@ -2186,9 +2213,10 @@ async def calendar_free_slots(
     so in one short line. ``suggestions_limited`` only means more times are open.
     Once a time is chosen, use the proposal tool: the owner still confirms.
     """
+    apply_people_scope(tool_context, people_scope)
 
-    # Even an invalid or failed replacement must retire the old selection.
-    tool_context.state[STATE_OPENING_OFFER] = None
+    search = _OpeningSearch(tool_context)
+    soon: asyncio.Task[list[dict[str, Any]]] | None = None
     found: list[SearchPeople] = []
 
     async def _people() -> SearchPeople:
@@ -2232,8 +2260,13 @@ async def calendar_free_slots(
                 one["their_local_time"] = spoken_time(
                     instant(one["start_at"]), instant(one["end_at"]), theirs
                 )
-        note_offered(tool_context, people.everyone, openings)
-        note_list(tool_context, [*(attendee_names or ()), *people.everyone])
+        if search.current(tool_context):
+            note_offered(tool_context, people.everyone, openings)
+            note_list(tool_context, [*(attendee_names or ()), *people.everyone])
+        else:
+            # Earlier times are facts only, never positions in the replacement.
+            for opening in openings:
+                opening.pop("opening_ordinal", None)
         if held:
             response["kept_free"] = kept_free(held, zone)
         if people.question is not None:
@@ -2254,6 +2287,7 @@ async def calendar_free_slots(
         effective_tz = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         start, end = _opening_window(start_at, end_at, tool_context, time_zone)
         # Read beside the search, so it adds no wait. Without a guest it would explain nothing.
+        nonlocal soon
         soon = (
             asyncio.create_task(_events_soon(service, user_id, start, end, before))
             if attendee_names or attendee_emails
@@ -2309,6 +2343,9 @@ async def calendar_free_slots(
                 expected_binding=before,
             )
         )
+        # Finish the concurrent read before checking the grant and publishing
+        # the choices together with their guest list.
+        nearby = await soon if soon else []
         await _check_stable_binding(service, user_id, before)
         if before and raw_openings:
             try:
@@ -2335,7 +2372,8 @@ async def calendar_free_slots(
                 raise GoogleConnectionError(
                     "Calendar openings could not be verified", status_code=502
                 ) from exc
-            tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
+            if search.current(tool_context):
+                tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
         result["openings"] = [
             {
                 **item,
@@ -2369,7 +2407,7 @@ async def calendar_free_slots(
             response["blocking_events"] = blocking_events
             if conflicts_summary:
                 response["conflicts_summary"] = conflicts_summary
-        if soon and (around := events_around(await soon, people, effective_tz)):
+        if nearby and (around := events_around(nearby, people, effective_tz)):
             from hushh_mcp.one_adk.contacts_tool import mailbox_hint
             from hushh_mcp.one_adk.person_history import without_raw_addresses
 
@@ -2419,14 +2457,19 @@ async def calendar_free_slots(
         ]
         return _finished(served, found[0], entries, held, zone)
 
-    return await _run_calendar_read(
-        tool_context,
-        _call,
-        account_id=account_id,
-        calendar_read=_openings_read_payload,
-        served_result=_from_hub,
-        display_time_zone=time_zone,
-    )
+    try:
+        return await _run_calendar_read(
+            tool_context,
+            _call,
+            account_id=account_id,
+            calendar_read=_openings_read_payload,
+            served_result=_from_hub,
+            display_time_zone=time_zone,
+        )
+    finally:
+        if soon is not None and not soon.done():
+            soon.cancel()
+            await asyncio.gather(soon, return_exceptions=True)
 
 
 def _openings_from_busy(
@@ -2941,6 +2984,7 @@ async def propose_calendar_event(
     attendee_names: list[str] | None = None,
     removed_guests: list[str] | None = None,
     new_meeting: bool = False,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Prepare review only. Creation requires owner confirmation. With a time, call first:
     checks guests and conflicts itself. Prose and slot attachments grant no authority.
@@ -2966,8 +3010,9 @@ async def propose_calendar_event(
 
     Keep supplied title and description. Otherwise use a neutral topic and brief
     guest-safe details with verified inviter, date, time range and zone. Name only
-    invited people. Never guess the inviter.
+    guests. Never guess the inviter.
     """
+    apply_people_scope(tool_context, people_scope)
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
             execute_resumed_scheduled_pod_action,
@@ -2978,6 +3023,12 @@ async def propose_calendar_event(
         )
     from hushh_mcp.agents.calendar.guest_review import is_waiting_meeting
 
+    # The number refers to the list visible before guest and grant checks.
+    expected_opening = (
+        tool_context.state.get(STATE_OPENING_OFFER)
+        if opening_ordinal is not None or slot_ordinal is not None
+        else None
+    )
     people = [str(one or "") for one in (*(attendees or ()), *(attendee_names or ()))]
     if new_meeting and await is_waiting_meeting(tool_context, people):
         new_meeting = False
@@ -3050,7 +3101,7 @@ async def propose_calendar_event(
     )
     if check.question is not None:
         return check.question
-    if opening_ordinal is not None and (others := _newest_list_was_for(tool_context)):
+    if slot_ordinal is not None and (others := _newest_list_was_for(tool_context)):
         return {
             "status": "input_required",
             "reason_code": "calendar_opening_list_changed",
@@ -3090,6 +3141,7 @@ async def propose_calendar_event(
         },
         tool_context=tool_context,
         slot_ordinal=slot_ordinal,
+        expected_opening=expected_opening,
         clarification=clarification,
         clarification_time_zone=time_zone,
         expected_binding=expected_binding,
@@ -3150,6 +3202,7 @@ async def propose_calendar_reschedule(
     add_meet_link: bool | None = None,
     attendee_names: list[str] | None = None,
     removed_guests: list[str] | None = None,
+    people_scope: PeopleScope = "inherit",
 ) -> dict[str, Any]:
     """Prepare a reschedule for a real event id. It is not changed until confirmed.
 
@@ -3158,7 +3211,7 @@ async def propose_calendar_reschedule(
     recent_booking=true and omit event_id and event_ordinal. Provide
     the new time. Leave title, attendees, description and
     location out to keep them exactly as they are. ``attendees`` replaces the
-    whole guest list, so pass it only to change who is invited; the review
+    whole guest list, so pass it only to change guests; the review
     shows every attendee it adds or removes. An all-day event stays all-day.
     For metadata-only changes, omit BOTH times: the server retains the exact
     current event interval. Use add_attendees for additions without removing any
@@ -3171,6 +3224,7 @@ async def propose_calendar_reschedule(
     effective existing reminders; reminder_minutes explicitly replaces them.
     Set add_meet_link=True to attach a Google Meet video link to an existing event.
     """
+    apply_people_scope(tool_context, people_scope)
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
             execute_resumed_scheduled_pod_action,
@@ -3305,8 +3359,9 @@ async def _select_opening(
     if shared_binding is not None:
         return shared_binding
     message = "Show available slots again, then choose one from that list."
+    original = tool_context.state.get(STATE_OPENING_OFFER)
     try:
-        candidate = CalendarOpeningOffer.model_validate(tool_context.state.get(STATE_OPENING_OFFER))
+        candidate = CalendarOpeningOffer.model_validate(original)
     except (ValidationError, TypeError, ValueError) as exc:
         raise GoogleConnectionError(
             message, status_code=422, reason_code="calendar_opening_offer_required"
@@ -3336,7 +3391,8 @@ async def _select_opening(
         )
     binding = await _read_binding(_calendar_service(offer.account_id), user_id)
     if binding != tuple(offer.grant_binding):
-        tool_context.state[STATE_OPENING_OFFER] = None
+        if tool_context.state.get(STATE_OPENING_OFFER) == original:
+            tool_context.state[STATE_OPENING_OFFER] = None
         raise GoogleConnectionError(
             "Calendar connection changed. Check openings again.",
             status_code=409,
@@ -3442,6 +3498,7 @@ async def _propose(
     payload: dict[str, Any],
     tool_context: ToolContext,
     slot_ordinal: int | None = None,
+    expected_opening: dict[str, Any] | None = None,
     clarification: Literal["guests"] | None = None,
     clarification_time_zone: str | None = None,
     expected_binding: tuple[str, ...] | None = None,
@@ -3616,6 +3673,15 @@ async def _propose(
                 )
         if scope_receipt(tool_context) != proof:
             return scope_refusal(action, tool_context)
+        if (
+            slot_ordinal is not None
+            and tool_context.state.get(STATE_OPENING_OFFER) != expected_opening
+        ):
+            return {
+                "status": "input_required",
+                "reason_code": "calendar_opening_list_changed",
+                "message": "The available times changed. Check the exact time before continuing.",
+            }
         proposal = await service.propose(
             user_id=user_id,
             action=action,
@@ -3980,7 +4046,10 @@ async def _propose(
             "proposal_id": proposal_id,
             "linked_review": True,
             "confirm_label": confirm_label,
-            "message": "The meeting and threaded Gmail reply are ready for the owner's review.",
+            "message": (
+                "The meeting and Gmail reply are drafts. Nothing has been booked or sent. "
+                f'Tap "{confirm_label}" to confirm.'
+            ),
         }
     public_plan = {
         key: value
@@ -4012,30 +4081,23 @@ async def _propose(
         public_plan["conflict_summary"] = conflict_summary
     if google_meet:
         public_plan["add_meet"] = True
-    if conflicts:
-        confirmation_message = (
-            "Your requested time overlaps an existing Calendar event. The app is showing "
-            f'the exact conflict and will only proceed after you tap "{confirm_label}".'
-        )
-    elif runs_now:
+    if runs_now:
         confirmation_message = runs_note(confirm_label)
-    elif action == "create":
-        confirmation_message = (
-            "The app is showing the meeting details for owner confirmation. "
-            f'Tap "{confirm_label}" to confirm.'
-            " Google will be asked to create a Meet link after confirmation. No link is available yet."
-        )
-    elif action == "reschedule":
-        confirmation_message = (
-            "The app is showing the updated event details for owner confirmation. "
-            f'Tap "{confirm_label}" to apply the change.'
-        )
     else:
         confirmation_message = (
-            "The app is showing the cancellation details for owner confirmation. "
-            f'Tap "{confirm_label}" to remove the event. Name the title, date and time in '
-            "event_now: earlier chat may hold an old time."
+            "Draft only. Nothing has changed or been sent. "
+            f'Use two short lines: draft, day and time. Tap "{confirm_label}" to confirm.'
         )
+        if event_fields["attendees"] and not personal:
+            confirmation_message += " Name the guests. Leave other details on the card."
+        if conflicts:
+            confirmation_message += " Explain the overlap before asking for confirmation."
+        if action == "cancel":
+            confirmation_message += (
+                " Use the title, date and time in event_now. Earlier chat may have an old time."
+            )
+        if google_meet:
+            confirmation_message += " Mention a new Meet link only if asked. It needs confirmation."
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
         confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
@@ -4053,8 +4115,6 @@ async def _propose(
             f" {cards_open} cards wait now. The owner sees one, and the next once it is answered, "
             "so name every change that is waiting."
         )
-    if event_fields["attendees"]:
-        confirmation_message += " Say who is invited by name: the card already shows the address."
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
@@ -4165,7 +4225,7 @@ async def confirm_prepared_calendar_proposal(
                 "status": "confirmation_required",
                 "reason_code": "calendar_owner_confirmation_required",
                 "proposal_id": resolved_id,
-                "message": "Review the Calendar change and tap the confirmation button in the app.",
+                "message": "Still a draft. Tap the button on the Calendar card to confirm.",
             }
         if str(prior.get("account_id") or "default") != resolved_account:
             return {
@@ -4243,7 +4303,7 @@ def _opening_move_note(selection: object) -> str | None:
     minutes = selection.get("duration_minutes")
     length = f"{_format_duration_label(minutes)} " if isinstance(minutes, int) else ""
     return (
-        f"Moved to {chosen:%a, %b} {chosen.day} at {_fmt_clock_12h(chosen)} {label} "
+        f"Proposed {chosen:%a, %b} {chosen.day} at {_fmt_clock_12h(chosen)} {label} "
         f"because there was no free {length}slot on {requested:%a, %b} {requested.day}."
     )
 

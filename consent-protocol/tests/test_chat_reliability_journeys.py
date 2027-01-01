@@ -275,7 +275,11 @@ async def test_people_questions_get_one_honest_status_that_carries_forward(
         directory = AsyncMock(side_effect=AssertionError("the owner limited this search"))
         monkeypatch.setattr(person_lookup, "_directory", directory)
     context = chat.context(f"{CASES[name]['prompt']} ({query})")
-    result = await action_tools.list_my_connections(context, query=query)
+    result = await action_tools.list_my_connections(
+        context, query=query, people_scope="connections" if limited else "inherit"
+    )
+    if limited:
+        assert person_lookup.search_scope(context) == "connections"
     [person] = result["people"]
     assert person["status"] == status
     if limited:

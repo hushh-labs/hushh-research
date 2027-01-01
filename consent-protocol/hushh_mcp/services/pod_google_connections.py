@@ -35,6 +35,7 @@ from hushh_mcp.services.google_connection_service import (
 )
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore, pod_action_proposals
 from hushh_mcp.services.pod_connector_tokens import (
+    CALENDAR_CONNECTION_CHANGED,
     CREDENTIALS_UNAVAILABLE,
     NEEDS_REAUTH,
     NOT_CONNECTED,
@@ -48,17 +49,25 @@ from hushh_mcp.services.pod_connector_tokens import (
 #: Typed grant failures may offer owner reauthorization. HTTP status alone must
 #: never turn an owner mismatch or provider outage into a connection directive.
 _STATUS = {
+    CALENDAR_CONNECTION_CHANGED: 409,
     NOT_CONNECTED: 401,
     NEEDS_REAUTH: 401,
     CREDENTIALS_UNAVAILABLE: 503,
     PROVIDER_UNREACHABLE: 502,
 }
 _REASONS = {
+    CALENDAR_CONNECTION_CHANGED: "calendar_connection_changed",
     NOT_CONNECTED: "google_not_connected",
     NEEDS_REAUTH: "google_reauthorization_required",
     SCOPE_NOT_GRANTED: "google_permission_required",
 }
 _SERVICES = frozenset({"calendar", "gmail", "drive"})
+
+
+def _token_failure_reason(level: str, code: str) -> str | None:
+    if level == "read_calendar_list" and code == SCOPE_NOT_GRANTED:
+        return "calendar_list_permission_required"
+    return _REASONS.get(code)
 
 
 def _pod_owner() -> str:
@@ -202,15 +211,17 @@ class PodGoogleConnections:
         except credentials.ConnectorCredentialsUnavailable:
             raise GoogleConnectionError("Calendar inventory unavailable", status_code=503) from None
         if local_creds:
-            accounts = [
-                {
-                    "account_id": "default" if not item.account_id else public_account_id(item),
-                    "google_email": item.account_email or None,
-                    "status": item.status,
-                    "connected": item.status == credentials.STATUS_CONNECTED,
-                }
-                for item in local_creds
-            ]
+            accounts = []
+            for item in local_creds:
+                status = credentials.effective_credential_status(item)
+                accounts.append(
+                    {
+                        "account_id": "default" if not item.account_id else public_account_id(item),
+                        "google_email": item.account_email or None,
+                        "status": status,
+                        "connected": status == credentials.STATUS_CONNECTED,
+                    }
+                )
             primary = next((item for item in accounts if item["account_id"] == "default"), {})
             return {
                 "configured": True,
@@ -361,7 +372,7 @@ class PodGoogleConnections:
         required = set(_SERVICE_SCOPES.get(service, {}).get("read", ()))
         if (
             held is None
-            or held.status != credentials.STATUS_CONNECTED
+            or credentials.effective_credential_status(held) != credentials.STATUS_CONNECTED
             or not required
             or not _scopes_cover(set(held.granted_scopes), required)
         ):
@@ -395,21 +406,22 @@ class PodGoogleConnections:
         held = await credentials.read_login(self._owner_credential, user_id, service)
         return bool(
             held
-            and held.status == credentials.STATUS_CONNECTED
+            and credentials.effective_credential_status(held) == credentials.STATUS_CONNECTED
             and _scopes_cover(set(held.granted_scopes), {scope})
         )
 
     async def status(self, *, user_id: str, service: str) -> dict[str, Any]:
         await self._load_if_allowed()
         held = await credentials.read_login(self._owner_credential, user_id, service)
-        connected = bool(held and held.status == credentials.STATUS_CONNECTED)
+        status = credentials.effective_credential_status(held) if held else "disconnected"
+        connected = status == credentials.STATUS_CONNECTED
         # The hub's service names the connected account in this answer, and Invitations and RSVPs
         # refuse to read or answer for an account they cannot name. The login already records it
         # (it is what the owner sees on the Calendar account chip); a login with none stays unnamed.
         email = held.account_email if connected and held and held.account_email else None
         return {
             "connected": connected,
-            "status": held.status if held else "disconnected",
+            "status": status,
             **({"google_email": email} if email else {}),
         }
 
@@ -418,33 +430,31 @@ class PodGoogleConnections:
         *,
         user_id: str,
         service: Any,
-        access_level: Literal["read", "manage"],
+        access_level: Literal["read", "manage", "read_calendar_list"],
         account_id: str | None = None,
     ) -> str:
         if not user_id or user_id != (self._owner or _pod_owner()):
             raise GoogleConnectionError("Google connection owner mismatch", status_code=403)
-        if service not in _SERVICES:
+        if service not in _SERVICES or (
+            access_level == "read_calendar_list" and service != "calendar"
+        ):
             # Contacts never borrow this door; they have their own in-agent reader.
             raise GoogleConnectionError("Google service unavailable here", status_code=403)
-        await self._load_if_allowed()
         target_account = (account_id or self._account_id or "default").strip() or "default"
-        local_target = self._local_sealed_credential(service, target_account)
+        if target_account != self._account_id:
+            return await self.for_calendar_account(target_account).access_token(
+                user_id=user_id, service=service, access_level=access_level
+            )
+        await self._load_if_allowed()
         if self._local_only:
-            if target_account != self._account_id:
-                return await self.for_calendar_account(target_account).access_token(
-                    user_id=user_id, service=service, access_level=access_level
-                )
             return await self._local_access_token(service, access_level)
+        local_target = self._local_sealed_credential(service, target_account)
         brokered = target_account != "default" and local_target is None
         if brokered and not self._hosted_ace_brokered():
             raise GoogleConnectionError(
                 "Additional Calendar accounts are unavailable in this runtime.",
                 status_code=422,
                 reason_code="calendar_account_unavailable",
-            )
-        if brokered and target_account != self._account_id:
-            return await self.for_calendar_account(target_account).access_token(
-                user_id=user_id, service=service, access_level=access_level
             )
         held = await credentials.read_login(self.require_current, service)
         slot_account_id = local_target.account_id if local_target is not None else ""
@@ -464,7 +474,7 @@ class PodGoogleConnections:
             raise GoogleConnectionError(
                 "Google connection is not ready on your agent",
                 status_code=status,
-                reason_code=_REASONS.get(exc.code),
+                reason_code=_token_failure_reason(access_level, exc.code),
             ) from None
         await credentials.read_login(self.require_current, service)
         return token
@@ -511,7 +521,7 @@ class PodGoogleConnections:
             raise GoogleConnectionError(
                 "Google connection is not ready on your agent",
                 status_code=_STATUS.get(exc.code, 403),
-                reason_code=_REASONS.get(exc.code),
+                reason_code=_token_failure_reason(access_level, exc.code),
             ) from None
         current = await credentials.read_login(self.require_current, service)
         if current.credential_id != held.credential_id:
@@ -521,46 +531,12 @@ class PodGoogleConnections:
     async def calendar_list_access_token(
         self, *, user_id: str, account_id: str | None = None
     ) -> str:
-        if user_id != (self._owner or _pod_owner()):
-            raise GoogleConnectionError("Google connection owner mismatch", status_code=403)
-        await self._load_if_allowed()
-        target_account = (account_id or self._account_id or "default").strip() or "default"
-        if account_id is not None and target_account != self._account_id:
-            return await self.for_calendar_account(target_account).calendar_list_access_token(
-                user_id=user_id
-            )
-        if self._local_only:
-            return await self._local_access_token("calendar", "read_calendar_list")
-        local_target = self._local_sealed_credential("calendar", target_account)
-        if target_account != "default" and local_target is None:
-            return await self.access_token(
-                user_id=user_id,
-                service="calendar",
-                access_level="read",
-                account_id=target_account,
-            )
-        held = await credentials.read_login(self.require_current, "calendar")
-        slot_account_id = local_target.account_id if local_target is not None else held.account_id
-        source = self._source if self._source is not None else google_token_source()
-        try:
-            if slot_account_id:
-                token = str(
-                    await source.access_token(
-                        "calendar", "read_calendar_list", account_id=slot_account_id
-                    )
-                )
-            else:
-                token = str(await source.access_token("calendar", "read_calendar_list"))
-        except ConnectorTokenError as exc:
-            raise GoogleConnectionError(
-                "Google Calendar list access is unavailable",
-                status_code=_STATUS.get(exc.code, 403),
-                reason_code="calendar_list_permission_required"
-                if exc.code == SCOPE_NOT_GRANTED
-                else _REASONS.get(exc.code),
-            ) from None
-        await credentials.read_login(self.require_current, "calendar")
-        return token
+        return await self.access_token(
+            user_id=user_id,
+            service="calendar",
+            access_level="read_calendar_list",
+            account_id=account_id,
+        )
 
 
 class PodCalendarProposalStore:

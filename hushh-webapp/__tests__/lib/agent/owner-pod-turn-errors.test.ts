@@ -48,6 +48,8 @@ describe("direct-path turn errors", () => {
   });
 
   it("keeps the earlier direct-path copy and never echoes unknown text", () => {
+    expect(formatAgentChatErrorMessage("ENDPOINT_UNAVAILABLE:PERSONAL_AGENT_DISABLED"))
+      .toMatch(/Private chat is disabled.*not sent/);
     expect(formatAgentChatErrorMessage("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY")).toMatch(/connection is not ready/);
     expect(formatAgentChatErrorMessage("POD_CHALLENGE_REFUSED:revoked")).toMatch(/could not be established/);
     expect(formatAgentChatErrorMessage("ENDPOINT_VERSION_REGRESSION")).toMatch(/could not be established/);
