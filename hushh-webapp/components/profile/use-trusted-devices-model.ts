@@ -13,6 +13,11 @@ import { Capacitor } from "@capacitor/core";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { nativePrivacyObservation } from "@/lib/capacitor/session-privacy";
+import {
+  defaultDesktopDeviceName,
+  isDesktopDevicePlatform,
+  UPDATE_AGENT_FIRST,
+} from "@/lib/trusted-device/desktop-platform";
 import { puppyAccessError } from "@/lib/trusted-device/puppy-access-error";
 import { useVault } from "@/lib/vault/vault-context";
 import { ApiService } from "@/lib/services/api-service";
@@ -98,7 +103,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
   });
   const devices = useMemo(() => enabled ? (resource.data ?? []).map(device => status.unlinked.includes(device.device_id)
     ? { ...device, status: "revoked" as const } : device) : [], [enabled, resource.data, status.unlinked]);
-  const puppyDeviceIds = devices.filter(device => device.platform === "macos" && device.status === "active").map(device => device.device_id).join(",");
+  const puppyDeviceIds = devices.filter(device => isDesktopDevicePlatform(device.platform) && device.status === "active").map(device => device.device_id).join(",");
   useEffect(() => {
     if (!current() || !ownerId) return;
     let cancelled = false;
@@ -130,22 +135,26 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
   }, [current, patch, vaultOwnerToken, puppyDeviceIds, scope]);
   const showPuppyAccess = (id: string) => status.puppyReady || status.puppyAccess[id] === true || status.pendingPuppyWithdrawal.includes(id);
   const testPuppyRelay = async (id: string) => {
+    const target = devices.find(device => device.device_id === id && isDesktopDevicePlatform(device.platform) && device.status === "active");
     if (!canAct() || scope.pending || status.uncertain || !status.puppyReady || !vaultOwnerToken ||
-        !status.puppyAccess[id] || !devices.some(device => device.device_id === id && device.platform === "macos" && device.status === "active")) return;
+        !status.puppyAccess[id] || !target) return;
+    const deviceLabel = defaultDesktopDeviceName(target.platform);
     const request = Symbol();
     scope.pending = request;
     const deadline = deadlineSignal(90_000);
     scope.probe = deadline;
-    patch({ changingPuppy: id, puppyNotice: "Connecting to your Mac and testing its default model" });
+    patch({ changingPuppy: id, puppyNotice: `Connecting to ${deviceLabel} and testing its default model` });
     try {
       const result = await whileNotAborted(ApiService.testPuppyRelay(id, vaultOwnerToken, deadline.signal, canAct), deadline.signal);
-      if (canAct()) patch({ puppyNotice: result === "ready" ? "Your Mac answered the test. Open Puppy to chat."
-        : result === "no-model" ? puppyCatalogMessage("no-model", "your Mac", false)
-        : result === "busy" ? "Your Mac is busy. Try again when it finishes."
+      if (canAct()) patch({ puppyNotice: result === "ready" ? `${deviceLabel.charAt(0).toUpperCase()}${deviceLabel.slice(1)} answered the test. Open Puppy to chat.`
+        : result === "no-model" ? puppyCatalogMessage("no-model", deviceLabel, false)
+        : result === "busy" ? `${deviceLabel.charAt(0).toUpperCase()}${deviceLabel.slice(1)} is busy. Try again when it finishes.`
         : "No response from the local model. Check the One desktop app and try again." });
     } catch (error) {
       if (canAct()) patch({ puppyNotice: error instanceof Error && error.message === "LOCAL_MODEL_OVERLOADED"
-        ? "Your Mac is busy. Try again when it finishes." : "Couldn't reach Puppy. Check that your Mac is awake, the One desktop app is running, and a local model is selected." });
+        ? `${deviceLabel.charAt(0).toUpperCase()}${deviceLabel.slice(1)} is busy. Try again when it finishes.`
+        : error instanceof Error && error.message === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM" ? UPDATE_AGENT_FIRST
+        : `Couldn't reach Puppy. Check that ${deviceLabel} is awake, the One desktop app is running, and a local model is selected.` });
     } finally {
       deadline.clear();
       scope.probe = null;
@@ -154,8 +163,10 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
     }
   };
   const changePuppyAccess = async (id: string) => {
+    const target = devices.find(device => device.device_id === id && device.status === "active" && isDesktopDevicePlatform(device.platform));
     if (!canAct() || scope.pending || status.uncertain || !showPuppyAccess(id) || !vaultOwnerToken || !ownerId ||
-        status.puppyAccess[id] === undefined || !devices.some(device => device.device_id === id && device.status === "active" && device.platform === "macos")) return;
+        status.puppyAccess[id] === undefined || !target) return;
+    const deviceLabel = defaultDesktopDeviceName(target.platform);
     const enabled = status.pendingPuppyWithdrawal.includes(id) ? false : !status.puppyAccess[id];
     if (enabled && !status.puppyReady) return;
     const request = Symbol(); scope.pending = request; scope.actionGeneration += 1;
@@ -171,7 +182,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
       if (!admittedCurrent()) return;
       patch({ puppyAccess: { ...status.puppyAccess, [id]: outcome.enabled },
         pendingPuppyWithdrawal: outcome.revocationPending ? [...new Set([...status.pendingPuppyWithdrawal, id])] : status.pendingPuppyWithdrawal.filter(value => value !== id),
-        puppyNotice: outcome.revocationPending ? "New Puppy access is disabled. Retry withdrawal when your pod reconnects." : outcome.enabled ? "Access approved. Test the local model on your Mac." : "Puppy is disabled." });
+        puppyNotice: outcome.revocationPending ? "New Puppy access is disabled. Retry withdrawal when your pod reconnects." : outcome.enabled ? `Access approved. Test the local model on ${deviceLabel}.` : "Puppy is disabled." });
     } catch (error) { if (current()) patch({ puppyNotice: puppyAccessError(error, enabled) }); }
     finally { if (scope.pending === request) scope.pending = null; patch({ changingPuppy: null }); }
   };

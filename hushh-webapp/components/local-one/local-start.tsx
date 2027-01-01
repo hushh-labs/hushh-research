@@ -10,11 +10,19 @@ import { startLocal } from "@/lib/desktop/local-principal";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 
+/** Terms and Privacy open as pages of their own. Coming back from them skips the welcome. */
+let welcomed = false;
+
 /** The first screens of the desktop app: welcome, then Start Local. */
 export function LocalStart() {
-  const [step, setStep] = useState<"welcome" | "choose">("welcome");
+  const [step, setStep] = useState<"welcome" | "choose">(welcomed ? "choose" : "welcome");
   const router = useRouter();
   const [state, setState] = useState<"ready" | "starting" | "failed">("ready");
+
+  function choose() {
+    welcomed = true;
+    setStep("choose");
+  }
 
   useBackLayer(ROUTES.HOME, step === "choose" ? 1 : 0, () => {
     setStep("welcome");
@@ -33,7 +41,7 @@ export function LocalStart() {
   return (
     <FullscreenFlowShell width="expanded" style={{ maxWidth: "none" }} data-testid="local-start">
       {step === "welcome" ? (
-        <AgentOneOnboardingFlow step={0} onStep={() => setStep("choose")} onFinish={() => setStep("choose")} />
+        <AgentOneOnboardingFlow step={0} onStep={choose} onFinish={choose} />
       ) : (
         <div className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]">
           <StartScreen

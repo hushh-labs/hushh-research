@@ -195,9 +195,12 @@ async function opening<Result>(work: Promise<Result>) {
 
 const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "vault:status": () => vault.state,
+  "vault:needs-recovery-key": () => vault.needsRecoveryKey,
   "vault:create": (password) => opening(vault.create(text(password))),
   "vault:unlock": (password) => opening(vault.unlock(text(password))),
   "vault:recover": (key, password) => opening(vault.recover(text(key), text(password))),
+  "vault:renew-recovery-key": (password) => vault.renewRecoveryKey(text(password)),
+  "vault:confirm-recovery-key": () => vault.confirmRecoveryKey(),
   "vault:lock": async () => {
     planner.stop();
     await agent.stop();
@@ -219,6 +222,9 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "agent:list-files": () => agent.listFiles(),
   "agent:save-file": (name, content, version) =>
     agent.saveFile(text(name) as never, text(content), Number(version)),
+  "agent:list-drafts": () => agent.listDrafts(),
+  "agent:save-draft": (chatId, draft) =>
+    agent.saveDraft(chatId === null ? null : text(chatId), text(draft)),
   "agent:list-plans": () => agent.listPlans(),
   "agent:set-task-completed": (id, completed) =>
     agent.setTaskCompleted(text(id), completed === true),

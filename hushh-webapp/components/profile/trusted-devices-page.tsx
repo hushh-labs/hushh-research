@@ -30,6 +30,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import {
+  desktopPlatformLabel,
+  isDesktopDevicePlatform,
+} from "@/lib/trusted-device/desktop-platform";
+import {
   deriveBrowserSessionDisplay,
   deriveSyncDisplay,
 } from "@/lib/trusted-device/sync-display";
@@ -92,11 +96,11 @@ export default function TrustedDevicesPage({
   const primaryWebBrowsers = activeWebBrowsers.slice(0, 2);
   const overflowWebBrowsers = activeWebBrowsers.slice(2);
   const hasVisibleDevices = linkedDevices.length > 0 || activeWebBrowsers.length > 0;
-  const hasActiveMac = linkedDevices.some(
-    (device) => device.platform === "macos" && device.status === "active",
+  const hasActiveDesktop = linkedDevices.some(
+    (device) => isDesktopDevicePlatform(device.platform) && device.status === "active",
   );
-  const hasRevokedMac = linkedDevices.some(
-    (device) => device.platform === "macos" && device.status === "revoked",
+  const hasRevokedDesktop = linkedDevices.some(
+    (device) => isDesktopDevicePlatform(device.platform) && device.status === "revoked",
   );
   const hermesMacs = activeLinkedDevices.filter(
     (device) =>
@@ -142,7 +146,7 @@ export default function TrustedDevicesPage({
           ) : null}
           {!visibleError && pendingPodRevocations.length > 0 ? <Button type="button" variant="outline" disabled={revoking || model.refreshing} onClick={() => void model.refresh()}>Refresh</Button> : null}
           {pendingPodRevocations.length > 0 ? <p role="status" className="text-sm text-muted-foreground">Device access is removed from your account. Pod access revocation is still pending; reconnect to your pod and try again.</p> : null}
-          {puppyReady && hasActiveMac ? (
+          {puppyReady && hasActiveDesktop ? (
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm text-muted-foreground">{PUPPY_SETUP}</p>
               <Button type="button" size="sm" variant="outline" disabled={model.refreshing || revoking} onClick={() => void model.refresh()}>Refresh devices</Button>
@@ -180,19 +184,23 @@ export default function TrustedDevicesPage({
                       icon={panePresentation ? PROFILE_ICONS.devices : DevicesProfileIcon}
                       iconTone="capability"
                       title={device.device_name}
-                      description={sync.label}
+                      description={
+                        isDesktopDevicePlatform(device.platform)
+                          ? `${desktopPlatformLabel(device.platform)} · ${sync.label}`
+                          : sync.label
+                      }
                       stackTrailingOnMobile
                       trailing={
                         isActive ||
                         pendingPodRevocations.includes(device.device_id) ? (
                           <div className="flex flex-wrap items-center gap-2">
-                            {isActive && puppyReady && device.platform === "macos" && puppyAccess[device.device_id] ? (
+                            {isActive && puppyReady && isDesktopDevicePlatform(device.platform) && puppyAccess[device.device_id] ? (
                               <Button size="sm" variant="outline" disabled={changingPuppy !== null || revoking || model.uncertain}
                                 onClick={() => void model.testPuppyRelay(device.device_id)}>Test model</Button>
                             ) : null}
                             {isActive &&
                             model.showPuppyAccess(device.device_id) &&
-                            device.platform === "macos" &&
+                            isDesktopDevicePlatform(device.platform) &&
                             puppyAccess[device.device_id] !== undefined ? (
                               <Button
                                 size="sm"
@@ -345,7 +353,11 @@ export default function TrustedDevicesPage({
                       icon={panePresentation ? PROFILE_ICONS.devices : DevicesProfileIcon}
                       iconTone="capability"
                       title={device.device_name}
-                      description={sync.label}
+                      description={
+                        isDesktopDevicePlatform(device.platform)
+                          ? `${desktopPlatformLabel(device.platform)} · ${sync.label}`
+                          : sync.label
+                      }
                     />
                   );
                 })}
@@ -362,9 +374,9 @@ export default function TrustedDevicesPage({
               No trusted devices are connected.
             </p>
           ) : null}
-          {showPuppySetup && isPuppyLiveOnBuild() && !loading && !model.error && !hasActiveMac ? (
+          {showPuppySetup && isPuppyLiveOnBuild() && !loading && !model.error && !hasActiveDesktop ? (
             <PuppyPairingCard
-              mode={hasRevokedMac ? "revoked" : "unlinked"}
+              mode={hasRevokedDesktop ? "revoked" : "unlinked"}
               checking={model.refreshing}
               onCheckConnection={() => void model.refresh()}
               className="mt-5 rounded-2xl border border-dashed p-6 text-center text-sm"

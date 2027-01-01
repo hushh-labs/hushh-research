@@ -14,6 +14,7 @@
  * gets a neutral sentence, never a guess that blames the Mac.
  */
 import { ownerPodTurnErrorMessage } from "@/lib/agent/owner-pod-turn-errors";
+import { UPDATE_AGENT_FIRST } from "@/lib/trusted-device/desktop-platform";
 
 export type PuppyTurnStage =
   | "checking"
@@ -137,6 +138,7 @@ function hubRefusals(machine: string): Record<string, string> {
   return {
     PUPPY_ACTIVATION_UNAVAILABLE: `Hussh couldn't ask ${machine} to wake up. Try again in a moment.`,
     PUPPY_OWNER_APPROVAL_REQUIRED: approvalMessage(machine),
+    TRUSTED_DEVICE_UNSUPPORTED_PLATFORM: UPDATE_AGENT_FIRST,
     PUPPY_ACTIVATION_REQUIRES_UNLOCK: "Unlock Agent One to chat with Puppy.",
     PUPPY_LINK_UNAVAILABLE: "Couldn't check your Puppy link right now. Try again in a moment.",
   };
@@ -186,7 +188,7 @@ export function puppyFailureMessage(
 }
 
 /** Why the model list could not be read fresh. */
-export type PuppyCatalogProblem = "approval" | "waking" | "not-shared" | "no-model" | "offline" | "machine" | "hub" | "agent";
+export type PuppyCatalogProblem = "approval" | "update" | "waking" | "not-shared" | "no-model" | "offline" | "machine" | "hub" | "agent";
 
 const MACHINE_CATALOG_CODES = new Set(["LOCAL_MODEL_OVERLOADED", "PUPPY_REVOKED"]);
 
@@ -197,6 +199,7 @@ export function puppyCatalogProblem(cause: unknown, timedOut: boolean, agentAnsw
   if (timedOut) return agentAnswered ? "not-shared" : "waking";
   const reason = cause instanceof Error ? cause.message : "";
   if (reason === "PUPPY_OWNER_APPROVAL_REQUIRED") return "approval";
+  if (reason === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM") return "update";
   if (reason === "PUPPY_OFFLINE") return "offline";
   if (MACHINE_CATALOG_CODES.has(reason)) return "machine";
   if (reason.startsWith("PUPPY_ACTIVATION_")) return "hub";
@@ -208,6 +211,7 @@ export function puppyCatalogMessage(problem: PuppyCatalogProblem, machine: strin
   const Machine = capitalized(machine);
   const lead: Record<PuppyCatalogProblem, string> = {
     approval: approvalMessage(machine),
+    update: UPDATE_AGENT_FIRST,
     waking: remembered ? "Your agent is still waking up." : "Waking your agent. This can take a minute after a break.",
     "not-shared": remembered ? `${Machine} hasn't shared a fresh list yet.` : `${Machine} hasn't shared its models yet. Send a message to wake it.`,
     "no-model": noModelMessage(machine),
@@ -216,12 +220,12 @@ export function puppyCatalogMessage(problem: PuppyCatalogProblem, machine: strin
     hub: `Hussh couldn't ask ${machine} for its list.`,
     agent: "Couldn't reach Agent One for the list.",
   };
-  if (problem === "approval" || problem === "no-model") return lead[problem];
+  if (problem === "approval" || problem === "update" || problem === "no-model") return lead[problem];
   if (remembered) return `${lead[problem]} These are the models ${machine} had last time.`;
   return problem === "waking" || problem === "not-shared" || problem === "offline" ? lead[problem] : `${lead[problem]} Try again in a moment.`;
 }
 
 /** Whether "Try again" makes sense: not after the owner chose to stop. */
 export function puppyFailureIsRetryable(reason: string, cancelled: boolean): boolean {
-  return !cancelled && reason !== "PUPPY_THREAD_CHANGED" && reason !== "PUPPY_SAVE_FAILED" && reason !== "PUPPY_OWNER_APPROVAL_REQUIRED" && reason !== "PUPPY_REVOKED" && reason !== "PUPPY_REQUIRES_BYOC_POD";
+  return !cancelled && reason !== "PUPPY_THREAD_CHANGED" && reason !== "PUPPY_SAVE_FAILED" && reason !== "PUPPY_OWNER_APPROVAL_REQUIRED" && reason !== "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM" && reason !== "PUPPY_REVOKED" && reason !== "PUPPY_REQUIRES_BYOC_POD";
 }

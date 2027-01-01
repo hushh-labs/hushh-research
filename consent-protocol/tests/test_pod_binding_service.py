@@ -314,8 +314,8 @@ async def test_windows_and_linux_device_bindings_gate_on_pod_capability_and_pres
 
     # Spoofed/non-boolean capability shapes stay fail-closed.
     spoofed_row = _row()
-    spoofed_row["backend_metadata"]["podCapabilities"] = {
-        POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: "true"
+    spoofed_row["backend_metadata"]["observed"] = {
+        "podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: "true"}
     }
     spoofed = _service(row=spoofed_row, devices=devices)
     with pytest.raises(pbs.PodBindingError) as caught:
@@ -324,7 +324,9 @@ async def test_windows_and_linux_device_bindings_gate_on_pod_capability_and_pres
 
     # Upgraded pod attesting desktop_device_platforms_v1 unlocks windows and linux device bindings.
     upgraded_row = _row()
-    upgraded_row["backend_metadata"]["podCapabilities"] = [POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS]
+    upgraded_row["backend_metadata"]["observed"] = {
+        "podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: True}
+    }
     upgraded = _service(row=upgraded_row, devices=devices)
     win_issued = await upgraded.issue(user_id=USER, device_id="tdv_win")
     lin_issued = await upgraded.issue(user_id=USER, device_id="tdv_lin")
@@ -335,7 +337,7 @@ async def test_windows_and_linux_device_bindings_gate_on_pod_capability_and_pres
     assert win_puppy["scopes"] == ["puppy.inference"]
 
     # Withdrawal remains available even if capability metadata is later cleared.
-    upgraded_row["backend_metadata"].pop("podCapabilities", None)
+    upgraded_row["backend_metadata"].pop("observed")
     await upgraded.set_puppy_access(user_id=USER, device_id="tdv_win", enabled=False)
     assert await upgraded.latest(user_id=USER, device_id="tdv_win") is None
 
@@ -351,7 +353,9 @@ async def test_locked_owner_rechecks_desktop_capability_on_commit_and_repo_sql_a
 
     _, public = _p256_public_b64()
     attested_row = _row()
-    attested_row["backend_metadata"]["podCapabilities"] = [POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS]
+    attested_row["backend_metadata"]["observed"] = {
+        "podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: True}
+    }
     service = _service(
         row=attested_row,
         devices=_Devices(
@@ -377,7 +381,7 @@ async def test_locked_owner_rechecks_desktop_capability_on_commit_and_repo_sql_a
     downgraded_row = {
         **attested_row,
         "backend_metadata": {
-            k: v for k, v in attested_row["backend_metadata"].items() if k != "podCapabilities"
+            k: v for k, v in attested_row["backend_metadata"].items() if k != "observed"
         },
     }
     assert (
@@ -425,7 +429,7 @@ async def test_locked_owner_rechecks_desktop_capability_on_commit_and_repo_sql_a
     access_sql, access_params = captured[-1]
     assert "d.platform IN ('macos', 'windows', 'linux')" in access_sql
     assert "d.platform = 'macos'" in access_sql and "NOT :enabled" in access_sql
-    assert "jsonb_build_array(CAST(:desktop_platforms_cap AS text))" in access_sql
+    assert "backend_metadata->'observed'->'podCapabilities'" in access_sql
     assert access_params["desktop_platforms_cap"] == POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS
 
     command = {
@@ -469,6 +473,78 @@ async def test_puppy_scope_is_refused_for_non_byoc_pod(hub_key):
 
     assert caught.value.code == "PUPPY_REQUIRES_BYOC_POD"
     assert service._registry.bindings == []
+
+
+async def test_record_heartbeat_persists_and_clears_pod_capabilities():
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+    from hushh_mcp.services.pod_binding_contract import (
+        POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS,
+        pod_supports_device_platform,
+    )
+
+    state = {"hushh_id": OWNER, "backend_metadata": {"source_image": "img-old"}}
+    raw_calls: list[tuple[str, dict]] = []
+
+    class _Table:
+        def update(self, _vals):
+            return self
+
+        def eq(self, _k, _v):
+            return self
+
+        def execute(self):
+            return SimpleNamespace(
+                data=[{**state, "backend_metadata": dict(state["backend_metadata"])}]
+            )
+
+    class _Db:
+        def table(self, _name):
+            return _Table()
+
+        def execute_raw(self, sql: str, params: dict):
+            raw_calls.append((sql, params))
+            return SimpleNamespace(data=[])
+
+    repo = PersonalAgentRegistryRepo(client=_Db())
+
+    # A spoofed string value does not unlock Windows/Linux.
+    spoofed = await repo.record_heartbeat(
+        hushh_id=OWNER,
+        observed={"podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: "true"}},
+    )
+    assert spoofed is not None
+    assert pod_supports_device_platform(spoofed, "windows") is False
+    assert pod_supports_device_platform(spoofed, "linux") is False
+    assert pod_supports_device_platform(spoofed, "macos") is True
+
+    # An updated pod's report stays one write, inside `observed`: the provision guard
+    # refuses any other metadata key while an attach is unfinished.
+    raw_calls.clear()
+    report = {
+        "imageTag": "dev-2",
+        "podCapabilities": {POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: True},
+    }
+    updated = await repo.record_heartbeat(hushh_id=OWNER, observed=report)
+    assert updated is not None
+    assert updated["backend_metadata"]["observed"] == report
+    assert "podCapabilities" not in updated["backend_metadata"]
+    assert len(raw_calls) == 1
+    assert pod_supports_device_platform(updated, "windows") is True
+    assert pod_supports_device_platform(updated, "linux") is True
+
+    # Unchanged heartbeat performs no extra JSONB writes.
+    state["backend_metadata"] = dict(updated["backend_metadata"])
+    await repo.record_heartbeat(hushh_id=OWNER, observed=report)
+    assert len(raw_calls) == 1
+
+    # Rollback to an older pod, which reports no capabilities, withdraws them.
+    rolled_back = await repo.record_heartbeat(hushh_id=OWNER, observed={"imageTag": "dev-1"})
+    assert rolled_back is not None
+    assert pod_supports_device_platform(rolled_back, "windows") is False
+    assert pod_supports_device_platform(rolled_back, "linux") is False
+    assert pod_supports_device_platform(rolled_back, "macos") is True
 
 
 async def test_refusals_are_exact_and_record_nothing(hub_key):
