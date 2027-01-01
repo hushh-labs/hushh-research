@@ -105,6 +105,7 @@ def test_high_trust_actions_never_auto_execute() -> None:
     pub_res = propose_location_action(
         action="share_public",
         duration_hours=1.0,
+        explicit_public_link_requested=True,
         terms_check="as_requested",
         tool_context=ctx,
     )

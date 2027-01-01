@@ -59,7 +59,7 @@
   border-color: currentColor;
 }
 .info,
-.open > span:not(.line, .advice, .clash) {
+.open > span:not(.line, .advice, .suggested, .clash) {
   color: var(--app-secondary-label);
 }
 .clash {
@@ -70,6 +70,11 @@
 }
 .advice {
   color: var(--app-accent);
+  font-weight: 600;
+  margin-top: 5px;
+}
+.suggested {
+  color: var(--app-label);
   font-weight: 600;
   margin-top: 5px;
 }

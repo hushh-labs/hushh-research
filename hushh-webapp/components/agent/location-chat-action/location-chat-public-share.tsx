@@ -31,12 +31,14 @@ function activeLink(state: OneLocationState, ownerId: string) {
     Boolean(entry.expiresAt && Date.parse(entry.expiresAt) > Date.now())) ?? null;
 }
 
-export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, allowReview = true, initialHours, linkLabel, intendedAudience, loadState, capture, renderPoint, messageForError, onChanged, onBack, onCancelled, onSharePrivately, onFinished, onDurationChange, onConversationText, onConversationReply }: {
+export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, allowReview = true, explicitPublicScope = true, initialHours, linkLabel, intendedAudience, loadState, capture, renderPoint, messageForError, onChanged, onBack, onCancelled, onSharePrivately, onFinished, onDurationChange, onConversationText, onConversationReply }: {
   sendHost?: HTMLElement | null;
   token: string;
   ownerId: string;
   proposalId?: string;
   allowReview?: boolean;
+  /** True only when the owner explicitly requested a public location link by name. */
+  explicitPublicScope?: boolean;
   initialHours?: number;
   linkLabel?: string;
   intendedAudience?: string;
@@ -149,8 +151,19 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   const parsedFor = !rawAudience && rawLabel ? /^(.+?)\s+for\s+([A-Za-z][A-Za-z0-9' -]{0,40})$/i.exec(rawLabel) : null;
   const effectiveLinkLabel = parsedFor ? parsedFor[1]!.trim() : rawLabel;
   const effectiveIntendedAudience = rawAudience || (parsedFor ? parsedFor[2]!.trim() : undefined);
-  async function publish(location: PlainLocationPoint, durationMinutes: number, isCurrent: () => boolean) {
+  async function publish(
+    location: PlainLocationPoint,
+    durationMinutes: number,
+    isCurrent: () => boolean,
+    explicitlyConfirmed: boolean,
+  ) {
     if (!isCurrent() || cancelledRef.current) return;
+    if (explicitPublicScope !== true || allowReview !== true || explicitlyConfirmed !== true) {
+      throw new Error("A public location link requires an explicit public-link request and confirmation.");
+    }
+    if (!Number.isFinite(durationMinutes) || durationMinutes < 15 || durationMinutes > PUBLIC_LINK_MAX_MINUTES) {
+      throw new Error(`Choose a public link duration between 15 minutes and ${PUBLIC_LINK_MAX_HOURS} hours.`);
+    }
     const existing = activeLink(await loadState(), ownerId);
     if (!isCurrent() || cancelledRef.current) return;
     if (existing) { setInvite(existing); setPoint(null); return; }
@@ -203,14 +216,15 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
     : "";
   const labelBit = effectiveLinkLabel ? ` “${effectiveLinkLabel}”` : "";
   const audienceBit = effectiveIntendedAudience ? ` for ${effectiveIntendedAudience}` : "";
-  const text = cancelled ? "Cancelled. No public link was created."
+  const text = !explicitPublicScope ? "Public location links are only created when you explicitly ask for a public link."
+    : cancelled ? "Cancelled. No public link was created."
     : active ? `Your public location link${labelBit}${audienceBit} is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
       : settledReceipt ? settledReceipt.status
         : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link" : !loaded ? "Checking your public links"
           : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link${labelBit}${audienceBit} to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
             : `How long should the public link last? Choose between 15 minutes and ${PUBLIC_LINK_MAX_HOURS} hours.`;
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
-    if (!loaded || active || cancelled || settledReceipt || busy || inFlight.current) return false;
+    if (!explicitPublicScope || !loaded || active || cancelled || settledReceipt || busy || inFlight.current) return false;
     const decision = locationReviewDecision(reply, true);
     if (decision === "cancel") { cancelShare(); return true; }
     const requested = locationDurationReply(reply);
@@ -275,7 +289,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       </div>
     ) : null;
     return <>
-      {!active && !cancelled && !settledReceipt && loaded && !validHours ? (
+      {explicitPublicScope && !active && !cancelled && !settledReceipt && loaded && !validHours ? (
         <DualModeDurationPills
           host={sendHost}
           options={PUBLIC_MINUTES}
@@ -290,14 +304,14 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
           onCancel={cancelShare}
         />
       ) : null}
-      {!active && !cancelled && !settledReceipt && loaded && validHours ? (
+      {explicitPublicScope && !active && !cancelled && !settledReceipt && loaded && validHours ? (
         <>
           <LocationChatSend
             host={sendHost}
             label={error ? "Try again" : "Create public link"}
             busy={busy}
             onSend={() => {
-              void run(async (current) => publish(await capture(), hours * 60, current));
+              void run(async (current) => publish(await capture(), hours * 60, current, true));
             }}
             onCancel={cancelShare}
           />
@@ -343,7 +357,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       status: settledReceipt.status,
     }} />;
   }
-  if (!allowReview && !active) {
+  if (!explicitPublicScope || (!allowReview && !active)) {
     return null;
   }
   if (active && invite) {
@@ -412,7 +426,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       duration: { kind: "duration" as const, minutes: validDefault, options: [...new Set([...PUBLIC_MINUTES, validDefault])].sort((a, b) => a - b) },
     } : {}), error,
   }} busy={busy} onDismiss={cancelShare} map={point ? renderPoint(point) : undefined} onConfirm={(input, event) => {
-    if (!event.nativeEvent.isTrusted || cancelledRef.current) return;
+    if (!event.nativeEvent.isTrusted || cancelledRef.current || !explicitPublicScope || !allowReview) return;
     void run(async (isCurrent) => {
       if (!point) {
         const requestedMinutes = input.durationMinutes ?? validDefault;
@@ -421,7 +435,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
         if (isCurrent()) { setMinutes(requestedMinutes); setPoint(position); }
         return;
       }
-      await publish(point, minutes ?? validDefault, isCurrent);
+      await publish(point, minutes ?? validDefault, isCurrent, true);
     });
   }} /><LocationChatPermissionRecovery issue={permissionIssue} /></>;
 }

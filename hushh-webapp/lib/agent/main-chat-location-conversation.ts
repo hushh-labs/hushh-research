@@ -165,12 +165,12 @@ export function isNaturalCancelReply(text: string): boolean {
   );
 }
 
-export type ShareAudienceModeReply = "connections" | "circles" | "public" | "mode";
+export type ShareAudienceModeReply = "connections" | "circles" | "mode";
 
 /**
- * Parse natural conversational replies at the underspecified "Share my location"
- * step so users can either tap the inline option OR type phrases like
- * "from my connections", "with my circle", or "public link" with zero LLM delay.
+ * Parse natural conversational replies at the underspecified private "Share my location"
+ * step so users can switch between private Connections and Circles. Public-link creation
+ * is NEVER authorized by this private chooser parser.
  */
 export function parseShareAudienceModeReply(text: string): ShareAudienceModeReply | null {
   const cleaned = normalize(text).replace(/[.!?,]+$/g, "");
@@ -189,15 +189,6 @@ export function parseShareAudienceModeReply(text: string): ShareAudienceModeRepl
     cleaned === "2"
   ) {
     return "circles";
-  }
-  if (
-    /^(?:a |create |make |via |with )?(?:temporary |temp )?(?:public )?link(?:\s+(?:banao|do|de do|chahiye))?$/.test(
-      cleaned,
-    ) ||
-    cleaned === "public" ||
-    cleaned === "3"
-  ) {
-    return "public";
   }
   if (/^(?:back|go back|options|other options|show options|wapas)$/.test(cleaned)) {
     return "mode";
@@ -240,7 +231,10 @@ export function parseQuickAudienceReply(text: string): {
 
   if (!body) return null;
   const explicitCircle = /\bcircle$/i.test(body);
-  const query = body.replace(/\s+circle$/i, "").trim();
+  const query = body
+    .replace(/\s+circle$/i, "")
+    .replace(/^(?:my|the)\s+/i, "")
+    .trim();
   if (!query) return null;
   return { query, explicitCircle, durationHours, durationMode };
 }
