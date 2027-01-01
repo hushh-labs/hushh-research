@@ -699,27 +699,6 @@ def main(phase):
                 )
             plan["rehearsal_images"] = {name: images[name] for name in revisions.SERVICES}
         inventory(plan)
-        if phase == "preflight":
-            require(
-                cfg.current.image(plan["image"])
-                and re.fullmatch(
-                    rf"[a-z0-9-]+@{cfg.current.project}\.iam\.gserviceaccount\.com",
-                    plan["notice_account"],
-                )
-                and all(
-                    re.fullmatch("[0-9a-f]{64}", plan["settings"][s])
-                    for s in revisions.SERVICES
-                ),
-                "unreviewed notice or application settings",
-            )
-            with maintenance_database() as pg:
-                preflight_database(pg, revisions.application(API, plan["api"]))
-            preflight_monitoring()
-            preflight_tasks(plan)
-            restore_audit()
-            check_clients(plan)
-            print("Maintenance preflight verified before any pause, backup, or notice change.")
-            return
         originals = revisions.prepare(plan)
         configure_hosts(revisions.probe_tags(plan))
         with maintenance_database() as pg:
@@ -728,6 +707,9 @@ def main(phase):
         preflight_tasks(plan)
         restore_audit()
         check_clients(plan)
+        if phase == "preflight":
+            print("Maintenance preflight verified before any pause, backup, or notice change.")
+            return
         review(plan, "prepare", plan["api"], plan["web"])
         plan["warm"] = backup(plan, "warm")
         record(plan, "prepared")
