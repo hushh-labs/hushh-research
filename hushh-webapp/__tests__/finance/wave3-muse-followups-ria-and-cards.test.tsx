@@ -493,6 +493,70 @@ describe("Wave 3 Muse-grade Finance follow-ups, RIA review, consent, vault isola
     const table = container.querySelector("table");
     expect(table?.className).toContain("table-auto");
     expect(table?.className).not.toContain("table-fixed");
+    expect(table?.className).toContain("text-[12px]");
+    expect(table?.className).toContain("sm:text-[13px]");
+
+    const longValNode = screen.getByText("$410,018.75");
+    expect(longValNode.className).toContain("text-[0.875rem]");
+    expect(longValNode.className).toContain("sm:text-[1rem]");
+    const shortValNode = screen.getByText("$120.54", { selector: '[data-slot="a2ui-metric-value"]' });
+    expect(shortValNode.className).toContain("text-[0.9375rem]");
+    expect(shortValNode.className).toContain("sm:text-[1.0625rem]");
+
+    const fourUpSurfaces = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "metrics_4up",
+        catalogId: "hussh.ai:morphy-one/v1",
+        components: [
+          { id: "root", component: "SurfaceCard", title: "Portfolio overview", children: ["m4"] },
+          {
+            id: "m4",
+            component: "MetricStrip",
+            items: [
+              { label: "Total value", value: "$25,446.40", delta: "+$1,267.82 (+10.71%)" },
+              { label: "Cost basis", value: "$11,832.90" },
+              { label: "Cash", value: "$12,345.68" },
+              { label: "Positions", value: "13" },
+            ],
+          },
+        ],
+        dataModel: {},
+      },
+    });
+    const fourUpView = render(<A2uiSurfaceView surface={fourUpSurfaces.get("metrics_4up")!} />);
+    const strip = fourUpView.container.querySelector('[data-slot="a2ui-metric-strip"]');
+    expect(strip?.className).toContain("@container");
+    expect(strip?.firstElementChild?.className).toContain("grid-cols-2");
+    expect(strip?.firstElementChild?.className).toContain("@[36rem]:grid-cols-4");
+
+    const rows12 = Array.from({ length: 12 }, (_, idx) => [
+      `Holding ${idx + 1}`,
+      `SYM${idx + 1}`,
+      `$${(100 + idx).toFixed(2)}`,
+    ]);
+    const scrollSurfaces = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "holdings_scroll",
+        catalogId: "hussh.ai:morphy-one/v1",
+        components: [
+          { id: "root", component: "SurfaceCard", title: "Holdings", children: ["t12"] },
+          {
+            id: "t12",
+            component: "DataTable",
+            label: "Holdings",
+            columns: ["Holding", "Symbol", "Market value"],
+            rows: rows12,
+          },
+        ],
+        dataModel: {},
+      },
+    });
+    const scrollView = render(<A2uiSurfaceView surface={scrollSurfaces.get("holdings_scroll")!} />);
+    const scrollTable = scrollView.container.querySelector('[data-slot="a2ui-data-table"]');
+    expect(scrollTable).toHaveAttribute("data-scrollable", "true");
+    expect(scrollTable?.querySelector("thead")?.className).toContain("sticky");
   });
 
   it("renders em-dash for zero/missing share prices like PRIVX and shows ticker monogram fallback", () => {

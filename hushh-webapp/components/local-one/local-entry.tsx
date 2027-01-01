@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { LocalAccountPlacementBanner } from "@/components/local-one/local-account-placement";
+import { LocalCloudMigrationDialog } from "@/components/local-one/local-cloud-migration-dialog";
 import { LocalModelSetup, LocalServerSetup } from "@/components/local-one/local-model-setup";
 import { LocalOneChat } from "@/components/local-one/local-one-chat";
 import { LocalStart, LocalStartProblem } from "@/components/local-one/local-start";
@@ -27,13 +28,23 @@ export function LocalEntry({
   onSetupCloud,
 }: LocalEntryProps = {}) {
   const { status } = useLocalPrincipal();
+  const [migrationOpen, setMigrationOpen] = useState(false);
+  const canMigrateToCloud = Boolean(
+    signedIn && placement?.status === "resolved" && placement.canOpenCloud,
+  );
   const banner = signedIn ? (
-    <LocalAccountPlacementBanner
-      mode="local"
-      placement={placement}
-      onOpenCloud={onOpenCloud}
-      onSetupCloud={onSetupCloud}
-    />
+    <>
+      <LocalAccountPlacementBanner
+        mode="local"
+        placement={placement}
+        onOpenCloud={onOpenCloud}
+        onSetupCloud={onSetupCloud}
+        onMigrateToCloud={canMigrateToCloud ? () => setMigrationOpen(true) : undefined}
+      />
+      {migrationOpen ? (
+        <LocalCloudMigrationDialog open={migrationOpen} onOpenChange={setMigrationOpen} />
+      ) : null}
+    </>
   ) : null;
 
   if (status === "loading") return <HushhLoader stage="session" label="Opening One" />;

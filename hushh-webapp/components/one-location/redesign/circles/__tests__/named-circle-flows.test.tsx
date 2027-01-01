@@ -251,14 +251,63 @@ describe("named Circle flows", () => {
     });
   });
 
-  it.each([false, true])("uses the outlined Add people pill in the top actions for named circles (living=%s)", async (livingCircleExperience) => {
-    render(<CircleDetailFlow circleId="family" livingCircleExperience={livingCircleExperience} {...detailProps(async () => circle("family", "Family"))} />);
+  it("uses the outlined Add people pill in the top actions for Location named circles", async () => {
+    render(<CircleDetailFlow circleId="family" livingCircleExperience={false} {...detailProps(async () => circle("family", "Family"))} />);
     const add = await screen.findByRole("button", { name: "Add people", exact: true });
     expect(add.closest('[data-testid="one-location-circle-top-actions"]')).not.toBeNull();
     expect(add).toHaveClass("rounded-full", "bg-white");
     expect(add.querySelector("svg.profile-pane-icon .profile-pane-icon-accent")).toBeTruthy();
     expect(add.querySelector('[data-slot="settings-row-chevron"]')).toBeNull();
     fireEvent.click(add);
+    expect(await screen.findByRole("dialog", { name: "Add people" })).toBeVisible();
+  });
+
+  it("uses the Connect Circle layout with header overflow menu, compact invite bar, Members above search, and bottom Start Chat CTA", async () => {
+    const family = {
+      ...circle("family", "Family Circle"),
+      memberCount: 2,
+      activeInviteCode: {
+        id: "code-1",
+        circleId: "family",
+        code: "QT35-RBSP-HXYV",
+        expiresAt: null,
+      },
+    };
+    const onStartChat = vi.fn();
+    render(
+      <CircleDetailFlow
+        circleId="family"
+        livingCircleExperience
+        onStartChat={onStartChat}
+        {...detailProps(async () => family)}
+      />,
+    );
+
+    const invitePanel = await screen.findByTestId("one-location-circle-invite-code-panel");
+    expect(invitePanel).toHaveTextContent("QT35-RBSP-HXYV");
+    expect(within(invitePanel).getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(within(invitePanel).getByRole("button", { name: "Share invite" })).toBeInTheDocument();
+    expect(within(invitePanel).getByRole("button", { name: "Replace code" })).toBeInTheDocument();
+
+    const membersHeading = screen.getByRole("heading", { name: "Members" });
+    const searchInput = screen.getByTestId("one-location-circle-member-search");
+    expect(
+      membersHeading.compareDocumentPosition(searchInput) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const membersCard = screen.getByTestId("one-location-circle-members");
+    const startChat = screen.getByTestId("one-location-circle-start-chat");
+    expect(
+      membersCard.compareDocumentPosition(startChat) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByTestId("one-location-circle-top-actions")).toBeNull();
+
+    const moreTrigger = screen.getByTestId("one-location-circle-more-actions");
+    fireEvent.keyDown(moreTrigger, { key: "Enter" });
+    const addItem = await screen.findByTestId("one-location-circle-more-actions-item-add-people");
+    expect(screen.getByTestId("one-location-circle-more-actions-item-rename")).toBeInTheDocument();
+    expect(screen.getByTestId("one-location-circle-more-actions-item-delete")).toBeInTheDocument();
+    fireEvent.click(addItem);
     expect(await screen.findByRole("dialog", { name: "Add people" })).toBeVisible();
   });
 
@@ -3867,7 +3916,14 @@ describe("a Circle with only the current user stays compact", () => {
 async function openCirclePeoplePicker() {
   const tab = screen.queryByRole("tab", { name: "Members" });
   if (tab && tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
-  fireEvent.click(await screen.findByTestId("one-location-circle-add-people-row"));
+  const inlineAdd = screen.queryByTestId("one-location-circle-add-people-row");
+  if (inlineAdd) {
+    fireEvent.click(inlineAdd);
+  } else {
+    const more = await screen.findByTestId("one-location-circle-more-actions");
+    fireEvent.keyDown(more, { key: "Enter" });
+    fireEvent.click(await screen.findByTestId("one-location-circle-more-actions-item-add-people"));
+  }
   await screen.findByRole("dialog", { name: "Add people" });
 }
 

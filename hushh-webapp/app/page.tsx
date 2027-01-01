@@ -16,6 +16,7 @@ import { setLocalWorkspaceActive } from "@/lib/desktop/local-principal";
 import { useAccountPlacement } from "@/lib/desktop/use-account-placement";
 import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
 import { useLocalWorkspaceActive } from "@/lib/desktop/use-local-workspace";
+import { useMigrationVerificationSync } from "@/lib/desktop/use-migration-verification-sync";
 import { LocalAccountPlacementBanner } from "@/components/local-one/local-account-placement";
 import { IntroStep } from "@/components/onboarding/IntroStep";
 import { INVITE_TO_ONE_PATH, normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
@@ -73,10 +74,16 @@ function HomeContent() {
   } = useAuth();
   const hydrating = useSessionHydration();
   const loading = hydrating || authLoading;
-  const { isVaultUnlocked } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const isDesktop = isDesktopRuntime();
   const localPrincipal = useLocalPrincipal();
   const localWorkspaceActive = useLocalWorkspaceActive();
+  useMigrationVerificationSync({
+    ownerId,
+    cloudVaultKey: vaultKey,
+    vaultOwnerToken,
+    enabled: Boolean(user && isVaultUnlocked && !localWorkspaceActive),
+  });
   const hasLocalProfile = isDesktop && localPrincipal.status === "local";
   const inSignedInLocalWorkspace = Boolean(
     isDesktop && user && localWorkspaceActive,
