@@ -1026,3 +1026,63 @@ test("relay enters proactive renewal before sessionExpiresAt", async () => {
   assert.equal(s2.authorization, "Bearer pst1.proactive");
   client.stop();
 });
+
+test("renewal retries with backoff when pod refuses but hub says active", async () => {
+  const { RelayClient, DeviceRevokedError } = await load("relay/relay-client.ts");
+  const podKey = makeX25519Pair();
+  const deviceKey = makeX25519Pair();
+  const mockPod = createInMemoryPod();
+
+  const pairing = {
+    podUrl: "wss://pod.example.hussh.ai",
+    podPublicKey: podKey.publicKeyB64,
+    podKeyId: "pk_test",
+    hushhId: "hushh_owner",
+    deviceId: "tdv_mac_4",
+    sessionId: "sid_1",
+    sessionToken: "pst1.initial",
+    epoch: 1,
+    deviceKeySeedB64: deviceKey.publicKeyB64,
+    pairedAtMs: Date.now(),
+  };
+
+  let renewAttempts = 0;
+  let statusChecks = 0;
+  let revoked = false;
+  let nextSock = mockPod.nextClient();
+  const client = new RelayClient({
+    pairing,
+    engine: { kind: "llama_server", async *streamChat() {} },
+    getModelId: () => "model-a",
+    onState: () => {},
+    onRevoked: () => {
+      revoked = true;
+    },
+    checkDeviceStatus: async () => {
+      statusChecks += 1;
+      return { status: "active" };
+    },
+    renewSession: async (cur) => {
+      renewAttempts += 1;
+      if (renewAttempts === 1) throw new DeviceRevokedError("pod refused transiently");
+      return { ...cur, sessionToken: "pst1.recovered" };
+    },
+    reconnectBaseMs: 25,
+    heartbeatIntervalMs: 60_000,
+    createSocket: mockPod.createSocket,
+  });
+
+  client.start();
+  const s1 = await nextSock;
+  await s1.nextJson();
+
+  nextSock = mockPod.nextClient();
+  s1.close(1008, "Puppy relay session ended");
+
+  const s2 = await nextSock;
+  assert.equal(revoked, false);
+  assert.equal(statusChecks, 1);
+  assert.equal(renewAttempts, 2);
+  assert.equal(s2.authorization, "Bearer pst1.recovered");
+  client.stop();
+});

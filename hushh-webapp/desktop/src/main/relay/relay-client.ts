@@ -22,6 +22,7 @@ import {
 } from "../../../../lib/desktop/relay";
 import type { StoredRelayPairing } from "./pairing";
 import { DeviceRevokedError, type TrustedDeviceStatusResult } from "./enrollment";
+export { DeviceRevokedError };
 import { WsClient, type WsClientHandlers, type WsClientOptions } from "./ws-client";
 
 export interface RelaySocket {
@@ -202,6 +203,7 @@ export class RelayClient {
   private revoked = false;
   private standby = false;
   private renewing = false;
+  private renewOnNextReconnect = false;
   private pendingRenewAfterTurn = false;
   private outboundSeq = 0;
   private inboundExpected = 1;
@@ -272,6 +274,7 @@ export class RelayClient {
   stop(): void {
     this.stopped = true;
     this.standby = false;
+    this.renewOnNextReconnect = false;
     this.cancelStandby();
     this.clearTimers();
     this.cancelActive();
@@ -715,6 +718,7 @@ export class RelayClient {
       this.pairing = updated;
       this.options.onPairingUpdated?.(updated);
       this.reconnectAttempt = 0;
+      this.renewOnNextReconnect = false;
       this.dial();
     } catch (error) {
       if (this.stopped || this.revoked) return;
@@ -739,7 +743,13 @@ export class RelayClient {
           this.confirmRevoked(reason);
           return;
         }
-        // Hub says the device is still active; renew/reconnect instead of wiping pairing.
+        // Hub says the device is still active; avoid recursive call while renewing.
+        if (this.renewing) {
+          this.renewOnNextReconnect = true;
+          this.options.onState("offline", reason);
+          this.scheduleReconnect();
+          return;
+        }
         void this.renewAndReconnect(reason);
         return;
       } catch {
@@ -761,6 +771,7 @@ export class RelayClient {
     if (this.revoked) return;
     this.revoked = true;
     this.standby = false;
+    this.renewOnNextReconnect = false;
     this.cancelStandby();
     this.clearTimers();
     this.options.onState("revoked", reason || "Device pairing was revoked.");
@@ -866,6 +877,11 @@ export class RelayClient {
     this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
+      if (this.renewOnNextReconnect) {
+        this.renewOnNextReconnect = false;
+        void this.renewAndReconnect("Session renewal retry");
+        return;
+      }
       this.dial();
     }, delay);
     this.reconnectTimer.unref?.();
