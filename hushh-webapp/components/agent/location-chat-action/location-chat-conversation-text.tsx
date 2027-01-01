@@ -1,5 +1,6 @@
-import { OneChatBubble } from "@/components/agent/chat-message-styles";
+import { ONE_CHAT_MUSE_BUBBLE_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
 import type { AgentMessage } from "@/components/agent/workspace/agent-message-transforms";
+import { cn } from "@/lib/utils";
 
 export function LocationChatConversationText({ message, text }: {
   message: Pick<AgentMessage, "id" | "status" | "sentAtMs" | "restoredFromHistory">;
@@ -18,7 +19,13 @@ export function LocationChatConversationText({ message, text }: {
       data-message-sent-at={message.sentAtMs ? new Date(message.sentAtMs).toISOString() : undefined}
       className="motion-step-enter flex w-full items-start justify-start"
     >
-      <OneChatBubble tone="assistant" className="w-fit min-w-0 max-w-[90%] [overflow-wrap:anywhere] sm:max-w-[min(82%,48rem)]">
+      <OneChatBubble
+        tone="assistant"
+        className={cn(
+          "one-muse-bubble w-fit min-w-0 max-w-[90%] sm:max-w-[min(82%,48rem)]",
+          ONE_CHAT_MUSE_BUBBLE_CLASSNAME,
+        )}
+      >
         <p className="whitespace-pre-line">{text}</p>
       </OneChatBubble>
     </div>
