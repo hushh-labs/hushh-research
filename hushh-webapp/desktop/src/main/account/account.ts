@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { net, powerMonitor } from "electron";
+import { createHash } from "node:crypto";
 
 import type { DesktopSignInResult } from "../../../../lib/desktop/account";
 import type { Desktop } from "../desktop";
 import { BrowserQuestion } from "./ask-browser";
 import type { BrowserAnswer } from "./ask-browser";
+import { secret } from "./loopback";
 
 const SIGN_IN_PAGE = "/desktop/sign-in";
+const TASK_PAGE = "/desktop/continue";
+/** Long enough to unlock a vault, choose files and upload their encrypted copies. */
+const TASK_WAIT = 30 * 60_000;
 const CLIENT_ID = /^[0-9]{4,32}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com$/;
 const SCOPES = /^[\w:/. -]{1,2000}$/;
 
@@ -60,7 +65,30 @@ export function addAccount(desktop: Desktop): Account {
     if (answer) desktop.show();
     return answer?.code ?? null;
   });
+  desktop.answer("account:finish-in-browser", async (value) => {
+    const task = readTask(value);
+    const { userId } = account;
+    if (!task || !userId) throw new Error("Sign in to One first.");
+    const details = { ...task, account: accountMark(userId) };
+    const answer = await question.ask(TASK_PAGE, details, { expected: /^done$/, wait: TASK_WAIT });
+    if (!answer) return false;
+    desktop.show();
+    return account.userId === userId;
+  });
   return account;
+}
+
+function readTask(value: unknown): Record<string, string> | null {
+  const { kind, requestId } = (value ?? {}) as Record<string, unknown>;
+  if (kind === "phone") return { task: kind };
+  if (kind !== "documents" || typeof requestId !== "string") return null;
+  return /^[0-9a-f-]{36}$/.test(requestId) ? { task: kind, request: requestId } : null;
+}
+
+/** Lets the website's page see whether it has the same account, without naming it. */
+function accountMark(userId: string) {
+  const salt = secret();
+  return `${salt}.${createHash("sha256").update(`${salt}:${userId}`).digest("base64url")}`;
 }
 
 async function exchange({ code, verifier, signal }: BrowserAnswer): Promise<string> {

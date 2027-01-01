@@ -18,6 +18,7 @@ export const DIRECT_MESSAGES_PATH = "/one/messages";
 /** Browser-only Firebase handoff; never part of signed-in app navigation. */
 export const HUSHH_TECH_LAUNCH_PATH = "/products/hushh-tech/launch";
 export const DESKTOP_SIGN_IN_PATH = "/desktop/sign-in";
+export const DESKTOP_CONTINUE_PATH = "/desktop/continue";
 
 export type OneVaultTab = "all" | "logins" | "cards" | "keys";
 
@@ -647,7 +648,8 @@ export function isOnboardingAdmissionExemptRoute(pathname: string): boolean {
 export function isFirebaseSessionOnlyRoute(pathname: string): boolean {
   const pathOnly = String(pathname || "/").split(/[?#]/, 1)[0] || "/";
   const normalized = normalizeStaticExportPathname(pathOnly);
-  return normalized === HUSHH_TECH_LAUNCH_PATH || normalized === DESKTOP_SIGN_IN_PATH;
+  return normalized === HUSHH_TECH_LAUNCH_PATH || normalized === DESKTOP_SIGN_IN_PATH ||
+    normalized === DESKTOP_CONTINUE_PATH;
 }
 
 /**

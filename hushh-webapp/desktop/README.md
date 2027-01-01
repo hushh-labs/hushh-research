@@ -75,7 +75,7 @@ Without an account, nothing leaves this computer: `/api` answers 404 and other s
 - **Signing in** (`account.ts`, `ask-browser.ts`): the system browser opens `/desktop/sign-in` on One's website. A person who is already signed in there only authorizes the computer. The browser gives a one-time code to a port on this computer, and the app trades it for a session. The server needs `DESKTOP_SIGN_IN_ENABLED=true`.
 - **One's servers** (`cloud.ts`): `/api` goes to One's website as it streams, without cookies. The person's private agent is reached directly.
 - **Google and other providers** (`returns.ts`, `waiting-popup.ts`): their page opens in the system browser. It returns to One's website as on the web, and `proxy.ts` hands the answer back to the popup that waits in the app. A provider whose address doesn't carry its own return calls `expectPopupReturn` or `leaveForProvider` first. Use `oneWebOrigin()` instead of `window.location.origin` for an address that a server or a provider sees.
-- **Not there yet:** a new account's phone check and Google Drive's file picker need the browser.
+- **The phone check and Drive's files** (`account.finishInBrowser`): `/desktop/continue` opens in the browser and does the step with the browser's own sign-in and vault. Its address carries a salted hash of the account, so the page can refuse a different one. Only "done" comes back, and the app then reads the result from the server.
 
 ## The vault's entries
 

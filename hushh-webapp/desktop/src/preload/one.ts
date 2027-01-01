@@ -55,6 +55,7 @@ const bridge: Partial<DesktopBridge> = {
     signIn: call("account:sign-in"),
     cancel: call("account:cancel"),
     googleCode: call("account:google-code"),
+    finishInBrowser: call("account:finish-in-browser"),
     expectReturn: call("account:expect-return"),
     onReturn: on("account:return"),
     onLock: on("account:lock"),

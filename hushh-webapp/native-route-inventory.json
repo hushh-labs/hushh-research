@@ -1,8 +1,8 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 174,
+  "total_routes": 175,
   "native_required_routes": 135,
-  "excluded_routes": 39,
+  "excluded_routes": 40,
   "routes": [
     {
       "route": "/",
@@ -86,6 +86,11 @@
       "route": "/design-system",
       "classification": "excluded-web-only",
       "reason": "Internal reference-design storybook and visual review lab surface for component craft sign-off; not shipped to signed-in app users."
+    },
+    {
+      "route": "/desktop/continue",
+      "classification": "excluded-web-only",
+      "reason": "The desktop app opens this page in the person's browser for a phone check or Google Drive's file picker, which don't run inside an app window."
     },
     {
       "route": "/desktop/sign-in",

@@ -9,6 +9,7 @@ import { listenOnLoopback, respondWithPage, sameText, secret } from "./loopback"
 
 const WAIT = 10 * 60_000; // A first sign-in can need a second step.
 const CHECK = 15_000;
+const CODE = /^[\w/.-]{20,512}$/;
 
 export interface BrowserAnswer {
   code: string;
@@ -20,7 +21,8 @@ export interface BrowserAnswer {
 
 /**
  * Opens one of the website's /desktop pages in the system browser. That page sends a one-time code
- * back to this computer. The answer is null when the person or a newer question ended the wait.
+ * back to this computer, or what `expected` allows instead. The answer is null when the person, a
+ * newer question or the clock ended the wait.
  */
 export class BrowserQuestion {
   private current: AbortController | undefined;
@@ -29,7 +31,11 @@ export class BrowserQuestion {
     this.current?.abort();
   }
 
-  async ask(page: string, details: Record<string, string>): Promise<BrowserAnswer | null> {
+  async ask(
+    page: string,
+    details: Record<string, string>,
+    { expected = CODE, wait = WAIT } = {},
+  ): Promise<BrowserAnswer | null> {
     this.cancel();
     const { signal } = (this.current = new AbortController());
     const found = await siteHas(page, signal).catch(() => null);
@@ -38,7 +44,7 @@ export class BrowserQuestion {
     if (!found) throw new Error("This One server doesn’t support the desktop app yet.");
     const state = secret();
     const verifier = secret();
-    const { port, code, stop } = await waitForCode(state);
+    const { port, code, stop } = await waitForCode(state, expected, wait);
     if (signal.aborted) {
       stop();
       return null;
@@ -62,7 +68,7 @@ export async function siteHas(page: string, signal?: AbortSignal) {
   return response.status !== 404;
 }
 
-async function waitForCode(state: string) {
+async function waitForCode(state: string, pattern: RegExp, wait: number) {
   const { promise: code, resolve } = Promise.withResolvers<string | null>();
   const listener = await listenOnLoopback((url, response) => {
     const codes = url.searchParams.getAll("code");
@@ -70,13 +76,13 @@ async function waitForCode(state: string) {
       url.pathname === "/done" &&
       sameText(url.searchParams.get("state") ?? "", state) &&
       codes.length === 1 &&
-      /^[\w/.-]{20,512}$/.test(codes[0]);
+      pattern.test(codes[0]);
     if (!expected)
       return respondWithPage(response, 404, "One is not waiting for this", "Go back to One and try again.");
     respondWithPage(response, 200, "Go back to One", "You can close this tab.");
     finish(codes[0]);
   });
-  const timer = setTimeout(() => finish(null), WAIT);
+  const timer = setTimeout(() => finish(null), wait);
   function finish(value: string | null) {
     clearTimeout(timer);
     listener.close();

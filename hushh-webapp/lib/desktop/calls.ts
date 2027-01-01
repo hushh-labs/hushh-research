@@ -21,6 +21,7 @@ export interface DesktopCalls {
   "account:sign-in": DesktopAccountBridge["signIn"];
   "account:cancel": DesktopAccountBridge["cancel"];
   "account:google-code": DesktopAccountBridge["googleCode"];
+  "account:finish-in-browser": DesktopAccountBridge["finishInBrowser"];
   "account:expect-return": DesktopAccountBridge["expectReturn"];
   "keyring:status"(): DesktopKeyringStatus;
   "models:status": LocalModelsBridge["getStatus"];

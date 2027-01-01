@@ -1,5 +1,6 @@
 "use client";
 
+import { DesktopBrowserStep } from "@/components/desktop/desktop-browser-step";
 import { desktopAccount } from "@/lib/desktop/account";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
@@ -3823,6 +3824,13 @@ const ProfilePageContent = memo(function ProfilePageContent({
     updateProfileView({ panel: "account", detail: null }, "replace");
   };
 
+  const refreshPhoneFromBrowser = async (cameBack: boolean) => {
+    const verifiedUser = await refreshProviderPhone();
+    await AccountIdentityService.syncCurrentUser(verifiedUser ?? user);
+    if (cameBack && verifiedUser?.phoneNumber && phoneVisitIsCurrent())
+      updateProfileView({ panel: "account", detail: null }, "replace");
+  };
+
   const accountPhoneProps = {
     ownerKey: phoneVisit.id, isCurrent: phoneVisitIsCurrent,
     mode: accountProviderPhone ? "replace" as const : "link" as const,
@@ -4618,12 +4626,8 @@ const ProfilePageContent = memo(function ProfilePageContent({
         ) : (
           <>
             {desktopAccount() ? (
-              <Button asChild>
-                <a href={new URL("/one?profile_pane=1&profile_panel=account&profile_detail=phone", desktopAccount()!.site).href}
-                  target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
-                  Verify phone number in browser
-                </a>
-              </Button>
+              <DesktopBrowserStep task={{ kind: "phone" }} label="Verify phone number in browser"
+                onFinished={refreshPhoneFromBrowser} />
             ) : presentation === "native-page" ? <div ref={setNativePhoneHost} /> : <PhoneVerificationFlow
               {...accountPhoneProps}
               confirmLabel="Save phone number"

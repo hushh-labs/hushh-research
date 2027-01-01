@@ -8787,6 +8787,43 @@
     }
   },
   {
+    "route": "/desktop/continue",
+    "mode": "hidden",
+    "exemptionReason": "A step for the desktop app in the person's browser intentionally suppresses the app shell until it returns them to the app.",
+    "voicePlaybook": {
+      "playbookId": "route.desktop.continue",
+      "purpose": "Let the person finish a phone check or prepare documents for the desktop app themselves.",
+      "screen": "app",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain that this step cannot continue and return to the One desktop app.",
+        "cancelled": "Respect the cancellation and return to the One desktop app.",
+        "failed": "Stay on this page and offer one safe retry.",
+        "timeout": "Return to the One desktop app and start the step again.",
+        "callbackError": "Return to the One desktop app, which reads the result from the server.",
+        "routeMismatch": "Use only the desktop continue route."
+      },
+      "completionBoundary": "The step completes only when the server has the result. Returning to the desktop app proves nothing by itself.",
+      "nextRoute": null,
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/desktop/continue",
+          "expected": null
+        }
+      ],
+      "kind": "surface-owned",
+      "reason": "A step for the desktop app in the person's browser intentionally suppresses the app shell until it returns them to the app."
+    }
+  },
+  {
     "route": "/desktop/sign-in",
     "mode": "hidden",
     "exemptionReason": "Desktop app sign-in approval intentionally suppresses the app shell while the person confirms which account to use.",
