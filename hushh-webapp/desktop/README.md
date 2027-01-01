@@ -19,7 +19,7 @@ Cross-platform native desktop shell (`.dmg`, `.exe`, `.AppImage`/`.deb`) for **P
    - **Phase 1 (this app):** One without an account on Mac, Windows and Linux: window, `llama-server`, model download, encrypted vault, and offline chat, files, tasks and memory. Unsigned builds. Still open: tests shared with the Python `text_runtime`, a second download source, and a model list signed with Hussh's own key.
    - **Phase 2:** Optional `id.hussh.ai` cloud upgrade, previewed zero-loss local-to-cloud migration, OS background relay (`launchd` / Task Scheduler / `systemd --user`), and retirement of Hermes pairing/relay and LM Studio.
    - **Phase 3:** Pluggable native Apple Silicon MLX backend (Swift/MIT, zero Python) and opt-in local machine control behind a separate local-owner PCHP consent grant (default OFF).
-   - **Phase 4:** Signed and notarized public installers with rollback-protected auto-updates.
+   - **Phase 4 (built, needs accounts and hosting):** Signed and notarized public installers with rollback-protected auto-updates.
 
 ## Run it
 
@@ -57,6 +57,7 @@ desktop/src/main/     the app's own process
   location/           where the person is: the Mac's own service, or Chromium's on Windows
   voice/              the listening model, and turning speech into text
   notifications/      One's messages and calls, also while the window is hidden
+  release/            updates, and the Help menu
 desktop/src/preload/  what One's pages can see of the app
 ```
 
@@ -70,7 +71,7 @@ For news without a question, such as progress, use `DesktopEvents` and `desktop.
 
 ## One account
 
-Without an account, nothing leaves this computer: `/api` answers 404 and other sites are blocked. `useAuth()` alone says who is signed in, and the page reports it with `account.report`.
+Without an account, nothing about the person leaves this computer: `/api` answers 404 and other sites are blocked. A public build still looks for updates, without an identifier. `useAuth()` alone says who is signed in, and the page reports it with `account.report`.
 
 - **Signing in** (`account.ts`, `ask-browser.ts`): the system browser opens `/desktop/sign-in` on One's website. A person who is already signed in there only authorizes the computer. The browser gives a one-time code to a port on this computer, and the app trades it for a session. The server needs `DESKTOP_SIGN_IN_ENABLED=true`.
 - **One's servers** (`cloud.ts`): `/api` goes to One's website as it streams, without cookies. The person's private agent is reached directly.
@@ -105,3 +106,13 @@ Off until the person picks a service in "Search and voice". The model gets the `
 ## Notifications and calls
 
 Web push does not work in Electron. The app registers as platform `desktop` and reads its inbox at `/api/notifications/desktop/inbox` with a credential the page never sees. The server can name a signal address, `DESKTOP_SIGNAL_DATABASE_URL`, that says "look now" without any content. Without one the app looks about every 10 seconds. One's page gets each message first, and a banner or the ring window appears when the page isn't in front. `tests/calls.e2e.mjs` rings the real app from a stand-in server.
+
+## Updates
+
+Only a public build (`ONE_RELEASE=1`) has an update key. Any other build contacts nobody. It looks a minute after the start and then every six hours, and "Check for Updates" in the Help menu looks at once.
+
+- **What is trusted:** `https://one.hussh.ai/desktop/releases/<platform>-<arch>.json` holds a version, size, SHA-512, end date and lowest allowed version, signed with our own Ed25519 key. `signedProvider` in `release/update.ts` gives electron-updater only what that feed says, so its `latest.yml` is never asked for. electron-updater then refuses a file with another hash, also one put together from changed parts. The system's own signature check comes on top.
+- **No rollback:** the app remembers the highest version it has seen, twice, in `update-floor` and `update-floor-copy`. Without a readable copy it starts again from the installed version.
+- **When it installs:** when the person quits, after the agent and the model servers have ended. Windows checks the waiting file's hash and end date once more right before it runs. A Mac unpacks the file and checks Apple's signature when it arrives, and swaps the app after it ends.
+- **Linux:** installing a .deb needs the person's password. One says that there is an update, checks the download and shows it in the Downloads folder.
+- **Making a feed:** `node scripts/update-feed.mjs` after `npm run dist` writes `dist/<platform>-<arch>.payload`. Sign it with the offline key (`openssl pkeyutl -sign -rawin -inkey key.pem -in file.payload -out file.sig`) and run the script again with the signature. Upload the feed, the installer and its `.blockmap`, and keep older `.blockmap` files: they say which parts changed. A feed ends after 30 days, so sign it again before that, also without a new version.

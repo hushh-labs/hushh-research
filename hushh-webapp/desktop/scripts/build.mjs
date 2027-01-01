@@ -54,7 +54,7 @@ const shared = {
   bundle: true,
   platform: "node",
   target: "node24",
-  external: ["electron", "koffi"],
+  external: ["electron", "electron-updater", "koffi"],
   outdir: "out",
   define: { UPDATE_KEY: JSON.stringify(key), ONE_SITE: JSON.stringify(oneSite()) },
   logLevel: "warning",

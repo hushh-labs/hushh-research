@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 
 import { release, version, updateKey } from "./scripts/release.mjs";
+import { oneSite } from "./scripts/site.mjs";
 import { assertProductionElectronFuses } from "./src/main/security-policy.mjs";
 
 const electronFuses = {
@@ -83,7 +84,11 @@ if (release) {
   config.appId = "ai.hussh.one.desktop";
   config.productName = "One";
   config.artifactName = "one-${version}-${platform}-${arch}.${ext}";
-  config.extraMetadata = { version, desktopName: "one.desktop", productName: "One" };
+  // Windows and Linux install by this name, and updates are kept under it.
+  config.extraMetadata = { name: "hussh-one", version, desktopName: "one.desktop", productName: "One" };
+  // For app-update.yml, with the Windows publisher that an update must have. Nothing is published.
+  config.publish = { provider: "generic", url: `${oneSite()}/desktop/releases/` };
+  config.mac.target = ["dmg", "zip"];
   config.linux.executableName = "one";
   config.linux.target = ["deb"];
   config.forceCodeSigning = process.platform !== "linux";
