@@ -3,6 +3,7 @@
 
 import type { Page } from "@playwright/test";
 
+import { newWord } from "../harness/one";
 import type { One } from "../harness/one";
 import { ANSWERS, area, expect, test } from "../harness/test";
 
@@ -10,7 +11,7 @@ const list = (page: Page) => page.getByRole("list", { name: /conversation/i });
 
 /** A chat with a word nothing else has, so repeated runs don't find each other's. */
 async function chatAbout(one: One, animal: string) {
-  const word = `${animal}${Date.now()}`;
+  const word = `${animal}${newWord()}`;
   await one.newChat();
   await one.ask(`Tell me about ${word}`);
   return { word, title: `Tell me about ${word}` };

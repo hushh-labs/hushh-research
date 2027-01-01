@@ -142,16 +142,17 @@ describe("the tapped share cannot post past its own warning", () => {
     expect(HUB_SOURCE).toContain("setShareReplacementConfirmOpen(false)");
   });
 
-  it("keeps the share confirmation actions centered without a horizontal divider line", () => {
+  it("keeps the share confirmation actions in a single bar without a horizontal divider line", () => {
     const shareActionsIdx = HUB_SOURCE.indexOf(
-      'className={cn(STICKY_FLOW_ACTION_CLASSNAME, "flex flex-col items-center gap-2")}',
+      'className={cn(SHARE_FLOW_STICKY_ACTION_CLASSNAME, "flex flex-row items-center gap-3")}',
     );
     expect(shareActionsIdx).toBeGreaterThan(-1);
     const actionsBlock = HUB_SOURCE.slice(
       shareActionsIdx,
-      shareActionsIdx + 1200,
+      shareActionsIdx + 1600,
     );
     expect(actionsBlock).toContain('data-voice-control-id="one-location-confirm-share"');
+    expect(actionsBlock).toContain("Cancel");
     expect(actionsBlock).not.toContain("separateSecondary={true}");
     expect(actionsBlock).not.toContain("border-t");
   });

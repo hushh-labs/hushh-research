@@ -1,4 +1,5 @@
 import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
+import { UPDATE_AGENT_FIRST } from "@/lib/trusted-device/desktop-platform";
 
 const CONNECTION_FAILURES = new Map([
   ["HUB_SIGNATURE_INVALID", "Your pod connection could not be verified."],
@@ -19,6 +20,9 @@ const CONNECTION_FAILURES = new Map([
 
 /** Only locally authored labels and references may reach the owner-facing toast. */
 export function puppyAccessError(error: unknown, enabling: boolean): string {
+  if (error instanceof Error && error.message === "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM") {
+    return UPDATE_AGENT_FIRST;
+  }
   if (error instanceof OwnerPodError) {
     const code = error.code.split(":")[0] ?? "";
     const label = CONNECTION_FAILURES.get(code);

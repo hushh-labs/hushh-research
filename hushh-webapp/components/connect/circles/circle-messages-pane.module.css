@@ -20,9 +20,9 @@
   .listHeader a:hover, .back:hover { opacity: .8; }
   .row:hover .rowText strong { color: var(--chat-accent); }
 }
-.row { min-height: var(--messages-row-size); display: flex; align-items: center; gap: var(--messages-row-gap); padding: var(--messages-row-inset-block) var(--messages-row-inset-inline); margin-inline: var(--messages-list-inset); width: calc(100% - 2 * var(--messages-list-inset)); border-radius: var(--messages-row-radius); text-align: left; contain: layout style; }
+.row { min-height: var(--messages-row-size); display: flex; align-items: center; gap: var(--messages-row-gap); padding: var(--messages-row-inset-block) var(--messages-row-inset-inline); margin-inline: var(--messages-list-inset); width: calc(100% - 2 * var(--messages-list-inset)); border: 0; border-radius: var(--messages-row-radius); box-shadow: none; text-align: left; contain: layout style; }
 .row:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: -2px; }
-.row[data-selected] { background: color-mix(in oklab, var(--chat-row-active) 55%, transparent); box-shadow: inset 3px 0 0 var(--chat-accent); }
+.row[data-selected] { background: var(--chat-row-active); border: 0; box-shadow: none; }
 .row[data-selected] .rowText strong { color: var(--chat-accent-ink, var(--chat-accent)); font-weight: 600; }
 .groupAvatar { position: relative; width: var(--messages-list-avatar-size); height: var(--messages-list-avatar-size); flex: none; display: grid; place-items: center; }
 .headerAvatar { width: var(--messages-header-avatar-size); height: var(--messages-header-avatar-size); }
@@ -32,7 +32,23 @@
 .rowText strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--chat-text); font-size: 14px; line-height: 21px; font-weight: 600; }
 .rowText > span { color: var(--chat-muted); font-size: 12px; line-height: 18px; font-weight: 400; }
 .row > svg { color: var(--chat-muted); }
-.thread { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.thread { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.thread[data-thread-open="true"]::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg width='180' height='180' viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%237a7d88' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 24h22a6 6 0 0 1 6 6v10a6 6 0 0 1-6 6H30l-8 6v-6h0a6 6 0 0 1-6-6V30a6 6 0 0 1 6-6z'/%3E%3Ccircle cx='98' cy='28' r='11'/%3E%3Cpath d='M145 18l16 8-16 8 4-8-4-8z'/%3E%3Crect x='18' y='88' width='22' height='16' rx='3'/%3E%3Cpath d='M86 84l8-8a6 6 0 0 1 8.5 8.5l-10 10a4 4 0 0 1-5.6-5.6l8-8'/%3E%3Cpath d='M142 82a9 9 0 0 1 18 0c0 7-9 15-9 15s-9-8-9-15z'/%3E%3Crect x='24' y='140' width='24' height='16' rx='3'/%3E%3Cpath d='M92 140h14l6 6v14H92z'/%3E%3C/g%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 220px 220px;
+}
+:global(.dark) .thread[data-thread-open="true"]::before {
+  opacity: 0.028;
+  background-image: url("data:image/svg+xml,%3Csvg width='180' height='180' viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23f5f7fb' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 24h22a6 6 0 0 1 6 6v10a6 6 0 0 1-6 6H30l-8 6v-6h0a6 6 0 0 1-6-6V30a6 6 0 0 1 6-6z'/%3E%3Ccircle cx='98' cy='28' r='11'/%3E%3Cpath d='M145 18l16 8-16 8 4-8-4-8z'/%3E%3Crect x='18' y='88' width='22' height='16' rx='3'/%3E%3Cpath d='M86 84l8-8a6 6 0 0 1 8.5 8.5l-10 10a4 4 0 0 1-5.6-5.6l8-8'/%3E%3Cpath d='M142 82a9 9 0 0 1 18 0c0 7-9 15-9 15s-9-8-9-15z'/%3E%3Crect x='24' y='140' width='24' height='16' rx='3'/%3E%3Cpath d='M92 140h14l6 6v14H92z'/%3E%3C/g%3E%3C/svg%3E");
+}
+.thread > * { position: relative; z-index: 1; }
 
 .thread > :global([data-one-chat-surface]) { min-height: 0; flex: 1; }
 .back { display: none; }

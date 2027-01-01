@@ -24,6 +24,7 @@ ROLE_APP = "app"
 DEVICE_PLATFORMS: frozenset[str] = frozenset({"macos", "windows", "linux"})
 CROSS_PLATFORM_DESKTOP_PLATFORMS: frozenset[str] = frozenset({"windows", "linux"})
 POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS = "desktop_device_platforms_v1"
+POD_CAPABILITY_KEYS: frozenset[str] = frozenset({POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS})
 ROLE_BY_PLATFORM: dict[str, str] = {
     "macos": ROLE_DEVICE,
     "windows": ROLE_DEVICE,
@@ -83,12 +84,25 @@ def role_for_platform(platform: str) -> Optional[str]:
     return ROLE_BY_PLATFORM.get(_clean(platform).lower())
 
 
+def sanitize_pod_capabilities(raw: Any) -> dict[str, bool] | None:
+    """Return allowlisted boolean pod capabilities, or None when absent or invalid."""
+    if not isinstance(raw, Mapping):
+        return None
+    sanitized = {
+        key: value
+        for key, value in raw.items()
+        if key in POD_CAPABILITY_KEYS and isinstance(value, bool)
+    }
+    return sanitized or None
+
+
 def pod_supports_device_platform(row: Mapping[str, Any], platform: str) -> bool:
     """Gate Hub device-binding issuance by destination Pod verifier support.
 
     Every deployed Pod already accepts ``macos``. ``windows`` and ``linux``
     bindings require the destination Pod row to explicitly attest
-    ``desktop_device_platforms_v1`` under ``backend_metadata.podCapabilities``
+    ``desktop_device_platforms_v1`` in its last heartbeat
+    (``backend_metadata.observed.podCapabilities``)
     so unupgraded Pods never receive bindings they would refuse as
     ``forged_role``.
     """
@@ -100,12 +114,12 @@ def pod_supports_device_platform(row: Mapping[str, Any], platform: str) -> bool:
     metadata = row.get("backend_metadata")
     if not isinstance(metadata, Mapping):
         return False
-    capabilities = metadata.get("podCapabilities")
-    if isinstance(capabilities, Mapping):
-        return capabilities.get(POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS) is True
-    if isinstance(capabilities, (list, tuple, set, frozenset)):
-        return POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS in capabilities
-    return False
+    observed = metadata.get("observed")
+    capabilities = observed.get("podCapabilities") if isinstance(observed, Mapping) else None
+    return (
+        isinstance(capabilities, Mapping)
+        and capabilities.get(POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS) is True
+    )
 
 
 # -- the binding ----------------------------------------------------------------------

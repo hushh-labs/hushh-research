@@ -7,6 +7,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { AdvisorReviewService } from "@/lib/advisor-review/service";
 import type { AdvisorBilling, AdvisorReview, AdvisorSandboxPayout } from "@/lib/advisor-review/contract";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
+import { leaveForProvider } from "@/lib/desktop/provider-return";
 import { documentPayoutLinkUrl } from "@/lib/services/document-payout-links";
 import styles from "./advisor-review.module.css";
 
@@ -72,7 +73,7 @@ export function AdvisorPlanPanel({
       throw new Error("The test billing link could not be verified.");
     }
     const url = documentPayoutLinkUrl(result.url, "onboarding");
-    if (context.isCurrent()) window.location.assign(url);
+    if (context.isCurrent()) await leaveForProvider(url, `/ria/clients?advisorReview=${review.id}`);
   });
   const refreshPayout = () => run(async () => {
     const value = await AdvisorReviewService.sandboxPayout(context, review.id);
@@ -108,7 +109,7 @@ export function AdvisorPlanPanel({
       if (result.mode !== "test" || url.protocol !== "https:" || url.hostname !== "checkout.stripe.com" ||
         url.username || url.password || url.port)
         throw new Error("The secure checkout link could not be verified.");
-      if (context.isCurrent()) window.location.assign(url.href);
+      if (context.isCurrent()) await leaveForProvider(url.href, `/one/finance/portfolio/analysis?advisorReview=${review.id}`);
     });
   return (
     <div className={styles.stack}>

@@ -217,7 +217,84 @@ def test_location_recipient_page_reuses_authority_and_bounds_5000_shape():
     assert "profile.public_person_ref" in sql
     assert "LEFT JOIN actor_profiles profile ON profile.user_id = page_rows.user_id" in sql
     assert sql.index("OFFSET :offset") < sql.index("LEFT JOIN actor_profiles profile")
-    assert "ORDER BY match_rank, normalized_name, user_id" in sql
+    assert "ORDER BY match_rank, readiness_rank, name_rank, normalized_name, user_id" in sql
+
+
+def test_location_recipient_page_hydrates_missing_names_from_directory_auth_profiles():
+    service = OneLocationAgentService.__new__(OneLocationAgentService)
+
+    def execute_many(sql, params):
+        if "SELECT user_id FROM eligible" in sql:
+            return [{"user_id": "phone-first"}, {"user_id": "named-ready"}]
+        return [
+            {
+                "user_id": "named-ready",
+                "display_name": "Divya Rajendran",
+                "phone_number": "+919876500001",
+                "phone_verified": True,
+                "key_id": "key-divya",
+                "public_key_jwk": '{"kty":"EC"}',
+                "total_count": 2,
+            },
+            {
+                "user_id": "phone-first",
+                "display_name": None,
+                "email": None,
+                "phone_number": "+919876544854",
+                "phone_verified": True,
+                "key_id": None,
+                "public_key_jwk": None,
+                "total_count": 2,
+            },
+        ]
+
+    service._execute_many = execute_many
+    service._live_location_account_ids_cached = lambda ids: set(ids)
+    service._directory_auth_profiles = lambda ids: (
+        {"phone-first": {"display_name": "Aarav Sharma", "photo_url": "https://cdn.test/aarav.jpg"}}
+        if "phone-first" in ids
+        else {}
+    )
+    service._apply_kai_circle_recommendations = lambda **kw: kw["recipients"]
+
+    result = service.list_verified_recipients_page(owner_user_id="viewer")
+    assert [item["displayName"] for item in result["items"]] == [
+        "Divya Rajendran",
+        "Aarav Sharma",
+    ]
+    assert result["items"][1]["photoUrl"] == "https://cdn.test/aarav.jpg"
+
+
+def test_location_recipient_page_degrades_gracefully_when_profile_hydration_unavailable():
+    service = OneLocationAgentService.__new__(OneLocationAgentService)
+
+    def execute_many(sql, params):
+        if "SELECT user_id FROM eligible" in sql:
+            return [{"user_id": "phone-only"}]
+        return [
+            {
+                "user_id": "phone-only",
+                "display_name": None,
+                "email": None,
+                "phone_number": "+919876544854",
+                "phone_verified": True,
+                "key_id": None,
+                "public_key_jwk": None,
+                "total_count": 1,
+            }
+        ]
+
+    def fail_profiles(_ids):
+        raise RuntimeError("firebase unavailable")
+
+    service._execute_many = execute_many
+    service._live_location_account_ids_cached = lambda ids: set(ids)
+    service._directory_auth_profiles = fail_profiles
+    service._apply_kai_circle_recommendations = lambda **kw: kw["recipients"]
+
+    result = service.list_verified_recipients_page(owner_user_id="viewer")
+    assert len(result["items"]) == 1
+    assert result["items"][0]["maskedPhone"].endswith("4854")
 
 
 def test_location_recipient_route_preserves_no_param_legacy_and_adds_page_mode():

@@ -6,7 +6,7 @@ import {
 import { ApiService } from "@/lib/services/api-service";
 import { calendarError, scheduleRead } from "@/lib/services/google-calendar-transport";
 import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
-import { uncheckedAccountNames } from "./calendar-invitation-model";
+import { civilDate, uncheckedAccountNames } from "./calendar-invitation-model";
 import type { InvitationAccountRead, InvitationCheck, InvitationClash, InvitationDayOpenings, InvitationHold } from "./calendar-invitation-model";
 import type { InvitationDayColumn, InvitationDayView, NamedMeeting } from "./calendar-invitation-day";
 import type { ScheduleInterval } from "./calendar-schedule-model";
@@ -36,6 +36,27 @@ type PrivateInvitationsResponse = Omit<CalendarInvitationsResponse, "events" | "
 export const PRIVATE_CALENDAR_ID = "";
 
 export const invitationAccountField = (accountId?: string) => accountId && accountId !== "default" ? { account_id: accountId } : {};
+
+/**
+ * A private agent knows an invitation by an id it only remembers for a few minutes, and a restart
+ * clears it. An agent that forgot one refuses the call before it changes anything. Reading the
+ * invitation's own day reminds it, so the call is tried once more.
+ */
+export async function rememberedInvitation<T>(params: Omit<ReadAuth, "firebaseIdToken"> & { event: CalendarInvitation; timeZone: string; accountId?: string }, call: () => Promise<T>): Promise<T> {
+  const forgotten = (failure: unknown) => failure instanceof GoogleCalendarError && failure.status === 404 && failure.reasonCode === "calendar_event_not_found";
+  try { return await call(); }
+  catch (failure) {
+    const { start } = params.event, instant = Date.parse(start?.dateTime ?? "");
+    const date = start?.date ?? (Number.isFinite(instant) ? civilDate(instant, params.timeZone) : null);
+    if (!forgotten(failure) || !date) throw failure;
+    await privateScheduleRead("calendar/schedule/today", { date, time_zone: params.timeZone, ...invitationAccountField(params.accountId) }, params);
+    try { return await call(); }
+    catch (again) {
+      if (!forgotten(again)) throw again;
+      throw new GoogleCalendarError("This invitation couldn’t be found on your calendar, so nothing was changed. Refresh and try again.", "calendar_event_not_found", 404);
+    }
+  }
+}
 
 export async function readInvitations(
   params: ReadAuth & Partial<InvitationWindow> & {
@@ -141,7 +162,7 @@ export async function readInvitationDayView(params: ReadAuth & InvitationWindow 
 }): Promise<InvitationDayView> {
   const { event, date } = params;
   const result = params.custody === "private"
-    ? await privateScheduleRead<DayViewResponse>("calendar/invitations/day-view", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, date, ...invitationAccountField(params.accountId) }, params)
+    ? await rememberedInvitation(params, () => privateScheduleRead<DayViewResponse>("calendar/invitations/day-view", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, date, ...invitationAccountField(params.accountId) }, params))
     : await scheduleRead<DayViewResponse>("invitations/day-view", {
       event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone, date,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
@@ -176,7 +197,7 @@ export async function readInvitationOpenings(params: ReadAuth & InvitationWindow
 }): Promise<InvitationDayOpenings> {
   const { event, date } = params;
   const result = params.custody === "private"
-    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, opening_date: date, ...invitationAccountField(params.accountId) }, params)
+    ? await rememberedInvitation(params, () => privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, opening_date: date, ...invitationAccountField(params.accountId) }, params))
     : await scheduleRead<DecisionResponse>("invitations/decision", {
       event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone, opening_date: date,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
@@ -201,7 +222,7 @@ export async function readInvitationCheck(params: ReadAuth & InvitationWindow & 
 }): Promise<InvitationCheck> {
   const { event } = params;
   const result = params.custody === "private"
-    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, ...invitationAccountField(params.accountId) }, params)
+    ? await rememberedInvitation(params, () => privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, ...invitationAccountField(params.accountId) }, params))
     : await scheduleRead<DecisionResponse>("invitations/decision", {
       event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),

@@ -22,7 +22,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -37,6 +37,11 @@ from hushh_mcp.services.developer_oauth_service import (
     OAuthValidationError,
     append_oauth_parameters,
     normalize_redirect_uri,
+)
+from hushh_mcp.services.pod_binding_contract import (
+    CROSS_PLATFORM_DESKTOP_PLATFORMS,
+    DEVICE_PLATFORMS,
+    pod_supports_device_platform,
 )
 
 _AUTHORIZATION_TTL_MS = 5 * 60 * 1000
@@ -743,6 +748,7 @@ class TrustedDeviceService:
         platform: str,
         state: str,
         replaces_device_id: str | None = None,
+        pod_row: Mapping[str, Any] | None = None,
     ) -> DeviceAuthorization:
         if not _PKCE_RE.fullmatch(code_challenge):
             raise TrustedDeviceError(
@@ -757,11 +763,24 @@ class TrustedDeviceService:
             raise TrustedDeviceError(
                 "TRUSTED_DEVICE_INVALID_NAME", "A valid device name is required."
             )
-        if clean_platform != "macos":
+        if clean_platform not in DEVICE_PLATFORMS:
             raise TrustedDeviceError(
                 "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM",
-                "The trusted-device MVP currently supports macOS only.",
+                "Trusted desktop pairing supports macOS, Windows, and Linux only.",
             )
+        if clean_platform in CROSS_PLATFORM_DESKTOP_PLATFORMS:
+            if pod_row is None:
+                raise TrustedDeviceError(
+                    "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM",
+                    "Set up an updated private agent before pairing a Windows or Linux computer.",
+                    status_code=409,
+                )
+            if not pod_supports_device_platform(pod_row, clean_platform):
+                raise TrustedDeviceError(
+                    "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM",
+                    "Update your private agent before pairing a Windows or Linux computer.",
+                    status_code=409,
+                )
         previous_device_id = str(replaces_device_id or "").strip() or None
         if previous_device_id and not _DEVICE_ID_RE.fullmatch(previous_device_id):
             raise TrustedDeviceError(

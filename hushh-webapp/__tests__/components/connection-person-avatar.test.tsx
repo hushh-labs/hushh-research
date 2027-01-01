@@ -159,4 +159,22 @@ describe("canonical person avatar", () => {
     expect(connectionAvatarInitials("Manish Kumar Gupta")).toBe("MG");
     expect(connectionAvatarInitials("Elena Vance, CFA")).toBe("EV");
   });
+
+  it("never renders masked phone asterisks as initials and falls back to a person icon", () => {
+    expect(connectionAvatarInitials("********4854")).toBe("?");
+    expect(connectionAvatarInitials("98******10")).toBe("?");
+    expect(connectionAvatarInitials("•••• 4854")).toBe("?");
+
+    const { container } = render(
+      <ConnectionPersonAvatar label="********4854" size="list" />,
+    );
+    expect(container.textContent).not.toContain("**");
+    expect(container.querySelector('[data-slot="avatar-fallback"] svg')).toBeTruthy();
+
+    const { container: genericContainer } = render(
+      <ConnectionPersonAvatar label="One member" size="list" />,
+    );
+    expect(genericContainer.textContent).not.toContain("OM");
+    expect(genericContainer.querySelector('[data-slot="avatar-fallback"] svg')).toBeTruthy();
+  });
 });

@@ -46,7 +46,10 @@ export async function readAttachment(file: File, room: number): Promise<LocalAtt
     throw new Error(`${file.name} couldn't be read. It may be damaged or have a password.`);
   }))?.trim();
   if (words === undefined) throw new Error(`One can't read ${file.name} on this computer yet.`);
-  if (!words) throw new Error(`${file.name} has no text to read. It may be a scan.`);
+  if (!words)
+    throw new Error(
+      /\.pdf$/i.test(file.name) ? `${file.name} has no text to read. It may be a scan.` : `${file.name} is empty.`,
+    );
   return { name: file.name, text: words.slice(0, room), cut: words.length > room };
 }
 

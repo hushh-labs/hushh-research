@@ -74,6 +74,7 @@ from api.routes.one.pod_capabilities import ai_selection_advert, connectors_adve
 from api.routes.one.pod_identity_auth import verify_pod_request
 from hushh_mcp.runtime_settings import personal_agent_enabled
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+from hushh_mcp.services.pod_binding_contract import sanitize_pod_capabilities
 from hushh_mcp.services.pod_external_ingress_admission import admit_external_ingress_if_due
 
 logger = logging.getLogger(__name__)
@@ -307,6 +308,9 @@ async def _read_self_report(request: Request) -> Optional[dict]:
     connectors = connectors_advert(payload.get("connectors"))
     if connectors is not None:
         report["connectors"] = connectors
+    pod_capabilities = sanitize_pod_capabilities(payload.get("podCapabilities"))
+    if pod_capabilities is not None:
+        report["podCapabilities"] = pod_capabilities
     return report or None
 
 

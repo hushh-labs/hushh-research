@@ -124,6 +124,7 @@ def test_all_14_morphy_one_a2ui_builders_pass_strict_catalog_validation() -> Non
             account_email="kushal@hushh.ai",
             mode="reply",
             draft_id="draft_01",
+            proposal_id="gmod_DraftReviewFixture_0123456789",
         ),
         build_sensitive_code_surface(secret_ref=sample_otp_handle),
         build_calendar_proposal_surface(
@@ -1129,3 +1130,164 @@ def test_sensitive_code_reveal_otp_card_always_emits_without_matched_mail_spam()
         assert surface["dataModel"]["surfaceKind"] == "sensitive_code"
         otp_field = next(c for c in surface["components"] if c.get("component") == "OtpField")
         assert otp_field["secretRef"] == "one_secret_ref:otp_123"
+
+
+def test_mail_draft_review_surface_rejects_empty_placeholder_and_unsealed_drafts() -> None:
+    """Never emit empty static Review email draft cards or unsealed mail.review_send surfaces."""
+    valid_pid = "gmod_SealedMailProposal_1234567890"
+
+    # Reject missing/placeholder recipient
+    for bad_to in ("", "   ", "Recipient", "(No recipient)", "Alex without email"):
+        with pytest.raises(ValueError, match="recipient"):
+            build_mail_draft_review_surface(
+                to_Summary=bad_to,
+                subject="Q4 Sync",
+                body_preview="Ready to share.",
+                proposal_id=valid_pid,
+            )
+
+    # Reject placeholder "(No subject)" or completely empty subject + body
+    with pytest.raises(ValueError, match="subject"):
+        build_mail_draft_review_surface(
+            to_Summary="alice@example.com",
+            subject="(No subject)",
+            body_preview="Body text",
+            proposal_id=valid_pid,
+        )
+    with pytest.raises(ValueError, match="subject or body"):
+        build_mail_draft_review_surface(
+            to_Summary="alice@example.com",
+            subject="",
+            body_preview="",
+            proposal_id=valid_pid,
+        )
+
+    # Reject missing or non-gmod_ proposal_id
+    for bad_pid in (None, "", "draft_01", "gcal_1234567890abcdef"):
+        with pytest.raises(ValueError, match="proposal_id"):
+            build_mail_draft_review_surface(
+                to_Summary="alice@example.com",
+                subject="Q4 Sync",
+                body_preview="Ready to share.",
+                draft_id="draft_01",
+                proposal_id=bad_pid,
+            )
+
+    # Valid server-sealed mail draft card populates dataModel and binds both actions to proposal_id
+    valid = build_mail_draft_review_surface(
+        to_Summary="alice@example.com",
+        subject="Q4 Sync",
+        body_preview="See you Thursday at 2 PM.",
+        account_email="owner@hussh.si",
+        proposal_id=valid_pid,
+    )
+    assert "—" not in json.dumps(valid)
+    dm = valid["createSurface"]["dataModel"]
+    assert dm["surfaceKind"] == "mail_draft"
+    assert dm["proposalId"] == valid_pid
+    assert dm["to"] == "alice@example.com"
+    assert dm["subject"] == "Q4 Sync"
+    assert dm["body"] == "See you Thursday at 2 PM."
+    assert dm["accountEmail"] == "owner@hussh.si"
+    actions = next(
+        c["actions"] for c in valid["createSurface"]["components"] if c["component"] == "ActionRow"
+    )
+    assert [a["intent"] for a in actions] == [
+        f"mail.open_draft:{valid_pid}",
+        f"mail.review_send:{valid_pid}",
+    ]
+
+    # Raw LLM-authored empty/unsealed Review email draft card is rejected by validate_surface_message and send_a2ui_json_to_client
+    ctx = _dummy_tool_context()
+    for bad_surface in (
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "bad_empty_draft",
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "SurfaceCard",
+                        "title": "Review email draft",
+                        "capabilityAccent": "mail",
+                        "children": ["meta", "actions"],
+                    },
+                    {
+                        "id": "meta",
+                        "component": "KeyValueList",
+                        "rows": [
+                            {"label": "To", "value": "Recipient"},
+                            {"label": "Subject", "value": "(No subject)"},
+                        ],
+                    },
+                    {
+                        "id": "actions",
+                        "component": "ActionRow",
+                        "align": "end",
+                        "actions": [
+                            {
+                                "label": "Open composer",
+                                "intent": "mail.open_draft",
+                                "variant": "outline",
+                                "density": "default",
+                            },
+                            {
+                                "label": "Review and send",
+                                "intent": "mail.review_send",
+                                "variant": "primary",
+                                "density": "default",
+                            },
+                        ],
+                    },
+                ],
+                "dataModel": {"surfaceKind": "mail_draft"},
+            },
+        },
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "bad_unsealed_draft",
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "SurfaceCard",
+                        "title": "Review email draft",
+                        "capabilityAccent": "mail",
+                        "children": ["meta", "actions"],
+                    },
+                    {
+                        "id": "meta",
+                        "component": "KeyValueList",
+                        "rows": [
+                            {"label": "To", "value": "alice@example.com"},
+                            {"label": "Subject", "value": "Hello"},
+                        ],
+                    },
+                    {
+                        "id": "actions",
+                        "component": "ActionRow",
+                        "align": "end",
+                        "actions": [
+                            {
+                                "label": "Review and send",
+                                "intent": "mail.review_send:draft_01",
+                                "variant": "primary",
+                                "density": "default",
+                            },
+                        ],
+                    },
+                ],
+                "dataModel": {
+                    "surfaceKind": "mail_draft",
+                    "to": "alice@example.com",
+                    "subject": "Hello",
+                },
+            },
+        },
+    ):
+        with pytest.raises(ValueError):
+            validate_surface_message(bad_surface)
+        res = send_a2ui_json_to_client(ctx, a2ui_json=bad_surface)
+        assert res["status"] == "invalid_a2ui_surface"

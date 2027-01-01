@@ -5,6 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
+import { leaveForProvider } from "@/lib/desktop/provider-return";
 import { bootstrapCurrentUserMarketplaceRecipientKey, canReceiveWithMarketplaceKey } from "@/lib/one-marketplace/key-bootstrap";
 import { AnswerRequestService, type AnswerRequestState } from "@/lib/services/answer-request-service";
 import { AuthService } from "@/lib/services/auth-service";
@@ -100,7 +101,7 @@ export function useAnswerRequestReceiving({ state, requestId, run, coverageVerif
     if (!ready || fresh.requesterKeyReady === false)
       throw new Error("This device cannot receive the prepared answer. Open this question on the device that sent it before paying.");
     const url = await AnswerRequestService.checkout(token, requestId);
-    if (current()) window.location.assign(url);
+    if (current()) await leaveForProvider(url, `/one/feed?answerPaymentRequestId=${requestId}`);
   });
   const setupReceiving = () => {
     if (!isVaultUnlocked || !vaultOwnerToken) { onUnlock(); return; }

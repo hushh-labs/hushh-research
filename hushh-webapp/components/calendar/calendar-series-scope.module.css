@@ -1,0 +1,10 @@
+.group { display: grid; gap: 4px; min-width: 0; }
+.options { display: grid; grid-auto-flow: column; gap: 6px; }
+.option {
+  min-height: 44px; padding: 4px 6px; border: 1px solid var(--md-line, var(--border, #e6eaf0)); border-radius: 12px;
+  background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 18px; font-weight: 600; cursor: pointer;
+}
+.option[aria-checked="true"] { border-color: var(--app-accent, #1e5fd8); background: color-mix(in srgb, var(--app-accent, #1e5fd8) 12%, transparent); }
+.option:focus-visible { outline: 2px solid var(--app-accent, #1e5fd8); outline-offset: 2px; }
+.option:disabled { opacity: .5; cursor: default; }
+.hint { margin: 0; font-size: 12px; line-height: 18px; opacity: .72; }

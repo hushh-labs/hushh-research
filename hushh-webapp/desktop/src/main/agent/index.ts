@@ -20,6 +20,9 @@ const CALLS: Exclude<AgentCall, "engine:stop" | "vault:back-up" | "vault:restore
   "vault:unlock",
   "vault:recover",
   "vault:last-backup",
+  "vault:needs-recovery-key",
+  "vault:renew-recovery-key",
+  "vault:confirm-recovery-key",
   "agent:list-chats",
   "agent:open-chat",
   "agent:rename-chat",
@@ -32,6 +35,8 @@ const CALLS: Exclude<AgentCall, "engine:stop" | "vault:back-up" | "vault:restore
   "agent:rate-reply",
   "agent:stop",
   "agent:card-action",
+  "agent:list-drafts",
+  "agent:save-draft",
   "agent:list-files",
   "agent:save-file",
   "agent:list-plans",
@@ -63,6 +68,7 @@ const NOTICES: Partial<Record<LocalNotice, string>> = {
 export function addAgent(desktop: Desktop, models: LocalModels) {
   const folder = path.join(app.getPath("userData"), "vault");
   let running: UtilityProcess | null = null;
+  let server: number | null = null;
   let locking: Promise<void> | null = null;
   let lastId = 0;
   const vault = { unlocked: false };
@@ -78,6 +84,7 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
     );
     agent.on("message", (message: FromAgent) => {
       if ("engine" in message) return models.setEngine(message.engine);
+      if ("server" in message) return (server = message.server);
       if ("event" in message) {
         if (message.event === "vault:state") vault.unlocked = message.message === "unlocked";
         if (message.event === "agent:notice") notify(message.message);
@@ -90,6 +97,7 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
     });
     agent.on("exit", () => {
       running = null;
+      server = null;
       vault.unlocked = false;
       for (const call of waiting.values()) call.reject(new Error("AGENT_STOPPED"));
       waiting.clear();
@@ -124,6 +132,17 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
     });
   }
 
+  /** The model server goes first: left to end by itself, it crashes on a Mac. */
+  function end(agent: UtilityProcess) {
+    try {
+      if (server) process.kill(server, "SIGKILL");
+    } catch {
+      // It has already ended.
+    }
+    server = null;
+    agent.kill();
+  }
+
   function lock() {
     const agent = running;
     if (!agent) return locking ?? Promise.resolve();
@@ -131,7 +150,7 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
       const ended = new Promise((resolve) => agent.once("exit", resolve));
       const late = new Promise((resolve) => setTimeout(resolve, LOCK_LIMIT));
       await Promise.race([send(agent, "vault:lock", []).catch(() => {}), late]);
-      agent.kill();
+      end(agent);
       await ended;
       locking = null;
     })();
@@ -156,6 +175,6 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
       if (contents === desktop.window?.webContents) void lock();
     }),
   );
-  desktop.onQuit(() => running?.kill());
+  desktop.onQuit(() => running && end(running));
   return vault;
 }

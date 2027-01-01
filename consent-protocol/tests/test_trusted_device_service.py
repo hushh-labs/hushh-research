@@ -423,3 +423,86 @@ def test_self_enroll_is_idempotent_by_public_key_and_caps_active_web_sessions(
         store.get_active_device(user_id="user-1", device_id="tdv_macos_linked_device_12345678")
         is not None
     )
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_windows_and_linux_authorization_requires_pod_capability(platform: str) -> None:
+    store = MemoryStore()
+    service = TrustedDeviceService(store)
+    _private_key, public_key = _keypair()
+    _verifier, challenge = _pkce()
+
+    # No pod row -> fails closed with actionable update/setup error.
+    with pytest.raises(TrustedDeviceError, match="private agent") as missing_exc:
+        service.create_authorization(
+            user_id="user-1",
+            redirect_uri="http://127.0.0.1:43119/callback",
+            code_challenge=challenge,
+            device_public_key=public_key,
+            device_name=f"Owner's {platform}",
+            platform=platform,
+            state="s" * 32,
+            pod_row=None,
+        )
+    assert missing_exc.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
+    assert missing_exc.value.status_code == 409
+
+    # Legacy pod without desktop_device_platforms_v1 -> fails closed with update-first error.
+    legacy_row = {"hushh_id": "ha1_legacy", "backend_metadata": {}}
+    with pytest.raises(TrustedDeviceError, match="Update your private agent") as legacy_exc:
+        service.create_authorization(
+            user_id="user-1",
+            redirect_uri="http://127.0.0.1:43119/callback",
+            code_challenge=challenge,
+            device_public_key=public_key,
+            device_name=f"Owner's {platform}",
+            platform=platform,
+            state="s" * 32,
+            pod_row=legacy_row,
+        )
+    assert legacy_exc.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
+    assert legacy_exc.value.status_code == 409
+
+    # Spoofed string capability -> fails closed.
+    spoofed_row = {
+        "hushh_id": "ha1_spoofed",
+        "backend_metadata": {
+            "observed": {"podCapabilities": {"desktop_device_platforms_v1": "true"}}
+        },
+    }
+    with pytest.raises(TrustedDeviceError, match="Update your private agent"):
+        service.create_authorization(
+            user_id="user-1",
+            redirect_uri="http://127.0.0.1:43119/callback",
+            code_challenge=challenge,
+            device_public_key=public_key,
+            device_name=f"Owner's {platform}",
+            platform=platform,
+            state="s" * 32,
+            pod_row=spoofed_row,
+        )
+
+    # Upgraded pod advertising desktop_device_platforms_v1 -> allowed.
+    upgraded_row = {
+        "hushh_id": "ha1_upgraded",
+        "backend_metadata": {
+            "observed": {"podCapabilities": {"desktop_device_platforms_v1": True}}
+        },
+    }
+    auth = service.create_authorization(
+        user_id="user-1",
+        redirect_uri="http://127.0.0.1:43119/callback",
+        code_challenge=challenge,
+        device_public_key=public_key,
+        device_name=f"Owner's {platform}",
+        platform=platform,
+        state="s" * 32,
+        pod_row=upgraded_row,
+    )
+    assert auth.device_id.startswith("tdv_")
+    stored = next(
+        row
+        for row in store.authorizations.values()
+        if row["authorization_id"] == auth.authorization_id
+    )
+    assert stored["platform"] == platform

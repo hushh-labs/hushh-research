@@ -31,7 +31,12 @@ function describe(model: LocalModel, { graphics, memoryBytes, freeDiskBytes }: L
   }
   if (runsHere(model) && model.speed === "slow") lines.push("Answers slowly on this computer.");
   if (runsHere(model) && model.closeApps) lines.push("Close some apps first to free up memory.");
-  if (model.fit === "too_large") lines.push(`Too large here. It needs ${memory(model.needsMemoryBytes)}.`);
+  if (model.fit === "too_large") {
+    const needs = memory(model.needsMemoryBytes);
+    // Rounded, both can be the same number.
+    const close = needs === memory(memoryBytes);
+    lines.push(`Too large here. It needs ${close ? "a little more memory than this computer has" : needs}.`);
+  }
   if (model.fit === "no_disk_space") lines.push(`Free up ${modelSize(missingSpace(model, freeDiskBytes))} to download it.`);
   if (!model.tested) lines.push("Not fully tested with One yet.");
   return { id: model.id, name: model.displayName, lines, blocked: !runsHere(model) };

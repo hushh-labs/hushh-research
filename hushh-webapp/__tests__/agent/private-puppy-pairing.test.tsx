@@ -227,7 +227,7 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
     await waitFor(() => expect(mocks.refreshPuppyLink).toHaveBeenCalledTimes(1));
     expect(
       await screen.findByText(
-        "No linked Mac found yet. Run /hussh-one connect dev in Hermes on your Mac first, signed in with this account.",
+        "No linked computer found yet. Run /hussh-one connect dev in Hermes on your computer first, signed in with this account.",
       ),
     ).toBeInTheDocument();
   });
@@ -305,7 +305,7 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
 
     expect(
       screen.queryByText(
-        "No linked Mac found yet. Run /hussh-one connect dev in Hermes on your Mac first, signed in with this account.",
+        "No linked computer found yet. Run /hussh-one connect dev in Hermes on your computer first, signed in with this account.",
       ),
     ).not.toBeInTheDocument();
   });

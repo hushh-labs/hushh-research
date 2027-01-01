@@ -9,4 +9,5 @@
 .send:disabled { opacity: .5; }
 .sent { margin: 0; font-size: 14px; font-weight: 600; color: var(--md-emerald, #059669); }
 .error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 12px; line-height: 18px; color: var(--app-destructive, #b3261e); }
+.dates { padding-bottom: 8px; }
 .link { min-height: 44px; border: 0; background: transparent; color: var(--app-accent, #1e5fd8); font-size: 14px; font-weight: 600; }

@@ -28,6 +28,8 @@ export interface LocalEngineOptions {
   /** Where llama-server is. */
   engineDir: string;
   onStatus?: (status: LocalEngineStatus) => void;
+  /** The running server's process, or null once it has ended. */
+  onServer?: (pid: number | null) => void;
 }
 
 interface Running {
@@ -77,7 +79,8 @@ export class LocalEngine implements LocalInferenceEngine {
       let answered = false;
       try {
         for await (const chunk of this.ask(used.server, model, request, signal)) {
-          answered = true;
+          // An empty chunk only says that the model is still reading.
+          answered ||= Object.keys(chunk).length > 0;
           yield chunk;
         }
         return;
@@ -140,6 +143,7 @@ export class LocalEngine implements LocalInferenceEngine {
         reasoning_effort: reasoningEffort,
         reasoning_budget_tokens: THINKING_TOKENS,
         stream: true,
+        return_progress: true,
       },
       signal,
     );
@@ -213,7 +217,9 @@ export class LocalEngine implements LocalInferenceEngine {
       () => this.running === running && this.tell("ready"),
       () => {},
     );
+    this.options.onServer?.(server.pid);
     void server.closed.then(() => {
+      if (!this.running || this.running === running) this.options.onServer?.(null);
       if (this.running !== running) return;
       this.running = null;
       this.tell("failed");

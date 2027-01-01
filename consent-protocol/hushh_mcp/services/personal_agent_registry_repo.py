@@ -1393,16 +1393,8 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                   AND (
                       NOT :enabled
                       OR d.platform = 'macos'
-                      OR (
-                          jsonb_typeof(personal_agent_registry.backend_metadata->'podCapabilities') = 'array'
-                          AND personal_agent_registry.backend_metadata->'podCapabilities'
-                              @> jsonb_build_array(CAST(:desktop_platforms_cap AS text))
-                      )
-                      OR (
-                          jsonb_typeof(personal_agent_registry.backend_metadata->'podCapabilities') = 'object'
-                          AND personal_agent_registry.backend_metadata->'podCapabilities'->:desktop_platforms_cap
-                              = 'true'::jsonb
-                      )
+                      OR personal_agent_registry.backend_metadata->'observed'->'podCapabilities'
+                          ->:desktop_platforms_cap = 'true'::jsonb
                   ))
               AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
                 OR (deployment_target = 'ace' AND backend = 'ace'

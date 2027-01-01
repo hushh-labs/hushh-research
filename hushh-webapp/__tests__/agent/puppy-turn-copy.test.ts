@@ -95,6 +95,14 @@ describe("Puppy turn copy", () => {
     expect(puppyCatalogMessage("waking", "your Mac", false)).toBe("Waking your agent. This can take a minute after a break.");
   });
 
+  it("asks for an agent update first, in a chat and in the model list", () => {
+    const code = "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM";
+    const line = "Update your private agent before using a Windows or Linux computer.";
+    expect(puppyFailureMessage(code, { timedOut: false, cancelled: false })).toBe(line);
+    expect(puppyCatalogMessage(puppyCatalogProblem(new Error(code), false), "your computer", true)).toBe(line);
+    expect(puppyFailureIsRetryable(code, false)).toBe(false);
+  });
+
   it("tells an owner with no local model to choose one, not to pick another", () => {
     const say = (modelChosen: boolean) =>
       puppyFailureMessage("PUPPY_MODEL_UNAVAILABLE", { timedOut: false, cancelled: false, modelChosen }, "your Mac");

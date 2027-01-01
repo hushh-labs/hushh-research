@@ -629,7 +629,7 @@ Sources: [tab registry:79](../../lib/navigation/top-shell-tabs.ts#L79), [tab cha
 
 ### Now inventory and device control
 
-[NowHub:2030](../../components/one-location/redesign/location-redesign-hub.tsx#L2031) renders, in order: live-sharing status if present, otherwise the primary share card; three action cells; nonzero activity rows; Map/Settings list. It has no nearby directory, visit list, trips list or saved-place list inline.
+[NowHub:2030](../../components/one-location/redesign/location-redesign-hub.tsx#L2031) renders, in order: live-sharing status if present, otherwise the primary share card; three action cells; optional sent-pins row when active pin shares exist; Map/Settings list. **Sharing with you** and **Needs review** are intentionally omitted from Now — incoming live shares live on Map and People, and incoming location requests live in People (row **Review** / dialog **Review request**), Feed, and Consent Center (while `action=shared-with-me` and `action=needs-review` remain reachable from People, deep links, notifications, and voice/chat). It has no nearby directory, visit list, trips list or saved-place list inline.
 
 | Row | Fields/guard → copy | Tap/result |
 | --- | --- | --- |
@@ -638,8 +638,7 @@ Sources: [tab registry:79](../../lib/navigation/top-shell-tabs.ts#L79), [tab cha
 | Ask cell | **Ask for location** | Opens `action=ask`; no API call. |
 | Check-in cell | **Check In** | If Nearby build available, push `/one/location/check-in`; otherwise opens ordinary private `action=check-in` flow. These are distinct information audiences. |
 | Emergency cell | **Save My Soul**, **Emergency alert**; accessible **Save My Soul emergency alert** | Opens `action=sos`; sharing/SOS owner. |
-| Incoming shares | `receivedGrants.length > 0` → **Sharing with you**, count; same accessible name | `action=shared-with-me`. |
-| Pending location review | `pendingOwnerRequests.length > 0` → **Needs review**, count; same accessible name | `action=needs-review`. |
+| Sent pins | `(activeOwnerPins?.length ?? 0) > 0` → **Sent pins**, count; same accessible name | `action=active-shares`. |
 | Map | **Map**, accessible **Map** | Push `/one/location/map`. |
 | Settings | **Settings**, accessible **Settings** | Opens in-app `action=settings`, not OS settings. |
 
@@ -1229,7 +1228,8 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Also select {label} as an individual contact; already included through {includedThroughCircle.circle.name} | [L5021](../../components/one-location/redesign/location-redesign-hub.tsx#L5021) |
 | Select {label} for private sharing | [L5022](../../components/one-location/redesign/location-redesign-hub.tsx#L5022) |
 | Included through {includedThroughCircle.circle.name} | [L5052](../../components/one-location/redesign/location-redesign-hub.tsx#L5052), [L5064](../../components/one-location/redesign/location-redesign-hub.tsx#L5064) |
-| Connected · Location receiving unavailable | [L5054](../../components/one-location/redesign/location-redesign-hub.tsx#L5054) |
+| Needs to open One | [location-redesign-hub.tsx](../../components/one-location/redesign/location-redesign-hub.tsx) |
+| Not ready yet | [location-redesign-hub.tsx](../../components/one-location/redesign/location-redesign-hub.tsx) |
 | Circle | [L5068](../../components/one-location/redesign/location-redesign-hub.tsx#L5068) |
 | This person | [L5110](../../components/one-location/redesign/location-redesign-hub.tsx#L5110) |
 | less than a minute more | [L5123](../../components/one-location/redesign/location-redesign-hub.tsx#L5123) |

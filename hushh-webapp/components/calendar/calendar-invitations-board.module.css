@@ -165,6 +165,9 @@
 .form label { color: var(--iv-ink); font-size: var(--one-type-label-size); font-weight: 600; }
 .form :is(input, select, textarea) { width: 100%; min-width: 0; min-height: 44px; padding: 7px 9px; border: 1px solid var(--iv-line); border-radius: 9px; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-size: var(--one-type-input-mobile-floor); }
 .form textarea { resize: vertical; line-height: 1.45; }
+.reasons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.reasons button { min-height: 44px; padding: .5rem; border: 1px solid var(--iv-line); border-radius: 9px; background: transparent; color: var(--iv-ink); font: inherit; font-size: var(--one-type-label-size); font-weight: 600; }
+.reasons button[aria-pressed="true"] { border-color: var(--app-accent); background: color-mix(in srgb, var(--app-accent) 12%, transparent); }
 .hint { margin: 0; color: var(--iv-muted); font-size: var(--one-type-caption-size); line-height: 18px; }
 /* The Schedule's own day control, kept compact above the lists. */
 .dateNav { margin: 0 0 .25rem; }

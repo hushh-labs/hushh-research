@@ -17,7 +17,7 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   GoogleCalendarService: { reviewWorkspaceAttendance: mocks.review, confirmWorkspaceAttendance: mocks.confirmWorkspace, confirmRsvp: mocks.confirmRsvp, releaseHold: mocks.releaseHold, holds: mocks.holds },
 }));
 
-import { draftEmail, mailCannotSend, offerReason, outcomeNotice, ownerFirstName, sendEmailReply, signedBody, withdrawOffer, type EmailPlan, type ReplyContext } from "@/lib/calendar/calendar-invitation-replies";
+import { answerPrivately, draftEmail, mailCannotSend, offerReason, outcomeNotice, ownerFirstName, sendEmailReply, signedBody, withdrawOffer, type EmailPlan, type ReplyContext } from "@/lib/calendar/calendar-invitation-replies";
 import { readInvitationHolds } from "@/lib/calendar/calendar-invitation-reads";
 import { EmailDeliveryError } from "@/lib/services/email-delivery-service";
 import { GoogleCalendarError, type CalendarInvitation } from "@/lib/services/google-calendar-service";
@@ -62,6 +62,29 @@ describe("the owner's signature", () => {
     mocks.review.mockResolvedValue({ review_id: "r1", review_token: "t1", recipient: "maya@example.test", subject: "s", message: "Hi", conflicts: [], unchecked_calendars: [] });
     await draftEmail({ ...ctx("shared"), ownerName: "Sam Rao" }, { reason: "Busy." });
     expect(mocks.review.mock.calls[0]![0]).toMatchObject({ signature: "Sam" });
+  });
+});
+
+describe("a private agent that forgot which invitation an id names", () => {
+  const forgot = () => json({ detail: { code: "CALENDAR_EVENT_NOT_FOUND", reason_code: "calendar_event_not_found" } }, 404);
+
+  it("is reminded by reading the invitation's own day, and answered once more", async () => {
+    mocks.pod.mockResolvedValueOnce(forgot()).mockResolvedValueOnce(json({ ...declined, calendar: "accepted" }));
+    mocks.privateRead.mockResolvedValue({});
+    expect(await answerPrivately(ctx(), { response: "accepted" })).toMatchObject({ calendar: "accepted" });
+    expect(mocks.privateRead.mock.calls.map(([path, body]) => [path, body])).toEqual([["calendar/schedule/today", { date: "2030-10-14", time_zone: "UTC" }]]);
+    expect(mocks.pod.mock.calls[1]).toEqual(mocks.pod.mock.calls[0]);
+  });
+
+  it("tries only once more, says nothing was changed, and never repeats any other failure", async () => {
+    mocks.pod.mockImplementation(async () => forgot());
+    mocks.privateRead.mockResolvedValue({});
+    await expect(answerPrivately(ctx(), { response: "accepted" })).rejects.toThrow(/so nothing was changed/);
+    expect(mocks.pod).toHaveBeenCalledTimes(2);
+    mocks.pod.mockClear();
+    mocks.pod.mockImplementation(async () => json({}, 502));
+    await expect(answerPrivately(ctx(), { response: "accepted" })).rejects.toThrow("Calendar could not save your response.");
+    expect(mocks.pod).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -41,6 +41,7 @@ async function show() {
       onAsk={nothing}
       onAttach={onAttach}
       onFiles={nothing}
+      filesTab="files"
       onTasks={nothing}
       drafts={{}}
       onDrafts={nothing}

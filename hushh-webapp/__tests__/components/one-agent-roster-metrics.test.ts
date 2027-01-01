@@ -133,7 +133,7 @@ describe("One agent roster live indicators", () => {
     ).toBe(false);
   });
 
-  it("dates saved Location counts and only shows the validated owner's outbound shares", () => {
+  it("shows only active outbound share counts for the validated owner without relative timestamps", () => {
     publishValidatedAuthSessionOwner("u-loc-owner");
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     const futureIso = new Date(Date.now() + 3_600_000).toISOString();
@@ -181,7 +181,16 @@ describe("One agent roster live indicators", () => {
       clock.mockReturnValue(Date.now() + 180_000);
       expect(resolveCachedAgentMetrics("u-loc-owner").location).toEqual({
         value: "1",
-        label: "share 3m ago",
+        label: "share",
+      });
+      CacheService.getInstance().set(
+        CACHE_KEYS.ONE_LOCATION_STATE("u-loc-owner"),
+        locationState({ ownerGrants: [] }),
+        60_000,
+      );
+      expect(resolveCachedAgentMetrics("u-loc-owner").location).toEqual({
+        value: "0",
+        label: "shares",
       });
       publishValidatedAuthSessionOwner("other");
       expect(resolveCachedAgentMetrics("u-loc-owner").location).toBeUndefined();
