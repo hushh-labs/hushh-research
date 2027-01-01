@@ -124,7 +124,7 @@ it("opens a native statement picker only for a live owner action message", async
   });
   const props = { streamEvents: [], responseText: "", isStreaming: false, nativeSurfaces };
   const view = render(<AgentTurnStreamPanel {...props} isStreaming nativeFinanceActionMessageId="owner-message" />);
-  expect(screen.queryByTestId("one-thinking-indicator")).not.toBeInTheDocument();
+  expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
   view.rerender(<AgentTurnStreamPanel {...props} />);
   expect(screen.getByText("Portfolio upload offered.")).toBeVisible();
@@ -133,6 +133,218 @@ it("opens a native statement picker only for a live owner action message", async
   expect(await screen.findByRole("button", { name: "Upload your portfolio" })).toBeEnabled();
   view.rerender(<AgentTurnStreamPanel {...props} />);
   expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
+});
+
+it("defers after-placed finance A2UI cards during streaming with a bottom loading placeholder so prose never inserts between blocks", () => {
+  const nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0",
+    createSurface: {
+      catalogId: ONE_A2UI_CATALOG,
+      surfaceId: "finance-card-1",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Portfolio summary", children: ["body"] },
+        { id: "body", component: "TextBlock", text: "Total value $100,000" },
+      ],
+    },
+  });
+  const financeStep = agentToolEventToVisibleStreamEvent(
+    "result",
+    makeToolEvent({
+      callId: "finance-read-1",
+      label: "Finance",
+      message: "Checked your portfolio snapshot.",
+      raw: { toolName: "read_portfolio_snapshot" },
+    }),
+    1_700_000,
+  );
+
+  // Phase 1: finance tool finished and emitted A2UI card before prose starts.
+  const view = render(
+    <AgentTurnStreamPanel
+      streamEvents={[financeStep]}
+      responseText=""
+      isStreaming
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
+  expect(screen.queryByTestId("agent-deferred-card-loading")).not.toBeInTheDocument();
+  expect(screen.queryByText("Portfolio summary")).not.toBeInTheDocument();
+
+  // Phase 2: prose starts streaming; loading placeholder appends strictly below prose.
+  view.rerender(
+    <AgentTurnStreamPanel
+      streamEvents={[financeStep]}
+      responseText="Here is your portfolio summary."
+      isStreaming
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  const prose = screen.getByText("Here is your portfolio summary.");
+  const placeholder = screen.getByTestId("agent-deferred-card-loading");
+  expect(prose.compareDocumentPosition(placeholder) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText("Portfolio summary")).not.toBeInTheDocument();
+
+  // Phase 3: turn completes; placeholder is replaced by the real A2UI card below prose.
+  view.rerender(
+    <AgentTurnStreamPanel
+      streamEvents={[financeStep]}
+      responseText="Here is your portfolio summary."
+      isStreaming={false}
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  expect(screen.queryByTestId("agent-deferred-card-loading")).not.toBeInTheDocument();
+  const cardHeading = screen.getByText("Portfolio summary");
+  expect(prose.compareDocumentPosition(cardHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("uses plural loading copy for multiple deferred cards and mounts all cards below prose on completion", () => {
+  let nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0",
+    createSurface: {
+      catalogId: ONE_A2UI_CATALOG,
+      surfaceId: "finance-card-a",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Holdings breakdown", children: ["body"] },
+        { id: "body", component: "TextBlock", text: "12 holdings" },
+      ],
+    },
+  });
+  nativeSurfaces = applyA2uiMessage(nativeSurfaces, {
+    version: "1.0",
+    createSurface: {
+      catalogId: ONE_A2UI_CATALOG,
+      surfaceId: "finance-card-b",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Risk overview", children: ["body"] },
+        { id: "body", component: "TextBlock", text: "Balanced allocation" },
+      ],
+    },
+  });
+
+  const view = render(
+    <AgentTurnStreamPanel
+      streamEvents={[]}
+      responseText="Here is your breakdown."
+      isStreaming
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  const placeholder = screen.getByTestId("agent-deferred-card-loading");
+  expect(placeholder).toHaveTextContent("Preparing interactive views");
+  expect(screen.queryByText("Holdings breakdown")).not.toBeInTheDocument();
+  expect(screen.queryByText("Risk overview")).not.toBeInTheDocument();
+
+  view.rerender(
+    <AgentTurnStreamPanel
+      streamEvents={[]}
+      responseText="Here is your breakdown."
+      isStreaming={false}
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  expect(screen.queryByTestId("agent-deferred-card-loading")).not.toBeInTheDocument();
+  const prose = screen.getByText("Here is your breakdown.");
+  const cardA = screen.getByText("Holdings breakdown");
+  const cardB = screen.getByText("Risk overview");
+  expect(prose.compareDocumentPosition(cardA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(cardA.compareDocumentPosition(cardB) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("mounts a card-only turn as soon as streaming completes without stranding a loading placeholder", () => {
+  const nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0",
+    createSurface: {
+      catalogId: ONE_A2UI_CATALOG,
+      surfaceId: "card-only-1",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Market movers", children: ["body"] },
+        { id: "body", component: "TextBlock", text: "Top gainers today" },
+      ],
+    },
+  });
+
+  const view = render(
+    <AgentTurnStreamPanel
+      streamEvents={[]}
+      responseText=""
+      isStreaming
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
+  expect(screen.queryByTestId("agent-deferred-card-loading")).not.toBeInTheDocument();
+  expect(screen.queryByText("Market movers")).not.toBeInTheDocument();
+
+  view.rerender(
+    <AgentTurnStreamPanel
+      streamEvents={[]}
+      responseText=""
+      isStreaming={false}
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  expect(screen.queryByTestId("one-thinking-indicator")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("agent-deferred-card-loading")).not.toBeInTheDocument();
+  expect(screen.getByText("Market movers")).toBeVisible();
+});
+
+it("does not defer live browser preview surfaces while streaming", () => {
+  const nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0",
+    createSurface: {
+      catalogId: ONE_A2UI_CATALOG,
+      surfaceId: "live-browser",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Private Browser", children: ["preview"] },
+        {
+          id: "preview",
+          component: "LivePreviewFrame",
+          title: "Private Browser",
+          taskId: "browser_" + "b".repeat(32),
+          phase: "running",
+        },
+      ],
+    },
+  });
+
+  render(
+    <AgentTurnStreamPanel
+      streamEvents={[]}
+      responseText="Checking that site now."
+      isStreaming
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  expect(screen.queryByTestId("agent-deferred-card-loading")).not.toBeInTheDocument();
+  expect(screen.getByText(/Private Browser · Last update · Running/)).toBeVisible();
+});
+
+it("does not leave a deferred loading placeholder visible on error turns", () => {
+  const nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0",
+    createSurface: {
+      catalogId: ONE_A2UI_CATALOG,
+      surfaceId: "error-turn-card",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Portfolio summary", children: ["body"] },
+        { id: "body", component: "TextBlock", text: "Partial snapshot" },
+      ],
+    },
+  });
+
+  render(
+    <AgentTurnStreamPanel
+      streamEvents={[]}
+      responseText="Something went wrong."
+      isStreaming
+      isError
+      nativeSurfaces={nativeSurfaces}
+    />,
+  );
+  expect(screen.queryByTestId("agent-deferred-card-loading")).not.toBeInTheDocument();
+  expect(screen.getByText("Portfolio summary")).toBeVisible();
 });
 import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
 
