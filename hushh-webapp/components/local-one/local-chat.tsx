@@ -15,11 +15,7 @@ import { LocalShell } from "@/components/local-one/local-shell";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import { localPageOf, openLocalPage } from "@/lib/desktop/local-pages";
-<<<<<<< HEAD
 import { takePendingLocalChatId } from "@/lib/desktop/local-principal";
-import { Button } from "@hushh/morphy/ui/morphy";
-=======
->>>>>>> origin/feat/desktop-local-chat-files
 
 /** One on this computer: the sidebar, and the chat or page beside it. */
 export function LocalChat({
