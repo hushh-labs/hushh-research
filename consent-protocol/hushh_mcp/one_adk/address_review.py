@@ -88,9 +88,10 @@ def valid(slots: Any) -> bool:
 
 async def offer(context: Any, owner: str, people: list[Any]) -> bool:
     state = getattr(context, "state", None)
-    if state is not None:
-        state[DIRECTIVE] = None
-    chat = state.get("hussh:conversation_id") if state is not None else None
+    if state is None:
+        return False
+    state[DIRECTIVE] = None
+    chat = state.get("hussh:conversation_id")
     if not chat or state.get("temp:one_execution_surface") != "typed_chat":
         return False
     write_private(state, ACTION, None)

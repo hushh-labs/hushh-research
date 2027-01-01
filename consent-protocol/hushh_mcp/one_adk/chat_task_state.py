@@ -1799,7 +1799,7 @@ def _update_held_task_from_tool(
     event_id = str(event_info.get("event_id") or "").strip()
     raw_people = response.get("people")
     people_rows = (
-        _sanitize_task_people([r for r in raw_people if isinstance(r, Mapping)])
+        _sanitize_task_people([dict(r) for r in raw_people if isinstance(r, Mapping)])
         if isinstance(raw_people, list)
         else []
     )
@@ -2028,15 +2028,21 @@ def _update_held_task_from_tool(
     )
     next_connector = (
         existing.connector
-        if preserve_primary
+        if preserve_primary and existing is not None
         else (connector or (existing.connector if existing else ""))
     )
-    next_goal = existing.goal if preserve_primary else (goal or (existing.goal if existing else ""))
+    next_goal = (
+        existing.goal
+        if preserve_primary and existing is not None
+        else (goal or (existing.goal if existing else ""))
+    )
     merged_people = _merge_task_people(existing.people if existing else [], people_rows)
     merged_event = {**(existing.event if existing else {}), **event_info}
     missing_field = (
         existing.missing_field
-        if preserve_primary and not _compute_missing_field(response, merged_people)
+        if preserve_primary
+        and existing is not None
+        and not _compute_missing_field(response, merged_people)
         else _compute_missing_field(response, merged_people)
     )
     pending_prerequisites = list(existing_prereqs)

@@ -4246,7 +4246,6 @@ async def _propose(
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
-        "expires_at": expires_at,
         "plan": public_plan,
         **(
             {"event_now": _event_now(event_fields, display_time_zone=display_zone)}
