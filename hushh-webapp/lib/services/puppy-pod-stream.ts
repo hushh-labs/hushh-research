@@ -36,6 +36,9 @@ export type PuppyPodTurnInput = {
   onThinking?: (text: string) => void;
 };
 
+/** The pod sends something at least every 10 seconds, so a longer silence is a dead connection. */
+const PUPPY_SILENT_MS = 15_000;
+
 /** Closing a view detaches its reader. Only Stop or the deadline cancels the turn. */
 export const PUPPY_VIEW_CLOSED = Symbol("Puppy view closed");
 
@@ -192,8 +195,10 @@ export async function consumePuppyPodStream(input: {
       const cancelReader = () => { void reader.cancel().catch(() => undefined); };
       // A suspended WebView may retain a socket that will never read again.
       const documentView = input.rejoin && typeof document !== "undefined" ? document : null;
+      let heardAt = Date.now();
       const resume = () => {
-        if (documentView?.visibilityState === "visible") cancelReader();
+        // A live one stays: a private agent from before rejoining ends the reply when its reader leaves.
+        if (documentView?.visibilityState === "visible" && Date.now() - heardAt > PUPPY_SILENT_MS) cancelReader();
       };
       documentView?.addEventListener("visibilitychange", resume);
       signal.addEventListener("abort", cancelReader, { once: true });
@@ -205,13 +210,17 @@ export async function consumePuppyPodStream(input: {
           const chunk = await reader.read().catch(() => null).finally(() => clearTimeout(idle));
           signal.throwIfAborted();
           if (!chunk || chunk.done) break;
+          heardAt = Date.now();
           const parsed = parseSSEBlocks(decoder.decode(chunk.value, { stream: true }), remainder);
           remainder = parsed.remainder;
           if (remainder.length > 131_072) throw new Error("PUPPY_STREAM_INVALID");
           for (const event of parsed.events) {
             const result = readStreamEvent(event, totals, input);
             if (result) return result;
-            if (event.event === "token" || event.event === "thinking") after++;
+            if (event.event === "token" || event.event === "thinking") {
+              after++;
+              attempt = 0; // The connection works again, so the next drop gets every try.
+            }
           }
         }
       } finally {

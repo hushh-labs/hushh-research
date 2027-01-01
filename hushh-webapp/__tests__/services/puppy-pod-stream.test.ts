@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
 
 import { consumePuppyPodStream } from "@/lib/services/puppy-pod-stream";
+import { NATIVE_REJOIN_DELAYS_MS } from "@/lib/services/stream-rejoin-timing";
 
 /**
  * The browser half of real-time Puppy streaming.
@@ -155,8 +156,35 @@ it("resumes a silent phone stream on foreground without another model call", asy
   const pending = consumePuppyPodStream({ open, rejoin, onToken: vi.fn() });
   await flush();
   document.dispatchEvent(new Event("visibilitychange"));
+  await flush();
+  expect(rejoin).not.toHaveBeenCalled(); // Heard from just now, so it is left alone.
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 20_000);
+  document.dispatchEvent(new Event("visibilitychange"));
+  now.mockRestore();
   second.push(frame("done", { model: "local", modelReported: true }));
   await expect(pending).resolves.toMatchObject({ model: "local" });
   expect(open).toHaveBeenCalledOnce();
   expect(rejoin).toHaveBeenCalledWith(0, expect.anything());
+});
+
+it("gets every try again after each drop, however often the phone loses its connection", async () => {
+  const drops = NATIVE_REJOIN_DELAYS_MS.length + 2;
+  const answer = (text: string) => {
+    const stream = heldStream();
+    stream.push(frame("token", { text }));
+    stream.end();
+    return stream.response;
+  };
+  let joins = 0;
+  const rejoin = vi.fn(async () => {
+    if (++joins <= drops) return answer(String(joins));
+    const last = heldStream();
+    last.push(frame("done", { model: "local", modelReported: true }));
+    return last.response;
+  });
+  const onToken = vi.fn();
+  await expect(consumePuppyPodStream({
+    open: async (_signal, dispatch) => { dispatch(); return answer("0"); }, rejoin, onToken,
+  })).resolves.toMatchObject({ model: "local" });
+  expect(onToken).toHaveBeenCalledTimes(drops + 1);
 });
