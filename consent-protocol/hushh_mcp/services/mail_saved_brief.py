@@ -7,7 +7,7 @@ sends them with the turn. They can only hide a row or list a follow-up. They gra
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -110,6 +110,8 @@ class _Row:
     calm: bool = False
     # It matters now, or it is due soon.
     pressing: bool = False
+    # The email it opens, once it is known to be in this owner's own mailbox.
+    message_id: str = ""
     # Its conversation has a newer email that is not read yet.
     behind: bool = False
 
@@ -361,6 +363,9 @@ def saved_brief(
         now,
         _conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
     )
+    (needs, waiting, news), ambiguous = _own_emails(
+        boxes, (needs, waiting, news), key=key, owner_user_id=owner_user_id
+    )
     if scope == "can_wait":
         calm = [row for row in needs if row.calm]
         sooner, needs = len(needs) - len(calm), calm
@@ -371,6 +376,12 @@ def saved_brief(
             [row for row in rows if row.on >= since] for rows in (needs, waiting, news)
         )
     notes, complete = _notes(boxes, choices, now)
+    if ambiguous:
+        complete = False
+        notes.append(
+            "Some emails had matching IDs across mailboxes and were left unnumbered. "
+            "Open [Mail](/one/gmail) to review them."
+        )
     other = sooner if scope == "can_wait" else owed - len(needs)
     others = (
         f"{_count(other, 'other thing still needs', 'other things still need')} you"
@@ -378,7 +389,7 @@ def saved_brief(
     )
     when = f"since {_day_label(since, today)}" if since and since != today else "from today"
     if needs:
-        emails = len({(row.box.connection, row.source) for row in needs})
+        emails = len({row.message_id for row in needs})
         lead = f"{_count(len(needs), 'thing needs', 'things need')} you"
         # Each email has one number below, so say when one of them asks for several things.
         lead += f", in {_count(emails, 'email', 'emails')}." if emails < len(needs) else "."
@@ -416,43 +427,69 @@ def saved_brief(
     numbers: dict[str, int] = {}
     slots: list[str] = []
     for title, rows, most in sections:
-        lines: dict[int, str] = {}
-        people: dict[int, str | None] = {}
+        groups: dict[str, list[_Row]] = {}
+        for row in rows:
+            groups.setdefault(row.message_id, []).append(row)
+        listed = []
         drawn = 0
-        for row in rows[:most]:
-            try:
-                found = open_source_id(row.source, key=key, owner_user_id=owner_user_id)
-            except ValueError:
-                continue
-            if found.account != row.box.mailbox_id:
-                continue
-            drawn += 1
-            new = found.message_id not in numbers
-            number = numbers.setdefault(found.message_id, len(numbers) + 1)
+        for message_id, asks in list(groups.items())[:most]:
+            drawn += len(asks)
+            new = message_id not in numbers
+            number = numbers.setdefault(message_id, len(numbers) + 1)
             if new:
-                slots.append(row.box.slot)
+                slots.append(asks[0].box.slot)
             # One number for each email, so "do the first one" can only mean one email.
             # Its other requests go on lines of their own inside that item, by a Markdown break.
-            if number in lines:
-                named = row.person != people[number]
-                lines[number] += f"  \n   {_line(row, number, today, named)}"
-            else:
-                lines[number] = f"{number}. " if new else "- "
-                lines[number] += _line(row, number, today)
-            people[number] = row.person
-        if drawn:
-            more = len(rows) - drawn
-            listed = list(lines.values())
-            if more:
+            line = (f"{number}. " if new else "- ") + _line(asks[0], number, today)
+            for before, ask in zip(asks, asks[1:], strict=False):
+                line += f"  \n   {_line(ask, number, today, ask.person != before.person)}"
+            listed.append(line)
+        if listed:
+            if more := len(rows) - drawn:
                 listed.append(f"\n{more} more in [Mail](/one/gmail).")
             parts.append("\n".join([f"**{title}**", *listed]))
-    if scope != "followups" and (fresh := _new_lines(boxes, numbers, slots, now)):
+    if scope != "followups" and (fresh := _new_lines(boxes, numbers, slots, now, ambiguous)):
         parts.append("\n".join(["**New, not read yet**", *fresh]))
     if other and (needs or scope == "can_wait"):
         parts.append(others)
     if notes:
         parts.append(" ".join(notes))
     return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)
+
+
+def _own_emails(
+    boxes: list[SavedMailbox],
+    sections: tuple[list[_Row], ...],
+    *,
+    key: bytes,
+    owner_user_id: str,
+    numbered: bool = True,
+) -> tuple[list[list[_Row]], set[str]]:
+    """The rows whose email can be opened, and the ids that name one in more than one mailbox.
+
+    This comes before any count, limit or number, so an answer never counts what it cannot show,
+    and a number never means two emails.
+    """
+    homes: dict[str, set[str]] = {}
+    valid: list[list[_Row]] = []
+    for rows in sections:
+        kept = []
+        for row in rows:
+            try:
+                found = open_source_id(row.source, key=key, owner_user_id=owner_user_id)
+            except ValueError:
+                continue
+            if found.account == row.box.mailbox_id:
+                homes.setdefault(found.message_id, set()).add(row.box.mailbox_id)
+                kept.append(replace(row, message_id=found.message_id))
+        valid.append(kept)
+    for box in boxes:
+        for new in (box.new or ()) if box.picture else ():
+            homes.setdefault(new["message_id"], set()).add(box.mailbox_id)
+    ambiguous = {message_id for message_id, found in homes.items() if len(found) > 1}
+    if not numbered:
+        return valid, ambiguous
+    return [[r for r in rows if r.message_id not in ambiguous] for rows in valid], ambiguous
 
 
 def _conversations(
@@ -472,14 +509,18 @@ def _conversations(
 
 
 def _new_lines(
-    boxes: list[SavedMailbox], numbers: dict[str, int], slots: list[str], now: datetime
+    boxes: list[SavedMailbox],
+    numbers: dict[str, int],
+    slots: list[str],
+    now: datetime,
+    exclude: set[str],
 ) -> list[str]:
     """Mail newer than what One has read, numbered after the rest. Only who and what about."""
     came = [(row, box) for box in boxes if box.picture for row in box.new or ()]
     came.sort(key=lambda found: str(found[0].get("received_at") or ""), reverse=True)
     lines = []
     for row, box in came:
-        if row["message_id"] in numbers:
+        if row["message_id"] in numbers or row["message_id"] in exclude:
             continue
         number = numbers[row["message_id"]] = len(numbers) + 1
         slots.append(box.slot)
@@ -505,6 +546,10 @@ def day_mail(
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
         _conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
+    )
+    # The brief has no numbers, so mail whose id is in two mailboxes still counts here.
+    (needs, waiting), _ambiguous = _own_emails(
+        boxes, (needs, waiting), key=key, owner_user_id=owner_user_id, numbered=False
     )
     # A third of the room is for what the owner is waiting on, when there is any.
     room = limit - min(len(waiting), limit // 3)

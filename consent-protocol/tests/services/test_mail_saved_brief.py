@@ -395,6 +395,37 @@ def test_still_checking_is_said_only_while_it_is_true(recovering, said):
     assert said in brief([unsure]).text
 
 
+@pytest.mark.parametrize("scope", ["brief", "can_wait"])
+def test_mail_that_cannot_be_opened_takes_no_place(scope):
+    """Review of PR 12587: a limit of one went to a bad row and hid the next email."""
+    level = {"priority": {"level": "low"}} if scope == "can_wait" else {}
+    bad = {**card("m0", "Not theirs"), **level, "evidence": [], "action": {}}
+    other = {**card("m9", "Another mailbox", account="box-2"), **level}
+    answer = brief(
+        [box([bad, other, {**card("m1", "Pick a date"), **level}])], scope=scope, limit=1
+    )
+    assert answer.message_ids == ["m1"], answer.text
+    assert "Pick a date" in answer.text and "(#one-mail-read-1)" in answer.text
+    assert "2 things" not in answer.text and "more in [Mail]" not in answer.text
+
+
+@pytest.mark.parametrize("scope", ["brief", "can_wait"])
+def test_one_id_in_two_mailboxes_gets_no_number(scope):
+    level = {"priority": {"level": "low"}} if scope == "can_wait" else {}
+    boxes = [
+        box([{**card("m1", "First home"), **level}, {**card("m2", "Only here"), **level}]),
+        box(
+            [{**card("m1", "Second home", account="box-2"), **level}],
+            connection="login-2",
+            mailbox="box-2",
+        ),
+    ]
+    answer = brief(boxes, scope=scope)
+    assert answer.message_ids == ["m2"] and not answer.complete
+    assert "Only here" in answer.text and "home" not in answer.text
+    assert "left unnumbered" in answer.text
+
+
 def test_the_day_counts_what_it_lists():
     boxes = [box([card(f"m{n}", f"Task {n}") for n in range(12)])]
     items, more = day_mail(
