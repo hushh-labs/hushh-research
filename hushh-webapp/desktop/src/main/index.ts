@@ -178,9 +178,10 @@ function openWindow() {
   window.on("page-title-updated", (event) => event.preventDefault());
   window.on("close", (event) => {
     rememberPlace(window);
+    const phone = relay?.status();
     const hide = shouldHideOnClose({
       platform: process.platform,
-      relayEnabled: relay?.enabled ?? false,
+      relayEnabled: Boolean(phone?.enabled && phone.paired),
       trayAvailable: trayAvailability.supported,
     });
     if (quitting || !hide) return;
