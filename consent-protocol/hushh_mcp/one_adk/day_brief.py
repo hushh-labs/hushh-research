@@ -29,10 +29,25 @@ _SOURCE_SECONDS = 8.0
 _NEW_MAIL_SECONDS = 3.0
 _MAX_EVENTS = 12
 _MAX_MAIL = 9
-_MAX_TASKS = 10
+_MAX_TASKS = 5
+# The most the task list gives at once.
+_MOST_TASKS = 50
+# The day mixes emails with meetings and tasks, so an email's number is past any the owner can say.
+_FIRST_EMAIL = 41
 _LIVE_QUERY = "in:inbox is:unread newer_than:3d -category:promotions -category:social"
 _LOST = frozenset({"connect_required", "reconnect_required", "permission_required"})
-_CHANNEL = "Use the how-to-help skill for the day brief. "
+_CHANNEL = (
+    "Use the how-to-help skill for the day brief. Answer with at most four numbered items from "
+    "calendar, mail and tasks together, what blocks the owner or somebody else first. Use no "
+    "table, no list for each source and no closing list that repeats an item. Say in one line how "
+    "many more there are. Say how far back mail was read. "
+)
+# A later turn keeps the answer and not this result, so the number has to be in the answer's link.
+_EMAIL_LINK = (
+    "Link each email you name as [what it is about](#one-mail-read-N), N being its email_number. "
+    "To read or answer that email later, pass the N in its link as the ordinal and never search. "
+    "Never write N in words: what the owner calls the second one is the second item you listed. "
+)
 _TYPED = "Typed chat supports [[next: first | second | third]], one button for each item."
 _VOICE = "Spoken answers have no buttons or markup."
 
@@ -158,14 +173,39 @@ async def _calendar(tool_context: ToolContext, now: datetime) -> dict[str, Any]:
     }
 
 
+def _numbered(items: list[dict[str, Any]], boxes: list[Any]) -> dict[str, Any] | None:
+    """Give each email its number, and the list those numbers open."""
+    emails = list(dict.fromkeys(item["_email"] for item in items if "_email" in item))
+    for item in items:
+        if email := item.pop("_email", None):
+            item["email_number"] = _FIRST_EMAIL + emails.index(email)
+    if not emails:
+        return None
+    read = [box for box in boxes if box.picture]
+    main = next((box for box in read if box.slot == "default"), read[0])
+    slots = [slot for slot, _message in emails]
+    return {
+        "first": _FIRST_EMAIL,
+        "message_ids": [message for _slot, message in emails],
+        "account": main.subject,
+        "mailbox": "inbox",
+        **(
+            {"ordinal_accounts": slots}
+            if any(slot != "default" for slot in slots)
+            else {"pod_credential_id": main.connection}
+        ),
+    }
+
+
 async def _saved_mail(
     tool_context: ToolContext, owner: str, now: datetime
-) -> dict[str, Any] | None:
-    """What the Mail page already found in every mailbox, or None to look at the inbox itself."""
+) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
+    """What the Mail page already found in every mailbox and the list its numbers open, or None
+    to look at the inbox itself."""
     from hushh_mcp.agents.email.chat_tools import _make_require_access
     from hushh_mcp.one_adk.contacts_tool import mailbox_hint
     from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES
-    from hushh_mcp.services.mail_saved_brief import day_mail, owner_choices
+    from hushh_mcp.services.mail_saved_brief import day_mail, owner_choices, reads_back_to
     from hushh_mcp.services.pod_gmail_local import PodLocalEmailReadPort
     from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
     from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
@@ -187,8 +227,11 @@ async def _saved_mail(
     items, unlisted = day_mail(boxes, choices, now, _MAX_MAIL, key=key, owner_user_id=owner)
     unread = [mailbox_hint(box.address) for box in boxes if not box.picture]
     behind = any(box.picture and not box.current for box in boxes)
-    return {
+    offer = _numbered(items, boxes)
+    start = reads_back_to(boxes, now)
+    answer = {
         "status": "partly_checked" if unread else "checked",
+        **({"covers": f"mail since {start.isoformat()}"} if start else {}),
         "mailboxes_checked": len(boxes) - len(unread),
         "needing_the_owner": sum(item["state"] == "needs the owner" for item in items),
         "untrusted_external_content": items,
@@ -196,6 +239,7 @@ async def _saved_mail(
         **({"mailboxes_not_checked": unread} if unread else {}),
         **({"newest_mail_not_read_yet": True} if behind else {}),
     }
+    return answer, offer
 
 
 def _sender(item: dict[str, Any]) -> str:
@@ -247,6 +291,7 @@ async def _mail(tool_context: ToolContext, now: datetime) -> dict[str, Any]:
         _admitted_owner,
         _ensure_pod_mail_credentials_loaded,
     )
+    from hushh_mcp.services.email_delegated_read import make_mail_read_offer
 
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -256,23 +301,46 @@ async def _mail(tool_context: ToolContext, now: datetime) -> dict[str, Any]:
         found = await _saved_mail(tool_context, owner[0], now)
     except PermissionError:
         found = None  # The live read below makes its own check and says what is missing.
-    answer = found or await _live_mail(tool_context)
-    # The list the owner sees mixes mail with meetings, so "the second one" is not mail two.
-    tool_context.state[_STATE_MAIL_READ_OFFER] = None
+    answer, offer = found or (await _live_mail(tool_context), None)
+    # An older list can no longer be picked from, and these emails open only by their own number.
+    tool_context.state[_STATE_MAIL_READ_OFFER] = make_mail_read_offer(
+        offer, owner_id=owner[0], conversation_id=owner[1]
+    )
     return answer
 
 
 async def _tasks(tool_context: ToolContext) -> dict[str, Any]:
     from hushh_mcp.one_adk.tasks_feed_tools import list_tasks
 
-    result = await list_tasks(tool_context, status="open", limit=_MAX_TASKS)
+    result = await list_tasks(tool_context, status="open", limit=_MOST_TASKS)
     if result.get("status") != "ok":
         return _not_checked(result)
+    now = datetime.now(_zone(tool_context))
+
+    def days_off(task: dict[str, Any]) -> float:
+        try:
+            due = datetime.fromisoformat(str(task.get("due_at")))
+        except ValueError:
+            return float("inf")
+        return abs((due if due.tzinfo else due.replace(tzinfo=now.tzinfo)) - now).total_seconds()
+
+    # The nearest date first, so what is long overdue never pushes out today. The rest is a count,
+    # not a wall of rows.
+    found = sorted(
+        result.get("tasks") or (),
+        key=lambda task: (
+            days_off(task),
+            ("high", "normal", "low").index(task.get("priority") or "normal"),
+        ),
+    )
     open_tasks = [
         {key: task[key] for key in ("title", "due_at", "priority") if task.get(key)}
-        for task in result.get("tasks") or ()
+        for task in found[:_MAX_TASKS]
     ]
-    return {"status": "checked", "open": open_tasks}
+    more: int | str = len(found) - len(open_tasks)
+    if len(found) >= _MOST_TASKS:
+        more = f"{more} or more"
+    return {"status": "checked", "open": open_tasks, **({"more_open_tasks": more} if more else {})}
 
 
 async def read_my_day(tool_context: ToolContext) -> dict[str, Any]:
@@ -302,7 +370,7 @@ async def read_my_day(tool_context: ToolContext) -> dict[str, Any]:
         "calendar": {"status": "not_connected"},
         "mail": {"status": "not_connected"},
         **answers,
-        "next_step": _CHANNEL + (_TYPED if is_typed_chat(tool_context) else _VOICE),
+        "next_step": _CHANNEL + (_EMAIL_LINK + _TYPED if is_typed_chat(tool_context) else _VOICE),
     }
 
 

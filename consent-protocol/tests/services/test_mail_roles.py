@@ -404,3 +404,26 @@ async def test_ten_hand_written_threads_are_decided_as_a_careful_reader_would(
         assert len(result["attention"]) == 1 and result["rejected"] == {}, what
     else:
         assert result["attention"] == [] and result["rejected"] == {outcome: 1}, what
+
+
+@pytest.mark.parametrize(
+    ("audience", "recipients", "to", "said"),
+    [
+        ("direct", 1, "Owner", ""),
+        ("direct", 2, "Owner (+1 more)", ""),
+        ("direct", 14, "Owner (+13 more)", "14 people"),
+        ("copied", 2, "Sam", "Sam, with you copied"),
+        (None, 3, "team@example.com", "3 people"),
+        # It may be the owner's own alias, or a mailbox whose address is not known.
+        (None, 1, "me.too@example.com", ""),
+        (None, 1, None, ""),
+    ],
+)
+def test_a_request_says_when_it_went_to_more_than_the_owner(audience, recipients, to, said):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.mail_overview_brief import _sent_to
+
+    role = {"direct": "direct", "copied": "cc_only"}.get(audience)
+    message = SimpleNamespace(direction="received", recipients=recipients, to=to, owner_role=role)
+    assert _sent_to(message) == said

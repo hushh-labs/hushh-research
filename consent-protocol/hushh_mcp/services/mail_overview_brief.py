@@ -989,6 +989,22 @@ def _verified_meeting_proposal(raw: dict, quote: str, anchor: date) -> dict | No
     return {key: proposal[key] for key in ("date", "start", "end", "time_zone")}
 
 
+def _sent_to(message: Message) -> str:
+    """Who a request went to, when it did not go to the owner alone.
+
+    From the headers, so a request made to a whole team does not read as the owner's own. It never
+    drops the request: only the owner knows whether it is theirs.
+    """
+    if message.direction != "received":
+        return ""
+    if message.owner_role == "cc_only":
+        name = plain((message.to or "").split("@")[0], 60)
+        return f"{name or 'someone else'}, with you copied"
+    # On neither line, the one address may be the owner's own alias, so it says nothing.
+    few = 2 if message.owner_role == "direct" else 1
+    return f"{message.recipients} people" if (message.recipients or 0) > few else ""
+
+
 def _verify_obligation(
     raw: Any,
     packet: Packet,
@@ -1237,6 +1253,7 @@ def _verify_obligation(
         "_draft_dropped": draft_empty,
         "_draft_to_machine": draft_to_machine,
         "asked_role": primary.owner_role,
+        "sent_to": _sent_to(primary),
         "priority": priority,
         "_downgraded": downgraded,
         "context": context,
@@ -1319,6 +1336,7 @@ def _card(
         "reason": lead["reason"],
         "summary": lead["summary"],
         "asked_role": lead["asked_role"],
+        **({"sent_to": lead["sent_to"]} if lead.get("sent_to") else {}),
         "priority": weightiest["priority"],
         "context": lead["context"],
         "person": lead["person"],

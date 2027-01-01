@@ -16,6 +16,10 @@ from hushh_mcp.services.pod_mail_sync_state import conversation_ref
 
 KEY, OWNER = b"k" * 32, "owner-1"
 NOW = datetime(2026, 12, 24, 15, tzinfo=timezone.utc)
+COVERS = (
+    "This covers mail since Dec 17. To include older mail, choose a longer time in "
+    "[Mail](/one/gmail)."
+)
 NONE = {"hidden": [], "followed": [], "tracked": [], "followups": []}
 
 
@@ -123,7 +127,7 @@ def test_two_requests_in_one_email_share_one_item_with_no_bullet():
 )
 def test_what_the_owner_put_away_stays_away(choices):
     answer = brief([box([card("m1", "Sign it", quote="sign it")])], {**NONE, **choices})
-    assert answer.text == "Nothing in your mail needs you right now."
+    assert answer.text == f"Nothing in your mail needs you right now.\n\n{COVERS}"
 
 
 def test_a_put_away_item_returns_with_a_new_email():
@@ -225,7 +229,8 @@ def test_with_only_new_mail_the_brief_never_says_nothing_needs_you():
     assert answer.text.startswith("Nothing in the mail I've read needs you.\n\n**New, not read")
     # Nothing newer came in, so the check that ran out of time missed nothing.
     settled = brief([box(current=False, new=[])])
-    assert settled.text == "Nothing in your mail needs you right now." and settled.complete
+    assert settled.text == f"Nothing in your mail needs you right now.\n\n{COVERS}"
+    assert settled.complete
     # Follow-ups are about requests One already knows.
     assert (
         "New, not read"
@@ -471,3 +476,87 @@ def test_a_follow_up_that_cannot_be_opened_never_hides_an_email():
     bad["quotes"] = [[sid("m1"), "send it"]]
     answer = brief([box([card("m1", "Send it", quote="send it")])], {**NONE, "followups": [bad]})
     assert answer.message_ids == ["m1"] and "Kept file" not in answer.text
+
+
+def test_the_brief_says_how_far_back_mail_was_read():
+    """Dev 1 Jan: older mail was missing and nothing said that only 7 days were read."""
+    near, far = box([card("m1", "Sign it")]), box([], connection="login-2", mailbox="box-2")
+    far.picture["coverage"]["covered_since"] = int(NOW.timestamp()) - 30 * 86400
+    # The shortest reach is the one that is true of every mailbox.
+    assert COVERS in brief([near, far]).text
+    assert "Nov 24" in brief([far]).text
+    # A day that was asked for, a follow-up list and an unfinished first read need no such line.
+    assert "This covers" not in brief([near], since=NOW.date()).text
+    assert "This covers" not in brief([near], scope="followups").text
+    near.picture["coverage"]["initial_bootstrap_completed"] = False
+    assert "This covers" not in brief([near]).text
+
+
+def test_a_follow_up_leads_only_when_it_matters_more():
+    """Dev 1 Jan: a call from four days ago was listed above a launch blocker."""
+    blocker = {
+        **card("m1", "Resolve the payment suspension"),
+        "priority": {"level": "urgent", "why": "It blocks the launch."},
+    }
+    old = {**followup("m2", "Confirm the call"), "due": "2026-12-20"}
+    text = brief([box([blocker])], {**NONE, "followups": [old]}).text
+    assert text.index("payment suspension") < text.index("Confirm the call")
+    # A follow-up on an email that One judged urgent is as urgent as that email.
+    held = {**followup("m1", "Pay the balance", holds=True), "due": "2026-12-24"}
+    text = brief([box([blocker])], {**NONE, "followups": [held, old]}).text
+    assert text.index("Pay the balance") < text.index("Confirm the call")
+
+
+def asks(message, *titles, quote="", **changes):
+    found = card(message, titles[0], quote="ask", **changes)
+    [ask] = found["obligations"]
+    proof = [{**ask["evidence"][0], "quote": quote or titles[0]}]
+    found["obligations"] = [{**ask, "title": title, "evidence": proof} for title in titles]
+    return found
+
+
+def test_one_request_in_two_emails_is_listed_once():
+    """Dev 1 Jan: the same bank confirmation was listed twice in different words."""
+    both = asks("m1", "Confirm wire purpose to the bank", "Send the invoice")
+    answer = brief([box([asks("m2", "Confirm wire purpose with the bank"), both])])
+    assert answer.text.startswith("1 thing needs you.")
+    assert answer.message_ids == ["m1"] and "Asked in 2 emails." in answer.text
+    items, more = day_mail(
+        [box([both, asks("m2", "Confirm wire purpose with the bank")])],
+        None,
+        NOW,
+        9,
+        key=KEY,
+        owner_user_id=OWNER,
+    )
+    assert len(items) == 1 and items[0]["asked_in_emails"] == 2 and not more
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        asks("m2", "Confirm wire purpose with the bank", quote="confirm the 900 wire"),
+        asks("m2", "Confirm wire purpose with the bank", due="2026-12-30"),
+        {**asks("m2", "Confirm wire purpose with the bank"), "person": "Sam Lee"},
+        asks("m2", "Reject wire purpose with the bank"),
+        asks("m2", "Confirm wire purpose from the bank"),
+        {
+            **asks("m2", "Confirm wire purpose with the bank"),
+            "evidence": [{"source_id": sid("m2"), "on": "2026-12-16"}],
+        },
+    ],
+    ids=["amount", "date", "person", "verb", "direction", "a week later"],
+)
+def test_requests_that_differ_stay_apart(other):
+    one = asks(
+        "m1", "Confirm wire purpose to the bank", quote="confirm the 500 wire", due="2026-12-26"
+    )
+    assert brief([box([one, other])]).text.startswith("2 things need you.")
+
+
+def test_a_request_to_many_people_says_so():
+    """Dev 1 Jan: a request to the whole team read as the owner's own task."""
+    team = {**card("m1", "Test the build"), "sent_to": "14 people"}
+    text = brief([box([team, card("m2", "Sign the form")])]).text
+    assert "Asked for a date. Sent to 14 people." in text
+    assert text.index("Sign the form") < text.index("Test the build")

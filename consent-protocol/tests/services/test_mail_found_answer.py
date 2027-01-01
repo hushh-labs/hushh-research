@@ -225,9 +225,11 @@ async def test_an_email_that_cannot_be_opened_here_gets_only_its_gmail_link():
     assert result["cards"] == []
 
 
-async def test_opening_one_email_leaves_the_other_numbers_opening_theirs():
+@pytest.mark.parametrize("first", [1, 41])
+async def test_opening_one_email_leaves_the_other_numbers_opening_theirs(first):
     offer = {"message_ids": ["m1", "m2"], "account": _Mailbox.account, "mailbox": "anywhere"}
-    for ordinal, wanted in ((2, "m2"), (1, "m1")):
+    offer |= {"first": first} if first != 1 else {}
+    for ordinal, wanted in ((first + 1, "m2"), (first, "m1")):
         mailbox = _Mailbox(ROWS[:1], (wanted,))
         plan = {"operation": "read_offered", "ordinal": ordinal, "target_origin": "offered"}
         result, _ = await _ask(
@@ -238,6 +240,7 @@ async def test_opening_one_email_leaves_the_other_numbers_opening_theirs():
         assert result["response"] == f"It says hi.\n\n[Open in Gmail]({GMAIL}1)"
         offer = result["offer"]
     assert offer["message_ids"] == ["m1", "m2"]
+    assert offer.get("first", 1) == first
     mailbox = _Mailbox(ROWS[:1], ("m1",))
     await _ask(
         mailbox,

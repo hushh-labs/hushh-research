@@ -2477,9 +2477,9 @@ def test_every_specialist_wrapper_is_classified(monkeypatch):
 
 async def test_a_reminder_asked_with_a_mail_brief_is_saved_before_the_mail_is_read():
     """Dev 1 Jan: "brief me and remind me" lost the reminder, because it came after the read."""
-    from hushh_mcp.one_adk.mail_instruction import _DIRECT_MAIL_TOOLS
+    from hushh_mcp.one_adk import tasks_feed_tools
 
-    assert "save it with create_task before any mail read" in _DIRECT_MAIL_TOOLS
+    assert "no task can be saved once mail is read" in (tasks_feed_tools.create_task.__doc__ or "")
     executed = []
 
     async def create_task() -> dict:

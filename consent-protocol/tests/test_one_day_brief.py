@@ -16,6 +16,7 @@ from hushh_mcp.one_adk import day_brief
 from hushh_mcp.one_adk.workspace_toolsets import (
     STATE_MISSING_WORKSPACE_PROVIDERS as MISSING,
 )
+from hushh_mcp.services.email_delegated_read import current_mail_read_offer
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -98,7 +99,10 @@ async def test_only_typed_chat_is_asked_for_buttons(day):
 
     assert "[[next:" not in (await day.read())["next_step"]
     day.context.state[STATE_EXECUTION_SURFACE] = "typed_chat"
-    assert "one button for each item" in (await day.read())["next_step"]
+    typed = (await day.read())["next_step"]
+    assert "one button for each item" in typed
+    # The next turn sees the answer and not this result, so the link has to carry the number.
+    assert "(#one-mail-read-N)" in typed
 
 
 async def test_the_reads_run_together_and_a_slow_one_costs_nobody_the_rest(day, monkeypatch):
@@ -168,7 +172,8 @@ async def test_every_mailbox_answers_from_what_mail_already_found(day, monkeypat
             }
             for title in titles
         ]
-        picture = {"attention": cards, "updates": []} if titles else {}
+        coverage = {"initial_bootstrap_completed": True, "covered_since": None, "window_days": 7}
+        picture = {"attention": cards, "updates": [], "coverage": coverage} if titles else {}
         address = f"me@{name}.example"
         return SavedMailbox(name, name, name, address, name, picture=picture, current=True)
 
@@ -190,15 +195,50 @@ async def test_every_mailbox_answers_from_what_mail_already_found(day, monkeypat
     session = LOCAL_TOKEN_PREFIX + "synthetic"
     day.context.state["hussh:consent_token"] = store_request_secret(session)
     mail = (await day.read())["mail"]
-    subjects = [one["subject"] for one in mail["untrusted_external_content"]]
+    subjects = [one["about"] for one in mail["untrusted_external_content"]]
     assert sorted(subjects) == ["Send the deck", "Sign the form"]
     assert mail["mailboxes_checked"] == 2
     assert mail["mailboxes_not_checked"] == ["m… (old.example)"]
     assert "@" not in json.dumps(mail) and seen["wait"] == day_brief._NEW_MAIL_SECONDS
     day.mail.assert_not_awaited()
+    # Dev 1 Jan: "reply to Ari" after the day answer had to search, and opened another thread. Each
+    # email now opens by its own number, which no place in a list the owner sees can be.
+    assert mail["covers"] == f"mail since {(NOW - timedelta(days=7)).date().isoformat()}"
+    offer = current_mail_read_offer(
+        day.context.state[chat_tools._STATE_MAIL_READ_OFFER],
+        owner_id="owner",
+        conversation_id="chat",
+    )
+    opened = {
+        one["about"]: (
+            offer.message_id_at(one["email_number"]),
+            offer.account_id_at(one["email_number"]),
+        )
+        for one in mail["untrusted_external_content"]
+    }
+    assert opened == {
+        "Sign the form": ("Sign-the-form", "home"),
+        "Send the deck": ("Send-the-deck", "work"),
+    }
+    assert [offer.message_id_at(place) for place in (1, 2, 9, 40, 43)] == [None] * 5
     # A turn the hub admitted never opens the saved findings.
     seen.clear()
     day.context.state["hussh:consent_token"] = store_request_secret("a hub token")
     await day.read()
     assert not seen
     day.mail.assert_awaited_once()
+
+
+async def test_open_tasks_are_a_few_and_a_count(day):
+    """Dev 1 Jan: the day answer listed ten tasks with no due date in a table of their own."""
+    undated = [{"title": f"Later {n}", "priority": "normal"} for n in range(9)]
+    call = {"title": "Call home", "due_at": NOW.isoformat()}
+    day.tasks.return_value = {"status": "ok", "tasks": [*undated, call]}
+    tasks = (await day.read())["tasks"]
+    assert tasks["open"][0]["title"] == "Call home" and len(tasks["open"]) == 5
+    assert tasks["more_open_tasks"] == 5
+    # Old overdue tasks never push out today's, and a full page is not the whole count.
+    old = [{"title": f"Old {n}", "due_at": f"2020-01-{n + 1:02}"} for n in range(6)]
+    day.tasks.return_value = {"status": "ok", "tasks": [*old, call, *undated * 5][:50]}
+    tasks = (await day.read())["tasks"]
+    assert tasks["open"][0]["title"] == "Call home" and tasks["more_open_tasks"] == "45 or more"

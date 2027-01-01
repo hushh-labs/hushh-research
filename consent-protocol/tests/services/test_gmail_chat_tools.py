@@ -1221,6 +1221,25 @@ async def test_headers_security_inspection_and_attachment_metadata_no_raw_att_id
     ]
     assert "SECRET_ATT_ID_DO_NOT_LEAK" not in json.dumps(res)
 
+    # Opening one email of the day keeps the numbers of the others, and never makes a second one.
+    day = {
+        "account": "sub-owner-1",
+        "mailbox": "inbox",
+        "message_ids": ["m_sec", "m_next"],
+        "thread_ids": ["t_sec", "t_next"],
+        "first": 41,
+    }
+    state["hussh:mail_read_offer"] = make_mail_read_offer(
+        day, owner_id=OWNER, conversation_id="conv-sec"
+    )
+    assert (await chat_tools.gmail_read_thread(tool_context=ctx, ordinals=[41]))["status"] == "ok"
+    offer = chat_tools.current_mail_read_offer(
+        state["hussh:mail_read_offer"], owner_id=OWNER, conversation_id="conv-sec"
+    )
+    assert offer.selected_ordinal == 41
+    opened = [offer.message_id_at(n) for n in (1, 2, 41, 42)]
+    assert opened == [None, None, "m_sec", "m_next"]
+
 
 @pytest.mark.asyncio
 async def test_headers_security_resists_sender_written_auth_verdicts(monkeypatch):

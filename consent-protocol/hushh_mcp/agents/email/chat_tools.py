@@ -1587,7 +1587,13 @@ async def gmail_read_thread(
             conversation_id=conversation_id,
             sensitive_masking=normalize_sensitive_masking(sensitive_masking),
         )
-        if last_reader is not None and not offer.ordinal_accounts:
+        if offer.first != 1:
+            # Opening one email of the day keeps its list, so its other links still open theirs.
+            tool_context.state[_STATE_MAIL_READ_OFFER] = {
+                **offer.model_dump(mode="json"),
+                "selected_ordinal": clean_ordinals[0] if len(clean_ordinals) == 1 else None,
+            }
+        elif last_reader is not None and not offer.ordinal_accounts:
             _remember_mail_offer(
                 tool_context,
                 reader=last_reader,

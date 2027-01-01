@@ -195,6 +195,10 @@ class MailReadOffer(BaseModel):
     message_ids: list[str] = Field(min_length=1, max_length=50)
     thread_ids: list[str] = Field(default_factory=list, max_length=50)
     ordinal_accounts: list[str] = Field(default_factory=list, max_length=50)
+    #: The number of the first email. Emails shown among other things, as in the day answer, start
+    #: past it, so "the second one" can never open an email that was not second. 50 is the
+    #: highest number the app opens.
+    first: Literal[1, 41] = 1
     created_at_ms: int = Field(ge=1)
     selected_ordinal: int | None = Field(default=None, ge=1, le=50)
     pod_credential_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
@@ -232,22 +236,22 @@ class MailReadOffer(BaseModel):
         return values
 
     def message_id_at(self, ordinal: int) -> str | None:
-        if 1 <= ordinal <= len(self.message_ids):
-            return self.message_ids[ordinal - 1]
+        if 0 <= (place := ordinal - self.first) < len(self.message_ids):
+            return self.message_ids[place]
         if len(self.message_ids) == 1 and ordinal == self.selected_ordinal:
             return self.message_ids[0]
         return None
 
     def thread_id_at(self, ordinal: int) -> str | None:
-        if 1 <= ordinal <= len(self.thread_ids):
-            return self.thread_ids[ordinal - 1]
+        if 0 <= (place := ordinal - self.first) < len(self.thread_ids):
+            return self.thread_ids[place]
         if len(self.thread_ids) == 1 and ordinal == self.selected_ordinal:
             return self.thread_ids[0]
         return None
 
     def account_id_at(self, ordinal: int) -> str | None:
-        if 1 <= ordinal <= len(self.ordinal_accounts):
-            return self.ordinal_accounts[ordinal - 1]
+        if 0 <= (place := ordinal - self.first) < len(self.ordinal_accounts):
+            return self.ordinal_accounts[place]
         if len(self.ordinal_accounts) == 1 and ordinal == self.selected_ordinal:
             return self.ordinal_accounts[0]
         return None
@@ -292,6 +296,7 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
         "created_at_ms": int(time.time() * 1000),
         "selected_ordinal": raw.get("selected_ordinal"),
         "pod_credential_id": raw.get("pod_credential_id"),
+        "first": raw.get("first", 1),
     }
     raw_threads = raw.get("thread_ids")
     if isinstance(raw_threads, list) and raw_threads:
@@ -308,6 +313,8 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
     dumped = offer.model_dump(mode="json")
     if not dumped.get("thread_ids"):
         dumped.pop("thread_ids", None)
+    if dumped["first"] == 1:
+        dumped.pop("first")
     if not dumped.get("ordinal_accounts"):
         dumped.pop("ordinal_accounts", None)
     if not dumped.get("search"):
@@ -1167,7 +1174,9 @@ async def run_delegated_mail_read(
                                 {
                                     "user_request": message,
                                     "offered_message_count": (
-                                        len(current_offer.message_ids) if current_offer else 0
+                                        len(current_offer.message_ids)
+                                        if current_offer and current_offer.first == 1
+                                        else 0
                                     ),
                                     **(
                                         {"last_list": {"searched_for": next_page.queries}}
@@ -1961,7 +1970,7 @@ async def run_delegated_mail_read(
                         "account": offer_account,
                         "mailbox": arguments["mailbox"],
                         **owner_source,
-                        **({"thread_ids": kept.thread_ids} if kept else {}),
+                        **({"thread_ids": kept.thread_ids, "first": kept.first} if kept else {}),
                         **({"selected_ordinal": selected} if selected else {}),
                         **(
                             {"search": kept.search.model_dump(mode="json")}

@@ -1,14 +1,15 @@
 """One's mail brief, written by code from the findings the Mail page shows.
 
-It counts as the Mail page does (`splitAttention` in `mail-followup-model.ts`). The page also folds two
-rows that say one thing in different words (`mail-repeats.ts`), which this does not. The owner's dismissals and follow-ups are encrypted on their device, which
+It counts as the Mail page does (`splitAttention` in `mail-followup-model.ts`). Like the page
+(`mail-repeats.ts`) it shows one request that came in two emails once. The owner's dismissals and follow-ups are encrypted on their device, which
 sends them with the turn. They can only hide a row or list a follow-up. They grant no access.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -114,6 +115,15 @@ class _Row:
     message_id: str = ""
     # Its conversation has a newer email that is not read yet.
     behind: bool = False
+    # What matters most sorts first.
+    rank: tuple[Any, ...] = ()
+    # The title of each open request in it, and every number its email and title state.
+    asks: tuple[str, ...] = ()
+    figures: frozenset[str] = frozenset()
+    # Who the email went to, when it did not go to the owner alone.
+    sent_to: str = ""
+    # How many emails ask for this.
+    emails: int = 1
 
 
 def _source(card: dict[str, Any]) -> str:
@@ -162,6 +172,55 @@ def _followup_asks(item: OpenFollowup) -> set[tuple[str, str, str]]:
     return {(item.connection, source, quote) for source, quote in item.quotes}
 
 
+# Not "from", "by", "for", "my" or "your": those change who does what.
+_LITTLE_WORDS = frozenset("a an and at in is it of on or re the this that to with".split())
+
+
+def _same_request(one: _Row, other: _Row) -> bool:
+    """One person asking for one thing in two emails: the same words, in any order.
+
+    When in doubt they stay two: a date or a number that differs is another request, and so is
+    the same one a week later.
+    """
+    if (
+        one.box is not other.box
+        or one.message_id == other.message_id
+        or not one.person
+        or one.person != other.person
+        or abs((one.on - other.on).days) >= 7
+        or (one.due and other.due and one.due != other.due)
+        or (one.figures and other.figures and one.figures != other.figures)
+    ):
+        return False
+    said, known = (
+        {frozenset(re.findall(r"\w+", ask.casefold())) - _LITTLE_WORDS for ask in row.asks}
+        for row in (one, other)
+    )
+    # Every request of the one is in the other. Two words say too little to tell.
+    return bool(said) and said <= known and all(len(words) > 2 for words in said)
+
+
+def _once(rows: list[_Row]) -> list[_Row]:
+    """Each request once, in the place of its first row. The row that asks for more stays."""
+    kept: list[_Row] = []
+    for row in rows:
+        for index, held in enumerate(kept):
+            if _same_request(row, held) or _same_request(held, row):
+                stays = row if len(row.asks) > len(held.asks) else held
+                due = held.due or row.due
+                kept[index] = replace(
+                    stays,
+                    due=due,
+                    emails=held.emails + row.emails,
+                    calm=held.calm and row.calm,
+                    pressing=held.pressing or row.pressing,
+                )
+                break
+        else:
+            kept.append(row)
+    return kept
+
+
 def _soon(due: date | None, today: date) -> bool:
     return due is not None and -STALE_OVERDUE_DAYS <= (due - today).days <= SOON_DAYS
 
@@ -201,17 +260,35 @@ def _rows(
         if row.get("conversation")
     }
     came: dict[tuple[str, str], date] = {}
+    graded: dict[tuple[str, str], dict[str, Any]] = {}
     for box in boxes.values():
+        for card in box.picture["attention"]:
+            for proof in card.get("evidence") or ():
+                graded.setdefault((box.connection, str(proof.get("source_id"))), card)
         for card in (*box.picture["attention"], *box.picture["updates"]):
             if day := _came(card, now):
                 for proof in ({"source_id": _source(card)}, *(card.get("evidence") or ())):
                     mail = (box.connection, str(proof.get("source_id")))
                     came[mail] = max(day, came.get(mail, day))
 
+    def rank(item: dict[str, Any], on: date) -> tuple[Any, ...]:
+        # What was asked of the owner alone comes before what was asked of several people. The last
+        # parts of the key are for saved cards only, so the newest day stands in for them.
+        *most, starred = attention_key(item, today)[:5]
+        return (*most, bool(item.get("sent_to")), starred, -on.toordinal())
+
     def row(box: SavedMailbox, card: dict[str, Any], detail: str, reply: bool = False) -> _Row:
         on = _came(card, now) or today
         due = _day((card.get("due") or {}).get("date"))
         person, title = card.get("person"), card.get("title")
+        open_asks = [
+            ask for ask in card.get("obligations") or () if ask.get("status", "open") == "open"
+        ]
+        quotes = [
+            str(proof.get("quote") or "")
+            for holder in (open_asks or [card])
+            for proof in holder.get("evidence") or ()
+        ]
         return _Row(
             box,
             _source(card),
@@ -225,6 +302,10 @@ def _rows(
             calm=bool(card.get("priority")) and not _pressing(card, today),
             pressing=_pressing(card, today),
             behind=(box.connection, str(card.get("conversation"))) in unread,
+            rank=rank(card, on),
+            asks=tuple(str(ask.get("title") or title) for ask in open_asks) or (str(title),),
+            figures=frozenset(re.findall(r"\d[\d.,]*\d|\d", " ".join([str(title), *quotes]))),
+            sent_to=str(card.get("sent_to") or ""),
         )
 
     def followup(item: OpenFollowup) -> _Row:
@@ -241,6 +322,19 @@ def _rows(
             item.owed,
             pressing=_soon(_day(item.due), today),
             behind=(item.connection, talks.get(item.thread, "")) in unread,
+            # It matters as much as One judged its email to, and no more for being a follow-up.
+            rank=rank(
+                {
+                    **graded.get((item.connection, item.source), {}),
+                    "due": {"date": item.due},
+                    "kind": "reply" if item.owed else "follow_up",
+                },
+                on,
+            ),
+            asks=(item.title,),
+            figures=frozenset(
+                re.findall(r"\d[\d.,]*\d|\d", " ".join([item.title, *(q for _, q in item.quotes)]))
+            ),
         )
 
     homes: dict[str, set[str]] = {}
@@ -321,6 +415,7 @@ def _rows(
         followup(i) for i in owed if i.holds or not (_followup_asks(i) & listed or replaced(i))
     ]
     needs += [row(box, card, "reason", reply=True) for box, card, _ in mine]
+    needs.sort(key=lambda found: found.rank)
     waiting = [followup(item) for item in board if not item.owed]
     waiting += [
         row(box, card, "reason")
@@ -329,17 +424,35 @@ def _rows(
     ]
     news = [row(box, card, "line") for box, card in shown("updates")]
     needs, waiting, news = (
-        [replace(row, message_id=emails[row.box.connection, row.source]) for row in rows]
+        _once([replace(row, message_id=emails[row.box.connection, row.source]) for row in rows])
         for rows in (needs, waiting, news)
     )
     return needs, waiting, news, ambiguous
 
 
+def reads_back_to(boxes: list[SavedMailbox], now: datetime) -> date | None:
+    """The first day every mailbox was read from, or None while a first read still runs."""
+    covers = [box.picture["coverage"] for box in boxes if box.picture]
+    if not covers or not all(cover["initial_bootstrap_completed"] for cover in covers):
+        return None
+    return max(
+        datetime.fromtimestamp(cover["covered_since"], now.tzinfo).date()
+        if cover.get("covered_since")
+        else (now - timedelta(days=cover["window_days"])).date()
+        for cover in covers
+    )
+
+
 def _notes(
-    boxes: list[SavedMailbox], choices: OwnerChoices | None, now: datetime
+    boxes: list[SavedMailbox], choices: OwnerChoices | None, now: datetime, *, whole: bool
 ) -> tuple[list[str], bool]:
     """What the answer could not cover, and whether it covered everything."""
     notes: list[str] = []
+    if whole and (start := reads_back_to(boxes, now)):
+        notes.append(
+            f"This covers mail since {_day_label(start, now.date())}. "
+            "To include older mail, choose a longer time in [Mail](/one/gmail)."
+        )
     read = [box for box in boxes if box.picture]
     first = [box for box in read if not box.picture["coverage"]["initial_bootstrap_completed"]]
     if first:
@@ -412,7 +525,13 @@ def saved_brief(
         needs, waiting, news = (
             [row for row in rows if row.on >= since] for rows in (needs, waiting, news)
         )
-    notes, complete = _notes(boxes, choices, now)
+    notes, complete = _notes(
+        # A day that was asked for is its own range, and a follow-up is kept whatever its age.
+        boxes,
+        choices,
+        now,
+        whole=not since and scope != "followups",
+    )
     if ambiguous:
         complete = False
         notes.append(
@@ -542,8 +661,9 @@ def day_mail(
     owner_user_id: str,
 ) -> tuple[list[dict[str, Any]], int]:
     """What the Mail page holds for the owner, as facts for a day brief, and how many more
-    need them than fit in it."""
-    needs, waiting, _news, _ambiguous = _rows(
+    need them than fit in it. `_email` is the mailbox and id of an item's email, when only one
+    email has that id. It is for the caller's own list and never for an answer."""
+    needs, waiting, _news, ambiguous = _rows(
         {box.connection: box for box in boxes if box.picture},
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
@@ -560,13 +680,17 @@ def day_mail(
     items = []
     for state, row in found:
         facts = {
-            "subject": _mail_text(row.title, 120),
+            # One's own words. The email's subject line is another text, so it is not called that.
+            "about": _mail_text(row.title, 120),
             "from": _display_name(row.person),
             "why": _mail_text(row.detail, 200),
             "due": row.due.isoformat() if row.due else "",
             "arrived": row.on.isoformat() if row.on != date.min else "",
             "can_draft_reply": row.reply or None,
             "newer_email_not_read_yet": row.behind or None,
+            "sent_to": _mail_text(row.sent_to, 80),
+            "asked_in_emails": row.emails if row.emails > 1 else None,
+            "_email": None if row.message_id in ambiguous else (row.box.slot, row.message_id),
         }
         items.append({"state": state, **{key: value for key, value in facts.items() if value}})
     return items, max(0, len(needs) - room)
@@ -583,6 +707,10 @@ def _line(row: _Row, number: int, today: date, named: bool = True) -> str:
     if row.due:
         when = "today" if row.due == today else _day_label(row.due, today)
         text += f" {'Was due' if row.due < today else 'Due'} {when}."
+    if row.sent_to:
+        text += f" Sent to {_mail_text(row.sent_to, 80)}."
+    if row.emails > 1:
+        text += f" Asked in {row.emails} emails."
     if row.behind:
         text += " They sent something newer that I haven't read, so this may have changed."
     return f"{text} [Draft reply](#one-mail-reply-{number})" if row.reply else text
