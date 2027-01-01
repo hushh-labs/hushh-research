@@ -553,6 +553,14 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
       screen.getByTestId("one-location-live-share-precision"),
     ).toHaveTextContent("Exact spot");
     expect(screen.queryByText(/Nearby area \(~1 km\)/)).toBeNull();
+    // Save My Soul alert breakdown must stay inside the same text column as
+    // title, recipient names, and precision rather than indenting under avatars.
+    const namesEl = screen.getByTestId("one-location-live-share-names");
+    const audienceEl = screen.getByTestId("one-location-live-share-audience");
+    expect(audienceEl.parentElement).toBe(namesEl.parentElement);
+    expect(screen.getByTestId("one-location-sms-count")).toHaveTextContent(
+      "2 Save My Soul alerts",
+    );
   });
 
   it("discloses both precision levels when ordinary approximate and SMS shares coexist", () => {
