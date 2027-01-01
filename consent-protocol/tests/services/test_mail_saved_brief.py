@@ -446,3 +446,28 @@ async def test_a_checked_mailbox_still_knows_which_conversation_each_item_is_in(
         conversation_ref("t1"),
         None,
     ]
+
+
+@pytest.mark.parametrize("bad", ["box-2", "shared"])
+def test_an_email_that_cannot_be_opened_never_hides_a_follow_up(bad):
+    """Review of PR 12587: both went missing, and the brief said nothing needed the owner."""
+    newer = {
+        **card("m2", "Check contract v2", account="box-2" if bad == "box-2" else "box-1"),
+        "conversation": conversation_ref("t1"),
+    }
+    boxes = [box([newer])]
+    if bad == "shared":
+        # The same id in a second mailbox, so it gets no number here.
+        twin = card("m2", "Somebody else", account="box-2")
+        boxes.append(box([twin], connection="login-2", mailbox="box-2"))
+    old = {**followup("t1", "Check contract v1"), "thread": sid("t1")}
+    answer = brief(boxes, {**NONE, "followups": [old]})
+    assert "contract v1](#one-mail-read-1)" in answer.text and "v2" not in answer.text
+    assert answer.message_ids == ["t1"]
+
+
+def test_a_follow_up_that_cannot_be_opened_never_hides_an_email():
+    bad = {**followup("m9", "Kept file", holds=True), "source": sid("m9", "box-2")}
+    bad["quotes"] = [[sid("m1"), "send it"]]
+    answer = brief([box([card("m1", "Send it", quote="send it")])], {**NONE, "followups": [bad]})
+    assert answer.message_ids == ["m1"] and "Kept file" not in answer.text

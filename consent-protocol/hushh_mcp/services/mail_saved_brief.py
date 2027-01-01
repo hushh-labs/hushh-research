@@ -179,11 +179,18 @@ def _rows(
     boxes: dict[str, SavedMailbox],
     choices: OwnerChoices,
     now: datetime,
+    *,
+    key: bytes,
+    owner_user_id: str,
     conversations: dict[str, str] | None = None,
-) -> tuple[list[_Row], list[_Row], list[_Row]]:
-    """What needs the owner, what waits on somebody else, and what is only news.
+    numbered: bool = True,
+) -> tuple[list[_Row], list[_Row], list[_Row], set[str]]:
+    """What needs the owner, what waits on somebody else, what is only news, and the ids that
+    name an email in more than one mailbox.
 
-    `conversations` names the conversation of each follow-up, by its sealed id.
+    `conversations` names the conversation of each follow-up, by its sealed id. An item whose
+    email cannot be opened is dropped before anything else, so it never hides one that can, and
+    an answer never counts what it cannot show.
     """
     today = now.date()
     talks = conversations or {}
@@ -236,6 +243,28 @@ def _rows(
             behind=(item.connection, talks.get(item.thread, "")) in unread,
         )
 
+    homes: dict[str, set[str]] = {}
+    emails: dict[tuple[str, str], str] = {}
+    for box in boxes.values():
+        cards_of = (*box.picture["attention"], *box.picture["updates"])
+        theirs = [i.source for i in choices.followups if i.connection == box.connection]
+        for source in {*map(_source, cards_of), *theirs}:
+            try:
+                found = open_source_id(source, key=key, owner_user_id=owner_user_id)
+            except ValueError:
+                continue
+            if found.account == box.mailbox_id:
+                emails[box.connection, source] = found.message_id
+                homes.setdefault(found.message_id, set()).add(box.mailbox_id)
+        for new in box.new or ():
+            homes.setdefault(new["message_id"], set()).add(box.mailbox_id)
+    # A number names one email, so an id two mailboxes share gets none.
+    ambiguous = {message_id for message_id, found in homes.items() if len(found) > 1}
+
+    def opens(box: SavedMailbox, source: str) -> bool:
+        message_id = emails.get((box.connection, source))
+        return message_id is not None and not (numbered and message_id in ambiguous)
+
     hidden = {(item.connection, item.item, item.stamp) for item in choices.hidden}
     followed = {(item.connection, item.source) for item in choices.followed}
     tracked = {(item.connection, item.source, item.quote) for item in choices.tracked}
@@ -249,6 +278,7 @@ def _rows(
             for box in boxes.values()
             for card in box.picture[kind]
             if (box.connection, str(card.get("id")), _source(card)) not in hidden
+            and opens(box, _source(card))
         ]
 
     cards = [
@@ -259,7 +289,11 @@ def _rows(
     ]
     if len(boxes) > 1:
         cards.sort(key=lambda found: attention_key(found[1], today))
-    board = [item for item in choices.followups if item.connection in boxes]
+    board = [
+        item
+        for item in choices.followups
+        if item.connection in boxes and opens(boxes[item.connection], item.source)
+    ]
     owed = [item for item in board if item.owed]
     held = {ask for item in owed if item.holds for ask in _followup_asks(item)}
     replies = {ask for item in owed for ask in _followup_asks(item)}
@@ -294,7 +328,11 @@ def _rows(
         if not owner_acts(card) and not (asks and asks <= tracked)
     ]
     news = [row(box, card, "line") for box, card in shown("updates")]
-    return needs, waiting, news
+    needs, waiting, news = (
+        [replace(row, message_id=emails[row.box.connection, row.source]) for row in rows]
+        for rows in (needs, waiting, news)
+    )
+    return needs, waiting, news, ambiguous
 
 
 def _notes(
@@ -357,14 +395,13 @@ def saved_brief(
     if scope == "followups" and choices is None:
         text = f"I couldn't get your follow-ups just now. They are in {_FOLLOWUPS}."
         return SavedAnswer(text, [], [], False)
-    needs, waiting, news = _rows(
+    needs, waiting, news, ambiguous = _rows(
         {box.connection: box for box in boxes if box.picture},
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
-        _conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
-    )
-    (needs, waiting, news), ambiguous = _own_emails(
-        boxes, (needs, waiting, news), key=key, owner_user_id=owner_user_id
+        key=key,
+        owner_user_id=owner_user_id,
+        conversations=_conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
     )
     if scope == "can_wait":
         calm = [row for row in needs if row.calm]
@@ -457,41 +494,6 @@ def saved_brief(
     return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)
 
 
-def _own_emails(
-    boxes: list[SavedMailbox],
-    sections: tuple[list[_Row], ...],
-    *,
-    key: bytes,
-    owner_user_id: str,
-    numbered: bool = True,
-) -> tuple[list[list[_Row]], set[str]]:
-    """The rows whose email can be opened, and the ids that name one in more than one mailbox.
-
-    This comes before any count, limit or number, so an answer never counts what it cannot show,
-    and a number never means two emails.
-    """
-    homes: dict[str, set[str]] = {}
-    valid: list[list[_Row]] = []
-    for rows in sections:
-        kept = []
-        for row in rows:
-            try:
-                found = open_source_id(row.source, key=key, owner_user_id=owner_user_id)
-            except ValueError:
-                continue
-            if found.account == row.box.mailbox_id:
-                homes.setdefault(found.message_id, set()).add(row.box.mailbox_id)
-                kept.append(replace(row, message_id=found.message_id))
-        valid.append(kept)
-    for box in boxes:
-        for new in (box.new or ()) if box.picture else ():
-            homes.setdefault(new["message_id"], set()).add(box.mailbox_id)
-    ambiguous = {message_id for message_id, found in homes.items() if len(found) > 1}
-    if not numbered:
-        return valid, ambiguous
-    return [[r for r in rows if r.message_id not in ambiguous] for rows in valid], ambiguous
-
-
 def _conversations(
     boxes: list[SavedMailbox], choices: OwnerChoices | None, *, key: bytes, owner_user_id: str
 ) -> dict[str, str]:
@@ -541,15 +543,15 @@ def day_mail(
 ) -> tuple[list[dict[str, Any]], int]:
     """What the Mail page holds for the owner, as facts for a day brief, and how many more
     need them than fit in it."""
-    needs, waiting, _news = _rows(
+    needs, waiting, _news, _ambiguous = _rows(
         {box.connection: box for box in boxes if box.picture},
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
-        _conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
-    )
-    # The brief has no numbers, so mail whose id is in two mailboxes still counts here.
-    (needs, waiting), _ambiguous = _own_emails(
-        boxes, (needs, waiting), key=key, owner_user_id=owner_user_id, numbered=False
+        key=key,
+        owner_user_id=owner_user_id,
+        conversations=_conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
+        # The brief has no numbers, so mail whose id is in two mailboxes still counts here.
+        numbered=False,
     )
     # A third of the room is for what the owner is waiting on, when there is any.
     room = limit - min(len(waiting), limit // 3)
