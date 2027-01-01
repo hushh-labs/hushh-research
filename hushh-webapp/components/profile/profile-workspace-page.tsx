@@ -1,5 +1,6 @@
 "use client";
 
+import { desktopAccount } from "@/lib/desktop/account";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION } from "@/components/account/marketing-preference-panel";
@@ -4616,7 +4617,14 @@ const ProfilePageContent = memo(function ProfilePageContent({
           </div>
         ) : (
           <>
-            {presentation === "native-page" ? <div ref={setNativePhoneHost} /> : <PhoneVerificationFlow
+            {desktopAccount() ? (
+              <Button asChild>
+                <a href={new URL("/one?profile_pane=1&profile_panel=account&profile_detail=phone", desktopAccount()!.site).href}
+                  target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                  Verify phone number in browser
+                </a>
+              </Button>
+            ) : presentation === "native-page" ? <div ref={setNativePhoneHost} /> : <PhoneVerificationFlow
               {...accountPhoneProps}
               confirmLabel="Save phone number"
               className={cn(

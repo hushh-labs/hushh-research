@@ -116,6 +116,7 @@ export type LocalRepeat = (typeof LOCAL_REPEATS)[number];
 
 /** A prompt One runs by itself, while the vault is open. */
 export interface LocalSchedule {
+  paused?: boolean;
   id: string;
   title: string;
   prompt: string;
@@ -182,6 +183,7 @@ export interface LocalAgentBridge {
   listPlans(): Promise<LocalPlans>;
   setTaskCompleted(id: string, completed: boolean): Promise<void>;
   /** Removes a task or a scheduled prompt. */
+  pauseSchedule(id: string): Promise<void>;
   removePlan(id: string): Promise<void>;
   getFeed(): Promise<LocalFeed>;
   hideFeedCard(id: string): Promise<void>;

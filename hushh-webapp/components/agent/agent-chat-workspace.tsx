@@ -20221,6 +20221,10 @@ export function AgentChatWorkspace({
                 disabled={!runtimeEnabled}
                 onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
                 onPuppyHost={setPuppyPickerHost}
+                onOpenComputer={isDesktopRuntime() && localPrincipal.status === "local" ? () => {
+                  changeOneProfileOpen(false);
+                  openLocalWorkspace();
+                } : undefined}
                 puppyModels={puppyModelMenu}
                 onSurfaceChange={(surface) => {
                   // The other chat is behind this sheet, so show it.

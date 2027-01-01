@@ -41,6 +41,7 @@ const CALLS: Exclude<AgentCall, "engine:stop" | "vault:back-up" | "vault:restore
   "agent:save-file",
   "agent:list-plans",
   "agent:set-task-completed",
+  "agent:pause-schedule",
   "agent:remove-plan",
   "agent:get-feed",
   "agent:hide-feed-card",

@@ -82,6 +82,7 @@ const bridge: Partial<DesktopBridge> = {
     saveFile: call("agent:save-file"),
     listPlans: call("agent:list-plans"),
     setTaskCompleted: call("agent:set-task-completed"),
+    pauseSchedule: call("agent:pause-schedule"),
     removePlan: call("agent:remove-plan"),
     getFeed: call("agent:get-feed"),
     hideFeedCard: call("agent:hide-feed-card"),

@@ -361,6 +361,7 @@ export interface LocalToCloudMigrationOptions extends LocalToCloudMigrationInput
   conflictChoices?: Partial<Record<LocalFileName, CoreFileConflictChoice>>;
   fileConflictChoices?: Record<string, FileConflictChoice>;
   onProgress?: (progress: LocalToCloudProgress) => void;
+  pauseSchedule?: (id: string) => Promise<void>;
   resume?: boolean;
 }
 
@@ -2520,10 +2521,15 @@ export async function runLocalToCloudMigration(
       emitProgress("running", "tasks");
     }
 
-    // 6. Schedules: deduplicate by canonical schedule hash (never title alone) and pause locally without mutating vault DB.
+    // 6. Schedules: deduplicate by canonical schedule hash (never title alone) and pause execution before creating a cloud copy.
     for (const schedule of plans.schedules) {
       assertCurrent();
       await assertLocalUnlocked(reader);
+      // A lost creation receipt must never leave two active copies. Retry uses the same request id.
+      if (options.pauseSchedule) {
+        await options.pauseSchedule(schedule.id);
+        assertCurrent();
+      }
       const settled = alreadySettled("schedules", schedule.id);
       if (settled) {
         if (settled.status === "done" || settled.reason === "already_imported") {

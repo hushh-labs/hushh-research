@@ -334,3 +334,12 @@ it("waits for the current Mac's list after switching devices", async () => {
   }));
   expect(menu.getByRole("option", { name: /fresh/ })).toBeVisible();
 });
+
+it("opens the computer without changing the cloud model or sending a Puppy request", async () => {
+  const onOpenComputer = vi.fn();
+  const { menu, onModelChange, onSurfaceChange } = await openPicker({ onOpenComputer });
+  fireEvent.click(menu.getByRole("option", { name: "This computer" }));
+  expect(onOpenComputer).toHaveBeenCalledOnce();
+  expect(onModelChange).not.toHaveBeenCalled();
+  expect(onSurfaceChange).not.toHaveBeenCalled();
+});

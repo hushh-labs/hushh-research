@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { Capacitor } from "@capacitor/core";
 import { useAuth } from "@/hooks/use-auth";
 import { leaveForProvider } from "@/lib/desktop/provider-return";
@@ -205,7 +206,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
     {error ? <HelperText role="alert">{error}</HelperText> : null}
     {progress ? <HelperText role="status">{({ source: "Reading source on this device", preview: "Creating local preview", encrypt: "Encrypting on this device", upload: "Uploading encrypted copy", staged: "Encrypted copy prepared" })[progress.stage]} · {progress.completed} of {progress.total}</HelperText> : null}
     {owner && canPrepare ? <>
-      {Capacitor.isNativePlatform() ? <div className="space-y-2"><HelperText>Open One in your browser to prepare hosted copies. Your Drive connection does not authorize copying files.</HelperText>
+      {Capacitor.isNativePlatform() || isDesktopRuntime() ? <div className="space-y-2"><HelperText>Open One in your browser to prepare hosted copies. Your Drive connection does not authorize copying files.</HelperText>
         {protectedDocumentUrl(requestId) ? <Button asChild size="compact"><a href={protectedDocumentUrl(requestId)!} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Prepare in browser</a></Button> : null}</div> : <>
         <fieldset disabled={busy || source.loading} className="space-y-2"><legend><MediumRowLabel as="span">PDFs to share</MediumRowLabel></legend>
           {source.files.map(file => <label data-consent-role="form-label" className="flex min-h-11 items-center gap-3" key={file.fileRef}><input type="checkbox" checked={selected.includes(file.fileRef)}

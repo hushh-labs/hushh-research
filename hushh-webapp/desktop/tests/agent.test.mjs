@@ -890,3 +890,24 @@ test("a recovery key that was never confirmed is replaced, and drafts outlive a 
   assert.deepEqual(await again.listDrafts(), []);
   vault.close();
 });
+
+test("a migrated schedule stays paused after unlock and cannot pause other records", async () => {
+  const engine = scripted(
+    [call("schedule_prompt", { title: "Brief", prompt: "List my tasks", first_run_at: "2090-01-06T08:00", repeat: "daily" })],
+    [say("Done.")],
+  );
+  const { agent, vault, file } = await start(engine);
+  await ask(agent, "Brief me");
+  const [plan] = (await agent.listPlans()).schedules;
+  await assert.rejects(agent.pauseSchedule("task:other"), /ARGUMENT_INVALID/);
+  await agent.pauseSchedule(plan.id);
+  await agent.pauseSchedule(plan.id);
+  vault.close();
+  const reopened = await start(engine, file);
+  const planner = new parts.Planner(reopened.vault, reopened.agent, () => {});
+  await planner.look(new Date("2090-01-06T10:00"));
+  const [paused] = (await reopened.agent.listPlans()).schedules;
+  assert.equal(paused.paused, true);
+  assert.equal(paused.nextAt, plan.nextAt);
+  assert.equal((await reopened.agent.listChats()).length, 1);
+});
