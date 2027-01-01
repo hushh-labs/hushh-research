@@ -102,14 +102,14 @@
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 /* Refined hairline search perimeter; accent focus without harsh black boxes. */
-.workspace :global([data-testid="connect-search-row"] input),
-.workspace :global(input[type="search"]:not([data-slot="input-group-control"])),
+.workspace :global([data-connect-search-shell]),
+.workspace :global(input[type="search"]:not([data-slot="input-group-control"]):not([data-connect-search-input])),
 .workspace :global([data-slot="input-group"]:has(input[type="search"])) {
   border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
   box-shadow: none;
 }
-.workspace :global([data-testid="connect-search-row"] input:focus),
-.workspace :global(input[type="search"]:not([data-slot="input-group-control"]):focus),
+.workspace :global([data-connect-search-shell]:focus-within),
+.workspace :global(input[type="search"]:not([data-slot="input-group-control"]):not([data-connect-search-input]):focus),
 .workspace :global([data-slot="input-group"]:has(input[type="search"]):focus-within) {
   border-color: var(--app-accent);
   outline: 0 none transparent;
@@ -564,7 +564,7 @@
 }
 /* Keep the shell's 44px hit box. Transparent block borders leave a 36px
    face, with the same 12px inset for text and icon-plus-label actions. */
-.workspace :global(button.ui-text-compact-button-label:not([data-relationship])),
+.workspace :global(button.ui-text-compact-button-label:not([data-relationship]):not([data-circle-pill-action])),
 .actions button,
 .filters button,
 .directoryTrigger,

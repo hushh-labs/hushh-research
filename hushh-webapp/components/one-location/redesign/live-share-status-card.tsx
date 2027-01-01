@@ -589,8 +589,8 @@ export function LiveShareStatusCard({
       ) : null}
 
       {onShareMore || canChangeDuration || canStopAll ? (
-        // Content-width actions wrap at narrow widths without shrinking targets.
-        <div className={cn(LIVE_SHARE_FOOTER_ROW_CLASSNAME, shareMoreOnly && "items-start justify-start")}>
+        // Equal-width inline-grid tracks size every button to the widest action in the row.
+        <div className={LIVE_SHARE_FOOTER_ROW_CLASSNAME}>
           {onShareMore ? (
             <Button
               type="button"
@@ -598,7 +598,7 @@ export function LiveShareStatusCard({
               onClick={runChildAction(onShareMore)}
               className={cn(
                 LIVE_SHARE_PRIMARY_ACTION_CLASSNAME,
-                shareMoreOnly && "w-auto px-4",
+                shareMoreOnly && "px-4",
                 "inline-flex items-center justify-center font-[family-name:var(--font-app-body)] tracking-normal transition-[background-color,transform]",
               )}
               data-ui-contract="occlusion-sensitive"
@@ -637,7 +637,7 @@ export function LiveShareStatusCard({
               onClick={runChildAction(onStopAll)}
               className={cn(
                 LIVE_SHARE_ACTION_CLASSNAME,
-                "w-full justify-center bg-[color:var(--app-destructive)]/10 text-[color:var(--app-destructive)] hover:bg-[color:var(--app-destructive)]/15 min-[360px]:w-auto max-sm:px-3",
+                "w-full justify-center bg-[color:var(--app-destructive)]/10 text-[color:var(--app-destructive)] hover:bg-[color:var(--app-destructive)]/15 max-sm:px-3",
               )}
               data-ui-contract="occlusion-sensitive"
               data-ui-role="control"
