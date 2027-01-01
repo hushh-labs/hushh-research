@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { AttentionItem, BriefPriority, BriefReminder, MailOrigin, PriorityLevel, UpdateItem } from "@/lib/mail/mail-brief-client";
-import { foldAttentionRepeats, foldUpdateRepeats } from "@/lib/mail/mail-repeats";
+import { foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 /**
@@ -215,7 +215,7 @@ export function visibleAttention(cards: readonly AttentionItem[], tasks: readonl
   const allowed = attentionAllowed(tasks, mailbox, now);
   const followed = followedMessages(tasks, mailbox);
   const settled = settledAsks(tasks, mailbox, now);
-  return foldAttentionRepeats(cards).filter((card) => {
+  return cards.filter((card) => {
     const open = (card.obligations ?? []).filter((ask) => ask.status === "open");
     return !followed.has(card.action.sourceId) && allowed(card.id, cardStamp(card)) &&
       !(open.length && open.every(({ evidence: [proof] }) => proof && settled.has(askKey({ source: proof.sourceId, quote: proof.quote }))));

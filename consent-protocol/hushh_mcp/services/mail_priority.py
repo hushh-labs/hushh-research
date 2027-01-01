@@ -131,8 +131,92 @@ def update_key(item: dict[str, Any]) -> tuple:
     return (tier_of(item), newest, str(item.get("id") or ""))
 
 
+_CLOSED_STATUSES = frozenset(
+    {"resolved", "closed", "cancelled", "canceled", "done", "completed", "reassigned"}
+)
+
+
+def _ask_open_for_owner(ask: dict[str, Any], *, card_evidence: Any = None) -> bool:
+    status = str(ask.get("status") or "open").strip().lower()
+    if status != "open" or status in _CLOSED_STATUSES:
+        return False
+    if ask.get("resolution") or ask.get("reassigned") is True:
+        return False
+    waiting_on = str(ask.get("waiting_on") or "").strip().lower()
+    if waiting_on and waiting_on != "owner":
+        return False
+    actor = str(ask.get("actor") or "").strip().lower()
+    if actor and actor != "owner":
+        return False
+    if ask.get("kind") != "reply":
+        return False
+    evidence = ask.get("evidence")
+    if not isinstance(evidence, list) or not evidence:
+        evidence = card_evidence
+    if isinstance(evidence, list) and evidence:
+        directions = [
+            str(entry.get("direction") or "").strip().lower()
+            for entry in evidence
+            if isinstance(entry, dict) and entry.get("direction")
+        ]
+        # Evidence is newest-first: when the owner sent the latest message, the reply wait is over.
+        if directions and directions[0] == "sent":
+            return False
+    return True
+
+
+def _ask_is_open(ask: dict[str, Any], *, card_evidence: Any = None) -> bool:
+    status = str(ask.get("status") or "open").strip().lower()
+    if status != "open" or status in _CLOSED_STATUSES:
+        return False
+    if ask.get("resolution") or ask.get("reassigned") is True:
+        return False
+    if ask.get("kind") == "reply":
+        return _ask_open_for_owner(ask, card_evidence=card_evidence)
+    return True
+
+
+def card_is_open(card: dict[str, Any]) -> bool:
+    """Whether a card still has an active obligation against current evidence.
+
+    Resolved, cancelled, reassigned, or already-answered reply cards are excluded from both
+    "Needs your attention" and "Waiting on others".
+    """
+    if not isinstance(card, dict):
+        return False
+    if card.get("resolution") or card.get("reassigned") is True:
+        return False
+    card_status = str(card.get("status") or "open").strip().lower()
+    if card_status in _CLOSED_STATUSES:
+        return False
+    card_evidence = card.get("evidence")
+    obligations = card.get("obligations")
+    if isinstance(obligations, list) and obligations:
+        return any(
+            isinstance(ask, dict) and _ask_is_open(ask, card_evidence=card_evidence)
+            for ask in obligations
+        )
+    return _ask_is_open(card, card_evidence=card_evidence)
+
+
 def owner_acts(card: dict[str, Any]) -> bool:
-    """Whether the owner has the next move. What someone else promised is not waiting on the owner."""
-    asks = card.get("obligations") or [card]
-    open_asks = [ask for ask in asks if ask.get("status", "open") == "open"] or [card]
-    return any(ask.get("kind") == "reply" for ask in open_asks)
+    """Whether the owner has the next move against current evidence.
+
+    What someone else promised, what is already resolved or reassigned, or what the owner
+    already answered in current evidence is not waiting on the owner.
+    """
+    if not isinstance(card, dict):
+        return False
+    if card.get("resolution") or card.get("reassigned") is True:
+        return False
+    card_status = str(card.get("status") or "open").strip().lower()
+    if card_status in _CLOSED_STATUSES:
+        return False
+    card_evidence = card.get("evidence")
+    obligations = card.get("obligations")
+    if isinstance(obligations, list) and obligations:
+        return any(
+            isinstance(ask, dict) and _ask_open_for_owner(ask, card_evidence=card_evidence)
+            for ask in obligations
+        )
+    return _ask_open_for_owner(card, card_evidence=card_evidence)
