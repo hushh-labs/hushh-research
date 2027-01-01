@@ -8,6 +8,10 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Re
 
 from api.middleware import require_firebase_auth_read_only
 from hushh_mcp.services.document_delivery.contracts import CheckoutAcceptance, DeliveryError
+from hushh_mcp.services.document_delivery.intake import (
+    DRIVE_DELIVERY_UNAVAILABLE_CODE,
+    DRIVE_DELIVERY_UNAVAILABLE_MESSAGE,
+)
 from hushh_mcp.services.drive_request_payment_service import DriveRequestPaymentService
 from hushh_mcp.services.drive_sharing_contract import DriveSharingError
 from hushh_mcp.services.pkm_answer_payment_service import (
@@ -85,8 +89,13 @@ async def create_drive_request_checkout(
             **({"accepted_contract": body.wire()} if body is not None else {}),
         )
     except DeliveryError as error:
+        detail = (
+            {"code": error.code, "message": DRIVE_DELIVERY_UNAVAILABLE_MESSAGE}
+            if error.code == DRIVE_DELIVERY_UNAVAILABLE_CODE
+            else {"code": error.code}
+        )
         raise HTTPException(
-            error.status, {"code": error.code}, headers={"Cache-Control": "private, no-store"}
+            error.status, detail, headers={"Cache-Control": "private, no-store"}
         ) from None
     except Exception as error:
         raise _http(error) from None

@@ -1860,6 +1860,8 @@ tests/services/test_document_delivery_background_source.py
 tests/services/test_document_delivery_background_exports.py
 # The owner's review decides whether the production Allow route accepts a One copy.
 tests/services/test_document_delivery_owner_allow.py
+tests/test_document_delivery_both_channel_guard.py
+tests/services/test_document_delivery_both_channel_guard.py
 
 # Managed provider switch and complete synthetic Vertex qualification.
 tests/services/test_managed_chat_provider_switch.py
