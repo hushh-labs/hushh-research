@@ -1049,4 +1049,74 @@ describe("Puppy chats sidebar visual parity", () => {
       "Remember that my cousin AaravZqx lives in Jaipur near Hawa Mahal Palace",
     );
   });
+
+  it("shows unified cloud, Puppy, and desktop-only local chats with execution and storage labels", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const selectOrigin = vi.fn();
+    const renameCloud = vi.fn();
+    const deleteCloud = vi.fn();
+    const unifiedRows: AgentChatConversation[] = [
+      { ...conversations[0], id: "cloud_1", title: "Cloud thread", chat_origin: "cloud" },
+      { ...conversations[0], id: "puppy_1", title: "Puppy thread", chat_origin: "puppy" },
+      { ...conversations[0], id: "local_1", title: "Local thread", chat_origin: "local" },
+    ];
+
+    try {
+      // Off desktop (web/iOS/Android): local chats never appear.
+      Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
+      const webView = renderSidebar({
+        conversations: unifiedRows,
+        activeConversationId: "cloud_1",
+        showOriginLabels: true,
+        onSelectConversationOrigin: selectOrigin,
+        onRenameConversation: renameCloud,
+        onDeleteConversation: deleteCloud,
+      });
+      expect(screen.getByText("Cloud thread")).toBeInTheDocument();
+      expect(screen.getByText("Puppy thread")).toBeInTheDocument();
+      expect(screen.queryByText("Local thread")).toBeNull();
+      expect(screen.getByText("Cloud")).toBeInTheDocument();
+      expect(screen.getByText("Paired computer")).toBeInTheDocument();
+      expect(screen.queryByText("This computer")).toBeNull();
+      webView.unmount();
+
+      // On the owning desktop computer: all three appear in one list with clear labels.
+      Object.assign(window, { __HUSHH_DESKTOP__: {} });
+      renderSidebar({
+        conversations: unifiedRows,
+        activeConversationId: "cloud_1",
+        showOriginLabels: true,
+        onSelectConversationOrigin: selectOrigin,
+        onRenameConversation: renameCloud,
+        onDeleteConversation: deleteCloud,
+      });
+
+      const localRow = screen.getByRole("button", { name: /^Local thread/ });
+      expect(within(localRow).getByText("This computer")).toBeInTheDocument();
+      expect(within(localRow).getByText("Saved on this computer")).toBeInTheDocument();
+      const puppyRow = screen.getByRole("button", { name: /^Puppy thread/ });
+      expect(within(puppyRow).getByText("Paired computer")).toBeInTheDocument();
+      expect(within(puppyRow).getByText("Saved in cloud")).toBeInTheDocument();
+      const cloudRow = screen.getByRole("button", { name: /^Cloud thread/ });
+      expect(within(cloudRow).getByText("Cloud")).toBeInTheDocument();
+      expect(within(cloudRow).getByText("Saved in cloud")).toBeInTheDocument();
+
+      // Only the owned cloud row exposes rename/delete actions.
+      expect(screen.getByRole("button", { name: "Open actions for Cloud thread" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Open actions for Puppy thread" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Open actions for Local thread" })).toBeNull();
+
+      // Selecting local/Puppy routes through origin callback without hitting cloud fetch or edit handlers.
+      fireEvent.click(localRow);
+      expect(selectOrigin).toHaveBeenCalledWith("local_1", "local");
+      fireEvent.click(puppyRow);
+      expect(selectOrigin).toHaveBeenCalledWith("puppy_1", "puppy");
+      expect(renameCloud).not.toHaveBeenCalled();
+      expect(deleteCloud).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
+      fetchSpy.mockRestore();
+    }
+  });
 });

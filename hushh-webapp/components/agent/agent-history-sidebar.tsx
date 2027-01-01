@@ -46,7 +46,14 @@ import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
+import {
+  filterVisibleUnifiedConversations,
+  getChatOriginMeta,
+  resolveChatOrigin,
+  type ChatOrigin,
+} from "@/lib/agent/chat-origin-labels";
 import { parseChatTimestamp } from "@/lib/agent/chat-time-separators";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { cn } from "@/lib/utils";
 
 type AgentHistorySidebarProps = {
@@ -81,6 +88,11 @@ type AgentHistorySidebarProps = {
    * conversation.
    */
   surface?: "one" | "puppy";
+  /** Origin owned by this sidebar's write handlers. Cross-origin rows stay select-only. */
+  ownedOrigin?: ChatOrigin;
+  /** Always show execution and storage labels even when rows omit `chat_origin`. */
+  showOriginLabels?: boolean;
+  onSelectConversationOrigin?: (conversationId: string, origin: ChatOrigin) => void;
   onClose?: () => void;
   onToggleCollapsed?: () => void;
   onOpenConnectors?: (trigger: HTMLButtonElement) => void;
@@ -298,6 +310,9 @@ export function AgentHistorySidebar({
   hideCloseButton = false,
   closeControl,
   surface = "one",
+  ownedOrigin: requestedOwnedOrigin,
+  showOriginLabels = false,
+  onSelectConversationOrigin,
   onClose,
   onToggleCollapsed,
   onOpenConnectors,
@@ -317,11 +332,21 @@ export function AgentHistorySidebar({
 }: AgentHistorySidebarProps) {
   const shortcutInteraction = useShortcutIconMotion();
   const isMobileMode = mode === "mobile";
+  const ownedOrigin: ChatOrigin =
+    requestedOwnedOrigin ?? (surface === "puppy" ? "puppy" : "cloud");
+  const visibleConversations = useMemo(
+    () =>
+      filterVisibleUnifiedConversations(conversations, {
+        isDesktop: isDesktopRuntime() || ownedOrigin === "local",
+        fallbackSurface: surface,
+      }),
+    [conversations, ownedOrigin, surface],
+  );
   const showPinnedOneStream = surface === "one" && Boolean(onSelectOneStream);
   const showPinnedPuppyStream = surface === "puppy";
   const pinConflict = useMemo(
-    () => showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId),
-    [conversations, pinnedOneConversationId, showPinnedOneStream],
+    () => showPinnedOneStream && historyPinConflict(visibleConversations, pinnedOneConversationId),
+    [visibleConversations, pinnedOneConversationId, showPinnedOneStream],
   );
   const oneStreamActive = requestedOneStreamActive && !pinConflict;
   // Neutral on the default path, owned when the other agent is on screen.
@@ -375,8 +400,8 @@ export function AgentHistorySidebar({
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
   const chatConversations = useMemo(
-    () => focusedHistory(conversations, pinnedOneConversationId, showPinnedOneStream && !pinConflict),
-    [conversations, pinnedOneConversationId, showPinnedOneStream, pinConflict],
+    () => focusedHistory(visibleConversations, pinnedOneConversationId, showPinnedOneStream && !pinConflict),
+    [visibleConversations, pinnedOneConversationId, showPinnedOneStream, pinConflict],
   );
 
   const filteredConversations = useMemo(() => {
@@ -409,9 +434,16 @@ export function AgentHistorySidebar({
   }, [filteredConversations]);
 
   const canEdit = useCallback(
-    (row: AgentChatConversation) => !readOnly && (surface === "puppy" ||
-      (row.is_main_chat === false && row.id !== pinnedOneConversationId)),
-    [readOnly, surface, pinnedOneConversationId],
+    (row: AgentChatConversation) => {
+      if (readOnly) return false;
+      const rowOrigin = resolveChatOrigin(row, surface);
+      if (rowOrigin !== ownedOrigin) return false;
+      return (
+        ownedOrigin !== "cloud" ||
+        (row.is_main_chat === false && row.id !== pinnedOneConversationId)
+      );
+    },
+    [ownedOrigin, readOnly, surface, pinnedOneConversationId],
   );
   const stillEditable = (id: string) => !disabled && chatConversations.some(row => row.id === id && canEdit(row));
   const deleteAllowed = !!deleteTarget && stillEditable(deleteTarget.id);
@@ -560,22 +592,35 @@ export function AgentHistorySidebar({
 
   // Opening replaces the workspace callbacks. Keep the painted list and dispatch
   // its events through the latest committed handlers.
-  const rowActions = useRef({ onSelectConversation, submitRename });
+  const rowActions = useRef({ onSelectConversation, onSelectConversationOrigin, submitRename });
   useLayoutEffect(() => {
-    rowActions.current = { onSelectConversation, submitRename };
+    rowActions.current = { onSelectConversation, onSelectConversationOrigin, submitRename };
   });
 
   const renderConversationItem = useCallback((conversation: AgentChatConversation) => {
     const title = displayConversationLabel(conversation);
-    const active = conversation.id === activeConversationId;
-    const pending = actionPendingId === conversation.id;
-    const isRenaming = renameAllowed && renamingId === conversation.id;
+    const rowOrigin = resolveChatOrigin(conversation, surface);
+    const rowKey = conversation.chat_origin ? `${rowOrigin}:${conversation.id}` : conversation.id;
+    const originMeta =
+      showOriginLabels || conversation.chat_origin ? getChatOriginMeta(rowOrigin) : null;
+    const active =
+      conversation.id === activeConversationId &&
+      (!conversation.chat_origin || rowOrigin === ownedOrigin);
+    const pending = actionPendingId === conversation.id && rowOrigin === ownedOrigin;
+    const isRenaming = renameAllowed && renamingId === conversation.id && rowOrigin === ownedOrigin;
     const timestamp = conversationTimestamp(conversation);
+    const selectRow = () => {
+      if (rowActions.current.onSelectConversationOrigin) {
+        rowActions.current.onSelectConversationOrigin(conversation.id, rowOrigin);
+        return;
+      }
+      rowActions.current.onSelectConversation(conversation.id);
+    };
 
     if (collapsed && !isMobileMode) {
       return (
         <div
-          key={conversation.id}
+          key={rowKey}
           role="listitem"
           className="relative flex justify-center py-0.5"
         >
@@ -587,7 +632,7 @@ export function AgentHistorySidebar({
                 ? "bg-[color:var(--app-accent)] text-white shadow-sm"
                 : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
             )}
-            onClick={() => rowActions.current.onSelectConversation(conversation.id)}
+            onClick={selectRow}
             disabled={disabled || pending}
             aria-current={active ? "page" : undefined}
             title={title}
@@ -600,8 +645,9 @@ export function AgentHistorySidebar({
 
     return (
       <div
-        key={conversation.id}
+        key={rowKey}
         data-agent-history-row
+        data-chat-origin={originMeta ? rowOrigin : undefined}
         data-state={active ? "active" : undefined}
         role="listitem"
         className={cn(
@@ -666,7 +712,7 @@ export function AgentHistorySidebar({
                 isMobileMode ? "min-h-11 py-2" : "min-h-9 py-2",
                 active ? "font-medium text-foreground" : "font-normal text-foreground/85 group-hover:text-foreground"
               )}
-              onClick={() => rowActions.current.onSelectConversation(conversation.id)}
+              onClick={selectRow}
               disabled={disabled || pending}
               aria-current={active ? "page" : undefined}
               title={title}
@@ -687,6 +733,16 @@ export function AgentHistorySidebar({
                 >
                   <HistoryTime timestamp={timestamp} subscribe={subscribeTime} />
                 </time>
+              ) : null}
+              {originMeta ? (
+                <span
+                  data-agent-history-row-origin={originMeta.origin}
+                  className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-one-caption font-normal text-[color:var(--one-chat-meta)]"
+                >
+                  <span>{originMeta.executionLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{originMeta.storageLabel}</span>
+                </span>
               ) : null}
               {isMobileMode ? <MaterialRipple variant="none" effect="fade" disabled={disabled || pending} disableHover className="z-10" /> : null}
             </button>
@@ -781,6 +837,7 @@ export function AgentHistorySidebar({
   }, [
     activeConversationId, actionPendingId, renameAllowed, renamingId, renameValue, renameChanged,
     collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId, subscribeTime,
+    ownedOrigin, showOriginLabels, surface,
   ]);
 
   const railMode = collapsed && !isMobileMode;

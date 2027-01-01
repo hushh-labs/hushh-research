@@ -79,6 +79,8 @@ export function LocalSidebar({
         loading={!chats}
         search={search}
         searchFirst
+        ownedOrigin="local"
+        showOriginLabels
         activeConversationId={page === "chat" ? (chatId ?? null) : null}
         onCreateNew={onNewChat}
         onSelectConversation={onOpenChat}
