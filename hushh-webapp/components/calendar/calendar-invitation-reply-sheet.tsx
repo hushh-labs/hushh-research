@@ -40,7 +40,7 @@ export function InvitationReplySheet({ event, answer, when, zone, ownerName, ser
   onRetryMail: () => void; onReply: (reply: InvitationReply) => void; onClose: () => void;
 }) {
   const field = useId();
-  const [scope, setScope] = useState<Scope>(series && !(blocked && !started) ? "series" : "instance");
+  const [scope, setScope] = useState<Scope>(series && started ? "series" : "instance");
   const [reason, setReason] = useState("");
   const [edited, setEdited] = useState<string | null>(null);
   const body = edited ?? answerBody({ event, answer, scope, zone, ownerName, reason });
