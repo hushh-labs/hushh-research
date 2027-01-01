@@ -78,7 +78,7 @@ export type OneAgentMode = {
   isExploreOnly: boolean;
 };
 
-type AgentMetric = OneAgentMode["primaryMetric"];
+export type AgentMetric = OneAgentMode["primaryMetric"];
 type AgentRosterView = "grid" | "list";
 type AgentMetricTone = "default" | "positive" | "accent" | "warning" | "muted";
 
@@ -387,7 +387,7 @@ function needsFirstSetup(capabilityId: string, status?: CapabilityStatus): boole
   return capabilityId !== "location" && status?.state === "not-started";
 }
 
-function buildModes(
+export function buildModes(
   statusById: Record<string, CapabilityStatus>,
   cachedMetrics: Record<string, AgentMetric>,
   setupDismissed: boolean,
@@ -635,15 +635,22 @@ function AgentMetric({
 
 function AgentGridItem({
   mode,
+  onOpen,
   className,
 }: {
   mode: OneAgentMode;
+  onOpen?: (mode: OneAgentMode) => void;
   className?: string;
 }) {
   return (
     <Link
       href={mode.href}
       prefetch={false}
+      onClick={onOpen && ((event) => {
+        event.preventDefault();
+        onOpen(mode);
+      })}
+      data-no-route-transition={onOpen && "true"}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       data-testid={`one-agent-tile-${mode.id}`}
@@ -684,11 +691,20 @@ function AgentGridItem({
   );
 }
 
-function AgentListRow({ mode, last }: { mode: OneAgentMode; last: boolean }) {
+function AgentListRow({ mode, last, onOpen }: {
+  mode: OneAgentMode;
+  last: boolean;
+  onOpen?: (mode: OneAgentMode) => void;
+}) {
   return (
     <Link
       href={mode.href}
       prefetch={false}
+      onClick={onOpen && ((event) => {
+        event.preventDefault();
+        onOpen(mode);
+      })}
+      data-no-route-transition={onOpen && "true"}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       title={mode.description}
@@ -814,6 +830,46 @@ export type OneAgentRosterProps = {
   displayName?: string | null;
 };
 
+/** Grid or list, and what is shown of the agents. */
+export function useAgentRosterView(modes: OneAgentMode[]) {
+  const [view, setView] = useState<AgentRosterView>(readPersistedRosterView);
+  const [animateViewChange, setAnimateViewChange] = useState(false);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (!animateViewChange) return;
+    const timeout = window.setTimeout(() => setAnimateViewChange(false), 320);
+    return () => window.clearTimeout(timeout);
+  }, [animateViewChange]);
+  const visibleModes = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return modes;
+    return modes.filter((mode) =>
+      [
+        mode.title,
+        mode.description,
+        mode.primaryMetric.value,
+        mode.primaryMetric.label,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized),
+    );
+  }, [modes, query]);
+
+  const selectView = (next: AgentRosterView) => {
+    if (next === view) return;
+    setAnimateViewChange(true);
+    setView(next);
+    try {
+      window.localStorage.setItem(AGENT_ROSTER_VIEW_STORAGE_KEY, next);
+    } catch {
+      // Storage can be disabled without blocking a local display change.
+    }
+  };
+
+  return { modes, visibleModes, view, selectView, animateViewChange, query, setQuery };
+}
+
 export function useOneAgentRosterModel({
   capabilityStatusById,
   userId,
@@ -929,50 +985,17 @@ export function useOneAgentRosterModel({
       ? { value: "—", label: "actions" }
       : { value: String(messagesUnreadCount), label: messagesUnreadCount === 1 ? "action" : "actions" },
   }, setupDismissed, startsEachFeature);
-  const [view, setView] = useState<AgentRosterView>(readPersistedRosterView);
-  const [animateViewChange, setAnimateViewChange] = useState(false);
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    if (!animateViewChange) return;
-    const timeout = window.setTimeout(() => setAnimateViewChange(false), 320);
-    return () => window.clearTimeout(timeout);
-  }, [animateViewChange]);
-  const visibleModes = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return modes;
-    return modes.filter((mode) =>
-      [
-        mode.title,
-        mode.description,
-        mode.primaryMetric.value,
-        mode.primaryMetric.label,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized),
-    );
-  }, [modes, query]);
-
-  const selectView = (next: AgentRosterView) => {
-    if (next === view) return;
-    setAnimateViewChange(true);
-    setView(next);
-    try {
-      window.localStorage.setItem(AGENT_ROSTER_VIEW_STORAGE_KEY, next);
-    } catch {
-      // Storage can be disabled without blocking a local display change.
-    }
-  };
-
-  return { modes, visibleModes, view, selectView, animateViewChange, query, setQuery, userId };
+  return { ...useAgentRosterView(modes), userId };
 }
 
 export function OneAgentRoster(props: OneAgentRosterProps) {
   return <OneAgentRosterBody model={useOneAgentRosterModel(props)} />;
 }
 
-export function OneAgentRosterBody({ model }: {
-  model: ReturnType<typeof useOneAgentRosterModel>;
+export function OneAgentRosterBody({ model, onOpen }: {
+  model: ReturnType<typeof useAgentRosterView>;
+  /** Opens an agent in place of following its link. */
+  onOpen?: (mode: OneAgentMode) => void;
 }) {
   const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery } = model;
 
@@ -1048,7 +1071,7 @@ export function OneAgentRosterBody({ model }: {
               className="grid w-full grid-cols-[repeat(3,minmax(80px,1fr))] justify-center gap-x-1.5 gap-y-1.5 min-[430px]:grid-cols-[repeat(3,minmax(92px,1fr))] sm:gap-x-3 sm:gap-y-6"
             >
               {visibleModes.map((mode) => (
-                <AgentGridItem key={mode.id} mode={mode} />
+                <AgentGridItem key={mode.id} mode={mode} onOpen={onOpen} />
               ))}
             </div>
           </div>
@@ -1058,7 +1081,7 @@ export function OneAgentRosterBody({ model }: {
             className="group/agent-list overflow-hidden rounded-[20px] border border-[rgba(60,60,67,.10)] bg-white/95 shadow-[0_16px_42px_-28px_rgba(0,0,0,.12)] dark:border-white/[0.1] dark:bg-[#0A0A0C] dark:shadow-[0_12px_40px_-20px_rgba(0,0,0,0.85)]"
           >
             {visibleModes.map((mode, index) => (
-              <AgentListRow key={mode.id} mode={mode} last={index === visibleModes.length - 1} />
+              <AgentListRow key={mode.id} mode={mode} onOpen={onOpen} last={index === visibleModes.length - 1} />
             ))}
           </div>
         )}
