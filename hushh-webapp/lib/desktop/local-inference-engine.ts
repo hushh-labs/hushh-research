@@ -37,7 +37,8 @@ export interface LocalChatStreamChunk {
 }
 
 export interface LocalChatRequest {
-  model: string;
+  /** Leave out to use the model the person selected. */
+  model?: string;
   messages: Array<Record<string, unknown>>;
   tools?: Array<Record<string, unknown>>;
   toolChoice?: "auto" | "required" | "none";
@@ -45,6 +46,23 @@ export interface LocalChatRequest {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+}
+
+export type LocalInferenceErrorCode =
+  | "no_model"
+  | "engine_start_failed"
+  | "engine_stopped"
+  | "out_of_memory"
+  | "context_full";
+
+export class LocalInferenceError extends Error {
+  readonly code: LocalInferenceErrorCode;
+
+  constructor(code: LocalInferenceErrorCode, detail: string = code) {
+    super(detail);
+    this.name = "LocalInferenceError";
+    this.code = code;
+  }
 }
 
 export interface LocalInferenceEngine {
@@ -57,13 +75,20 @@ export interface LocalInferenceEngine {
   healthCheck(): Promise<LocalInferenceHealth>;
 }
 
-export interface LlamaServerRouterConfig {
+export interface LlamaServerConfig {
+  /** 0 lets the system pick a free port, so no other program can take it first. */
   port: number;
   apiKey: string;
-  modelsDir: string;
-  modelsMax?: number;
+  modelPath: string;
+  /** The other parts of the model, if it comes in several files. */
+  extraPaths?: string[];
+  /** The name the server answers with, instead of the path. */
+  modelId: string;
+  contextTokens?: number;
+  /** Memory for the chats it has already read. */
+  cacheMib?: number;
   sleepIdleSeconds?: number;
-  forceCpuFallback?: boolean;
+  processorOnly?: boolean;
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -93,30 +118,34 @@ export interface LlamaServerLaunchSpec {
   env: Readonly<Record<string, string>>;
 }
 
-export function buildLlamaServerRouterArgs(config: LlamaServerRouterConfig): string[] {
-  return buildLlamaServerLaunchSpec(config).args;
-}
-
 /**
- * Builds the process launch spec for llama-server router mode.
+ * Builds the process launch spec for llama-server with one model.
  * Passes the per-launch bearer token exclusively via LLAMA_API_KEY in child
  * process env rather than CLI argv so secrets never appear in process listings
  * or crash diagnostics.
  */
-export function buildLlamaServerLaunchSpec(config: LlamaServerRouterConfig): LlamaServerLaunchSpec {
-  if (!Number.isInteger(config.port) || config.port < 1024 || config.port > 65535) {
-    throw new Error("llama-server port must be an unprivileged integer port (1024-65535).");
+export function buildLlamaServerLaunchSpec(config: LlamaServerConfig): LlamaServerLaunchSpec {
+  if (
+    !Number.isInteger(config.port) ||
+    (config.port !== 0 && config.port < 1024) ||
+    config.port > 65535
+  ) {
+    throw new Error("llama-server port must be 0 or an unprivileged integer port (1024-65535).");
   }
   const token = String(config.apiKey ?? "").trim();
   if (token.length < 24) {
     throw new Error("llama-server requires a per-launch random bearer token (>= 24 chars).");
   }
-  if (!config.modelsDir || !config.modelsDir.trim()) {
-    throw new Error("llama-server router mode requires a non-empty models directory.");
+  if (!config.modelPath?.trim() || !config.modelId?.trim()) {
+    throw new Error("llama-server requires a model file and its id.");
   }
-  const modelsMax = config.modelsMax ?? 1;
-  if (!Number.isInteger(modelsMax) || modelsMax < 1 || modelsMax > 4) {
-    throw new Error("llama-server modelsMax must be an integer between 1 and 4.");
+  const contextTokens = config.contextTokens ?? 32_768;
+  if (!Number.isInteger(contextTokens) || contextTokens < 4_096) {
+    throw new Error("llama-server contextTokens must be an integer of at least 4096.");
+  }
+  const cacheMib = config.cacheMib ?? 1_024;
+  if (!Number.isInteger(cacheMib) || cacheMib < 0) {
+    throw new Error("llama-server cacheMib must be a non-negative integer.");
   }
   const sleepIdleSeconds = config.sleepIdleSeconds ?? 300;
   if (!Number.isInteger(sleepIdleSeconds) || sleepIdleSeconds < 30 || sleepIdleSeconds > 3600) {
@@ -124,23 +153,23 @@ export function buildLlamaServerLaunchSpec(config: LlamaServerRouterConfig): Lla
   }
 
   const args = [
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(config.port),
-    "--models-dir",
-    config.modelsDir,
-    "--models-max",
-    String(modelsMax),
-    "--sleep-idle-seconds",
-    String(sleepIdleSeconds),
-    "--jinja",
-  ];
-  if (config.forceCpuFallback) {
-    args.push("--n-gpu-layers", "0");
-  }
+    ["--host", "127.0.0.1"],
+    ["--port", String(config.port)],
+    ["--model", config.modelPath],
+    // A list with commas in it, so a path has to be quoted.
+    (config.extraPaths ?? []).flatMap((file) => ["--shard", `"${file.replaceAll('"', '""')}"`]),
+    ["--alias", config.modelId],
+    ["--ctx-size", String(contextTokens)],
+    ["--parallel", "1"],
+    ["--cache-ram", String(cacheMib)],
+    ["--sleep-idle-seconds", String(sleepIdleSeconds)],
+    ["--jinja", "--offline", "--no-ui", "--no-slots"],
+    config.processorOnly ? ["--device", "none", "--n-gpu-layers", "0"] : [],
+  ].flat();
   return {
     args,
-    env: Object.freeze({ LLAMA_API_KEY: token }),
+    // With a router port set, the server refuses browsers and ends when its stdin closes, so it
+    // never outlives the app. No router is started.
+    env: Object.freeze({ LLAMA_API_KEY: token, LLAMA_SERVER_ROUTER_PORT: String(config.port) }),
   };
 }

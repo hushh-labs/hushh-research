@@ -12,9 +12,18 @@ export interface ModelHarnessCertification {
   semanticScorePct: number;
 }
 
+export interface ModelFileV1 {
+  bytes: number;
+  sha256: string;
+  primaryUrl: string;
+  mirrorUrls: string[];
+}
+
 export interface ModelManifestEntryV1 {
   id: string;
   displayName: string;
+  /** One short plain line for the model picker. */
+  summary?: string;
   license: string;
   engine: "llama_server" | "mlx_swift";
   chatTemplate: string;
@@ -25,6 +34,12 @@ export interface ModelManifestEntryV1 {
   minVramBytes?: number;
   primaryUrl: string;
   mirrorUrls: string[];
+  /** The other parts of a model that comes in several files. */
+  extraFiles?: ModelFileV1[];
+  /** What is read for every token, for models that use only a part of themselves at a time. */
+  activeBytes?: number;
+  /** How hard the model thinks, if its own default doesn't suit a chat. */
+  reasoningEffort?: string;
   harness: ModelHarnessCertification;
 }
 
@@ -112,6 +127,19 @@ function assertAllowedDownloadUrl(rawUrl: string, allowedHosts: Set<string>): vo
   }
 }
 
+function validateModelFile(id: string, file: ModelFileV1, allowedHosts: Set<string>): void {
+  if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0) {
+    throw new ModelManifestError("INVALID_BYTE_LENGTH", `Invalid byte length for ${id}.`);
+  }
+  if (!SHA256_RE.test(file.sha256)) {
+    throw new ModelManifestError("INVALID_DIGEST", `Invalid SHA-256 digest for ${id}.`);
+  }
+  assertAllowedDownloadUrl(file.primaryUrl, allowedHosts);
+  for (const mirror of file.mirrorUrls) {
+    assertAllowedDownloadUrl(mirror, allowedHosts);
+  }
+}
+
 function validateModelEntry(entry: ModelManifestEntryV1, allowedHosts: Set<string>): void {
   if (!MODEL_ID_RE.test(entry.id)) {
     throw new ModelManifestError("INVALID_MODEL_ID", `Invalid model id: ${entry.id}`);
@@ -125,18 +153,11 @@ function validateModelEntry(entry: ModelManifestEntryV1, allowedHosts: Set<strin
   if (entry.engine !== "llama_server" && entry.engine !== "mlx_swift") {
     throw new ModelManifestError("UNSUPPORTED_ENGINE", `Unsupported engine for ${entry.id}.`);
   }
-  if (!Number.isSafeInteger(entry.bytes) || entry.bytes <= 0) {
-    throw new ModelManifestError("INVALID_BYTE_LENGTH", `Invalid byte length for ${entry.id}.`);
-  }
   if (!Number.isSafeInteger(entry.minRamBytes) || entry.minRamBytes <= 0) {
     throw new ModelManifestError("INVALID_HARDWARE_FLOOR", `Invalid minRamBytes for ${entry.id}.`);
   }
-  if (!SHA256_RE.test(entry.sha256)) {
-    throw new ModelManifestError("INVALID_DIGEST", `Invalid SHA-256 digest for ${entry.id}.`);
-  }
-  assertAllowedDownloadUrl(entry.primaryUrl, allowedHosts);
-  for (const mirror of entry.mirrorUrls) {
-    assertAllowedDownloadUrl(mirror, allowedHosts);
+  for (const file of [entry, ...(entry.extraFiles ?? [])]) {
+    validateModelFile(entry.id, file, allowedHosts);
   }
 }
 

@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
-import { inlineScriptHashes } from "../src/main/inline-scripts.mjs";
+import { inlineScriptHashes } from "../src/main/inline-scripts.ts";
 import { buildDesktopCsp } from "../src/main/security-policy.mjs";
 
 test("only the inline scripts of the served page are allowed", () => {
@@ -16,6 +16,9 @@ test("only the inline scripts of the served page are allowed", () => {
 
   const queued = '(self.__next_s=self.__next_s||[]).push([0,{"children":"a\\u003cb","id":"x"}])';
   assert.deepEqual(inlineScriptHashes(`<script>${queued}</script>`), [hash(queued), hash("a<b")]);
+
+  const withFile = '(self.__next_s=self.__next_s||[]).push([0,{"src":"/a.js"}])';
+  assert.deepEqual(inlineScriptHashes(`<script>${withFile}</script>`), [hash(withFile)]);
 
   const csp = buildDesktopCsp({ scriptHashes });
   assert.ok(csp.includes(`script-src 'self' ${scriptHashes.join(" ")};`));

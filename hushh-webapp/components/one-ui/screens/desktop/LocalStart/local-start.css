@@ -1,0 +1,231 @@
+/* On top of the sign-in screen's styles: only what these screens add */
+.one-ui.local-start main {
+  position: relative;
+  isolation: isolate;
+  min-height: 100dvh;
+  padding: 72px 20px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #faf6f0;
+  color: #1d1d1f;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+.one-ui.local-start .paper,
+.one-ui.local-start .paper > div {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.one-ui.local-start .paper .grid {
+  mask-image: radial-gradient(70% 62% at 50% 34%, #000 0, rgb(0 0 0/0.7) 45%, transparent 100%);
+}
+.one-ui.local-start .paper .grain {
+  opacity: 0.1;
+  mix-blend-mode: multiply;
+}
+.one-ui.local-start .tool.nib {
+  left: 24px;
+  top: 24px;
+  width: 48px;
+  height: 48px;
+}
+.one-ui.local-start .tool.nib svg {
+  width: 26px;
+  height: 26px;
+}
+.one-ui.local-start .column {
+  width: 100%;
+  max-width: var(--col);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.one-ui.local-start .sign {
+  width: 72px;
+  height: 78px;
+  overflow: visible;
+  filter: drop-shadow(0 3px 4px rgb(63 38 16/0.26));
+}
+.one-ui.local-start h1 {
+  margin: 16px 0 0;
+  font-size: 36px;
+  line-height: 48px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  outline: none;
+}
+.one-ui.local-start p {
+  margin: 0;
+  text-wrap: balance;
+}
+.one-ui.local-start .s {
+  margin-top: 12px;
+}
+.one-ui.local-start .column > .b {
+  margin-top: 20px;
+}
+.one-ui.local-start .keys {
+  width: 100%;
+  margin-top: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--under);
+}
+.one-ui.local-start .keys .plain {
+  margin-top: 16px;
+  font-size: var(--b);
+  line-height: var(--bl);
+}
+.one-ui.local-start .cta:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.one-ui.local-start .models {
+  width: 100%;
+  margin: 28px 0 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.one-ui.local-start .models legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.one-ui.local-start .model {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: rgb(255 252 247/0.8);
+  box-shadow: inset 0 0 0 1px rgb(63 38 16/var(--a-16));
+  text-align: left;
+  cursor: pointer;
+}
+.one-ui.local-start .model:has(input:checked) {
+  box-shadow: inset 0 0 0 2px #1d1d1f;
+}
+.one-ui.local-start .model:has(input:focus-visible) {
+  outline: 3px solid #353432;
+  outline-offset: 3px;
+}
+.one-ui.local-start .models:disabled .model {
+  cursor: default;
+}
+.one-ui.local-start .models:disabled .model:not(:has(input:checked)) {
+  opacity: 0.45;
+}
+.one-ui.local-start .model input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex: none;
+  accent-color: #1d1d1f;
+  outline: none;
+}
+.one-ui.local-start .progress {
+  width: 100%;
+  margin-top: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.one-ui.local-start [role='progressbar'] {
+  height: 10px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: rgb(63 38 16/var(--a-14));
+}
+.one-ui.local-start [role='progressbar'] i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(180deg, #e9c98f, #c69754);
+  transform-origin: left;
+  transition: transform 0.25s linear;
+}
+.one-ui.local-start .model .b {
+  display: block;
+}
+.one-ui.local-start .model:has(input:disabled) {
+  cursor: default;
+}
+.one-ui.local-start .model:has(input:disabled) .w {
+  opacity: 0.6;
+}
+.one-ui.local-start .more {
+  interpolate-size: allow-keywords;
+}
+.one-ui.local-start .more::details-content {
+  height: 0;
+  overflow: clip;
+  overflow-clip-margin: 6px;
+  opacity: 0;
+  transition:
+    height 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.2s,
+    content-visibility 0.32s allow-discrete;
+}
+.one-ui.local-start .more[open]::details-content {
+  height: auto;
+  opacity: 1;
+}
+.one-ui.local-start .more summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  border-radius: 16px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.one-ui.local-start .more summary:focus-visible {
+  outline: 3px solid #353432;
+}
+.one-ui.local-start .more summary svg {
+  width: 20px;
+  height: 20px;
+  transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.one-ui.local-start .more[open] summary svg {
+  transform: rotate(180deg);
+}
+.one-ui.local-start .more summary .b {
+  order: 1;
+  width: 100%;
+  font-weight: 400;
+}
+.one-ui.local-start .more[open] summary .b {
+  display: none;
+}
+.one-ui.local-start .more .list {
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* A long list must not push the key out of reach. */
+.one-ui.local-start .column:has(.more[open]) .keys {
+  position: sticky;
+  bottom: 0;
+  margin-top: 0;
+  padding: 32px 0 20px;
+  background: linear-gradient(transparent, #faf6f0 28px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .one-ui.local-start .more::details-content,
+  .one-ui.local-start .more summary svg {
+    transition: none;
+  }
+}

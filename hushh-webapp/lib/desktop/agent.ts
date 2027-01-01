@@ -1,0 +1,131 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+/** One Morphy-One A2UI v1.0 message, for applyA2uiMessage in lib/a2ui/surface-store.ts. */
+export type LocalSurfaceMessage = Record<string, unknown>;
+
+export type LocalReplyStatus = "running" | "done" | "stopped" | "interrupted" | "failed";
+
+export interface LocalChatSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
+/** A file added to a question, as text. The page reads it, so the file itself is never kept. */
+export interface LocalAttachment {
+  name: string;
+  text: string;
+  /** Only the first part fit. */
+  cut?: boolean;
+}
+
+/** Everything attached to one question, in characters. Leaves the model room for the chat. */
+export const LOCAL_ATTACHMENTS_MAX = 40_000;
+
+export type LocalRating = "up" | "down" | null;
+
+export interface LocalChatMessage {
+  id: string;
+  chatId: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
+  status: LocalReplyStatus;
+  /** What One is doing right now, in plain words. */
+  activity?: string;
+  /** Why a reply failed. The page picks the words. */
+  errorCode?: string;
+  /** The model that answered, as the engine reported it. */
+  model?: string;
+  cards: LocalCard[];
+  attachments?: LocalAttachment[];
+  /** The person's like or dislike. It stays on this computer. */
+  rating?: LocalRating;
+}
+
+/** The newest message of a chat that has the words, or only the chat when its title has them. */
+export interface LocalSearchResult {
+  chat: LocalChatSummary;
+  messageId: string | null;
+  excerpt: string;
+  createdAt: string;
+}
+
+export interface LocalCard {
+  id: string;
+  surface: LocalSurfaceMessage;
+}
+
+export const LOCAL_FILE_NAMES = ["memory.md", "identity.md", "soul.md", "style.md"] as const;
+export type LocalFileName = (typeof LOCAL_FILE_NAMES)[number];
+
+export interface LocalFile {
+  name: LocalFileName;
+  text: string;
+  /** Goes up with every save. A save names the version it started from. */
+  version: number;
+}
+
+export type LocalFileSave =
+  | { status: "saved"; file: LocalFile }
+  | { status: "changed"; file: LocalFile }
+  | { status: "refused"; reason: "secret" | "too_long" };
+
+export interface LocalTask {
+  id: string;
+  title: string;
+  /** A day, or a day and a time, in this computer's time. Empty without a date. */
+  dueAt: string;
+  completed: boolean;
+}
+
+export const LOCAL_REPEATS = ["once", "daily", "weekdays", "weekly"] as const;
+export type LocalRepeat = (typeof LOCAL_REPEATS)[number];
+
+/** A prompt One runs by itself, while the vault is open. */
+export interface LocalSchedule {
+  id: string;
+  title: string;
+  prompt: string;
+  repeat: LocalRepeat;
+  /** The next run, in this computer's time. */
+  nextAt: string;
+}
+
+export interface LocalPlans {
+  tasks: LocalTask[];
+  schedules: LocalSchedule[];
+}
+
+/** Something happened that the person didn't just ask for. */
+export type LocalNotice = "task_due" | "schedule_done" | "schedule_failed";
+
+export interface LocalAgentBridge {
+  listChats(): Promise<LocalChatSummary[]>;
+  openChat(chatId: string): Promise<LocalChatMessage[]>;
+  renameChat(chatId: string, title: string): Promise<void>;
+  deleteChat(chatId: string): Promise<void>;
+  /** Newest first, one for each chat. */
+  searchChats(query: string): Promise<LocalSearchResult[]>;
+  /** Without a chat id, starts a new chat. The reply arrives through onMessage. */
+  send(text: string, chatId?: string, attachments?: LocalAttachment[]): Promise<LocalChatMessage[]>;
+  /** Answers the last question of a chat again. The new exchange takes the place of the old one. */
+  regenerate(replyId: string): Promise<LocalChatMessage[]>;
+  /** Removes a question with its reply. A chat goes with its last exchange. */
+  deleteExchange(messageId: string): Promise<void>;
+  rateReply(replyId: string, rating: LocalRating): Promise<void>;
+  stop(): Promise<void>;
+  /** A button on a card. The changed message arrives through onMessage. */
+  cardAction(messageId: string, intent: string): Promise<void>;
+  listFiles(): Promise<LocalFile[]>;
+  saveFile(name: LocalFileName, text: string, version: number): Promise<LocalFileSave>;
+  listPlans(): Promise<LocalPlans>;
+  setTaskCompleted(id: string, completed: boolean): Promise<void>;
+  /** Removes a task or a scheduled prompt. */
+  removePlan(id: string): Promise<void>;
+  /** A scheduled prompt ran or a task is due, so the lists may be different. */
+  onNotice(listener: (notice: LocalNotice) => void): () => void;
+  /** Always the whole message, so a missed one does no harm. */
+  onMessage(listener: (message: LocalChatMessage) => void): () => void;
+}
