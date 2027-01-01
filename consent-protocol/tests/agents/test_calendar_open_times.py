@@ -322,6 +322,63 @@ async def test_a_name_that_could_carry_an_instruction_never_becomes_a_button(cha
     assert all("location" not in label for label in buttons(result))
 
 
+@pytest.mark.parametrize("newer_failed", [False, True])
+async def test_late_openings_cannot_replace_a_newer_search(chat, newer_failed):
+    """Even a failed second search retires the earlier meeting's positional choices."""
+    from hushh_mcp.agents.calendar.offered_times import list_was_for_others
+    from hushh_mcp.agents.calendar.read_offer import STATE_OPENING_OFFER
+
+    tools._read_binding.return_value = ("owner", "calendar", "grant", "subject", "1", "read")
+    read = chat.service.find_openings.side_effect
+
+    async def after_newer_search(**kwargs):
+        # Hold the response for Ari until the owner has already asked for Cy.
+        chat.service.find_openings.side_effect = read
+        later = await chat.times(
+            "now cy", "cy", start_at="bad" if newer_failed else "2099-11-06T19:00:00Z"
+        )
+        assert (later["status"] == "ok") is not newer_failed
+        return await read(**kwargs)
+
+    chat.service.find_openings.side_effect = after_newer_search
+    earlier = await chat.times("friday with ari", "ari")
+    assert earlier["status"] == "ok" and "opening_ordinal" not in earlier["openings"][0]
+    current = chat.state[STATE_OPENING_OFFER]
+    if newer_failed:
+        assert current is None
+    else:
+        assert current["slots"][0]["start_at"] == "2099-11-06T19:00:00Z"
+        assert "cy" in list_was_for_others(chat.context("ari"), ["Ari"])
+    chat.service.propose.assert_not_awaited()
+
+
+@pytest.mark.parametrize("step", ["_checked_guests", "_read_binding"])
+async def test_a_position_cannot_change_while_checking_the_same_guest(chat, monkeypatch, step):
+    """The same person's new first slot cannot replace the one the owner picked."""
+    from hushh_mcp.agents.calendar.read_offer import STATE_OPENING_OFFER
+
+    tools._read_binding.return_value = ("owner", "calendar", "grant", "subject", "1", "read")
+    await chat.times("friday with ari", "ari")
+    original = getattr(tools, step)
+
+    async def replace_times(*args, **kwargs):
+        monkeypatch.setattr(tools, step, original)
+        result = await original(*args, **kwargs)
+        await chat.times("later with ari", "ari", start_at="2099-11-06T19:00:00Z")
+        return result
+
+    monkeypatch.setattr(tools, step, replace_times)
+    result = await tools.propose_calendar_event(
+        chat.context("the first one for Ari"),
+        title="Planning",
+        attendee_names=["Ari"],
+        slot_ordinal=1,
+    )
+    assert result["reason_code"] == "calendar_opening_list_changed"
+    assert chat.state[STATE_OPENING_OFFER]["slots"][0]["start_at"] == "2099-11-06T19:00:00Z"
+    chat.service.propose.assert_not_awaited()
+
+
 async def test_open_times_do_not_erase_a_connections_outage(chat, monkeypatch):
     """People lookup can fail independently of a successful owner availability read."""
     monkeypatch.setattr(
@@ -335,14 +392,17 @@ async def test_open_times_do_not_erase_a_connections_outage(chat, monkeypatch):
     chat.service.attendee_freebusy.assert_not_awaited()
 
 
-async def test_the_first_one_never_books_from_a_list_made_for_someone_else(chat):
+@pytest.mark.parametrize("ordinal", ["opening_ordinal", "slot_ordinal"])
+async def test_the_first_one_never_books_from_a_list_made_for_someone_else(chat, ordinal):
+    tools._read_binding.return_value = ("owner", "calendar", "grant", "subject", "1", "read")
     # Cy is for another meeting, as the real reader says.
     chat.reader.people["and cy the same evening"] = []
     await chat.times("ari friday evening", "ari")
-    await chat.times("and cy the same evening", "cy")
+    choices = await chat.times("and cy the same evening", "cy")
+    assert choices["openings"][0]["opening_ordinal"] == 1
     context = chat.context("the first one works for ari, hold that")
     wrong = await tools.propose_calendar_event(
-        context, title="Planning", attendee_names=["Ari"], opening_ordinal=1
+        context, title="Planning", attendee_names=["Ari"], **{ordinal: 1}
     )
     assert wrong["reason_code"] == "calendar_opening_list_changed"
     assert "cy" in wrong["message"] and "exact start_at" in wrong["message"]

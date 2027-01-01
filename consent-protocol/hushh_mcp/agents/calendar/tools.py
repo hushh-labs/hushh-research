@@ -2106,6 +2106,29 @@ async def calendar_availability(
     )
 
 
+class _OpeningSearch:
+    """Only the latest search in a chat can publish positional choices.
+
+    Concurrent ADK tool calls have separate state deltas, so reading our own
+    delta cannot detect a replacement. Keep an identity only while a read runs.
+    """
+
+    _latest: WeakValueDictionary[tuple[str, str], _OpeningSearch] = WeakValueDictionary()
+
+    @staticmethod
+    def _key(context: ToolContext) -> tuple[str, str]:
+        return str(context.state.get(_STATE_USER_ID) or ""), _conversation_id(context)
+
+    def __init__(self, context: ToolContext) -> None:
+        self._latest[self._key(context)] = self
+        # Even an invalid or failed replacement must retire the old selection.
+        context.state[STATE_OPENING_OFFER] = None
+        note_list(context, ())
+
+    def current(self, context: ToolContext) -> bool:
+        return self._latest.get(self._key(context)) is self
+
+
 def _opening_window(
     start_at: str, end_at: str, tool_context: ToolContext, time_zone: str | None
 ) -> tuple[str, str]:
@@ -2187,8 +2210,8 @@ async def calendar_free_slots(
     Once a time is chosen, use the proposal tool: the owner still confirms.
     """
 
-    # Even an invalid or failed replacement must retire the old selection.
-    tool_context.state[STATE_OPENING_OFFER] = None
+    search = _OpeningSearch(tool_context)
+    soon: asyncio.Task[list[dict[str, Any]]] | None = None
     found: list[SearchPeople] = []
 
     async def _people() -> SearchPeople:
@@ -2232,8 +2255,13 @@ async def calendar_free_slots(
                 one["their_local_time"] = spoken_time(
                     instant(one["start_at"]), instant(one["end_at"]), theirs
                 )
-        note_offered(tool_context, people.everyone, openings)
-        note_list(tool_context, [*(attendee_names or ()), *people.everyone])
+        if search.current(tool_context):
+            note_offered(tool_context, people.everyone, openings)
+            note_list(tool_context, [*(attendee_names or ()), *people.everyone])
+        else:
+            # Earlier times are facts only, never positions in the replacement.
+            for opening in openings:
+                opening.pop("opening_ordinal", None)
         if held:
             response["kept_free"] = kept_free(held, zone)
         if people.question is not None:
@@ -2254,6 +2282,7 @@ async def calendar_free_slots(
         effective_tz = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         start, end = _opening_window(start_at, end_at, tool_context, time_zone)
         # Read beside the search, so it adds no wait. Without a guest it would explain nothing.
+        nonlocal soon
         soon = (
             asyncio.create_task(_events_soon(service, user_id, start, end, before))
             if attendee_names or attendee_emails
@@ -2309,6 +2338,9 @@ async def calendar_free_slots(
                 expected_binding=before,
             )
         )
+        # Finish the concurrent read before checking the grant and publishing
+        # the choices together with their guest list.
+        nearby = await soon if soon else []
         await _check_stable_binding(service, user_id, before)
         if before and raw_openings:
             try:
@@ -2335,7 +2367,8 @@ async def calendar_free_slots(
                 raise GoogleConnectionError(
                     "Calendar openings could not be verified", status_code=502
                 ) from exc
-            tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
+            if search.current(tool_context):
+                tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
         result["openings"] = [
             {
                 **item,
@@ -2369,7 +2402,7 @@ async def calendar_free_slots(
             response["blocking_events"] = blocking_events
             if conflicts_summary:
                 response["conflicts_summary"] = conflicts_summary
-        if soon and (around := events_around(await soon, people, effective_tz)):
+        if nearby and (around := events_around(nearby, people, effective_tz)):
             from hushh_mcp.one_adk.contacts_tool import mailbox_hint
             from hushh_mcp.one_adk.person_history import without_raw_addresses
 
@@ -2419,14 +2452,19 @@ async def calendar_free_slots(
         ]
         return _finished(served, found[0], entries, held, zone)
 
-    return await _run_calendar_read(
-        tool_context,
-        _call,
-        account_id=account_id,
-        calendar_read=_openings_read_payload,
-        served_result=_from_hub,
-        display_time_zone=time_zone,
-    )
+    try:
+        return await _run_calendar_read(
+            tool_context,
+            _call,
+            account_id=account_id,
+            calendar_read=_openings_read_payload,
+            served_result=_from_hub,
+            display_time_zone=time_zone,
+        )
+    finally:
+        if soon is not None and not soon.done():
+            soon.cancel()
+            await asyncio.gather(soon, return_exceptions=True)
 
 
 def _openings_from_busy(
@@ -2978,6 +3016,12 @@ async def propose_calendar_event(
         )
     from hushh_mcp.agents.calendar.guest_review import is_waiting_meeting
 
+    # The number refers to the list visible before guest and grant checks.
+    expected_opening = (
+        tool_context.state.get(STATE_OPENING_OFFER)
+        if opening_ordinal is not None or slot_ordinal is not None
+        else None
+    )
     people = [str(one or "") for one in (*(attendees or ()), *(attendee_names or ()))]
     if new_meeting and await is_waiting_meeting(tool_context, people):
         new_meeting = False
@@ -3050,7 +3094,7 @@ async def propose_calendar_event(
     )
     if check.question is not None:
         return check.question
-    if opening_ordinal is not None and (others := _newest_list_was_for(tool_context)):
+    if slot_ordinal is not None and (others := _newest_list_was_for(tool_context)):
         return {
             "status": "input_required",
             "reason_code": "calendar_opening_list_changed",
@@ -3090,6 +3134,7 @@ async def propose_calendar_event(
         },
         tool_context=tool_context,
         slot_ordinal=slot_ordinal,
+        expected_opening=expected_opening,
         clarification=clarification,
         clarification_time_zone=time_zone,
         expected_binding=expected_binding,
@@ -3305,8 +3350,9 @@ async def _select_opening(
     if shared_binding is not None:
         return shared_binding
     message = "Show available slots again, then choose one from that list."
+    original = tool_context.state.get(STATE_OPENING_OFFER)
     try:
-        candidate = CalendarOpeningOffer.model_validate(tool_context.state.get(STATE_OPENING_OFFER))
+        candidate = CalendarOpeningOffer.model_validate(original)
     except (ValidationError, TypeError, ValueError) as exc:
         raise GoogleConnectionError(
             message, status_code=422, reason_code="calendar_opening_offer_required"
@@ -3336,7 +3382,8 @@ async def _select_opening(
         )
     binding = await _read_binding(_calendar_service(offer.account_id), user_id)
     if binding != tuple(offer.grant_binding):
-        tool_context.state[STATE_OPENING_OFFER] = None
+        if tool_context.state.get(STATE_OPENING_OFFER) == original:
+            tool_context.state[STATE_OPENING_OFFER] = None
         raise GoogleConnectionError(
             "Calendar connection changed. Check openings again.",
             status_code=409,
@@ -3442,6 +3489,7 @@ async def _propose(
     payload: dict[str, Any],
     tool_context: ToolContext,
     slot_ordinal: int | None = None,
+    expected_opening: dict[str, Any] | None = None,
     clarification: Literal["guests"] | None = None,
     clarification_time_zone: str | None = None,
     expected_binding: tuple[str, ...] | None = None,
@@ -3616,6 +3664,15 @@ async def _propose(
                 )
         if scope_receipt(tool_context) != proof:
             return scope_refusal(action, tool_context)
+        if (
+            slot_ordinal is not None
+            and tool_context.state.get(STATE_OPENING_OFFER) != expected_opening
+        ):
+            return {
+                "status": "input_required",
+                "reason_code": "calendar_opening_list_changed",
+                "message": "The available times changed. Check the exact time before continuing.",
+            }
         proposal = await service.propose(
             user_id=user_id,
             action=action,
