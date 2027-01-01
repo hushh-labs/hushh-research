@@ -3,11 +3,13 @@
 
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { load } from "./load.mjs";
 
@@ -236,4 +238,41 @@ test("a download waits for a list that hasn't ended, and one under way keeps its
   finish(new Response("slow"));
   await renewed;
   assert.ok((await again.status()).models.some(({ id, state }) => id === "slow" && state === "ready"));
+});
+
+test("the release owner's script signs only with a pinned key from outside the repository", async () => {
+  const script = path.resolve(import.meta.dirname, "../scripts/sign-model-list.mjs");
+  const run = (...args) => promisify(execFile)(process.execPath, [script, ...args]);
+  const out = saved("model-list.json");
+  const [pins, key, other, signature] = ["pins.json", "key.pem", "other.pem", "list.sig"].map(saved);
+  const secret = ({ privateKey }) => privateKey.export({ type: "pkcs8", format: "pem" });
+  await writeFile(pins, JSON.stringify(keys));
+  await writeFile(key, secret(pinned));
+  await writeFile(other, secret(stranger));
+  const expires = new Date(Date.now() + 60 * DAY).toISOString().slice(0, 10);
+  const details = ["--keys", pins, "--out", out, "--version", "4", "--expires", expires];
+  const usable = async () => {
+    const { envelope } = JSON.parse(await readFile(out, "utf8"));
+    assert.equal(envelope.payload.manifestVersion, 4);
+    answer = () => Response.json({ envelope });
+    const folder = await mkdtemp(path.join(dataDir, "app-"));
+    const source = new ModelList({ dataDir: folder, request, bundled: list(1, [model("old")], { days: 5 }), keys });
+    assert.ok(names(await source.renew()).length > 1);
+  };
+
+  await assert.rejects(run(...details, "--key", other), /pinned keys/);
+  await assert.rejects(run(...details, "--key", script), /outside the repository/);
+  await assert.rejects(run("--out", out, "--version", "4", "--expires", "2020-01-01"), /future date/);
+  assert.ok(!existsSync(out));
+  await run(...details, "--key", key);
+  await usable();
+  await rm(out);
+
+  await run("--out", out, "--version", "4", "--expires", expires);
+  const payload = await readFile(`${out}.payload`);
+  await writeFile(signature, sign(null, payload, stranger.privateKey));
+  await assert.rejects(run("--keys", pins, "--out", out, "--signature", signature), /pinned keys/);
+  await writeFile(signature, sign(null, payload, pinned.privateKey));
+  await run("--keys", pins, "--out", out, "--signature", signature);
+  await usable();
 });
