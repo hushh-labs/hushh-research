@@ -1119,4 +1119,130 @@ describe("Puppy chats sidebar visual parity", () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it("uses Chats heading without contradictory subtitle on unified Puppy surface and routes cross-origin clicks", () => {
+    const selectOrigin = vi.fn();
+    const unifiedRows: AgentChatConversation[] = [
+      { ...conversations[0], id: "cloud_1", title: "Cloud thread", chat_origin: "cloud" },
+      { ...conversations[0], id: "puppy_1", title: "Puppy thread", chat_origin: "puppy" },
+    ];
+    const view = renderSidebar({
+      conversations: unifiedRows,
+      activeConversationId: "puppy_1",
+      mode: "mobile",
+      surface: "puppy",
+      showOriginLabels: true,
+      onSelectConversationOrigin: selectOrigin,
+    });
+
+    expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
+    expect(screen.queryByText("Puppy chats")).toBeNull();
+    expect(screen.queryByTestId("agent-history-puppy-subtitle")).toBeNull();
+    expect(screen.queryByText("Chats stay on your device.")).toBeNull();
+
+    // Tapping cloud row switches cleanly via origin callback.
+    fireEvent.click(screen.getByRole("button", { name: /^Cloud thread/ }));
+    expect(selectOrigin).toHaveBeenLastCalledWith("cloud_1", "cloud");
+
+    // Tapping pinned Puppy routes to Puppy row, never cloud_1.
+    fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
+    expect(selectOrigin).toHaveBeenLastCalledWith("puppy_1", "puppy");
+
+    // Desktop unified Puppy view also uses Chats without contradictory subtitle.
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={unifiedRows}
+        activeConversationId={null}
+        mode="desktop"
+        surface="puppy"
+        showOriginLabels
+        onSelectConversationOrigin={selectOrigin}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Puppy chats")).toBeNull();
+    expect(screen.queryByText("Chats stay on your device.")).toBeNull();
+    expect(screen.getByText("Chats")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
+    expect(selectOrigin).toHaveBeenLastCalledWith("puppy_1", "puppy");
+  });
+
+  it("wraps origin labels with flex spacing and no middot separator", () => {
+    renderSidebar({
+      conversations: [{ ...conversations[0], id: "local_1", title: "Local chat", chat_origin: "local" }],
+      ownedOrigin: "local",
+      showOriginLabels: true,
+    });
+    const originRow = document.querySelector<HTMLElement>("[data-agent-history-row-origin='local']");
+    expect(originRow).not.toBeNull();
+    expect(originRow).toHaveClass("flex", "flex-wrap", "gap-x-2", "gap-y-0.5");
+    expect(originRow?.textContent).not.toContain("·");
+    expect(originRow?.textContent).not.toContain("...");
+    expect(within(originRow!).getByText("This computer")).toBeInTheDocument();
+    expect(within(originRow!).getByText("Saved on this computer")).toBeInTheDocument();
+  });
+
+  it("shows a compact Local chats locked notice with an Unlock button on desktop", () => {
+    const onUnlock = vi.fn();
+    renderSidebar({
+      conversations: [{ ...conversations[0], id: "cloud_1", title: "Cloud chat", chat_origin: "cloud" }],
+      showOriginLabels: true,
+      localChatsLocked: true,
+      onUnlockLocalChats: onUnlock,
+    });
+    const notice = screen.getByTestId("agent-history-local-locked");
+    expect(notice).toHaveTextContent("Local chats locked");
+    fireEvent.click(screen.getByTestId("agent-history-unlock-local"));
+    expect(onUnlock).toHaveBeenCalledOnce();
+  });
+
+  it("projects unified cloud and Puppy rows with origin labels on native history and excludes local rows off desktop", async () => {
+    const selectOrigin = vi.fn();
+    const rename = vi.fn();
+    const remove = vi.fn();
+    Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
+    const unifiedRows: AgentChatConversation[] = [
+      { ...conversations[0], id: "cloud_1", title: "Cloud thread", chat_origin: "cloud" },
+      { ...conversations[0], id: "puppy_1", title: "Puppy thread", chat_origin: "puppy" },
+      { ...conversations[0], id: "local_1", title: "Local thread", chat_origin: "local" },
+    ];
+    const { sections, actions } = nativeHistoryProjection({
+      owner: "owner",
+      vaultEpoch: 1,
+      ready: true,
+      open: true,
+      surface: "one",
+      conversations: unifiedRows,
+      showOriginLabels: true,
+      selectOrigin,
+      selected: "cloud_1",
+      pending: null,
+      loading: false,
+      create: vi.fn(),
+      select: vi.fn(),
+      rename,
+      remove,
+      setOpen: vi.fn(),
+    });
+    const rows = sections.filter(section => section.id.startsWith("group-")).flatMap(section => section.rows);
+    expect(rows.map(row => row.label)).toEqual(["Cloud thread", "Puppy thread"]);
+    const cloudRow = rows.find(row => row.label === "Cloud thread")!;
+    const puppyRow = rows.find(row => row.label === "Puppy thread")!;
+    expect(cloudRow.detail).toContain("Cloud, Saved in cloud");
+    expect(puppyRow.detail).toContain("Paired computer, Saved in cloud");
+    expect(cloudRow.renameActionId).toBeDefined();
+    expect(cloudRow.deleteActionId).toBeDefined();
+    expect(puppyRow.renameActionId).toBeUndefined();
+    expect(puppyRow.deleteActionId).toBeUndefined();
+    const choice = {
+      documentId: "public", ownerEpoch: "opaque", ownerGeneration: 1, revision: 1,
+      family: "history" as const, updateSequence: 1, privacyGeneration: 0,
+      sequence: 1, interactionGeneration: 1, action: "row" as const,
+    };
+    await actions.rows.get(puppyRow.id)?.({ ...choice, rowId: puppyRow.id });
+    expect(selectOrigin).toHaveBeenCalledWith("puppy_1", "puppy");
+  });
 });

@@ -36,7 +36,7 @@ export function usePuppyConversations(ownerId: string | null, active = false, va
     let settled = false;
     setError("");
     const adopt = (rows: PuppyConversation[], cached: boolean) => {
-      if (!valid()) return;
+      if (!valid() || !Array.isArray(rows)) return;
       setState(previous => {
         if (previous.ownerId !== owner.ownerId || previous.epoch !== owner.epoch || (cached && previous.conversations.length)) return previous;
         const drafts = previous.conversations.filter(c => !c.revision && !rows.some(r => r.id === c.id));
@@ -47,10 +47,11 @@ export function usePuppyConversations(ownerId: string | null, active = false, va
       });
     };
     void readEncryptedOwnerUiRecord<PuppyConversation[]>({ ...owner, namespace }).then(record => {
-      if (!settled && record?.value.length) adopt(record.value, true);
+      if (!settled && Array.isArray(record?.value) && record.value.length) adopt(record.value, true);
     });
-    void puppyHistoryRequest<{ conversations: PuppyConversation[] }>(owner, "", { signal: controller.signal }).then(result => {
+    void puppyHistoryRequest<{ conversations?: PuppyConversation[] }>(owner, "", { signal: controller.signal }).then(result => {
       settled = true;
+      if (!Array.isArray(result?.conversations)) return;
       adopt(result.conversations, false);
     }).catch(() => {
       if (valid()) setError("Couldn’t refresh your private Puppy chats.");
