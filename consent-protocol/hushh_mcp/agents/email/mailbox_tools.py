@@ -34,6 +34,7 @@ _STATE_MAIL_READ_OFFER = "hussh:mail_read_offer"
 # only here, to the owner's card, and are never returned to the tool-bearing
 # model: untrusted mail text must not steer One's next tool call.
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive:gmail_mailbox"
+_SPARED = "-is:starred -is:important"
 _UNAVAILABLE = "I couldn't reach Gmail just now. Try again in a moment."
 # Card and voice copy per action: (verb for the confirm control, summary phrase).
 _ACTION_COPY: dict[str, tuple[str, str]] = {
@@ -217,6 +218,7 @@ async def propose_gmail_mailbox_change(
     ordinals: list[int] | None = None,
     scope: str = "message",
     confirmed: bool = False,
+    newest: bool = False,
 ) -> dict[str, Any]:
     """Prepare a Gmail mailbox change for the owner's review. Nothing changes until they confirm.
 
@@ -229,7 +231,9 @@ async def propose_gmail_mailbox_change(
     exact offered message IDs without re-searching. Set ``scope="thread"`` to
     apply the label/change across every message in the selected thread(s).
     Otherwise pass ``query`` built from the person's description (sender, subject,
-    words, unread, dates); leave it empty only for their newest mail. mailbox is
+    words, unread, dates). Set newest=True only when they ask for their newest or
+    latest emails. An archive or trash with neither leaves out starred, important
+    and still open mail. mailbox is
     inbox, sent or anywhere. limit is how many matching emails, 1 to 25. label is
     the label name for add_label and remove_label only.
     """
@@ -343,6 +347,13 @@ async def propose_gmail_mailbox_change(
                 except Exception:  # noqa: BLE001 - fall back to direct offered message IDs
                     pass
 
+    # "Clean up my inbox" names no emails, so it must never take the ones that matter most.
+    spare = (
+        resolved_action in {"archive", "trash"}
+        and offered_ids is None
+        and not str(query or "").strip()
+        and newest is not True
+    )
     try:
         await require_access()
         propose_kwargs: dict[str, Any] = {
@@ -357,6 +368,8 @@ async def propose_gmail_mailbox_change(
         if offered_ids is not None:
             propose_kwargs["message_ids"] = offered_ids
             propose_kwargs["expect_account"] = offered_account
+        elif spare:
+            propose_kwargs.update(query=_SPARED, spare=True)
         proposal = await get_gmail_mailbox_actions().propose(**propose_kwargs)
     except GmailApiError as exc:
         if exc.code == "GMAIL_MODIFY_PERMISSION_REQUIRED":
@@ -377,6 +390,8 @@ async def propose_gmail_mailbox_change(
             "message": "No emails matched that description, so nothing was prepared.",
         }
     summary, confirm_label = _summary(resolved_action, resolved_label, preview)
+    if spare:
+        summary += " Starred, important and still open emails are left out."
     messages = [
         {
             "subject": item.get("subject"),
@@ -435,6 +450,7 @@ async def propose_gmail_mailbox_change(
         "action": action,
         "count": len(messages),
         "first_matches_only": bool(preview.get("truncated")),
+        **({"left_out": "starred, important and still open emails"} if spare else {}),
         "message": (
             "The app is showing the exact emails for the owner's confirmation. "
             "Nothing changes in Gmail until they press the confirmation control."

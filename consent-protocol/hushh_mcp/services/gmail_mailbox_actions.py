@@ -48,6 +48,18 @@ _FIXED_LABEL_CHANGES: dict[str, tuple[list[str], list[str]]] = {
 }
 
 
+def label_changes(action: str, label_id: str | None) -> tuple[list[str], list[str]]:
+    """``(added, removed)`` labels for one reviewed change. Trash is its own Gmail call."""
+    if action == "trash":
+        return [], ["INBOX"]
+    if action not in LABEL_ACTIONS:
+        return _FIXED_LABEL_CHANGES[action]
+    if label_id == "SPAM":
+        return (["SPAM"], ["INBOX"]) if action == "add_label" else (["INBOX"], ["SPAM"])
+    named = [str(label_id)]
+    return (named, []) if action == "add_label" else ([], named)
+
+
 def _error(code: str, message: str, status_code: int = 409) -> GmailApiError:
     return GmailApiError(message, status_code=status_code, code=code)
 
@@ -247,7 +259,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
         ) as client:
             # HTTPX spans would otherwise record message IDs from the URL.
             with suppress_instrumentation():
-                if action == "trash":
+                if action in {"trash", "untrash"}:
                     # Gmail has no batch Trash endpoint. Bound fanout and the
                     # whole operation: each result is recorded separately, and
                     # a timed-out POST is unknown even if the local task stopped.
@@ -257,7 +269,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
                         async with semaphore:
                             try:
                                 response = await client.post(
-                                    f"{_BASE}/messages/{message_id}/trash", headers=headers
+                                    f"{_BASE}/messages/{message_id}/{action}", headers=headers
                                 )
                                 _check(response)
                                 return "confirmed", None
@@ -289,31 +301,31 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
                         return {"status": "partially_executed", "count": confirmed}
                     rejection = next(error for _, error in outcomes if error is not None)
                     raise rejection
-                if action in LABEL_ACTIONS:
-                    if action == "add_label" and label_id == "SPAM":
-                        add, remove = ["SPAM"], ["INBOX"]
-                    elif action == "remove_label" and label_id == "SPAM":
-                        add, remove = ["INBOX"], ["SPAM"]
-                    else:
-                        add, remove = (
-                            ([label_id], []) if action == "add_label" else ([], [label_id])
-                        )
-                else:
-                    add, remove = _FIXED_LABEL_CHANGES[action]
-                try:
-                    response = await client.post(
-                        f"{_BASE}/messages/batchModify",
-                        headers=headers,
-                        json={"ids": message_ids, "addLabelIds": add, "removeLabelIds": remove},
-                    )
-                    _check(response)
-                except GmailApiError as exc:
-                    if exc.status_code < 500:
-                        raise
-                    return {"status": "outcome_unknown", "count": 0}
-                except httpx.RequestError:
-                    return {"status": "outcome_unknown", "count": 0}
-                return {"status": "executed", "count": len(message_ids)}
+                add, remove = label_changes(action, label_id)
+                return await self._relabel(client, headers, message_ids, add, remove)
+
+    @staticmethod
+    async def _relabel(
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        message_ids: list[str],
+        add: list[str],
+        remove: list[str],
+    ) -> dict[str, Any]:
+        try:
+            response = await client.post(
+                f"{_BASE}/messages/batchModify",
+                headers=headers,
+                json={"ids": message_ids, "addLabelIds": add, "removeLabelIds": remove},
+            )
+            _check(response)
+        except GmailApiError as exc:
+            if exc.status_code < 500:
+                raise
+            return {"status": "outcome_unknown", "count": 0}
+        except httpx.RequestError:
+            return {"status": "outcome_unknown", "count": 0}
+        return {"status": "executed", "count": len(message_ids)}
 
 
 def gmail_busy(response: httpx.Response) -> bool:

@@ -132,6 +132,7 @@ class MailReadPlan(BaseModel):
         "mail_brief",
         "list_followups",
         "list_needs_reply",
+        "list_can_wait",
         "list_recent",
         "search_inbox",
         "read_message",
@@ -1009,6 +1010,7 @@ async def _saved_answer(
         "mail_brief": "brief",
         "list_needs_reply": "needs_you",
         "list_followups": "followups",
+        "list_can_wait": "can_wait",
     }
     if plan.operation not in scopes or not callable(read_saved) or not _saved_covers(plan):
         return None
@@ -1235,6 +1237,13 @@ async def run_delegated_mail_read(
                 return _result(
                     conversation_id,
                     "I couldn't get your follow-ups just now. They are in Mail, under Follow-ups.",
+                    "ok",
+                )
+            if plan.operation == "list_can_wait":
+                return _result(
+                    conversation_id,
+                    "I can't tell what can wait until Mail has read your inbox. "
+                    "Open [Mail](/one/gmail) to start that.",
                     "ok",
                 )
             if plan.operation == "mail_brief":

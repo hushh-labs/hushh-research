@@ -115,7 +115,7 @@ class Gmail:
             self.sent.append(h.body(request))
             return {"id": f"sent{len(self.sent)}", "threadId": self.sent[-1].get("threadId")}, 200
         if path == "/labels":
-            names = ("INBOX", "STARRED", "TRASH")
+            names = ("INBOX", "STARRED", "TRASH", "SPAM")
             system = [{"id": n, "name": n, "type": "system"} for n in names]
             return {"labels": system + self.own_labels}, 200
         if path == "/messages":
@@ -974,6 +974,56 @@ async def test_one_can_make_and_undo_the_same_changes_in_chat(
     undone = await _ask_one(client, undo, query="from:ada", mailbox="anywhere")
     assert undone["status"] == "executed"
     assert gmail.labels("t") == [before]
+
+
+@pytest.mark.parametrize("action", ["archive", "trash", "mark_read", "star", "spam"])
+async def test_undo_in_chat_puts_back_exactly_what_changed(gmail, client, action):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    before = [
+        {"INBOX", "UNREAD"},
+        {"INBOX", "STARRED"},
+        {"IMPORTANT"},  # Already out of the Inbox and read, so Undo must leave it that way.
+    ]
+    gmail.add("t", *({"labelIds": sorted(labels)} for labels in before))
+    label = "add_label" if action == "spam" else action
+    terms = {"label": "Spam"} if action == "spam" else {}
+    done = await _ask_one(client, label, query="from:ada", **terms)
+    assert done["status"] == "executed"
+    assert gmail.labels("t") != before
+
+    path = f"/api/one/pod/actions/{done['undo']['proposal_id']}/confirm"
+    undone = client.post(path, headers=SESSION)
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["result"]["status"] == "executed"
+    assert "undo" not in undone.json()["result"]
+    assert gmail.labels("t") == before
+    assert client.post(path, headers=SESSION).status_code == 409, "Undo works once"
+
+
+async def test_a_clean_up_leaves_out_what_still_matters(gmail, client):
+    from hushh_mcp.services import pod_mail_saved_findings as findings
+
+    held = _login(account_id="")
+    credentials.set_active_connector_credentials({"gmail": held})
+    for thread in ("open", "a", "b", "c"):
+        gmail.add(thread)
+    store = findings.state.resolve_store(h.OWNER_UID, require_durable=True)
+    ledger = await findings._ledger(h.OWNER_UID, held)
+    ledger.put("open", "s", 1, [{"id": "card", "title": "Sign it"}], [])
+    ledger.put("a", "s", 1, [], [])
+    await store.save(ledger)
+    assert (await _ask_one(client, "archive", limit=2))["count"] == 2
+    asked = [h.query(r) for r in gmail.requests if r.url.path.endswith("/me/messages")]
+    assert "-is:starred -is:important" in asked[0]["q"][0]
+    assert [gmail.labels(t) for t in ("open", "a", "b", "c")] == [
+        [{"INBOX"}],
+        [set()],
+        [set()],
+        [{"INBOX"}],
+    ]
+    # The newest emails, when the owner asks for those in words, are still the newest emails.
+    assert (await _ask_one(client, "archive", limit=1, newest=True))["count"] == 1
+    assert gmail.labels("open") == [set()]
 
 
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):

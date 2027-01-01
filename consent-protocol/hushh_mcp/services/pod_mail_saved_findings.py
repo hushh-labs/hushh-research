@@ -66,13 +66,28 @@ async def _open(owner: str, held: Any) -> SavedMailbox:
     )
     if box.needs_reconnect:
         return box
-    now = time.time()
-    ledger = await state.resolve_store(owner, require_durable=True).load(
-        held.gmail_mailbox_id, held.account_subject, state.fingerprint(state.model_identity()), now
-    )
+    ledger = await _ledger(owner, held)
     if ledger.threads:
-        box.picture = ledger.picture(now)
+        box.picture = ledger.picture(time.time())
     return box
+
+
+async def _ledger(owner: str, held: Any) -> state.MailboxLedger:
+    return await state.resolve_store(owner, require_durable=True).load(
+        held.gmail_mailbox_id,
+        held.account_subject,
+        state.fingerprint(state.model_identity()),
+        time.time(),
+    )
+
+
+async def open_conversations(owner: str) -> set[str]:
+    """Gmail ids of the conversations Mail still lists something open in. Reads no mail."""
+    found: set[str] = set()
+    for held in await store.read_login(store.mail_account_credentials):
+        ledger = await _ledger(owner, held)
+        found.update(thread for thread, entry in ledger.threads.items() if entry[2])
+    return found
 
 
 def _reaches(box: SavedMailbox, since: float) -> bool:
@@ -120,8 +135,23 @@ async def _refresh(
     after = await store.read_login(store.active_mail_account, account)
     if not _readable(after) or after.credential_id != held.credential_id:
         box.picture, box.needs_reconnect = {}, True
-    elif not box.current:
+        return
+    await _name_conversations(box, owner, after)
+    if not box.current:
         await _list_new(box, owner, after, check)
+
+
+async def _name_conversations(box: SavedMailbox, owner: str, held: Any) -> None:
+    """A checked picture is also what the app gets, so it does not say which conversation is which."""
+    saved = (await _ledger(owner, held)).picture(time.time())["attention"]
+    talks = {card["id"]: card["conversation"] for card in saved}
+    box.picture = {
+        **box.picture,
+        "attention": [
+            {**card, "conversation": talks[card["id"]]} if card.get("id") in talks else card
+            for card in box.picture["attention"]
+        ],
+    }
 
 
 async def _list_new(box: SavedMailbox, owner: str, held: Any, check: Any) -> None:

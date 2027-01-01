@@ -1863,7 +1863,8 @@ async def open_gmail_email_draft(
     never guesses an address, and reports an ambiguous or unknown name instead of
     opening the draft. If it offers choices, put the numbers (or refs) the owner picks in
     recipient_choices, comma-separated. to_self=True addresses the owner's own connected
-    Gmail. Pass primary_action="save_draft" to save a Gmail draft without sending, or
+    Gmail. Pass primary_action="save_draft" to save a Gmail draft without sending, also
+    when they say not to send it, or
     scheduled_send_at (owner-local ISO-8601, e.g. "2026-11-28T09:00:00") to schedule it.
     The result says whether Gmail can send. This never contacts Gmail or sends; the
     recipients, subject and body never enter persisted state, and only the owner's

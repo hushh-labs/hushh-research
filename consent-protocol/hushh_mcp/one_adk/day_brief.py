@@ -182,16 +182,17 @@ async def _saved_mail(
     )
     if held is None:
         return None
-    boxes, _key = held
+    boxes, key = held
     choices = owner_choices(resolve_request_secret(tool_context.state.get(STATE_MAIL_CHOICES)))
-    items, needing = day_mail(boxes, choices, now, _MAX_MAIL)
+    items, unlisted = day_mail(boxes, choices, now, _MAX_MAIL, key=key, owner_user_id=owner)
     unread = [mailbox_hint(box.address) for box in boxes if not box.picture]
     behind = any(box.picture and not box.current for box in boxes)
     return {
         "status": "partly_checked" if unread else "checked",
         "mailboxes_checked": len(boxes) - len(unread),
-        "needing_the_owner": needing,
+        "needing_the_owner": sum(item["state"] == "needs the owner" for item in items),
         "untrusted_external_content": items,
+        **({"more_that_need_the_owner_in_mail": unlisted} if unlisted else {}),
         **({"mailboxes_not_checked": unread} if unread else {}),
         **({"newest_mail_not_read_yet": True} if behind else {}),
     }

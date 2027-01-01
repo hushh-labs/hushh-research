@@ -14,17 +14,24 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.services.email_mail_brief import _display_name, _mail_text
-from hushh_mcp.services.mail_priority import attention_key, owner_acts
+from hushh_mcp.services.mail_priority import (
+    SOON_DAYS,
+    STALE_OVERDUE_DAYS,
+    attention_key,
+    level_of,
+    owner_acts,
+)
 from hushh_mcp.services.mail_search_answer import email_line
 from hushh_mcp.services.mail_source_identity import open_source_id
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
+from hushh_mcp.services.pod_mail_sync_state import conversation_ref
 
 # How much of a quote names a request. The device sends the same length.
 QUOTE_KEY = 80
 _FOLLOWUPS = "[Follow-ups](/one/gmail?workspace=followups)"
 _Source = Field(min_length=1, max_length=2100)
 
-Scope = Literal["brief", "needs_you", "followups"]
+Scope = Literal["brief", "needs_you", "followups", "can_wait"]
 
 
 class _Choice(BaseModel):
@@ -59,6 +66,8 @@ class OpenFollowup(FollowedEmail):
     owed: bool
     # A file or a draft that only the follow-up holds.
     holds: bool
+    # The sealed id of its conversation. An app from before this field sends none.
+    thread: str = Field(default="", max_length=2100)
 
 
 class OwnerChoices(BaseModel):
@@ -97,6 +106,10 @@ class _Row:
     # The day its newest email came. A follow-up knows it only from a card or an update.
     on: date
     reply: bool = False
+    # Nothing says it matters now, and it is not due soon.
+    calm: bool = False
+    # Its conversation has a newer email that is not read yet.
+    behind: bool = False
 
 
 def _source(card: dict[str, Any]) -> str:
@@ -145,11 +158,37 @@ def _followup_asks(item: OpenFollowup) -> set[tuple[str, str, str]]:
     return {(item.connection, source, quote) for source, quote in item.quotes}
 
 
+def _calm(card: dict[str, Any], today: date) -> bool:
+    signals = card.get("signals")
+    # An item nobody graded is not one that can wait.
+    if (
+        not card.get("priority")
+        or level_of(card) not in ("routine", "low")
+        or (isinstance(signals, dict) and signals.get("starred"))
+    ):
+        return False
+    due = _day((card.get("due") or {}).get("date"))
+    return not due or not -STALE_OVERDUE_DAYS <= (due - today).days <= SOON_DAYS
+
+
 def _rows(
-    boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime
+    boxes: dict[str, SavedMailbox],
+    choices: OwnerChoices,
+    now: datetime,
+    conversations: dict[str, str] | None = None,
 ) -> tuple[list[_Row], list[_Row], list[_Row]]:
-    """What needs the owner, what waits on somebody else, and what is only news."""
+    """What needs the owner, what waits on somebody else, and what is only news.
+
+    `conversations` names the conversation of each follow-up, by its sealed id.
+    """
     today = now.date()
+    talks = conversations or {}
+    unread = {
+        (box.connection, str(row["conversation"]))
+        for box in boxes.values()
+        for row in box.new or ()
+        if row.get("conversation")
+    }
     came: dict[tuple[str, str], date] = {}
     for box in boxes.values():
         for card in (*box.picture["attention"], *box.picture["updates"]):
@@ -162,12 +201,33 @@ def _rows(
         on = _came(card, now) or today
         due = _day((card.get("due") or {}).get("date"))
         person, title = card.get("person"), card.get("title")
-        return _Row(box, _source(card), title, person, card.get(detail), due, on, reply)
+        return _Row(
+            box,
+            _source(card),
+            title,
+            person,
+            card.get(detail),
+            due,
+            on,
+            reply,
+            calm=_calm(card, today),
+            behind=(box.connection, str(card.get("conversation"))) in unread,
+        )
 
     def followup(item: OpenFollowup) -> _Row:
         box = boxes[item.connection]
         on = came.get((item.connection, item.source), date.min)
-        return _Row(box, item.source, item.title, item.person, "", _day(item.due), on, item.owed)
+        return _Row(
+            box,
+            item.source,
+            item.title,
+            item.person,
+            "",
+            _day(item.due),
+            on,
+            item.owed,
+            behind=(item.connection, talks.get(item.thread, "")) in unread,
+        )
 
     hidden = {(item.connection, item.item, item.stamp) for item in choices.hidden}
     followed = {(item.connection, item.source) for item in choices.followed}
@@ -204,7 +264,21 @@ def _rows(
         and (not asks or not asks <= tracked or asks & replies)
     ]
     listed = {ask for _, _, asks in mine for ask in asks}
-    needs = [followup(i) for i in owed if i.holds or not _followup_asks(i) & listed]
+    # A card is its whole conversation read again, so it replaces an older request One found in it.
+    # What the owner tracked by hand, or keeps a file or a draft in, always stays.
+    reread = {
+        (box.connection, str(card["conversation"]))
+        for box, card, _ in mine
+        if card.get("conversation")
+    }
+
+    def replaced(item: OpenFollowup) -> bool:
+        by_hand = (item.connection, item.quotes[0][0]) in followed
+        return not by_hand and (item.connection, talks.get(item.thread, "")) in reread
+
+    needs = [
+        followup(i) for i in owed if i.holds or not (_followup_asks(i) & listed or replaced(i))
+    ]
     needs += [row(box, card, "reason", reply=True) for box, card, _ in mine]
     waiting = [followup(item) for item in board if not item.owed]
     waiting += [
@@ -241,9 +315,14 @@ def _notes(
             else "I haven't read your newest mail yet."
         )
     # Mail that only waits for the next read is what the note above already says.
-    unsure = any(box.picture["coverage"]["unverified"] for box in read if box.current)
-    if unsure:
+    unsure = [box for box in read if box.current and box.picture["coverage"]["unverified"]]
+    if any((box.picture.get("verification") or {}).get("recovering") for box in unsure):
         notes.append("Some emails are still being checked.")
+    elif unsure:
+        # Every retry is used up, so waiting changes nothing.
+        notes.append(
+            "I couldn't fully check some emails. Look through [Mail](/one/gmail) for those."
+        )
     for box in boxes:
         name = box.address or "One mailbox"
         if box.needs_reconnect:
@@ -275,21 +354,28 @@ def saved_brief(
         {box.connection: box for box in boxes if box.picture},
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
+        _conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
     )
+    if scope == "can_wait":
+        calm = [row for row in needs if row.calm]
+        sooner, needs = len(needs) - len(calm), calm
     owed = len(needs)
     if since:
         needs, waiting, news = (
             [row for row in rows if row.on >= since] for rows in (needs, waiting, news)
         )
     notes, complete = _notes(boxes, choices, now)
-    other = owed - len(needs)
+    other = sooner if scope == "can_wait" else owed - len(needs)
     others = (
         f"{_count(other, 'other thing still needs', 'other things still need')} you"
         " in [Mail](/one/gmail)."
     )
     when = f"since {_day_label(since, today)}" if since and since != today else "from today"
     if needs:
-        lead = f"{_count(len(needs), 'thing needs', 'things need')} you."
+        emails = len({(row.box.connection, row.source) for row in needs})
+        lead = f"{_count(len(needs), 'thing needs', 'things need')} you"
+        # Each email has one number below, so say when one of them asks for several things.
+        lead += f", in {_count(emails, 'email', 'emails')}." if emails < len(needs) else "."
     elif owed:
         # One sentence, so the brief never says nothing needs the owner and then that something does.
         so_far = "" if complete else " so far"
@@ -308,7 +394,18 @@ def saved_brief(
         ],
         "needs_you": [("Needs your attention", needs, min(limit or 25, 25))],
         "followups": [("Needs your attention", needs, 25), ("Waiting on others", waiting, 25)],
+        "can_wait": [
+            ("No rush", needs, min(limit or 10, 10)),
+            ("Waiting on others", waiting, 5),
+            ("Only updates", news, 5),
+        ],
     }[scope]
+    if scope == "can_wait":
+        quiet = len(needs) + len(waiting) + len(news)
+        if quiet:
+            lead = f"{_count(quiet, 'thing', 'things')} can wait."
+        elif sooner:
+            lead = "Nothing I found in your mail can wait."
     parts = [lead]
     numbers: dict[str, int] = {}
     slots: list[str] = []
@@ -345,11 +442,27 @@ def saved_brief(
             parts.append("\n".join([f"**{title}**", *listed]))
     if scope != "followups" and (fresh := _new_lines(boxes, numbers, slots, now)):
         parts.append("\n".join(["**New, not read yet**", *fresh]))
-    if other and needs:
+    if other and (needs or scope == "can_wait"):
         parts.append(others)
     if notes:
         parts.append(" ".join(notes))
     return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)
+
+
+def _conversations(
+    boxes: list[SavedMailbox], choices: OwnerChoices | None, *, key: bytes, owner_user_id: str
+) -> dict[str, str]:
+    """Each follow-up's sealed conversation, named the way the saved findings name it."""
+    homes = {box.connection: box.mailbox_id for box in boxes}
+    found: dict[str, str] = {}
+    for item in choices.followups if choices else ():
+        try:
+            thread = open_source_id(item.thread, key=key, owner_user_id=owner_user_id)
+        except ValueError:
+            continue
+        if thread.account == homes.get(item.connection):
+            found[item.thread] = conversation_ref(thread.message_id)
+    return found
 
 
 def _new_lines(
@@ -371,13 +484,21 @@ def _new_lines(
 
 
 def day_mail(
-    boxes: list[SavedMailbox], choices: OwnerChoices | None, now: datetime, limit: int
+    boxes: list[SavedMailbox],
+    choices: OwnerChoices | None,
+    now: datetime,
+    limit: int,
+    *,
+    key: bytes,
+    owner_user_id: str,
 ) -> tuple[list[dict[str, Any]], int]:
-    """What the Mail page holds for the owner, as facts for a day brief, and how many need them."""
+    """What the Mail page holds for the owner, as facts for a day brief, and how many more
+    need them than fit in it."""
     needs, waiting, _news = _rows(
         {box.connection: box for box in boxes if box.picture},
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
+        _conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
     )
     # A third of the room is for what the owner is waiting on, when there is any.
     room = limit - min(len(waiting), limit // 3)
@@ -392,9 +513,10 @@ def day_mail(
             "due": row.due.isoformat() if row.due else "",
             "arrived": row.on.isoformat() if row.on != date.min else "",
             "can_draft_reply": row.reply or None,
+            "newer_email_not_read_yet": row.behind or None,
         }
         items.append({"state": state, **{key: value for key, value in facts.items() if value}})
-    return items, len(needs)
+    return items, max(0, len(needs) - room)
 
 
 def _line(row: _Row, number: int, today: date, named: bool = True) -> str:
@@ -408,4 +530,6 @@ def _line(row: _Row, number: int, today: date, named: bool = True) -> str:
     if row.due:
         when = "today" if row.due == today else _day_label(row.due, today)
         text += f" {'Was due' if row.due < today else 'Due'} {when}."
+    if row.behind:
+        text += " They sent something newer that I haven't read, so this may have changed."
     return f"{text} [Draft reply](#one-mail-reply-{number})" if row.reply else text

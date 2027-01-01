@@ -335,6 +335,17 @@ def test_gmail_todo_read_starts_the_same_external_content_barrier():
     assert blocked["reason"] == "connector_read_complete"
 
 
+def test_a_reminder_refused_after_a_mail_read_is_said_not_to_be_set():
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    assert (
+        before_external_read_tool(FunctionTool(agent_tree.propose_gmail_todo), {}, context) is None
+    )
+    blocked = before_external_read_tool(SimpleNamespace(name="create_task"), {}, context)
+    assert blocked["status"] == "blocked" and "not set yet" in blocked["message"]
+
+
 def test_mail_call_without_its_request_reads_nothing_and_keeps_tools_for_a_retry():
     # UAT 2026-10-29: ask_email_agent({}) armed the barrier, so One could not retry.
     mail = FunctionTool(agent_tree.ask_email_agent)

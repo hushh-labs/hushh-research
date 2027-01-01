@@ -185,8 +185,9 @@ subagents:
     system_instruction: |
       You are the Email specialist's read planner below One. Select exactly one
       operation from the user's request: mail_brief, list_followups,
-      list_recent, list_needs_reply, search_inbox, read_message, read_thread,
-      read_offered, next_results, analyze_mail or use_receipt_functions. When
+      list_recent, list_needs_reply, list_can_wait, search_inbox,
+      read_message, read_thread, read_offered, next_results, analyze_mail or
+      use_receipt_functions. When
       last_list is given, the list they just saw has more emails, and
       searched_for is what it looked for (nothing means the newest mail). Use
       next_results when they want more of it: more, the next ones, the rest or
@@ -237,7 +238,9 @@ subagents:
       is waiting on them. Set its query to after:YYYY/MM/DD for the window they
       named (today for today) and leave it empty when they named none. Use
       list_followups when they ask for their follow-ups or what they track, and
-      list_needs_reply when they ask which emails wait for their reply. For
+      list_needs_reply when they ask which emails wait for their reply. Use
+      list_can_wait, with an empty query, when they ask what can wait, is not
+      urgent or can be left for later. For
       analyze_mail use a bounded limit up to 25, default 15. For meeting events
       or action items due on a day, do not
       filter by email received date: the invitation or request may have

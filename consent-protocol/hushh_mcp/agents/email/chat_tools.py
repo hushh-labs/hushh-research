@@ -3390,7 +3390,8 @@ async def open_gmail_reply_draft(
     ``In-Reply-To``, and ``References`` are re-read and cryptographically sealed
     server-side via ``gmail_reply_source_service`` so untrusted email text can
     NEVER retarget a reply to another address. Nothing sends until the owner
-    taps Send, Save draft, or Schedule.
+    taps Send, Save draft, or Schedule. When they say not to send it, pass
+    primary_action="save_draft".
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:

@@ -20,7 +20,7 @@ import re
 import ssl
 from collections import Counter
 from collections.abc import Awaitable, Callable, Container, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email.utils import getaddresses
 from itertools import zip_longest
 from typing import Any, Literal
@@ -379,6 +379,26 @@ class MailboxTargets:
     preview: dict[str, Any]
     label_id: str | None = field(repr=False)
     account: str = field(repr=False)
+    #: The labels each message had when it was reviewed, so a change can be undone exactly.
+    labels: dict[str, list[str]] = field(default_factory=dict, repr=False)
+    threads: dict[str, str] = field(default_factory=dict, repr=False)
+
+    def without(self, threads: Container[str], limit: int) -> MailboxTargets:
+        """The first ``limit`` of these emails that are not in one of ``threads``."""
+        rows = self.preview["untrusted_external_content"]
+        kept = [
+            (identity, row)
+            for identity, row in zip(self.message_ids, rows, strict=True)
+            if self.threads.get(identity) not in threads
+        ]
+        preview = {
+            **self.preview,
+            "untrusted_external_content": [row for _, row in kept[:limit]],
+            "truncated": bool(self.preview.get("truncated")) or len(kept) > limit,
+        }
+        return replace(
+            self, message_ids=tuple(identity for identity, _ in kept[:limit]), preview=preview
+        )
 
 
 class GmailMetadataError(RuntimeError):
@@ -723,6 +743,8 @@ class GmailMetadataReader:
         self._used = False
         self._remaining = _BUDGET
         self._message_ids: list[str] = []
+        self._message_labels: dict[str, list[str]] = {}
+        self._message_threads: dict[str, str] = {}
         self._offered_message_ids: tuple[str, ...] = ()
         #: Nothing held every word asked for, so the emails found only share some of them.
         self.loosely_matched = False
@@ -2192,6 +2214,7 @@ class GmailMetadataReader:
                 if payload.get("id") != identity:
                     raise GmailMetadataError("invalid_response")
                 _validate_message(payload, max_headers=16)
+                self._message_labels[identity] = list(payload.get("labelIds") or [])
                 return payload
 
             await self.require_current()
@@ -2253,6 +2276,7 @@ class GmailMetadataReader:
             preview=preview,
             label_id=label_id,
             account=str(self._account),
+            labels=self._message_labels,
         )
 
     async def resolve_targets(
@@ -2289,6 +2313,8 @@ class GmailMetadataReader:
             preview=preview,
             label_id=label_id,
             account=str(self._account),
+            labels=self._message_labels,
+            threads=self._message_threads,
         )
 
     async def reply_source(self, message_id: str, *, include_cc: bool = False) -> dict[str, Any]:
@@ -2831,6 +2857,8 @@ class GmailMetadataReader:
                     _validate_message(message, max_headers=max_headers)
             else:
                 _validate_message(payload, max_headers=max_headers)
+                self._message_labels[identity] = list(payload.get("labelIds") or [])
+                self._message_threads[identity] = str(payload.get("threadId") or "")
             return payload
 
         # One page, bounded concurrent reads in listing order. No best-effort

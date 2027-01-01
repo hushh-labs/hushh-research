@@ -998,7 +998,11 @@ async def test_a_reviewed_gmail_change_is_applied_once(agent, outcome):
     }
     if outcome != "executed":
         expected["total"] = 2
-    assert first.json()["result"] == expected
+    result = first.json()["result"]
+    # Only a change that ran in full can be undone.
+    assert ("undo" in result) is (outcome == "executed")
+    result.pop("undo", None)
+    assert result == expected
     assert again.status_code == 409
     records = [r for r in await agent[0].replay() if r["kind"] == SETTLED_KIND]
     assert records[-1]["payload"]["status"] == (

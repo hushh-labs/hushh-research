@@ -9,9 +9,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from hushh_mcp.services import pod_mail_saved_findings as findings
-from hushh_mcp.services.mail_saved_brief import owner_choices, saved_brief
+from hushh_mcp.services.mail_saved_brief import day_mail, owner_choices, saved_brief
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
+from hushh_mcp.services.pod_mail_sync_state import conversation_ref
 
 KEY, OWNER = b"k" * 32, "owner-1"
 NOW = datetime(2026, 12, 24, 15, tzinfo=timezone.utc)
@@ -105,7 +106,7 @@ def test_two_requests_in_one_email_share_one_item_with_no_bullet():
     second = {**card("m1", "Send the file"), "id": "card-m1-again"}
     text = brief([box([card("m1", "Pick a date"), second, card("m2", "Sign it")])]).text
     listed = text.split("**Needs your attention**\n")[1].splitlines()
-    assert text.startswith("3 things need you.")
+    assert text.startswith("3 things need you, in 2 emails.")
     assert [line[:3] for line in listed[:3]] == ["1. ", "   ", "2. "]
     assert listed[0].endswith("  ")  # A Markdown line break, not a new list.
     assert listed[1].startswith("   [Send the file](#one-mail-read-1)")
@@ -283,6 +284,7 @@ def test_mail_waiting_for_the_next_read_is_said_once():
     assert "still being checked" not in answer.text and not answer.complete
     waiting = box()
     waiting.picture["coverage"]["unverified"] = True
+    waiting.picture["verification"] = {"recovering": True}
     answer = brief([waiting])
     assert "still being checked" in answer.text and not answer.complete
 
@@ -328,3 +330,86 @@ def test_a_request_the_owner_may_not_own_is_not_shown_as_their_task():
     row = {"sender": "Alice", "subject": "Plan"}
     assert "[may need you]: Approve" in _finding_line({**finding, "state": "unclear"}, row)
     assert "may need you" not in _finding_line({**finding, "state": "active"}, row)
+
+
+@pytest.mark.parametrize(
+    ("followed", "holds", "shown"),
+    [(False, False, False), (True, False, True), (False, True, True)],
+)
+def test_a_reread_conversation_replaces_only_what_one_found_in_it(followed, holds, shown):
+    old = {**followup("t1", "Check contract v1", holds=holds), "thread": sid("t1")}
+    other = {**followup("t2", "Book the hall"), "thread": sid("t2")}
+    choices = {**NONE, "followups": [old, other]}
+    if followed:
+        choices["followed"] = [{"connection": "login-1", "source": sid("t1")}]
+    newer = {
+        **card("m2", "Check contract v2", quote="check v2"),
+        "conversation": conversation_ref("t1"),
+    }
+    text = brief([box([newer])], choices).text
+    assert "contract v2" in text and "Book the hall" in text
+    assert ("contract v1" in text) is shown
+
+
+def test_an_item_says_when_a_newer_email_is_not_read_yet():
+    held = {**card("m1", "Check contract v1"), "conversation": conversation_ref("t1")}
+    new = [
+        {
+            "message_id": "m2",
+            "conversation": conversation_ref("t1"),
+            "subject": "Use v2",
+            "from": "Dana <dana@example.test>",
+            "snippet": "v2 instead",
+        }
+    ]
+    text = brief([box([held, card("m3", "Sign it")], new=new)]).text
+    assert text.count("so this may have changed") == 1
+
+
+def test_what_can_wait_leaves_out_what_is_due_or_matters():
+    cards = [
+        {**card("m1", "Pay rent", due="2026-12-26"), "priority": {"level": "low"}},
+        {**card("m2", "Call the lawyer"), "priority": {"level": "urgent"}},
+        {**card("m3", "Pick a logo"), "priority": {"level": "low"}},
+        card("m4", "Not graded"),
+    ]
+    choices = {**NONE, "followups": [followup("m9", "Read the draft")]}
+    text = brief([box(cards)], choices, scope="can_wait").text
+    assert text.startswith("1 thing can wait.") and "Pick a logo" in text
+    assert "4 other things still need you" in text
+    assert not any(
+        title in text for title in ("Pay rent", "Call the lawyer", "Read the draft", "Not graded")
+    )
+    assert brief([box()], scope="can_wait").text.startswith("Nothing in your mail needs you")
+
+
+@pytest.mark.parametrize(
+    ("recovering", "said"), [(True, "still being checked"), (False, "couldn't fully check")]
+)
+def test_still_checking_is_said_only_while_it_is_true(recovering, said):
+    unsure = box([card("m1", "Sign it")])
+    unsure.picture["coverage"]["unverified"] = True
+    unsure.picture["verification"] = {"recovering": recovering}
+    assert said in brief([unsure]).text
+
+
+def test_the_day_counts_what_it_lists():
+    boxes = [box([card(f"m{n}", f"Task {n}") for n in range(12)])]
+    items, more = day_mail(
+        boxes, owner_choices(json.dumps(NONE)), NOW, 9, key=KEY, owner_user_id=OWNER
+    )
+    listed = sum(item["state"] == "needs the owner" for item in items)
+    assert listed + more == 12 and more
+
+
+async def test_a_checked_mailbox_still_knows_which_conversation_each_item_is_in(monkeypatch):
+    """The live check's picture goes to the app too, so the names are added for chat only."""
+    saved = {"attention": [{**card("m2", "Check v2"), "conversation": conversation_ref("t1")}]}
+    ledger = SimpleNamespace(picture=lambda _now: saved)
+    monkeypatch.setattr(findings, "_ledger", AsyncMock(return_value=ledger))
+    checked = box([card("m2", "Check v2"), card("m3", "Brand new")])
+    await findings._name_conversations(checked, OWNER, object())
+    assert [item.get("conversation") for item in checked.picture["attention"]] == [
+        conversation_ref("t1"),
+        None,
+    ]

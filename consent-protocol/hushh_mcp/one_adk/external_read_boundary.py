@@ -1099,6 +1099,17 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             == tool_context.invocation_id
         ):
             return None
+        if getattr(tool, "name", "") == "create_task":
+            # Mail text must not add a task by itself. The owner's own tap on the offer does.
+            return {
+                "status": "blocked",
+                "reason": "connector_read_complete",
+                "message": (
+                    "Nothing was saved. Tell the owner that the reminder is not set yet, and end "
+                    "with next-step buttons, the first one being the whole reminder in their "
+                    "words, such as: Remind me on Friday to send the contract."
+                ),
+            }
         # Never claim a read ran (a receipts hand-back reads no mail) and never point
         # at other tools: after a real read, untrusted provider text is in context.
         if getattr(tool, "name", "") in READ_TOOLS and _read_results_returned(tool_context):

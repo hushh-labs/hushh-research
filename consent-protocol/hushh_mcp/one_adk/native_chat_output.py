@@ -126,6 +126,7 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "finance.commit_portfolio_artifact",
     }
 )
+_MAILBOX_REVIEW = "gmail.execute_mailbox_proposal"
 _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
     "calendar.execute_proposal": f"{STATE_PENDING_DIRECTIVE}:calendar",
     "calendar.invitations": f"{STATE_PENDING_DIRECTIVE}:calendar_invitations",
@@ -261,7 +262,7 @@ def _validate_client_directive(
         return None
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
-    mail_review = payload.get("type") == "gmail.create_todos"
+    mail_review = payload.get("type") in {"gmail.create_todos", _MAILBOX_REVIEW}
     raw_type = payload.get("type")
     calendar_state_type = (
         raw_type
@@ -270,8 +271,19 @@ def _validate_client_directive(
     )
     action_key: str | None = None
     if mail_review:
+        mailbox_review = payload["type"] == _MAILBOX_REVIEW
+        if mailbox_review:
+            from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
+
+            if not valid_gmail_review(payload):
+                return None
         if (
-            state_key != STATE_GMAIL_TODO_REVIEW
+            state_key
+            != (
+                f"{STATE_PENDING_DIRECTIVE}:gmail_mailbox"
+                if mailbox_review
+                else STATE_GMAIL_TODO_REVIEW
+            )
             or raw.get("delegateAgentId") != "agent_email"
             or kind != "action"
             or "actionId" in payload
@@ -403,8 +415,13 @@ def _asks_owner(state_key: str | None, raw: Any) -> bool:
     return (
         state_key is not None
         and isinstance(payload, dict)
-        and payload.get("needsConfirmation") is True
-        and _extract_directive_action_key(payload) is not None
+        and (
+            payload.get("type") == _MAILBOX_REVIEW
+            or (
+                payload.get("needsConfirmation") is True
+                and _extract_directive_action_key(payload) is not None
+            )
+        )
     )
 
 

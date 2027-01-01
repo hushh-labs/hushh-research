@@ -20,6 +20,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataReader,
     in_listing_order,
 )
+from hushh_mcp.services.pod_mail_sync_state import conversation_ref
 
 logger = logging.getLogger(__name__)
 NEW_SHOWN = 5
@@ -77,7 +78,8 @@ class NewMailReader(GmailMetadataReader):
                 if came:
                     newest = max(came, key=lambda m: int(m.get("internalDate") or 0))
                     item = self._message_item(newest, "inbox")
-                    rows.append({**item, "message_id": newest["id"]})
+                    talk = conversation_ref(str(newest.get("threadId") or ""))
+                    rows.append({**item, "message_id": newest["id"], "conversation": talk})
             rows.sort(key=lambda row: str(row["received_at"] or ""), reverse=True)
             return rows[:NEW_SHOWN], len(wanted) > NEW_SHOWN
 

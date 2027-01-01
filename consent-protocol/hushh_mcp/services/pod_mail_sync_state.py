@@ -448,8 +448,11 @@ class MailboxLedger:
         today = datetime.fromtimestamp(now, timezone.utc).date()
         return mail_related.apply_links(self._parts(), today)
 
-    def view(self, now: float) -> tuple[list[dict], list[dict], set[str]]:
-        """Every open action, then the updates still current, and what could not be verified."""
+    def view(self, now: float, *, named: bool = False) -> tuple[list[dict], list[dict], set[str]]:
+        """Every open action, then the updates still current, and what could not be verified.
+
+        ``named`` adds which conversation each action is in, for this agent's own use.
+        """
         attention: list[dict] = []
         updates: list[dict] = []
         unverified: set[str] = set()
@@ -466,6 +469,9 @@ class MailboxLedger:
             )
             if not recovering:
                 cards = effective[thread].cards
+                if named:
+                    talk = conversation_ref(thread)
+                    cards = [{**card, "conversation": talk} for card in cards]
                 if (retry and "attention" in retry["sections"]) or entry[1] < self.invalidated_at:
                     attention.extend(_review_only(card) for card in cards)
                 else:
@@ -497,12 +503,13 @@ class MailboxLedger:
 
     def picture(self, now: float) -> dict[str, Any]:
         """What is saved, shaped like an Overview frame, without asking Gmail anything."""
-        attention, updates, unverified = self.view(now)
+        attention, updates, unverified = self.view(now, named=True)
         return {
             "attention": attention,
             "updates": updates,
             "last_synced_at": int(self.history["at"]) or None,
             "coverage": self.coverage(complete=False, unverified=bool(unverified)),
+            "verification": self.verification(now),
         }
 
     def verification(self, now: float) -> dict[str, Any]:
@@ -1058,6 +1065,11 @@ def _is_recent(item: dict, assessed_at: float, now: float) -> bool:
     except (KeyError, ValueError):
         moment = assessed_at
     return now - moment <= UPDATE_RETENTION_SECONDS
+
+
+def conversation_ref(thread: str) -> str:
+    """Names one conversation among the saved findings. It never reveals Gmail's own id."""
+    return hashlib.sha256(f"mail-conversation:{thread}".encode()).hexdigest()[:24]
 
 
 def _shown(item: dict) -> dict:
