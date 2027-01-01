@@ -1,0 +1,261 @@
+name: Ship desktop
+
+# Builds signed apps for the three systems and keeps them as artifacts of this
+# run. It publishes nothing. A person decrypts the apps, signs each update payload
+# with the offline key, and uploads both, as hushh-webapp/desktop/README.md says.
+# Anyone can read this repository's artifacts, so the apps in them are encrypted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Exact green commit on main to build.
+        required: true
+        type: string
+
+permissions:
+  pull-requests: read
+  contents: read
+  actions: read
+
+concurrency:
+  group: ship-desktop
+  cancel-in-progress: false
+
+env:
+  ONE_RELEASE: "1"
+  NEXT_PUBLIC_APP_URL: https://one.hussh.ai
+
+jobs:
+  deployment-security:
+    name: Deployment security
+    uses: ./.github/workflows/deployment-security.yml
+    secrets:
+      GH_SECURITY_ALERTS_TOKEN: ${{ secrets.GH_SECURITY_ALERTS_TOKEN }}
+      CI_TEAM_APP_PRIVATE_KEY: ${{ secrets.CI_TEAM_APP_PRIVATE_KEY }}
+    with:
+      application_ref: ${{ inputs.sha }}
+      environment_name: native
+      scope: native
+
+  preflight:
+    name: Authorize the release
+    needs: deployment-security
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      contents: read
+      actions: write # asks main for the dispatcher's current permission
+      checks: read
+    environment:
+      name: production
+      deployment: false
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ needs.deployment-security.outputs.application_sha }}
+      attempt: ${{ needs.deployment-security.outputs.attempt }}
+    steps:
+      - name: Require current-attempt deployment security
+        env:
+          SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
+        run: test "$SECURITY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Authorize the dispatcher and the exact commit
+        env:
+          RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}
+          RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUIRED_BRANCH: main
+          REQUIRE_CI_SUCCESS: "1"
+          REQUIRED_CHECK_NAME: Main Post-Merge Smoke Gate
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = main
+          test "$RELEASE_SHA" = "$RELEASE_APPLICATION_SHA"
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_ACTOR"
+          bash scripts/ci/require-deploy-sha-on-main.sh "$RELEASE_SHA"
+
+  pages:
+    name: Build One's pages
+    needs: preflight
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: production
+      deployment: false
+    timeout-minutes: 45
+    env:
+      GCP_PROJECT_ID: hushh-pda
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Require current-attempt deployment security
+        env:
+          SECURITY_ATTEMPT: ${{ needs.preflight.outputs.attempt }}
+        run: test "$SECURITY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: npm ci --prefix hushh-webapp
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ env.GCP_PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+      # The pages carry these values, so they are public. Production keeps the only copy.
+      - name: Build with production's public settings
+        env:
+          NEXT_PUBLIC_APP_ENV: production
+          NEXT_PUBLIC_PASSKEY_RP_ID: one.hushh.ai
+          NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED: "true"
+          NEXT_PUBLIC_ONE_MAIL_ENABLED: ${{ vars.ONE_MAIL_PROD_ENABLED || 'true' }}
+          NEXT_PUBLIC_ONE_CALENDAR_ENABLED: ${{ vars.ONE_CALENDAR_PROD_ENABLED || 'true' }}
+          NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED: ${{ vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED || 'true' }}
+          NEXT_PUBLIC_PUPPY_ONE_ENABLED: ${{ vars.PUPPY_ONE_PRODUCTION_ENABLED || '0' }}
+          NEXT_PUBLIC_OBSERVABILITY_ENABLED: "true"
+        run: |
+          set -euo pipefail
+          read_setting() {
+            local value
+            value="$(gcloud secrets versions access latest --secret="$1" --project="$GCP_PROJECT_ID")"
+            test -n "$value" || { echo "Production has no $1." >&2; exit 1; }
+            printf '%s' "$value"
+          }
+          for name in API_KEY AUTH_DOMAIN PROJECT_ID STORAGE_BUCKET MESSAGING_SENDER_ID APP_ID VAPID_KEY; do
+            value="$(read_setting "NEXT_PUBLIC_FIREBASE_$name")"
+            export "NEXT_PUBLIC_FIREBASE_$name=$value"
+          done
+          NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY="$(read_setting NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"
+          NEXT_PUBLIC_BACKEND_URL="$(read_setting BACKEND_URL)"
+          export NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY NEXT_PUBLIC_BACKEND_URL
+          test "$NEXT_PUBLIC_FIREBASE_PROJECT_ID" = hushh-pda
+          case "$NEXT_PUBLIC_BACKEND_URL" in
+            *uat*|*dev*|*localhost*) echo "Production's backend address is not production." >&2; exit 1 ;;
+            https://*) ;;
+            *) exit 1 ;;
+          esac
+          npm run --prefix hushh-webapp desktop:build
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-pages
+          path: hushh-webapp/out
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Package for ${{ matrix.system }}
+    needs: [preflight, pages]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: mac, os: macos-latest }
+          - { system: windows, os: windows-latest }
+          - { system: linux, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    environment:
+      name: production
+      deployment: false
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: hushh-webapp/desktop
+    steps:
+      - name: Require current-attempt deployment security
+        working-directory: .
+        env:
+          SECURITY_ATTEMPT: ${{ needs.preflight.outputs.attempt }}
+        run: test "$SECURITY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: npm ci --prefix .. --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-pages
+          path: hushh-webapp/out
+      - name: Write the public keys and the signed model list
+        env:
+          UPDATE_KEY: ${{ vars.ONE_UPDATE_PUBLIC_KEY }}
+          MODEL_LIST: ${{ vars.ONE_SIGNED_MODEL_LIST }}
+          MODEL_KEYS: ${{ vars.ONE_MODEL_PUBLIC_KEYS }}
+          CERTIFICATE: ${{ vars.ONE_RELEASE_CERTIFICATE }}
+        run: |
+          set -euo pipefail
+          for name in UPDATE_KEY MODEL_LIST MODEL_KEYS CERTIFICATE; do
+            test -n "${!name}" || { echo "The production environment has no value for $name." >&2; exit 1; }
+            printf '%s\n' "${!name}" > "$RUNNER_TEMP/$name"
+          done
+          {
+            echo "ONE_UPDATE_PUBLIC_KEY=$RUNNER_TEMP/UPDATE_KEY"
+            echo "ONE_SIGNED_MODEL_LIST=$RUNNER_TEMP/MODEL_LIST"
+            echo "ONE_MODEL_PUBLIC_KEYS=$RUNNER_TEMP/MODEL_KEYS"
+          } >> "$GITHUB_ENV"
+      - run: npm run engine
+      - run: npm run build
+      - name: Package and sign for Mac
+        if: matrix.system == 'mac'
+        env:
+          CSC_LINK: ${{ secrets.ONE_MAC_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.ONE_MAC_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.ONE_APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.ONE_APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.ONE_APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          test -n "$NOTARY_KEY" || { echo "ONE_APPLE_API_KEY_P8 is missing." >&2; exit 1; }
+          export APPLE_API_KEY="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$APPLE_API_KEY"' EXIT
+          (umask 077 && printf '%s\n' "$NOTARY_KEY" > "$APPLE_API_KEY")
+          npx electron-builder --config electron-builder.mjs --publish never
+      - name: Package and sign for Windows
+        if: matrix.system == 'windows'
+        env:
+          AZURE_TENANT_ID: ${{ secrets.ONE_AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.ONE_AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.ONE_AZURE_CLIENT_SECRET }}
+          ONE_WINDOWS_SIGNING_ENDPOINT: ${{ vars.ONE_WINDOWS_SIGNING_ENDPOINT }}
+          ONE_WINDOWS_SIGNING_ACCOUNT: ${{ vars.ONE_WINDOWS_SIGNING_ACCOUNT }}
+          ONE_WINDOWS_SIGNING_PROFILE: ${{ vars.ONE_WINDOWS_SIGNING_PROFILE }}
+          ONE_WINDOWS_PUBLISHER: ${{ vars.ONE_WINDOWS_PUBLISHER }}
+        run: npx electron-builder --config electron-builder.mjs --publish never
+      - name: Package for Linux
+        if: matrix.system == 'linux'
+        run: npx electron-builder --config electron-builder.mjs --publish never
+      - name: Make the update payload and encrypt the apps
+        run: |
+          set -euo pipefail
+          node scripts/update-feed.mjs
+          cp "$RUNNER_TEMP/CERTIFICATE" dist/certificate.pem
+          cd dist
+          tar -cf - one-* | openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER \
+            -out "one-${{ matrix.system }}.tar.cms" certificate.pem
+      - uses: actions/upload-artifact@v6
+        with:
+          name: one-${{ matrix.system }}
+          path: |
+            hushh-webapp/desktop/dist/*.payload
+            hushh-webapp/desktop/dist/*.tar.cms
+          if-no-files-found: error
+          retention-days: 7

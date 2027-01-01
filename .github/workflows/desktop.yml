@@ -6,6 +6,14 @@ on:
       - ".github/workflows/desktop.yml"
       - "hushh-webapp/desktop/**"
       - "hushh-webapp/lib/desktop/**"
+      # What the files above import. tests/imports.test.mjs fails if one is missing.
+      - "hushh-webapp/contracts/a2ui/**"
+      - "hushh-webapp/contracts/pkm/**"
+      - "hushh-webapp/lib/a2ui/**"
+      - "hushh-webapp/lib/agent/follow-up-suggestions.ts"
+      - "hushh-webapp/lib/one-voice/audio/pcm.ts"
+      - "hushh-webapp/lib/pkm/**"
+      - "hushh-webapp/lib/vault/**"
       - "hushh-webapp/package-lock.json"
       - "config/release-version.json"
 
