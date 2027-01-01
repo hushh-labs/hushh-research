@@ -8,8 +8,8 @@ import { dayBounds } from "./calendar-schedule-model";
 import { upperMeridiem, zoneAbbreviation } from "./calendar-insights-library-model";
 import { ownerFirstName, type MailDraft, type ReplyContext } from "./calendar-invitation-replies";
 
-type Context = ReplyContext & { userId: string; getVaultOwnerToken?: () => string | null };
-type Sender = { address: string; mailbox?: EmailDraft["senderMailbox"] };
+export type MailContext = ReplyContext & { userId: string; getVaultOwnerToken?: () => string | null };
+export type Sender = { address: string; mailbox?: EmailDraft["senderMailbox"] };
 export type MailProblem = { action: "connect" | "reconnect" | "retry" | "stop"; message: string };
 export type Proposal = {
   draft: MailDraft;
@@ -26,19 +26,21 @@ const unknown: MailProblem = { action: "stop", message: "Delivery is unconfirmed
 const changed: MailProblem = { action: "stop", message: "Your account changed. Open the invitation again." };
 const retry: MailProblem = { action: "retry", message: "Mail couldn’t be checked. Try again." };
 
+/** "Sun 3 Jan, 11:00–11:30 PM IST", as an email says it. */
+export function timeWords(start: number, end: number, zone: string) {
+  return `${dayLabel(start, zone)}, ${upperMeridiem(compactRange({ start, end }, zone))} ${zoneAbbreviation(zone, start)}`;
+}
+
 export function proposalBody(person: string, opening: InvitationOpening, zone: string, ownerName?: string | null) {
   const start = Date.parse(opening.start_at), end = Date.parse(opening.end_at);
   const day = dayBounds(civilDate(start, zone), zone);
-  const date = dayLabel(start, zone);
-  const when = start === day.start && end === day.end
-    ? `${date} (all day)`
-    : `${date}, ${upperMeridiem(compactRange({ start, end }, zone))} ${zoneAbbreviation(zone, start)}`;
+  const when = start === day.start && end === day.end ? `${dayLabel(start, zone)} (all day)` : timeWords(start, end, zone);
   const first = ownerFirstName(person), owner = ownerFirstName(ownerName);
   return [first ? `Hi ${first},` : "Hello,", `Could we meet on ${when} instead?`, owner && `Best regards,\n${owner}`].filter(Boolean).join("\n\n");
 }
 
 /** The calendar address selects the mailbox. The default mailbox may belong to a different account. */
-async function senderFor(ctx: Context, address: string): Promise<Sender | MailProblem> {
+async function senderFor(ctx: MailContext, address: string): Promise<Sender | MailProblem> {
   if (ctx.custody === "shared") {
     const status = await GmailReceiptsService.getStatus({ userId: ctx.userId, idToken: await ctx.getIdToken(), force: true });
     if (status.needs_reauth || status.revoked || status.connection_state === "needs_reauth") return reconnect;
@@ -66,20 +68,20 @@ async function senderFor(ctx: Context, address: string): Promise<Sender | MailPr
 
 function mailProblem(error: unknown, confirming = false): MailProblem {
   if (error instanceof EmailDeliveryError) {
-    if (error.needsGmailConnect) return { action: "connect", message: "Connect Mail to send your proposal." };
+    if (error.needsGmailConnect) return { action: "connect", message: "Connect Mail to send this email." };
     if (error.needsGmailReconnect || error.needsGmailSendingEnabled || error.code === "GMAIL_MODIFY_PERMISSION_REQUIRED") return reconnect;
     if (error.code === "EMAIL_ACTION_OUTCOME_UNKNOWN") return unknown;
     if (error.code === "IDEMPOTENCY_PAYLOAD_MISMATCH" || error.code === "ACTION_NOT_SENDABLE") {
-      return { action: "stop", message: "This proposal can’t be resent. Check Sent Mail before choosing another time." };
+      return { action: "stop", message: "This email can’t be sent again. Check Sent Mail first." };
     }
-    if (error.code === "EMAIL_ACTION_ALREADY_USED") return { action: "stop", message: "This proposal was already submitted. Check Sent Mail." };
+    if (error.code === "EMAIL_ACTION_ALREADY_USED") return { action: "stop", message: "This email was already submitted. Check Sent Mail." };
     if (error.code === "GMAIL_MAILBOX_CONNECTION_CHANGED") return changed;
     if (error.status === 429) return { action: "retry", message: "Mail is busy. Try again in a minute." };
   }
   return confirming ? unknown : retry;
 }
 
-export async function reviewProposal(ctx: Context, opening: InvitationOpening): Promise<Proposal> {
+export async function reviewProposal(ctx: MailContext, opening: InvitationOpening): Promise<Proposal> {
   const recipient = addressOf(ctx.event.organizer?.email);
   const address = addressOf(ctx.expectedAccountEmail);
   const draft = {
@@ -88,42 +90,64 @@ export async function reviewProposal(ctx: Context, opening: InvitationOpening): 
     senderLabel: null,
   };
   const base = { draft, opening, owner: ctx.userId };
-  if (!mailboxSchema.shape.address.safeParse(recipient).success || !mailboxSchema.shape.address.safeParse(address).success) {
-    return { ...base, problem: { action: "stop", message: "Check the sender and organizer addresses on this invitation." } };
+  const found = await organizerMail(ctx);
+  return "problem" in found ? { ...base, problem: found.problem } : { ...base, sender: found.sender, draft: { ...draft, senderLabel: found.sender.address } };
+}
+
+export type OrganizerMail = { sender: Sender } | { problem: MailProblem };
+/** The mailbox an email to the organizer leaves from, or why none can. It sends nothing. */
+export async function organizerMail(ctx: MailContext): Promise<OrganizerMail> {
+  const address = addressOf(ctx.expectedAccountEmail);
+  if (![ctx.event.organizer?.email, address].every(value => mailboxSchema.shape.address.safeParse(addressOf(value)).success)) {
+    return { problem: { action: "stop", message: "Check the sender and organizer addresses on this invitation." } };
   }
   try {
     const sender = await senderFor(ctx, address);
-    if ("action" in sender) return { ...base, problem: sender };
-    return { ...base, sender, draft: { ...draft, senderLabel: sender.address } };
-  } catch (error) { return { ...base, problem: mailProblem(error) }; }
+    return "action" in sender ? { problem: sender } : { sender };
+  } catch (error) { return { problem: mailProblem(error) }; }
+}
+
+/** An email Mail has accepted and locked. Nothing leaves until `send`. */
+export type PreparedMail = { send: () => Promise<MailProblem | null> };
+/**
+ * Locks the exact email, which proves Mail can send it. `key` names what the email is for: the same key
+ * is the same email, so a repeated tap or a lost answer can never send a second copy.
+ */
+export async function prepareOrganizerMail(ctx: MailContext, sender: Sender, email: { subject: string; body: string }, purpose: "offer" | "answer", key: unknown[]): Promise<MailProblem | PreparedMail> {
+  const recipient = addressOf(ctx.event.organizer?.email), body = email.body.trim();
+  if (sender.address !== addressOf(ctx.expectedAccountEmail) || !ctx.event.id || !recipient || !body) return changed;
+  const session = snapshotValidatedAuthSessionOwner();
+  const current = () => (!session || (session.userId === ctx.userId && isValidatedAuthSessionOwnerCurrent(session))) && ctx.isEffectCurrent?.() !== false;
+  try {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([ctx.userId, sender.address, recipient, ctx.event.calendar_id, ctx.event.id, ...key])));
+    const hash = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+    const auth = { firebaseIdToken: await ctx.getIdToken(), vaultOwnerToken: ctx.getVaultOwnerToken?.() ?? "" };
+    if (!sender.mailbox && !auth.vaultOwnerToken) return { action: "retry", message: "Unlock your vault to send this email." };
+    const draft: EmailDraft = {
+      to: recipient, cc: "", bcc: "", subject: email.subject, body,
+      ...(sender.mailbox ? { senderMailbox: sender.mailbox, proposalId: `gmod_${hash.slice(0, 40)}` } : {}),
+    };
+    if (!current()) return changed;
+    const prepared = await EmailDeliveryService.prepare({ ...auth, draft, idempotencyKey: `calendar-${purpose}-${hash.slice(0, 48)}`, requireDraftKey: true });
+    if (!current() || !prepared.actionId || addressOf(prepared.senderLabel) !== sender.address || (!sender.mailbox && !prepared.senderToken)) return changed;
+    return {
+      send: async () => {
+        try {
+          const result = await EmailDeliveryService.send({ ...auth, draft, actionId: prepared.actionId, senderToken: prepared.senderToken });
+          return result.outcomeUnknown || result.actionId !== prepared.actionId ? unknown : null;
+        } catch (error) { return mailProblem(error, true); }
+      },
+    };
+  } catch (error) { return mailProblem(error); }
 }
 
 /** Called only on the Send proposal tap. The Gmail review locks the envelope and the exact edited body.
  * The key stays the same across retries, edits, and changes of default mailbox. No Calendar writes. */
-export async function sendProposal(ctx: Context, proposal: Proposal, body: string): Promise<MailProblem | null> {
+export async function sendProposal(ctx: MailContext, proposal: Proposal, body: string): Promise<MailProblem | null> {
   const { sender, draft, opening } = proposal;
-  if (!sender || proposal.problem || proposal.owner !== ctx.userId || sender.address !== addressOf(ctx.expectedAccountEmail)
-      || !ctx.event.id || draft.recipient !== addressOf(ctx.event.organizer?.email) || !body.trim()) return changed;
+  if (!sender || proposal.problem || proposal.owner !== ctx.userId || draft.recipient !== addressOf(ctx.event.organizer?.email)) return changed;
   const start = Date.parse(opening.start_at), end = Date.parse(opening.end_at);
   if (!(start > Date.now() && end > start)) return { action: "stop", message: "Choose a future time for your proposal." };
-  const session = snapshotValidatedAuthSessionOwner();
-  const current = () => (!session || (session.userId === ctx.userId && isValidatedAuthSessionOwnerCurrent(session))) && ctx.isEffectCurrent?.() !== false;
-  let confirming = false;
-  try {
-    const key = JSON.stringify([ctx.userId, sender.address, draft.recipient, ctx.event.calendar_id, ctx.event.id, start, end]);
-    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-    const hash = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
-    const auth = { firebaseIdToken: await ctx.getIdToken(), vaultOwnerToken: ctx.getVaultOwnerToken?.() ?? "" };
-    if (!sender.mailbox && !auth.vaultOwnerToken) return { action: "retry", message: "Unlock your vault to send this proposal." };
-    const message: EmailDraft = {
-      to: draft.recipient, cc: "", bcc: "", subject: draft.subject, body: body.trim(),
-      ...(sender.mailbox ? { senderMailbox: sender.mailbox, proposalId: `gmod_${hash.slice(0, 40)}` } : {}),
-    };
-    if (!current()) return changed;
-    const prepared = await EmailDeliveryService.prepare({ ...auth, draft: message, idempotencyKey: `calendar-offer-${hash.slice(0, 48)}`, requireDraftKey: true });
-    if (!current() || !prepared.actionId || addressOf(prepared.senderLabel) !== sender.address || (!sender.mailbox && !prepared.senderToken)) return changed;
-    confirming = true;
-    const result = await EmailDeliveryService.send({ ...auth, draft: message, actionId: prepared.actionId, senderToken: prepared.senderToken });
-    return result.outcomeUnknown || result.actionId !== prepared.actionId ? unknown : null;
-  } catch (error) { return mailProblem(error, confirming); }
+  const prepared = await prepareOrganizerMail(ctx, sender, { subject: draft.subject, body }, "offer", [start, end]);
+  return "action" in prepared ? prepared : prepared.send();
 }
