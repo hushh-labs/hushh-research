@@ -1036,6 +1036,32 @@ async def test_a_clean_up_leaves_out_what_still_matters(gmail, client):
     assert gmail.labels("open") == [set()]
 
 
+@pytest.mark.parametrize("limit", [-1, 0, 26])
+async def test_a_clean_up_checks_how_many_before_it_reads(gmail, client, limit):
+    """Review of PR 12587: a limit of -1 put two of three emails up for confirmation."""
+    from hushh_mcp.services import gmail_mailbox_actions as actions
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    for thread in ("a", "b", "c"):
+        gmail.add(thread)
+    for action in ("archive", "trash"):
+        asked = await _ask_one(client, action, limit=limit)
+        assert asked["status"] == "invalid_argument" and "1 and 25" in asked["message"]
+        with pytest.raises(GmailMetadataError, match="invalid_argument"):
+            await actions.get_gmail_mailbox_actions().propose(
+                user_id=h.OWNER_UID,
+                action=action,
+                query="",
+                mailbox="inbox",
+                limit=limit,
+                label="",
+                require_access=AsyncMock(),
+                spare=True,
+            )
+    assert not [r for r in gmail.requests if r.url.path.endswith("/me/messages")]
+
+
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
     from hushh_mcp.services.email_delegated_read import make_mail_read_offer
 

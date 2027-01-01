@@ -317,6 +317,9 @@ async def propose_gmail_mailbox_change(
     if ordinal_error is not None:
         return ordinal_error
 
+    if offered_ids is None and type(limit) is int and not 1 <= limit <= 25:
+        return {"status": "invalid_argument", "message": "Choose between 1 and 25 emails."}
+
     async def require_access() -> None:
         if await _owner(tool_context, "gmail") != user_id:
             raise PermissionError("Mail owner authority is unavailable")

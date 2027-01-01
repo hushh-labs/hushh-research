@@ -45,7 +45,11 @@ from hushh_mcp.services.gmail_mailbox_actions import (
     gmail_busy,
     label_changes,
 )
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader, RequireAccess
+from hushh_mcp.services.gmail_metadata_reader import (
+    GmailMetadataError,
+    GmailMetadataReader,
+    RequireAccess,
+)
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.mail_attachment_staging import (
     AttachmentRefused,
@@ -249,6 +253,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
         if action not in MAILBOX_ACTIONS or (action in LABEL_ACTIONS) != bool(label.strip()):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
+        # Sparing reads more than was asked for, so the reader never sees the number asked for.
+        if spare and not 1 <= limit <= 25:
+            raise GmailMetadataError("invalid_argument")
         bound = (await credentials.read_login(self._credential)).credential_id
         await self.assert_modify_ready(user_id=user_id)
         target_mailbox = "inbox" if action == "archive" else mailbox
