@@ -21,6 +21,7 @@ loaded into this runtime.
 from __future__ import annotations
 
 import contextvars
+import inspect
 import json
 import logging
 import os
@@ -2121,8 +2122,8 @@ async def open_gmail_email_draft(
     people_scope: PeopleScope = "inherit",
     draft_only: bool | None = None,
     allow_send: bool | None = None,
-    offer_revision: int | None = None,
-    draft_revision: int | None = None,
+    offer_revision: int | str | None = None,
+    draft_revision: int | str | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -2204,9 +2205,18 @@ async def open_gmail_email_draft(
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
     effective_draft_only = draft_only is True or allow_send is False
-    if effective_draft_only and not str(scheduled_send_at or "").strip():
-        action_mode = "save_draft"
     cleaned_schedule = str(scheduled_send_at or "").strip()
+    if effective_draft_only and cleaned_schedule:
+        return {
+            "status": "clarification_required",
+            "code": "draft_only_schedule_conflict",
+            "message": (
+                "Clarify whether you want an unsent draft only or a scheduled send "
+                "before opening the email card."
+            ),
+        }
+    if effective_draft_only:
+        action_mode = "save_draft"
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -2239,10 +2249,14 @@ async def open_gmail_email_draft(
         payload["drive_file_id"] = file_id
     if action_mode != "send":
         payload["primary_action"] = action_mode
-    if isinstance(draft_only, bool):
-        payload["draft_only"] = draft_only
-    if isinstance(allow_send, bool):
-        payload["allow_send"] = allow_send
+    if effective_draft_only:
+        payload["draft_only"] = True
+        payload["allow_send"] = False
+    else:
+        if isinstance(draft_only, bool):
+            payload["draft_only"] = draft_only
+        if isinstance(allow_send, bool):
+            payload["allow_send"] = allow_send
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -2250,7 +2264,10 @@ async def open_gmail_email_draft(
         "kind": "prompt",
         "payload": payload,
     }
-    result = await draft_opened_result(user_id, envelope, prefilled=bool(body.strip()))
+    draft_result_kwargs: dict[str, Any] = {"prefilled": bool(body.strip())}
+    if "draft_only" in inspect.signature(draft_opened_result).parameters:
+        draft_result_kwargs["draft_only"] = effective_draft_only
+    result = await draft_opened_result(user_id, envelope, **draft_result_kwargs)
     # Transient live-only draft fields for the native SSE editable card;
     # external_read_projection replaces the entire tool response with a
     # redaction marker before durable session persistence.
@@ -2332,24 +2349,30 @@ async def open_gmail_email_draft(
             "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
             "empty To or Subject on the card."
         )
-    if isinstance(draft_only, bool):
-        result["draft_only"] = draft_only
-    if isinstance(allow_send, bool):
-        result["allow_send"] = allow_send
-    elif draft_only is True:
+    if effective_draft_only:
+        result["draft_only"] = True
         result["allow_send"] = False
+    else:
+        if isinstance(draft_only, bool):
+            result["draft_only"] = draft_only
+        if isinstance(allow_send, bool):
+            result["allow_send"] = allow_send
     if (
         isinstance(offer_revision, int)
         and not isinstance(offer_revision, bool)
         and offer_revision >= 0
     ):
         result["offer_revision"] = offer_revision
+    elif isinstance(offer_revision, str) and offer_revision.strip():
+        result["offer_revision"] = offer_revision.strip()[:128]
     if (
         isinstance(draft_revision, int)
         and not isinstance(draft_revision, bool)
         and draft_revision >= 0
     ):
         result["draft_revision"] = draft_revision
+    elif isinstance(draft_revision, str) and draft_revision.strip():
+        result["draft_revision"] = draft_revision.strip()[:128]
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True

@@ -2130,11 +2130,19 @@ def _pass_through_mail_draft_interop(payload: dict[str, Any], out: dict[str, Any
         if isinstance(val, bool):
             out[flag] = val
     offer_rev = payload.get("offer_revision")
-    if isinstance(offer_rev, bool) or (isinstance(offer_rev, int) and offer_rev >= 0):
+    if offer_rev is None:
+        offer_rev = draft_src.get("offer_revision")
+    if isinstance(offer_rev, int) and not isinstance(offer_rev, bool) and offer_rev >= 0:
         out["offer_revision"] = offer_rev
+    elif isinstance(offer_rev, str) and offer_rev.strip():
+        out["offer_revision"] = offer_rev.strip()[:128]
     draft_rev = payload.get("draft_revision")
+    if draft_rev is None:
+        draft_rev = draft_src.get("draft_revision")
     if isinstance(draft_rev, int) and not isinstance(draft_rev, bool) and draft_rev >= 0:
         out["draft_revision"] = draft_rev
+    elif isinstance(draft_rev, str) and draft_rev.strip():
+        out["draft_revision"] = draft_rev.strip()[:128]
 
 
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:

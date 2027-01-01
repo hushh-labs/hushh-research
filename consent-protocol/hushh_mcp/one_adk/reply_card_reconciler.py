@@ -25,7 +25,6 @@ native_chat_output without relying on English intent heuristics:
 
 from __future__ import annotations
 
-import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
@@ -37,90 +36,49 @@ _STATE_PENDING_EMAIL_DRAFT = "temp:hussh:pending_email_draft"
 _STATE_PREPARED_DRAFT_PROPOSALS = "hussh:mail_prepared_draft_proposals"
 _STATE_PENDING_CALENDAR_PROPOSAL = "hussh:pending_calendar_proposal"
 
-_NEXT_STEPS_TITLE_BODY = (
-    r"(?:next\s+steps|suggested\s+(?:actions|next\s+steps|follow[- ]?ups)"
-    r"|recommended\s+next\s+steps)"
+_NEXT_STEPS_HEADING_TITLES = frozenset(
+    {
+        "next steps",
+        "suggested actions",
+        "suggested next steps",
+        "suggested follow ups",
+        "suggested followups",
+        "recommended next steps",
+    }
 )
-_TRAILING_NEXT_STEPS_BLOCK_RE = re.compile(
-    r"(?P<sep>\A|\n[ \t]*(?:\n[ \t]*)*)"
-    r"(?P<heading>(?:"
-    rf"(?:#{{1,6}}[ \t]+{_NEXT_STEPS_TITLE_BODY}[ \t]*:?[ \t]*)"
-    rf"|(?:(?:\*{{2}}|__)[ \t]*{_NEXT_STEPS_TITLE_BODY}[ \t]*:?[ \t]*(?:\*{{2}}|__)[ \t]*:?[ \t]*)"
-    rf"|(?:{_NEXT_STEPS_TITLE_BODY}[ \t]*:[ \t]*)"
-    r"))"
-    r"(?P<after_heading>\n+)"
-    r"(?P<items>(?:[ \t]*(?:[-*+](?:[ \t]+\[[ xX]\])?|\d+[.)])[ \t]+[^\n]+(?:\n|$))+)"
-    r"[ \t\n]*\Z",
-    re.IGNORECASE,
-)
-_LIST_ITEM_LINE_RE = re.compile(
-    r"^(?P<indent>[ \t]*)"
-    r"(?P<marker>(?:[-*+](?:[ \t]+\[[ xX]\])?)|(?P<num>\d+)(?P<delim>[.)]))"
-    r"[ \t]+(?P<body>.+)$"
-)
-_PROTECTED_LINE_RE = re.compile(r"^[ \t]*(?:\||[-*+][ \t]+|\d+[.)][ \t]+)")
-_FENCE_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})")
-_PRECEDING_NUMBERED_STEP_RE = re.compile(r"(?:\A|\s)\d+[.)][ \t]*$")
-_MARKDOWN_WRAP_RE = re.compile(r"[*_`]+")
-_WORD_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _LIGHT_FILLER_TOKENS = frozenset({"a", "an", "the", "please"})
+_TAP_CUE_VERBS = frozenset({"tap", "click", "press", "hit"})
+_CARD_DETERMINERS = frozenset({"the", "this", "that"})
+_POSITION_WORDS = frozenset({"below", "above"})
+_TAIL_CONJUNCTIONS = frozenset({"to", "if"})
 
-# Explicit button/card target phrase required for generic action words.
-_CARD_OR_BUTTON_QUALIFIER = (
-    r"(?:"
-    r"\s+button\b(?:\s+(?:on\s+(?:the|this|that)\s+(?:[a-z]+\s+)?card\b(?:\s+(?:below|above)\b)?|(?:below|above)\b))?"
-    r"|\s+on\s+(?:the|this|that)\s+(?:[a-z]+\s+)?card\b(?:\s+(?:below|above)\b)?"
-    r"|\s+card\b(?:\s+(?:below|above)\b)?"
-    r")"
-)
-
-
-def _specific_affordance_pattern(label_re: str) -> re.Pattern[str]:
-    return re.compile(
-        r"(?:(?<=[.!?\n])[ \t]*|\A)"
-        r"(?:(?:please|you\s+can)\s+)?"
-        r"\b(?:tap|click|press|hit)\s+"
-        r"(?:the\s+)?"
-        rf"(?:\*{{1,2}}|[\"'`])?\b{label_re}\b(?:\*{{1,2}}|[\"'`])?"
-        r"(?:\s+(?:button\b|card\b|below\b|above\b"
-        r"|on\s+(?:the|this|that)\s+(?:[a-z]+\s+)?card\b(?:\s+(?:below|above)\b)?))?"
-        r"(?:\s+(?:to|if)\s+[^.!?\n]+)?[.!]?",
-        re.IGNORECASE,
-    )
-
-
-def _generic_button_pattern(label_re: str) -> re.Pattern[str]:
-    return re.compile(
-        r"(?:(?<=[.!?\n])[ \t]*|\A)"
-        r"(?:(?:please|you\s+can)\s+)?"
-        r"\b(?:tap|click|press|hit)\s+"
-        r"(?:the\s+)?"
-        rf"(?:\*{{1,2}}|[\"'`])?\b{label_re}\b(?:\*{{1,2}}|[\"'`])?"
-        rf"{_CARD_OR_BUTTON_QUALIFIER}"
-        r"(?:\s+(?:to|if)\s+[^.!?\n]+)?[.!]?",
-        re.IGNORECASE,
-    )
-
-
-# Canonical UI tap-instruction patterns mapped to the rendered action keys that authorize them.
-_ACTION_BUTTON_PATTERNS: tuple[tuple[str, tuple[str, ...], re.Pattern[str]], ...] = (
+# Canonical UI tap-instruction specs mapped to the rendered action keys that authorize them.
+# (name, required_any, is_specific_affordance, label_token_tuples)
+_ACTION_BUTTON_SPECS: tuple[tuple[str, tuple[str, ...], bool, tuple[tuple[str, ...], ...]], ...] = (
     # Hussh-specific affordance names: safe to match on explicit tap/click cues.
-    ("review_address", ("review_address",), _specific_affordance_pattern(r"review\s+address")),
-    ("send_request", ("send_request",), _specific_affordance_pattern(r"send\s+request")),
-    (
-        "create_public_link",
-        ("create_public_link",),
-        _specific_affordance_pattern(r"create\s+public\s+link"),
-    ),
+    ("review_address", ("review_address",), True, (("review", "address"),)),
+    ("send_request", ("send_request",), True, (("send", "request"),)),
+    ("create_public_link", ("create_public_link",), True, (("create", "public", "link"),)),
     # Generic action words: strictly require an explicit in-app button or card mention.
-    ("send", ("send",), _generic_button_pattern(r"send(?:\s+(?:email|message|now))?")),
-    ("undo", ("undo",), _generic_button_pattern(r"undo")),
-    ("save_draft", ("save_draft",), _generic_button_pattern(r"save(?:\s+draft)?")),
-    ("schedule", ("schedule",), _generic_button_pattern(r"schedule(?:\s+(?:send|email))?")),
+    (
+        "send",
+        ("send",),
+        False,
+        (("send", "email"), ("send", "message"), ("send", "now"), ("send",)),
+    ),
+    ("undo", ("undo",), False, (("undo",),)),
+    ("save_draft", ("save_draft",), False, (("save", "draft"), ("save",))),
+    (
+        "schedule",
+        ("schedule",),
+        False,
+        (("schedule", "send"), ("schedule", "email"), ("schedule",)),
+    ),
     (
         "confirm",
         ("confirm", "send", "add_to_calendar", "move_event"),
-        _generic_button_pattern(r"(?:confirm|add\s+to\s+calendar|move\s+event)"),
+        False,
+        (("add", "to", "calendar"), ("move", "event"), ("confirm",)),
     ),
 )
 
@@ -371,13 +329,13 @@ def collect_waiting_state_actions(state: Any) -> frozenset[str]:
             actions.add("create_public_link")
 
     try:
-        from hushh_mcp.one_adk.chat_task_state import get_held_task
+        from hushh_mcp.one_adk.chat_task_state import get_held_task, list_pending_prerequisites
 
         task = get_held_task(state_map.get)
+        prereqs = list_pending_prerequisites(task)
     except Exception:  # noqa: BLE001
-        task = None
-    if task is not None and task.pending_prerequisite:
-        prereq = task.pending_prerequisite
+        prereqs = []
+    for prereq in prereqs:
         prereq_connector = str(prereq.get("connector") or "").strip().lower()
         prereq_tool = str(prereq.get("tool") or "").strip()
         if prereq_connector == "calendar" or prereq_tool in _CALENDAR_PROPOSAL_TOOLS:
@@ -507,26 +465,133 @@ def extract_follow_up_labels(raw: Any) -> tuple[str, ...]:
 
 
 def _normalize_step_tokens(raw: str) -> tuple[str, ...]:
-    cleaned = _MARKDOWN_WRAP_RE.sub("", unicodedata.normalize("NFKC", str(raw or "")))
-    return tuple(tok.casefold() for tok in _WORD_TOKEN_RE.findall(cleaned))
+    cleaned = unicodedata.normalize("NFKC", str(raw or ""))
+    cleaned = cleaned.replace("*", "").replace("_", "").replace("`", "")
+    tokens: list[str] = []
+    buf: list[str] = []
+    for ch in cleaned:
+        if ch.isalnum():
+            buf.append(ch.casefold())
+        elif buf:
+            tokens.append("".join(buf))
+            buf.clear()
+    if buf:
+        tokens.append("".join(buf))
+    return tuple(tokens)
 
 
 def _content_tokens(tokens: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(tok for tok in tokens if tok not in _LIGHT_FILLER_TOKENS)
 
 
+def _parse_fence_line(line: str) -> tuple[str, int, str] | None:
+    stripped = line.lstrip(" \t")
+    if not stripped or stripped[0] not in ("`", "~"):
+        return None
+    ch = stripped[0]
+    idx = 0
+    while idx < len(stripped) and stripped[idx] == ch:
+        idx += 1
+    if idx < 3:
+        return None
+    return ch, idx, stripped[idx:]
+
+
+def _parse_list_item_line(line: str) -> tuple[str, str, str | None, str, str] | None:
+    """Parse a Markdown bullet/task/numbered list line -> (indent, marker, num, delim, body)."""
+    idx = 0
+    while idx < len(line) and line[idx] in (" ", "\t"):
+        idx += 1
+    indent = line[:idx]
+    rest = line[idx:]
+    if not rest:
+        return None
+    if rest[0] in ("-", "*", "+") and len(rest) >= 2 and rest[1] in (" ", "\t"):
+        after_bullet = rest[1:].lstrip(" \t")
+        if (
+            len(after_bullet) >= 4
+            and after_bullet[0] == "["
+            and after_bullet[1] in (" ", "x", "X")
+            and after_bullet[2] == "]"
+            and after_bullet[3] in (" ", "\t")
+        ):
+            body = after_bullet[3:].lstrip(" \t")
+            if body:
+                marker = rest[: len(rest) - len(body)].rstrip(" \t")
+                return indent, marker, None, "", body
+        if after_bullet:
+            return indent, rest[0], None, "", after_bullet
+        return None
+    num_end = 0
+    while num_end < len(rest) and rest[num_end].isdigit():
+        num_end += 1
+    if (
+        num_end > 0
+        and num_end + 1 < len(rest)
+        and rest[num_end] in (".", ")")
+        and rest[num_end + 1] in (" ", "\t")
+    ):
+        body = rest[num_end + 1 :].lstrip(" \t")
+        if body:
+            num_str = rest[:num_end]
+            delim = rest[num_end]
+            return indent, f"{num_str}{delim}", num_str, delim, body
+    return None
+
+
+def _is_protected_line(line: str) -> bool:
+    stripped = line.lstrip(" \t")
+    if stripped.startswith("|"):
+        return True
+    return _parse_list_item_line(line) is not None
+
+
+def _is_next_steps_heading_line(line: str) -> bool:
+    """Return True only for an explicit standalone Next Steps / Suggested Actions heading."""
+    raw = line.strip(" \t")
+    if not raw:
+        return False
+
+    def _norm_title(candidate: str) -> str:
+        t = candidate.strip(" \t:").casefold().replace("-", " ")
+        return " ".join(t.split())
+
+    # 1. ATX Markdown heading: #..###### Title[:]
+    if raw.startswith("#"):
+        hashes = 0
+        while hashes < len(raw) and raw[hashes] == "#":
+            hashes += 1
+        if 1 <= hashes <= 6 and hashes < len(raw) and raw[hashes] in (" ", "\t"):
+            return _norm_title(raw[hashes:]) in _NEXT_STEPS_HEADING_TITLES
+        return False
+
+    # 2. Bold heading: **Title[:]**[:] or __Title[:]__[:]
+    for marker in ("**", "__"):
+        if raw.startswith(marker):
+            body = raw[2:]
+            trimmed_end = body.rstrip(" \t:")
+            if trimmed_end.endswith(marker):
+                inner = trimmed_end[:-2]
+                return _norm_title(inner) in _NEXT_STEPS_HEADING_TITLES
+
+    # 3. Plain colon heading: Next steps:
+    if raw.endswith(":"):
+        return _norm_title(raw[:-1]) in _NEXT_STEPS_HEADING_TITLES
+    return False
+
+
 def _is_inside_fenced_code(text: str, pos: int) -> bool:
     open_char = ""
     open_len = 0
     for line in text[:pos].splitlines():
-        m = _FENCE_RE.match(line)
-        if not m:
+        parsed = _parse_fence_line(line)
+        if not parsed:
             continue
-        fence = m.group("fence")
+        ch, length, trailing = parsed
         if not open_char:
-            open_char = fence[0]
-            open_len = len(fence)
-        elif fence[0] == open_char and len(fence) >= open_len and not line[m.end() :].strip():
+            open_char = ch
+            open_len = length
+        elif ch == open_char and length >= open_len and not trailing.strip():
             open_char = ""
             open_len = 0
     return bool(open_char)
@@ -567,55 +632,75 @@ def strip_redundant_trailing_next_steps(
     if not chip_signatures:
         return text
 
-    match = _TRAILING_NEXT_STEPS_BLOCK_RE.search(text)
-    if match is None:
-        return text
-    if _is_inside_fenced_code(text, match.start("heading")):
+    lines = text.splitlines(keepends=True)
+    end_idx = len(lines)
+    while end_idx > 0 and not lines[end_idx - 1].strip():
+        end_idx -= 1
+    if end_idx == 0:
         return text
 
-    raw_items_block = match.group("items")
-    raw_lines = raw_items_block.splitlines()
-    kept_entries: list[tuple[str, re.Match[str] | None]] = []
+    # Collect contiguous trailing list-item lines from the bottom up.
+    items_start = end_idx
+    while items_start > 0:
+        candidate = lines[items_start - 1].rstrip("\r\n")
+        if _parse_list_item_line(candidate) is None:
+            break
+        items_start -= 1
+    if items_start == end_idx:
+        return text
+
+    # Skip blank lines separating the heading from its list items.
+    heading_idx = items_start - 1
+    while heading_idx >= 0 and not lines[heading_idx].strip():
+        heading_idx -= 1
+    if heading_idx < 0:
+        return text
+    heading_line = lines[heading_idx].rstrip("\r\n")
+    if not _is_next_steps_heading_line(heading_line):
+        return text
+
+    heading_offset = sum(len(line) for line in lines[:heading_idx])
+    if _is_inside_fenced_code(text, heading_offset):
+        return text
+
+    kept_entries: list[tuple[str, tuple[str, str, str | None, str, str] | None]] = []
     dropped_any = False
-    for line in raw_lines:
-        item_match = _LIST_ITEM_LINE_RE.match(line)
-        if item_match is None:
-            if line.strip():
-                kept_entries.append((line, None))
+    for raw_line in lines[items_start:end_idx]:
+        clean_line = raw_line.rstrip("\r\n")
+        parsed = _parse_list_item_line(clean_line)
+        if parsed is None:
+            if clean_line.strip():
+                kept_entries.append((clean_line, None))
             continue
-        if _item_matches_shown_chip(item_match.group("body"), chip_signatures):
+        if _item_matches_shown_chip(parsed[4], chip_signatures):
             dropped_any = True
         else:
-            kept_entries.append((line, item_match))
+            kept_entries.append((clean_line, parsed))
 
     if not dropped_any:
         return text
 
-    prefix = text[: match.start()]
+    # Locate the separator before the heading (blank lines separating body from heading).
+    sep_start = heading_idx
+    while sep_start > 0 and not lines[sep_start - 1].strip():
+        sep_start -= 1
+    prefix = "".join(lines[:sep_start])
     if not kept_entries:
         trimmed = prefix.rstrip()
         return trimmed if trimmed else text
 
     rebuilt_lines: list[str] = []
     number_counter = 1
-    for line, item_match in kept_entries:
-        if item_match is not None and item_match.group("num") is not None:
-            indent = item_match.group("indent")
-            delim = item_match.group("delim")
-            body = item_match.group("body")
+    for clean_line, parsed in kept_entries:
+        if parsed is not None and parsed[2] is not None:
+            indent, _marker, _num, delim, body = parsed
             rebuilt_lines.append(f"{indent}{number_counter}{delim} {body}")
             number_counter += 1
         else:
-            rebuilt_lines.append(line)
+            rebuilt_lines.append(clean_line)
 
-    rebuilt = (
-        prefix
-        + match.group("sep")
-        + match.group("heading")
-        + match.group("after_heading")
-        + "\n".join(rebuilt_lines)
-    )
-    return rebuilt
+    sep_and_heading = "".join(lines[sep_start:items_start])
+    return prefix + sep_and_heading + "\n".join(rebuilt_lines)
 
 
 def _split_protected_segments(text: str) -> list[tuple[bool, str]]:
@@ -641,22 +726,22 @@ def _split_protected_segments(text: str) -> list[tuple[bool, str]]:
         stripped_nl = line.rstrip("\r\n")
         if open_char:
             is_protected = True
-            m = _FENCE_RE.match(stripped_nl)
+            parsed = _parse_fence_line(stripped_nl)
             if (
-                m
-                and m.group("fence")[0] == open_char
-                and len(m.group("fence")) >= open_len
-                and not stripped_nl[m.end() :].strip()
+                parsed
+                and parsed[0] == open_char
+                and parsed[1] >= open_len
+                and not parsed[2].strip()
             ):
                 open_char = ""
                 open_len = 0
         else:
-            m = _FENCE_RE.match(stripped_nl)
-            if m:
-                open_char = m.group("fence")[0]
-                open_len = len(m.group("fence"))
+            parsed = _parse_fence_line(stripped_nl)
+            if parsed:
+                open_char = parsed[0]
+                open_len = parsed[1]
                 is_protected = True
-            elif _PROTECTED_LINE_RE.match(stripped_nl):
+            elif _is_protected_line(stripped_nl):
                 is_protected = True
             else:
                 is_protected = False
@@ -670,35 +755,165 @@ def _split_protected_segments(text: str) -> list[tuple[bool, str]]:
     return segments
 
 
-def _strip_pattern_in_prose(segment: str, pattern: re.Pattern[str]) -> tuple[str, bool]:
-    """Remove unbacked matches inside a single editable prose segment without collapsing spaces."""
-    matches = [
-        m
-        for m in pattern.finditer(segment)
-        if not _PRECEDING_NUMBERED_STEP_RE.search(segment[: m.start()])
-    ]
-    if not matches:
+def _ends_with_numbered_step(prefix: str) -> bool:
+    """Return True when ``prefix`` ends with an inline numbered step such as ``2. `` or ``1) ``."""
+    trimmed = prefix.rstrip(" \t")
+    if len(trimmed) < 2 or trimmed[-1] not in (".", ")"):
+        return False
+    idx = len(trimmed) - 2
+    digits = 0
+    while idx >= 0 and trimmed[idx].isdigit():
+        digits += 1
+        idx -= 1
+    if digits == 0:
+        return False
+    return idx < 0 or trimmed[idx].isspace()
+
+
+def _tokenize_sentence_words(sentence: str) -> list[str]:
+    """Tokenize a single sentence for action-reference matching while stripping Markdown wrappers."""
+    clean = sentence.strip()
+    while clean and clean[-1] in ".!":
+        clean = clean[:-1]
+    tokens: list[str] = []
+    for raw in clean.split():
+        stripped = raw.strip("*\"'`").casefold()
+        if stripped:
+            tokens.append(stripped)
+    return tokens
+
+
+def _consume_card_phrase(tokens: Sequence[str], pos: int) -> int | None:
+    """Match ``on (the|this|that) [<alpha-word>] card [below|above]`` at ``pos``."""
+    n = len(tokens)
+    if pos + 2 >= n or tokens[pos] != "on" or tokens[pos + 1] not in _CARD_DETERMINERS:
+        return None
+    idx = pos + 2
+    if idx < n and tokens[idx] == "card":
+        idx += 1
+    elif idx + 1 < n and tokens[idx].isalpha() and tokens[idx + 1] == "card":
+        idx += 2
+    else:
+        return None
+    if idx < n and tokens[idx] in _POSITION_WORDS:
+        idx += 1
+    return idx
+
+
+def _sentence_matches_unbacked_action(
+    sentence: str,
+    active_specs: Sequence[tuple[str, tuple[str, ...], bool, tuple[tuple[str, ...], ...]]],
+) -> bool:
+    """Return True when ``sentence`` is an explicit unbacked in-app button/card instruction."""
+    tokens = _tokenize_sentence_words(sentence)
+    if len(tokens) < 2:
+        return False
+    pos = 0
+    if tokens[0] == "please":
+        pos = 1
+    elif len(tokens) >= 3 and tokens[0] == "you" and tokens[1] == "can":
+        pos = 2
+    if pos >= len(tokens) or tokens[pos] not in _TAP_CUE_VERBS:
+        return False
+    pos += 1
+    if pos < len(tokens) and tokens[pos] == "the":
+        pos += 1
+    if pos >= len(tokens):
+        return False
+
+    n = len(tokens)
+    for _name, _required_any, is_specific, label_tuples in active_specs:
+        for label in label_tuples:
+            end_label = pos + len(label)
+            if end_label > n or tuple(tokens[pos:end_label]) != label:
+                continue
+            after = end_label
+            if is_specific:
+                # Optional qualifier: button | card | below | above | on (the|this|that) [<word>] card [below|above]
+                card_end = _consume_card_phrase(tokens, after)
+                if card_end is not None:
+                    after = card_end
+                elif after < n and tokens[after] in {"button", "card", "below", "above"}:
+                    after += 1
+                if after == n or (tokens[after] in _TAIL_CONJUNCTIONS and after + 1 < n):
+                    return True
+            else:
+                # Generic word strictly requires an explicit button or card qualifier.
+                qual_end: int | None = None
+                if after < n and tokens[after] == "button":
+                    qual_end = after + 1
+                    card_end = _consume_card_phrase(tokens, qual_end)
+                    if card_end is not None:
+                        qual_end = card_end
+                    elif qual_end < n and tokens[qual_end] in _POSITION_WORDS:
+                        qual_end += 1
+                elif after < n and tokens[after] == "card":
+                    qual_end = after + 1
+                    if qual_end < n and tokens[qual_end] in _POSITION_WORDS:
+                        qual_end += 1
+                else:
+                    qual_end = _consume_card_phrase(tokens, after)
+                if qual_end is not None and (
+                    qual_end == n or (tokens[qual_end] in _TAIL_CONJUNCTIONS and qual_end + 1 < n)
+                ):
+                    return True
+    return False
+
+
+def _strip_unbacked_clauses_in_prose(
+    segment: str,
+    active_specs: Sequence[tuple[str, tuple[str, ...], bool, tuple[tuple[str, ...], ...]]],
+) -> tuple[str, bool]:
+    """Remove unbacked sentence clauses inside an editable prose segment without collapsing spaces."""
+    # Split segment into candidate sentences bounded by '.', '!', '?', or '\n'.
+    spans: list[tuple[int, int]] = []
+    n = len(segment)
+    idx = 0
+    while idx < n:
+        if segment[idx] == "\n":
+            idx += 1
+            continue
+        start = idx
+        while idx < n and segment[idx] not in ".!?\n":
+            idx += 1
+        if idx < n and segment[idx] in ".!?":
+            idx += 1
+        spans.append((start, idx))
+
+    removals: list[tuple[int, int]] = []
+    for raw_start, raw_end in spans:
+        content_start = raw_start
+        while content_start < raw_end and segment[content_start] in (" ", "\t"):
+            content_start += 1
+        if content_start >= raw_end:
+            continue
+        if _ends_with_numbered_step(segment[:content_start]):
+            continue
+        clause = segment[content_start:raw_end]
+        if _sentence_matches_unbacked_action(clause, active_specs):
+            del_start = raw_start
+            del_end = raw_end
+            if del_start == 0 or segment[del_start - 1] == "\n":
+                while del_end < n and segment[del_end] in (" ", "\t"):
+                    del_end += 1
+            removals.append((del_start, del_end))
+
+    if not removals:
         return segment, False
 
     pieces: list[str] = []
     cursor = 0
-    for m in matches:
-        start, end = m.start(), m.end()
-        if start < cursor:
+    for del_start, del_end in removals:
+        if del_start < cursor:
             continue
-        pieces.append(segment[cursor:start])
-        # If the stripped clause began at start-of-segment or start-of-line, trim only
-        # horizontal whitespace immediately following the removed clause so the next
-        # sentence starts cleanly without touching double spaces elsewhere.
-        if start == 0 or segment[start - 1] == "\n":
-            while end < len(segment) and segment[end] in (" ", "\t"):
-                end += 1
-        cursor = end
+        pieces.append(segment[cursor:del_start])
+        cursor = del_end
     pieces.append(segment[cursor:])
     updated = "".join(pieces)
     # Trim trailing horizontal whitespace left before a newline only on lines that changed.
-    updated = re.sub(r"[ \t]+\n", "\n", updated)
-    updated = re.sub(r"\n{3,}", "\n\n", updated)
+    updated = "\n".join(line.rstrip(" \t") for line in updated.split("\n"))
+    while "\n\n\n" in updated:
+        updated = updated.replace("\n\n\n", "\n\n")
     return updated, updated != segment
 
 
@@ -707,12 +922,10 @@ def reconcile_unbacked_action_references(text: str, emitted_actions: Collection[
     if not text or not text.strip():
         return text
     present = {str(a).strip().lower() for a in emitted_actions if str(a or "").strip()}
-    active_patterns = [
-        pattern
-        for _name, required_any, pattern in _ACTION_BUTTON_PATTERNS
-        if not any(key in present for key in required_any)
+    active_specs = [
+        spec for spec in _ACTION_BUTTON_SPECS if not any(key in present for key in spec[1])
     ]
-    if not active_patterns:
+    if not active_specs:
         return text
 
     segments = _split_protected_segments(text)
@@ -722,13 +935,9 @@ def reconcile_unbacked_action_references(text: str, emitted_actions: Collection[
         if is_protected:
             out_segments.append((True, chunk))
             continue
-        updated_chunk = chunk
-        chunk_changed = False
-        for pattern in active_patterns:
-            updated_chunk, did_change = _strip_pattern_in_prose(updated_chunk, pattern)
-            if did_change:
-                chunk_changed = True
-                changed = True
+        updated_chunk, chunk_changed = _strip_unbacked_clauses_in_prose(chunk, active_specs)
+        if chunk_changed:
+            changed = True
         if chunk_changed and not updated_chunk.strip():
             # Drop editable prose chunk that became empty after removing a ghost instruction.
             out_segments.append((False, ""))

@@ -589,7 +589,9 @@ async def test_p0_5_and_8_stale_review_address_sticky_scope_and_teammate_bridge(
     assert res_no_grant["address_review_emitted"] is False
     assert "Tap Review address" not in res_no_grant["next_step"]
     assert res_no_grant["active_task_bridge"]["connector"] == "calendar"
-    assert res_no_grant["active_task_bridge"]["title"] == "Architecture Sync"
+    assert res_no_grant["active_task_bridge"]["goal"] == "create_calendar_event"
+    assert res_no_grant["active_task_bridge"]["missing_field"] == "guests: Neelesh"
+    assert "Architecture Sync" not in json.dumps(chat.state)
     assert len(res_no_grant["next_steps"]) >= 2
     assert "neelesh@hussh.example" not in json.dumps(res_no_grant)
 
@@ -1086,7 +1088,7 @@ async def test_lane_2_mail_draft_interop_pass_through(monkeypatch: pytest.Monkey
     assert projected["offer_revision"] == 2
     assert projected["draft_revision"] == 3
 
-    # Reply draft interop pass-through as well.
+    # Reply draft interop pass-through (including opaque string revision tokens).
     reply_projected = native_chat_output._mail_draft_tool_response(
         "open_gmail_reply_draft",
         {
@@ -1097,12 +1099,468 @@ async def test_lane_2_mail_draft_interop_pass_through(monkeypatch: pytest.Monkey
             "body": "Sounds good.",
             "draft_only": True,
             "allow_send": False,
-            "offer_revision": 4,
-            "draft_revision": 1,
+            "offer_revision": "offer_rev_04",
+            "draft_revision": "draft_rev_01_opaque",
         },
     )
     assert reply_projected is not None
     assert reply_projected["draft_only"] is True
     assert reply_projected["allow_send"] is False
-    assert reply_projected["offer_revision"] == 4
-    assert reply_projected["draft_revision"] == 1
+    assert reply_projected["offer_revision"] == "offer_rev_04"
+    assert reply_projected["draft_revision"] == "draft_rev_01_opaque"
+
+    # String revision tokens in open_gmail_email_draft pass through cleanly too.
+    opened_str_rev = await agent_tree.open_gmail_email_draft(
+        "Draft a note to Sam without sending",
+        ctx,
+        to="sam@example.com",
+        subject="Notes",
+        body="Draft body for review.",
+        draft_only=True,
+        offer_revision="offer_s2",
+        draft_revision="rev_token_xyz",
+    )
+    assert opened_str_rev["status"] == "draft_opened"
+    assert opened_str_rev["draft_only"] is True
+    assert opened_str_rev["allow_send"] is False
+    assert opened_str_rev["offer_revision"] == "offer_s2"
+    assert opened_str_rev["draft_revision"] == "rev_token_xyz"
+    projected_str_rev = native_chat_output._mail_draft_tool_response(
+        "open_gmail_email_draft", opened_str_rev
+    )
+    assert projected_str_rev is not None
+    assert projected_str_rev["offer_revision"] == "offer_s2"
+    assert projected_str_rev["draft_revision"] == "rev_token_xyz"
+
+    # draft_only=True + scheduled_send_at must clarify instead of opening a conflicting Schedule card.
+    conflict = await agent_tree.open_gmail_email_draft(
+        "Draft only and send at 9 AM tomorrow",
+        ctx,
+        to="sam@example.com",
+        subject="Notes",
+        body="Draft body.",
+        draft_only=True,
+        scheduled_send_at="2099-11-06T09:00:00",
+    )
+    assert conflict["status"] == "clarification_required"
+    assert conflict["code"] == "draft_only_schedule_conflict"
+
+    # When draft_opened_result accepts draft_only (Lane 2 contract), open_gmail_email_draft forwards it.
+    seen_draft_only: list[bool] = []
+    real_draft_opened_result = email_draft_tool.draft_opened_result
+
+    async def _lane2_draft_opened_result(user_id, envelope, *, prefilled, draft_only=False):
+        seen_draft_only.append(bool(draft_only))
+        return await real_draft_opened_result(user_id, envelope, prefilled=prefilled)
+
+    monkeypatch.setattr(email_draft_tool, "draft_opened_result", _lane2_draft_opened_result)
+    opened_forwarded = await agent_tree.open_gmail_email_draft(
+        "Save draft only for Sam",
+        ctx,
+        to="sam@example.com",
+        subject="Notes",
+        body="Body.",
+        draft_only=True,
+    )
+    assert opened_forwarded["status"] == "draft_opened"
+    assert seen_draft_only == [True]
+
+
+# ---------------------------------------------------------------------------
+# Claude Lane 1 v2 Real PodActionProposalStore Regressions (Expiry, Uncertain,
+# Multi-Card Keyed by proposal_id, and Executing Stay-Held)
+# ---------------------------------------------------------------------------
+
+
+def _wire_real_proposal_store(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    start_now: float = 1_000_000.0,
+):
+    from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    monkeypatch.setenv("HUSSH_ID", "ha1_lane1_v3_test")
+    log = PodCommitLog(
+        LocalObjectStore(str(tmp_path / "store")),
+        b"\x21" * 32,
+        owner_id="ha1_lane1_v3_test",
+    )
+    clock = [start_now]
+    book = PodActionProposalStore(log_resolver=lambda: log, clock=lambda: clock[0])
+    chat = Chat(monkeypatch)
+
+    async def _sup(*, user_id: str, proposal_id: str, expire: bool = True):
+        return await book.supersede(
+            proposal_id=proposal_id, owner_id=user_id, kind="calendar", expire=expire
+        )
+
+    async def _rec(*, user_id: str, proposal_id: str):
+        return await book.executed_receipt(
+            proposal_id=proposal_id, owner_id=user_id, kind="calendar"
+        )
+
+    chat.service.proposals = SimpleNamespace(supersede=_sup, executed_receipt=_rec)
+    return chat, book, clock
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("card_listed", [True, False])
+async def test_real_store_expired_card_and_uncertain_release_hold_without_claiming_change(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    card_listed: bool,
+) -> None:
+    """Expired (11 min) and 'uncertain' cards release Maya's hold without promoting follow-up; unrelated mail never blocked."""
+    # Case 1: Real PodActionProposalStore moved clock past 10 minutes (11 min).
+    chat, book, clock = _wire_real_proposal_store(monkeypatch, tmp_path / "expired")
+    st = chat.state
+    t1 = chat.context("Move Maya's sync and email Maya")
+    issued = await book.issue(
+        kind="calendar", owner_id="owner", payload={"action": "reschedule", "plan": {}}
+    )
+    pid = issued["proposal_id"]
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-00000001", "title": "Sync with Maya", "attendee_names": ["Maya"]},
+        t1,
+        {"status": "confirmation_required", "proposal_id": pid},
+    )
+    if card_listed:
+        st[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+            "proposal_id": pid,
+            "account_id": "default",
+            "action": "reschedule",
+            "conversation_id": "chat",
+            "invocation_id": t1.invocation_id,
+            "prepared_at": 0,
+        }
+
+    def mail_maya(ctx):
+        return agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Moved", "body": "Moved."},
+            ctx,
+        )
+
+    def unrelated_budget(ctx):
+        return agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {
+                "to": "finance@example.com",
+                "subject": "Budget file",
+                "body": "Here is the budget file.",
+            },
+            ctx,
+        )
+
+    # Before expiry: Maya is blocked, unrelated "Budget file" to finance is ALLOWED!
+    assert (mail_maya(t1) or {}).get("status") == "prerequisite_pending"
+    assert unrelated_budget(t1) is None
+
+    # Advance real store clock 11 minutes -> store reports expired, hold releases cleanly, no follow-up promoted.
+    clock[0] += 660
+    assert (
+        await book.supersede(proposal_id=pid, owner_id="owner", kind="calendar", expire=False)
+        == "expired"
+    )
+    t2 = chat.context("ok what now")
+    await calendar_tools.withdraw_rejected_review(t2)
+    assert mail_maya(t2) is None
+    assert unrelated_budget(t2) is None
+    assert chat_task_state.get_held_task(st.get) is None
+
+    # Case 2: Even if a legacy store STILL answers "pending" after 10 minutes, prerequisite expires_at
+    # releases the hold in BOTH _forget_settled_review AND direct check_prerequisite_gate!
+    legacy_chat = Chat(monkeypatch)
+    legacy_chat.card_status = "pending"
+    t0 = 2_000_000.0
+    lt1 = legacy_chat.context("Move Maya's sync")
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        lt1,
+        {
+            "status": "confirmation_required",
+            "proposal_id": "gcal_legacy_pending_01",
+            "expires_at": t0 + 600.0,
+        },
+        args={"event_id": "evt-legacy-1", "title": "Sync with Maya", "attendee_names": ["Maya"]},
+        now=t0,
+    )
+    assert (
+        chat_task_state.check_prerequisite_gate(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Moved", "body": "Moved."},
+            lt1,
+            now=t0 + 60.0,
+        )["status"]
+        == "prerequisite_pending"
+    )
+    # Direct check_prerequisite_gate at 11 minutes releases hold even without withdraw_rejected_review!
+    assert (
+        chat_task_state.check_prerequisite_gate(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Budget file", "body": "Attached."},
+            lt1,
+            now=t0 + 660.0,
+        )
+        is None
+    )
+    assert chat_task_state.get_held_task(legacy_chat.state.get, now=t0 + 660.0) is None
+
+    # And _forget_settled_review / withdraw_rejected_review releases a "pending" store answer at 11 min too!
+    lt2 = legacy_chat.context("Move Maya's sync again")
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        lt2,
+        {
+            "status": "confirmation_required",
+            "proposal_id": "gcal_legacy_pending_02",
+            "expires_at": t0 + 600.0,
+        },
+        args={"event_id": "evt-legacy-2", "title": "Sync with Maya", "attendee_names": ["Maya"]},
+        now=t0,
+    )
+    if card_listed:
+        legacy_chat.state[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+            "proposal_id": "gcal_legacy_pending_02",
+            "account_id": "default",
+            "action": "reschedule",
+            "conversation_id": "chat",
+            "invocation_id": lt2.invocation_id,
+            "expires_at": t0 + 600.0,
+        }
+    assert (
+        chat_task_state.check_prerequisite_gate(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Moved", "body": "Moved."},
+            lt2,
+            now=t0 + 60.0,
+        )["status"]
+        == "prerequisite_pending"
+    )
+    lt3 = legacy_chat.context("ok what now")
+    await calendar_tools.withdraw_rejected_review(lt3, now=t0 + 660.0)
+    assert chat_task_state.get_held_task(legacy_chat.state.get, now=t0 + 660.0) is None
+    assert legacy_chat.state.get(calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL) is None
+
+    # Case 3: Real PodActionProposalStore settles as "uncertain" -> releases hold without promoting follow-up.
+    u_chat, u_book, _ = _wire_real_proposal_store(monkeypatch, tmp_path / "uncertain")
+    ut1 = u_chat.context("Move Maya's sync and email Maya")
+    u_pid = (
+        await u_book.issue(
+            kind="calendar", owner_id="owner", payload={"action": "reschedule", "plan": {}}
+        )
+    )["proposal_id"]
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-uncertain-1", "title": "Sync with Maya", "attendee_names": ["Maya"]},
+        ut1,
+        {"status": "confirmation_required", "proposal_id": u_pid},
+    )
+    if card_listed:
+        u_chat.state[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+            "proposal_id": u_pid,
+            "account_id": "default",
+            "action": "reschedule",
+            "conversation_id": "chat",
+            "invocation_id": ut1.invocation_id,
+            "prepared_at": 0,
+        }
+    assert (mail_maya(ut1) or {}).get("status") == "prerequisite_pending"
+    await u_book.claim(proposal_id=u_pid, owner_id="owner", kind="calendar")
+    await u_book.settle(proposal_id=u_pid, status="uncertain")
+    ut2 = u_chat.context("ok what now")
+    await calendar_tools.withdraw_rejected_review(ut2)
+    assert mail_maya(ut2) is None
+    assert chat_task_state.get_held_task(u_chat.state.get) is None
+    assert (
+        await u_book.supersede(proposal_id=u_pid, owner_id="owner", kind="calendar", expire=False)
+        == "uncertain"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("card_listed", [True, False])
+async def test_real_store_two_cards_in_one_turn_settle_independently(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    card_listed: bool,
+) -> None:
+    """Two cards in one turn (Maya + Sam) stay tracked by proposal_id; tapping Sam leaves Maya held."""
+    chat, book, _ = _wire_real_proposal_store(monkeypatch, tmp_path)
+    st = chat.state
+    t1 = chat.context("Move Maya's sync and Sam's sync, then email them")
+    p_maya = (
+        await book.issue(
+            kind="calendar", owner_id="owner", payload={"action": "reschedule", "plan": {}}
+        )
+    )["proposal_id"]
+    p_sam = (
+        await book.issue(
+            kind="calendar", owner_id="owner", payload={"action": "reschedule", "plan": {}}
+        )
+    )["proposal_id"]
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-maya-1", "title": "Sync with Maya", "attendee_names": ["Maya"]},
+        t1,
+        {"status": "confirmation_required", "proposal_id": p_maya},
+    )
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-sam-2", "title": "Sync with Sam", "attendee_names": ["Sam"]},
+        t1,
+        {"status": "confirmation_required", "proposal_id": p_sam},
+    )
+    if card_listed:
+        st[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+            "proposal_id": p_maya,
+            "account_id": "default",
+            "action": "reschedule",
+            "conversation_id": "chat",
+            "invocation_id": t1.invocation_id,
+            "prepared_at": 0,
+            "others": [
+                {
+                    "proposal_id": p_sam,
+                    "account_id": "default",
+                    "action": "reschedule",
+                    "conversation_id": "chat",
+                    "invocation_id": t1.invocation_id,
+                    "prepared_at": 0,
+                }
+            ],
+        }
+
+    def mail_maya(ctx):
+        return agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Moved", "body": "We moved it."},
+            ctx,
+        )
+
+    def mail_sam(ctx):
+        return agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Sam", "subject": "Moved", "body": "We moved it."},
+            ctx,
+        )
+
+    def mail_bob(ctx):
+        return agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Bob", "subject": "Budget file", "body": "Attached."},
+            ctx,
+        )
+
+    # Same turn: BOTH Maya and Sam are held against their own proposal_id, while Bob is ALLOWED!
+    assert mail_bob(t1) is None
+    blocked_sam = mail_sam(t1)
+    assert blocked_sam is not None and blocked_sam["pending_prerequisite"]["proposal_id"] == p_sam
+    blocked_maya = mail_maya(t1)
+    assert (
+        blocked_maya is not None and blocked_maya["pending_prerequisite"]["proposal_id"] == p_maya
+    )
+
+    # Tap ONLY Sam -> Sam settles as executed; Maya remains pending!
+    await book.claim(proposal_id=p_sam, owner_id="owner", kind="calendar")
+    await book.settle(proposal_id=p_sam, status="executed", receipt={"action": "reschedule"})
+    t2 = chat.context("ok what now")
+    await calendar_tools.withdraw_rejected_review(t2)
+
+    assert mail_sam(t2) is None
+    assert mail_bob(t2) is None
+    still_blocked_maya = mail_maya(t2)
+    assert (
+        still_blocked_maya is not None
+        and still_blocked_maya["status"] == "prerequisite_pending"
+        and still_blocked_maya["pending_prerequisite"]["proposal_id"] == p_maya
+    )
+    held_mid = chat_task_state.get_held_task(st.get)
+    assert held_mid is not None and bool(held_mid.deferred_followup)
+    assert [p["proposal_id"] for p in held_mid.pending_prerequisites] == [p_maya]
+    assert (
+        await book.supersede(proposal_id=p_maya, owner_id="owner", kind="calendar", expire=False)
+        == "pending"
+    )
+
+    # Now tap Maya -> Maya's hold releases and Maya's deferred follow-up is promoted!
+    await book.claim(proposal_id=p_maya, owner_id="owner", kind="calendar")
+    await book.settle(proposal_id=p_maya, status="executed", receipt={"action": "reschedule"})
+    t3 = chat.context("Now email Maya")
+    await calendar_tools.withdraw_rejected_review(t3)
+    assert mail_maya(t3) is None
+    held_done = chat_task_state.get_held_task(st.get)
+    assert held_done is not None
+    assert held_done.pending_prerequisites == []
+    assert held_done.pending_prerequisite == {}
+    assert held_done.deferred_followup["tool"] == "open_gmail_email_draft"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("card_listed", [True, False])
+async def test_real_store_executing_card_keeps_waiting_until_executed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    card_listed: bool,
+) -> None:
+    """Status 'executing' must NOT clear the hold before Google answers; only 'executed' opens the gate."""
+    chat, book, _ = _wire_real_proposal_store(monkeypatch, tmp_path)
+    st = chat.state
+    t1 = chat.context("Move Maya's sync and email Maya")
+    pid = (
+        await book.issue(
+            kind="calendar", owner_id="owner", payload={"action": "reschedule", "plan": {}}
+        )
+    )["proposal_id"]
+    agent_tree._after_one_tool(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        {"event_id": "evt-exec-1", "title": "Sync with Maya", "attendee_names": ["Maya"]},
+        t1,
+        {"status": "confirmation_required", "proposal_id": pid},
+    )
+    if card_listed:
+        st[calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL] = {
+            "proposal_id": pid,
+            "account_id": "default",
+            "action": "reschedule",
+            "conversation_id": "chat",
+            "invocation_id": t1.invocation_id,
+            "prepared_at": 0,
+        }
+
+    def mail_maya(ctx):
+        return agent_tree._before_one_tool(
+            SimpleNamespace(name="open_gmail_email_draft"),
+            {"recipient_names": "Maya", "subject": "Moved", "body": "Moved."},
+            ctx,
+        )
+
+    assert (mail_maya(t1) or {}).get("status") == "prerequisite_pending"
+
+    # Owner tapped Confirm, server claimed proposal (executing), Google has NOT answered yet.
+    await book.claim(proposal_id=pid, owner_id="owner", kind="calendar")
+    t2 = chat.context("ok what now")
+    await calendar_tools.withdraw_rejected_review(t2)
+
+    assert (mail_maya(t2) or {}).get("status") == "prerequisite_pending"
+    held_exec = chat_task_state.get_held_task(st.get)
+    assert held_exec is not None and bool(held_exec.deferred_followup)
+    assert held_exec.pending_prerequisite["proposal_id"] == pid
+    if card_listed:
+        assert st.get(calendar_tools._STATE_PENDING_CALENDAR_PROPOSAL) is not None
+    assert (
+        await book.supersede(proposal_id=pid, owner_id="owner", kind="calendar", expire=False)
+        == "executing"
+    )
+
+    # Once Google answers and store settles as 'executed', the gate opens and keeps deferred_followup!
+    await book.settle(proposal_id=pid, status="executed", receipt={"action": "reschedule"})
+    t3 = chat.context("Now email Maya")
+    await calendar_tools.withdraw_rejected_review(t3)
+    assert mail_maya(t3) is None
+    held_done = chat_task_state.get_held_task(st.get)
+    assert held_done is not None and bool(held_done.deferred_followup)
+    assert held_done.pending_prerequisite == {}
+    assert held_done.pending_prerequisites == []

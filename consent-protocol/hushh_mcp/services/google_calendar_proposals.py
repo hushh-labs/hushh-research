@@ -131,11 +131,17 @@ class SqlCalendarProposalStore:
             if changed.data:
                 return "expired"
         held = await self._execute(
-            """SELECT status FROM google_calendar_action_proposals
+            """SELECT status, (expires_at <= NOW()) AS is_expired FROM google_calendar_action_proposals
                WHERE proposal_id = :proposal_id AND user_id = :user_id""",
             ids,
         )
-        return str(held.data[0]["status"]) if held.data else None
+        if not held.data:
+            return None
+        row = held.data[0]
+        status = str(row["status"])
+        if status == "pending" and row.get("is_expired"):
+            return "expired"
+        return status
 
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
         claim = await self._execute(
