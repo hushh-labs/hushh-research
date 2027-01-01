@@ -15,6 +15,7 @@ import type {
 } from "@/lib/desktop/agent";
 import { LOCAL_FILE_NAMES } from "@/lib/desktop/agent";
 import type { LocalItem } from "@/lib/desktop/library";
+import type { LocalVaultState } from "@/lib/desktop/vault";
 import { clearFilesCache } from "@/lib/files/files-cache";
 import type { FileEntry } from "@/lib/files/service";
 import {
@@ -234,7 +235,7 @@ export interface CheckpointStorageLike {
 
 /** Narrow read-only surface over the local desktop vault. Never exposes mutate or delete calls. */
 export interface ReadOnlyLocalMigrationReader {
-  vaultStatus(): Promise<"none" | "locked" | "unlocked">;
+  vaultStatus(): Promise<LocalVaultState>;
   listChats(): Promise<LocalChatSummary[]>;
   openChat(chatId: string): Promise<LocalChatMessage[]>;
   listFiles(): Promise<LocalFile[]>;
