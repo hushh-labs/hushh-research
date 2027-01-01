@@ -83,7 +83,6 @@ function mailProblem(error: unknown, confirming = false): MailProblem {
 
 export async function reviewProposal(ctx: MailContext, opening: InvitationOpening): Promise<Proposal> {
   const recipient = addressOf(ctx.event.organizer?.email);
-  const address = addressOf(ctx.expectedAccountEmail);
   const draft = {
     subject: Array.from(`Propose new time: ${ctx.event.title.trim() || "Meeting"}`).slice(0, 256).join("").trim(), recipient,
     body: proposalBody(organizerFirstName(ctx.event.organizer), opening, ctx.zone, ctx.ownerName),

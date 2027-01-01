@@ -350,6 +350,5 @@ export function outcomeNotice(result: CalendarAttendanceResult, organizerFirst: 
     if (offered) return { ok: true, text: email === "sent" ? `Suggestion sent to ${organizerFirst}. The time is held for you.` : "The time is held for you." };
     return { ok: true, text: email === "sent" ? `Invitation declined. Reply sent to ${organizerFirst}.` : "Invitation declined." };
   }
-  if (calendar === "tentative") return { ok: true, text: "Marked as maybe." };
-  return { ok: true, text: "Invitation accepted." };
+  return { ok: true, text: `${calendar === "tentative" ? "Marked as maybe." : "Invitation accepted."}${email === "sent" ? ` Reply sent to ${organizerFirst}.` : ""}` };
 }
