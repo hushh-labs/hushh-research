@@ -11,7 +11,7 @@ import { clearPuppySetupTiming, markPuppyFirstLocalText } from "@/lib/agent/pupp
 
 import { useAuth } from "@/lib/firebase";
 import { useVault } from "@/lib/vault/vault-context";
-import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
+import { usePuppyLink } from "@/lib/services/use-puppy-link";
 import {
   buildProfilePaneHref,
   openProfilePane,
@@ -30,7 +30,7 @@ import { pendingRevocations, type PendingRevocation } from "@/lib/services/owner
 import { cn } from "@/lib/utils";
 import { ChatTranscriptRowErrorBoundary } from "@/components/agent/chat-render-error-boundary";
 import { CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, CHAT_JUMP_CLASSNAME, CHAT_WELCOME_COPY_CLASSNAME } from "@/components/agent/chat-message-styles";
-import { PuppyMachineSheet } from "@/components/agent/puppy-resource-monitor";
+import { PuppyMachineSheet } from "@/components/agent/puppy-machine-sheet";
 import { computeSendRevealScrollTop, measureTranscriptReveal, TRANSCRIPT_FOLLOW_SLACK_PX, TRANSCRIPT_REVEAL_GAP_PX, transcriptRevealScrollTop } from "@/lib/agent/agent-chat-transcript-scroll";
 import { AgentDockExtrasPortal, AgentDockPortal, useAgentDockFrame } from "@/components/agent/agent-dock";
 import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";

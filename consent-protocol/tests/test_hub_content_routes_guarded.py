@@ -56,7 +56,6 @@ INLINE_ROUTES = {
     ("POST", "/api/one/email/information-requests/scan-enabled"),
     ("POST", "/api/one/email/scheduled/drain"),
     ("POST", "/api/one/pod/specialist/{name}/read"),
-    (WEBSOCKET, "/api/one/puppy/relay"),
     ("POST", "/api/one/agent-chat"),
     ("POST", "/api/one/voice/sessions"),
     (WEBSOCKET, "/api/one/voice/live"),

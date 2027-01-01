@@ -1,4 +1,5 @@
 // Only machine I/O is replaced. Render the actual sheet, notices and Radix controls.
+export { isMarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
 export const isLocalHost = () => true;
 export const usePuppyLink = () => location.hash === "#pairing" ? { state: "unlinked", device: null, activeCount: 0 }
   : location.hash.includes("offline=1") ? { state: "quiet", device: { id: "layout-device" }, activeCount: 1 }

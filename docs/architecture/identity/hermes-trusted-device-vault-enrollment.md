@@ -326,39 +326,30 @@ The heartbeat is posted to whichever environment the device enrolled in
 (`api_base` in the device's identity record), so a device enrolled against UAT
 shows as live on the UAT devices page and nowhere else.
 
-## Talking To The Agent On This Machine
+## Talking To The Agent On This Machine (Historical Bridge Retired)
 
 Puppy One is its own surface, `/one/puppy`, not a mode of the cloud
 conversation: it is a different agent with a different model and a different
-memory, doing its work on the user's own hardware, and mixing its turns into
+memory, doing its work on the owner's own hardware, and mixing its turns into
 the cloud transcript would make the transcript lie about where each answer
-came from. The surface carries an `on-device` / `any model` pill that pins the
-turn to the local provider, and a model picker that labels each provider as
-staying on this machine or leaving it.
+came from.
 
-Requests go to `/api/hermes/status`, `/api/hermes/models` and
-`/api/hermes/chat/stream`, Next route handlers
-that run on the same machine and forward to the Hermes `api_server` on loopback
-`127.0.0.1:8642`. The `api_server` bearer key is effectively host
-remote-code-execution, so it is read server-side from `HERMES_API_SERVER_KEY`
-and never reaches the browser; the browser only ever talks to its own origin.
-The bridge refuses any non-loopback target rather than forwarding that key to
-another host.
+Previously, localhost development forwarded requests through `/api/hermes/status`,
+`/api/hermes/models`, and `/api/hermes/chat/stream` Next.js route handlers to a
+loopback Hermes `api_server` on `127.0.0.1:8642` guarded by
+`HERMES_API_SERVER_KEY`. Those webapp bridge routes and the hub `puppy_relay.py`
+route have been retired. Puppy chat now runs exclusively through the One desktop
+app relay over the owner's private pod.
+
+Hermes trusted-device vault enrollment remains unchanged for WhatsApp, Source
+Library, saving to One's memory, form filling, and scheduled jobs.
+
+Historical bridge variables (removed from `hushh-webapp`):
 
 | Variable | Purpose |
 | --- | --- |
-| `HERMES_API_SERVER_KEY` | Bearer key for the local Hermes `api_server`. Absent means the toggle renders a calm "not connected" state. |
-| `HERMES_API_SERVER_URL` | Optional override, loopback only. Defaults to `http://127.0.0.1:8642`. |
-
-The on-device pin sets `provider: "lmstudio"` so generation happens on the local
-model rather than reaching a model vendor, and each answer shows the provider
-and model that actually ran instead of asserting where it came from.
-
-This bridge is localhost-only by construction: a cloud-hosted One cannot reach a
-loopback service on a user's machine. Serving the toggle from a deployed
-environment requires the outbound rendezvous in the One and Hermes live-bridge
-design, where the agent dials out and nothing dials in. That transport is not
-built.
+| `HERMES_API_SERVER_KEY` | Former bearer key for the local Hermes `api_server`. |
+| `HERMES_API_SERVER_URL` | Former loopback-only override. Defaulted to `http://127.0.0.1:8642`. |
 
 ## Related References
 

@@ -119,7 +119,7 @@ export const COMPONENT_CACHE_REGISTRY: readonly ComponentCacheContract[] = [
     singleFlight: true,
     fingerprintGuarded: false,
     prewarmTrigger: "requestIdleCallback zero-network DOM shell mount when puppyLiveOnBuild",
-    invalidationBoundary: "active=false halts loopback polling; owner change remounts key",
+    invalidationBoundary: "active=false pauses device link polling; owner change remounts key",
     storesSecrets: false,
   },
   {

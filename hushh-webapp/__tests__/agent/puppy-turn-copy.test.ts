@@ -106,7 +106,7 @@ describe("Puppy turn copy", () => {
   it("tells an owner with no local model to choose one, not to pick another", () => {
     const say = (modelChosen: boolean) =>
       puppyFailureMessage("PUPPY_MODEL_UNAVAILABLE", { timedOut: false, cancelled: false, modelChosen }, "your Mac");
-    expect(say(false)).toBe("Your Mac is connected but has no local model ready. Choose one there with hermes model, then try again.");
+    expect(say(false)).toBe("Your Mac is connected but has no local model ready. Pick a local model in the One desktop app, then try again.");
     expect(say(true)).toBe("That model isn't on your Mac anymore. Pick another one.");
     // A Mac with no local model never starts Puppy, so offline has to name that cause too.
     expect(puppyCatalogMessage("offline", "your Mac", false)).toMatch(/awake and has a local model selected/);

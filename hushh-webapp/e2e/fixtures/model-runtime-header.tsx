@@ -111,10 +111,7 @@ function HeaderFixture() {
         <section data-testid="puppy-surface" inert={!local} className={`absolute inset-x-0 bottom-0 ${plan.puppyHidden}`}>
           <div className={puppy.panelHeaderClass}>
             <div className={puppy.panelBodyClass}>
-              <div className={puppy.controlsClass}>
-                <button className={`${puppy.pickerClass} ${puppy.pickerInstanceClass}`} title={puppy.pickerTitle}>qwen3-30b-a3b-mlx</button>
-                <button aria-pressed="true" className={puppy.pinOnClass}>{puppy.pinOnLabel}</button>
-              </div>
+              <button className={puppy.pickerClass} title={puppy.pickerTitle}>qwen3-30b-a3b-mlx</button>
             </div>
           </div>
           <textarea placeholder={puppy.composerPlaceholder} />

@@ -16,14 +16,12 @@ vi.mock("@/lib/firebase", () => ({ useAuth: () => ({ user: { uid: "owner-1" }, u
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ vaultOwnerToken: mocks.ownerToken }),
 }));
-vi.mock("@/lib/hermes/use-puppy-link", () => ({
+vi.mock("@/lib/services/use-puppy-link", () => ({
   usePuppyLink: () => mocks.link,
 }));
 vi.mock("@/lib/services/puppy-one-service", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/services/puppy-one-service")>(),
   refreshPuppyLink: mocks.refreshPuppyLink,
-  fetchPuppyResources: async () => null,
-  fetchPuppyJobs: async () => null,
 }));
 vi.mock("@/lib/services/api-service", () => ({
   PUPPY_TURN_DEADLINE_MS: 205_000,

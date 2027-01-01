@@ -268,7 +268,7 @@ describe("Puppy remote model picker", () => {
     const chip = screen.getByRole("button", { name: /^Choose Puppy model/ });
     expect(chip).toHaveTextContent("gemini-flash");
     fireEvent.click(chip);
-    expect(await screen.findByText(/has no local model ready\. Choose one there with hermes model/)).toBeInTheDocument();
+    expect(await screen.findByText(/has no local model ready\. Pick a local model in the One desktop app/)).toBeInTheDocument();
     expect(chip).toHaveTextContent("Choose model");
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });

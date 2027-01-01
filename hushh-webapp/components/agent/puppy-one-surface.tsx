@@ -3,14 +3,12 @@
 import { supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { HermesChatPanel } from "@/components/agent/hermes-chat-panel";
 import { PuppyComposer } from "@/components/agent/puppy-chat-controls";
 import { PrivatePuppyInferencePanel } from "@/components/agent/private-puppy-inference-panel";
+import { HermesSwitchCard, isHermesPairedDevice } from "@/components/agent/puppy-pairing-card";
 import { CHAT_WELCOME_COPY_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { PuppyMenuModels } from "@/components/agent/puppy-menu-models";
-import { PuppyMachineSheet } from "@/components/agent/puppy-resource-monitor";
-import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
-import { isLocalHost } from "@/lib/hermes/local-host";
+import { usePuppyLink } from "@/lib/services/use-puppy-link";
 import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -26,6 +24,7 @@ import {
 } from "@/components/agent/agent-attachment-composer";
 import type { AgentMediaAttachment, PendingChatAttachment } from "@/lib/agent/chat-attachments";
 import { useAuth } from "@/lib/firebase";
+import { useVault } from "@/lib/vault/vault-context";
 import { AuthService } from "@/lib/services/auth-service";
 import { ApiService } from "@/lib/services/api-service";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
@@ -48,7 +47,7 @@ type PuppySurfaceProps = {
   history?: ReturnType<typeof usePuppyConversations>;
   activeConversationId?: string | null;
   onCreateConversation?: () => void;
-  /** Retain the transcript while hidden; close portals and pause readings. */
+  /** Retain the transcript while hidden; close portals and pause polling. */
   active?: boolean;
   sharedDock?: boolean;
   composerDisabled?: boolean;
@@ -63,19 +62,25 @@ type PuppySurfaceProps = {
   onRequireVault?: () => void;
 };
 
-/** Placement is checked before either the local bridge or remote relay mounts. */
+/** Placement is checked before the pod-backed desktop relay mounts. */
 export function PuppyOneSurface(props: PuppySurfaceProps) {
   const { userId } = useAuth();
-  // A different owner must never inherit a retained transcript or placement read.
-  // Outer wrapper stays un-memoized so non-prop generation advances always re-key.
   const generation = snapshotValidatedAuthSessionOwner()?.generation;
-  return <PuppyPlacement key={`${userId ?? "signed-out"}:${generation}`} {...props} ownerId={userId ?? undefined} />;
+  return (
+    <PuppyPlacement
+      key={`${userId ?? "signed-out"}:${generation}`}
+      {...props}
+      ownerId={userId ?? undefined}
+    />
+  );
 }
 
-const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: PuppySurfaceProps & { ownerId?: string }) {
+const PuppyPlacement = memo(function PuppyPlacement({
+  ownerId,
+  ...props
+}: PuppySurfaceProps & { ownerId?: string }) {
   const active = props.active ?? true;
   const [liveStatus, setStatus] = useState<PersonalAgentStatus | null>(null);
-  // The last known pod opens the chat. Sending waits for the current answer.
   const status = useUnlockedDisplay(ownerId, "puppy-pod", liveStatus);
   const [checking, setChecking] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -105,8 +110,6 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
 
     const runFetch = () => {
       if (!current()) return;
-      // Only show the blocking "Checking your agent" state on a cold read;
-      // warm switches revalidate quietly in the background at 0ms visual cost.
       if (!hasStatusRef.current) {
         setChecking(true);
       }
@@ -128,8 +131,6 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
     if (active || attempt > 0) {
       runFetch();
     } else if (!hasStatusRef.current && typeof window !== "undefined") {
-      // Quietly prewarm placement once while retained hidden on Cloud so the
-      // first switch to Puppy starts at 0ms without blocking on a cold fetch.
       const win = window as Window & {
         requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
         cancelIdleCallback?: (id: number) => void;
@@ -154,57 +155,86 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
   }, [active, ownerId, attempt]);
 
   if (status?.hushhId && supportsPuppyRelay(status)) {
-    // A transient status read must not destroy an in-flight reply. Send-time
-    // admission remains authoritative; stale observations disable new input.
-    return <>
-      {failed && active && <div className="flex flex-wrap items-center justify-center gap-2 px-4 text-sm">
-        <p role="status">Couldn’t check your agent.</p>
-        <Button variant="ghost" onClick={() => setAttempt(value => value + 1)}>Try again</Button>
-      </div>}
-      <PuppyChatSurface key={status.hushhId} hushhId={status.hushhId} {...props} ownerId={ownerId} sandbox={status.hostingMode === "hussh_pods"}
-        composerDisabled={props.composerDisabled || checking || failed || !liveStatus} />
-    </>;
+    return (
+      <>
+        {failed && active && (
+          <div className="flex flex-wrap items-center justify-center gap-2 px-4 text-sm">
+            <p role="status">Couldn&apos;t check your agent.</p>
+            <Button variant="ghost" onClick={() => setAttempt((value) => value + 1)}>
+              Try again
+            </Button>
+          </div>
+        )}
+        <PuppyChatSurface
+          key={status.hushhId}
+          hushhId={status.hushhId}
+          {...props}
+          composerDisabled={props.composerDisabled || checking || failed || !liveStatus}
+        />
+      </>
+    );
   }
-  const message = !ownerId ? "Sign in to connect Puppy."
-    : checking && !status ? "Checking your agent"
-    : failed ? "Couldn’t check your agent."
-    : status?.hostingMode === "hussh_pods" ? "Puppy is unavailable on this private pod."
-    : status?.hostingMode === "pending" ? "Finish setting up Agent One to connect Puppy."
-    : "Set up a private pod to connect Puppy.";
+  const message = !ownerId
+    ? "Sign in to connect Puppy."
+    : checking && !status
+      ? "Checking your agent"
+      : failed
+        ? "Couldn't check your agent."
+        : status?.hostingMode === "hussh_pods"
+          ? "Puppy is unavailable on this private pod."
+          : status?.hostingMode === "pending"
+            ? "Finish setting up Agent One to connect Puppy."
+            : "Set up a private pod to connect Puppy.";
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col p-4", props.className)}
-      inert={!active} data-agent-surface="puppy">
+    <div
+      className={cn("flex min-h-0 flex-1 flex-col p-4", props.className)}
+      inert={!active}
+      data-agent-surface="puppy"
+    >
       <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-        <p className="text-sm text-muted-foreground" role="status">{message}</p>
-        {ownerId && (!checking || status) && (failed
-          ? <Button variant="outline" onClick={() => setAttempt(value => value + 1)}>Try again</Button>
-          : <Button variant="outline" asChild><Link href={ROUTES.PROFILE_HOSTING}>Hosting</Link></Button>)}
+        <p className="text-sm text-muted-foreground" role="status">
+          {message}
+        </p>
+        {ownerId &&
+          (!checking || status) &&
+          (failed ? (
+            <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+              Try again
+            </Button>
+          ) : (
+            <Button variant="outline" asChild>
+              <Link href={ROUTES.PROFILE_HOSTING}>Hosting</Link>
+            </Button>
+          ))}
       </div>
       <AgentDockPortal enabled={Boolean(props.sharedDock)} active={active} visible>
-        <PuppyComposer embedded={props.sharedDock} active={active} disabled busy={false} stopping={false} onSend={() => undefined} onStop={() => undefined} />
+        <PuppyComposer
+          embedded={props.sharedDock}
+          active={active}
+          disabled
+          busy={false}
+          stopping={false}
+          onSend={() => undefined}
+          onStop={() => undefined}
+        />
       </AgentDockPortal>
     </div>
   );
 });
 
 /**
- * Puppy One as a mode of the Agent Chat workspace.
+ * Puppy One mode of the Agent Chat workspace.
  *
- * It brings its OWN transcript. Puppy One turns are never appended to One's
- * messages and never reach One's conversation history, because a transcript
- * that mixed them would no longer be able to say where any given answer was
- * generated, and where the answer was generated is the entire claim this
- * tier makes. `docs/architecture/ai/puppy-one-on-device.md` records that as an
- * invariant; it is held structurally here, by the two agents keeping separate
- * state, rather than by a rule someone has to remember.
- *
- * The machine's readings sit above the conversation, as a control rather than
- * a block: the owner asks for them, and the answer opens in a sheet. What the
- * control cannot swallow is a broken link to Hussh One, which stays on the
- * strip whether or not anything is open, see `PuppyMachineSheet`.
+ * Uses the owner's private pod relay to reach the One desktop app on the
+ * owner's computer. Keeps its own transcript so answers from a local model
+ * stay distinct from cloud turns.
  */
 function PuppyChatSurface({
-  sandbox, hushhId, pickerHost, modelMenu, onReturnToCloud, history,
+  hushhId,
+  pickerHost,
+  modelMenu,
+  onReturnToCloud,
+  history,
   className,
   active = true,
   sharedDock = false,
@@ -222,22 +252,79 @@ function PuppyChatSurface({
   onRemoveReferenceAttachment,
   onClearReferenceAttachments,
   onRequireVault,
-}: PuppySurfaceProps & { sandbox: boolean; hushhId: string; ownerId?: string }) {
-  const link = usePuppyLink();
-  // A deployed frontend's loopback is its Cloud Run container, never the
-  // owner's Mac. Resolve after hydration so server and client render agree.
-  const [localhost, setLocalhost] = useState<boolean | null>(null);
-  useEffect(() => setLocalhost(isLocalHost()), []);
-  // A sandbox approval grants inference through the pod, never local desktop chat.
-  const localBridge = sandbox || history?.owner ? false : localhost;
-  const relayOffline = localBridge === false && link?.state === "quiet";
+}: PuppySurfaceProps & { hushhId: string; ownerId?: string }) {
+  const { vaultOwnerToken: contextVaultOwnerToken } = useVault();
+  const effectiveVaultOwnerToken = vaultOwnerToken ?? contextVaultOwnerToken ?? null;
+  const link = usePuppyLink(true, active);
+  const relayOffline = link?.state === "quiet";
+  const hermesDevice = isHermesPairedDevice(link?.device) ? link?.device ?? null : null;
+  const hermesDeviceId = hermesDevice?.id ?? null;
+  const [puppyAccess, setPuppyAccess] = useState<Record<string, boolean>>({});
+  const [accessLookupFailed, setAccessLookupFailed] = useState<Record<string, true>>({});
+  const [justSwitchedIds, setJustSwitchedIds] = useState<Record<string, true>>({});
+  const accessOwnerRef = useRef(ownerId);
+
+  useEffect(() => {
+    if (accessOwnerRef.current === ownerId) return;
+    accessOwnerRef.current = ownerId;
+    setPuppyAccess({});
+    setAccessLookupFailed({});
+    setJustSwitchedIds({});
+  }, [ownerId]);
+
+  useEffect(() => {
+    if (!active || !hermesDeviceId || !effectiveVaultOwnerToken) return;
+    if (justSwitchedIds[hermesDeviceId]) return;
+    let cancelled = false;
+    const admittedOwner = ownerId;
+    void ApiService.getPuppyAccess(hermesDeviceId, effectiveVaultOwnerToken)
+      .then((enabled) => {
+        if (cancelled || accessOwnerRef.current !== admittedOwner) return;
+        setPuppyAccess((prev) =>
+          prev[hermesDeviceId] === enabled ? prev : { ...prev, [hermesDeviceId]: enabled },
+        );
+        setAccessLookupFailed((prev) => {
+          if (!prev[hermesDeviceId]) return prev;
+          const next = { ...prev };
+          delete next[hermesDeviceId];
+          return next;
+        });
+      })
+      .catch(() => {
+        if (cancelled || accessOwnerRef.current !== admittedOwner) return;
+        setAccessLookupFailed((prev) =>
+          prev[hermesDeviceId] ? prev : { ...prev, [hermesDeviceId]: true },
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, effectiveVaultOwnerToken, hermesDeviceId, justSwitchedIds, ownerId]);
+
+  const hermesAccess = hermesDeviceId ? puppyAccess[hermesDeviceId] : undefined;
+  const showHermesSwitch = Boolean(
+    active &&
+      hermesDevice &&
+      (justSwitchedIds[hermesDevice.id] ||
+        hermesAccess === true ||
+        (hermesAccess === undefined &&
+          (!effectiveVaultOwnerToken || accessLookupFailed[hermesDevice.id]))),
+  );
+  const handleHermesSwitched = useCallback(() => {
+    if (!hermesDeviceId) return;
+    setJustSwitchedIds((prev) =>
+      prev[hermesDeviceId] ? prev : { ...prev, [hermesDeviceId]: true },
+    );
+    setPuppyAccess((prev) =>
+      prev[hermesDeviceId] === false ? prev : { ...prev, [hermesDeviceId]: false },
+    );
+  }, [hermesDeviceId]);
   const [running, setRunning] = useState<string[]>([]);
   const onBusy = useCallback((id: string, busy: boolean) => {
-    setRunning(ids => ids.includes(id) === busy ? ids : busy ? [...ids, id] : ids.filter(value => value !== id));
+    setRunning((ids) =>
+      ids.includes(id) === busy ? ids : busy ? [...ids, id] : ids.filter((value) => value !== id),
+    );
   }, []);
-  // On a deployed origin the readings control shares the chat's header row,
-  // so the chat opens on one quiet line instead of two stacked strips.
-  const sheet = <PuppyMachineSheet ribbon active={active && !composerDisabled} />;
   const wikiAttachControls = onSelectReferenceFile ? (
     <AgentAttachmentLeadingControls
       wikiOnly
@@ -253,45 +340,27 @@ function PuppyChatSurface({
       onRequireVault={onRequireVault}
     />
   ) : undefined;
-  const panel = (activePanel: boolean, panelClassName?: string) =>
-    localBridge === null ? null : localBridge ? (
-      <HermesChatPanel
-        active={activePanel}
-        sharedDock={sharedDock}
-        composerDisabled={composerDisabled || !activePanel}
-        accessory={sheet}
-        className={panelClassName}
-        referenceAttachments={readyReferenceAttachments}
-        onClearReferenceAttachments={onClearReferenceAttachments}
-        leadingControls={wikiAttachControls}
-      />
-    ) : (
-      <PrivatePuppyInferencePanel
-        active={activePanel}
-        sharedDock={sharedDock}
-        className={panelClassName}
-        pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud}
-        composerDisabled={composerDisabled || !activePanel}
-        referenceAttachments={readyReferenceAttachments}
-        onClearReferenceAttachments={onClearReferenceAttachments}
-        leadingControls={wikiAttachControls}
-      />
-    );
+  const panel = (activePanel: boolean, panelClassName?: string) => (
+    <PrivatePuppyInferencePanel
+      active={activePanel}
+      sharedDock={sharedDock}
+      className={panelClassName}
+      pickerHost={pickerHost}
+      modelMenu={modelMenu}
+      onReturnToCloud={onReturnToCloud}
+      composerDisabled={composerDisabled || !activePanel}
+      referenceAttachments={readyReferenceAttachments}
+      onClearReferenceAttachments={onClearReferenceAttachments}
+      leadingControls={wikiAttachControls}
+    />
+  );
+
   return (
     <div
       className={cn(
-        // The bottom padding is One's composer clearance, not a fixed gap. On
-        // root Chat the bottom navigation is `position: fixed` over this
-        // column and `--agent-chat-composer-bottom` carries its height (and
-        // the keyboard inset on native), so a bare `pb-3` put Puppy's composer
-        // underneath the navigation. The fallback covers a mount outside the
-        // workspace, where the variable is not defined.
         "flex min-h-0 flex-1 flex-col overflow-hidden",
-        // In main chat the scroll region owns both insets, including the
-        // measured native keyboard and multiline dock clearance.
-        sharedDock && localBridge && "pt-[var(--agent-chat-header-height)]",
-        (!sharedDock || localBridge) && [
-          localBridge ? "px-4 sm:px-6" : "px-3 sm:px-5",
+        !sharedDock && [
+          "px-3 sm:px-5",
           "pb-[var(--agent-chat-composer-bottom,0.75rem)] focus-within:pb-[var(--agent-chat-composer-focused-bottom,0.75rem)]",
         ],
         className,
@@ -299,44 +368,59 @@ function PuppyChatSurface({
       inert={!active}
       data-agent-surface="puppy"
     >
-      {/* While One is on screen no Puppy chat owns the list, so it is read here. */}
-      {modelMenu && !active && localBridge === false ? (
-        <PuppyMenuModels menu={modelMenu} onScreen={false} hushhId={hushhId} deviceId={link?.device?.id ?? null}
-          vaultOwnerToken={vaultOwnerToken} lastKnownModel={link?.device?.heartbeat?.current_model ?? null}
+      {modelMenu && !active ? (
+        <PuppyMenuModels
+          menu={modelMenu}
+          onScreen={false}
+          hushhId={hushhId}
+          deviceId={link?.device?.id ?? null}
+          vaultOwnerToken={vaultOwnerToken}
+          lastKnownModel={link?.device?.heartbeat?.current_model ?? null}
           machine={puppyMachineNoun(link?.device?.name)}
-          machineState={link?.state === "live" || link?.state === "quiet" ? link.state : "unavailable"} />
+          machineState={link?.state === "live" || link?.state === "quiet" ? link.state : "unavailable"}
+        />
       ) : null}
-      {/* The measure lives on an INNER wrapper, because One puts its gutters
-          outside the 768px column and merging the measure onto the padded
-          outer div would leave Puppy narrower than One at the same
-          viewport. The wrapper repeats the flex chain on purpose: an inert
-          wrapper here would let the chat panel's flex-1 basis collapse. */}
-      <div className={cn("mx-auto flex min-h-0 w-full flex-1 flex-col gap-3",
-        localBridge ? "max-w-3xl" : !sharedDock && "max-w-[var(--app-bottom-shell-max-width)]")}>
-        {/* Said once, and only to someone with no machine yet. The workspace
-            header cannot carry it (its subtitle is hidden below sm, and the
-            unlinked empty state below names an install without ever saying
-            what the thing is). `/one/puppy` already says this in its own page
-            header, so the claim still appears exactly once per screen. */}
+      <div
+        className={cn(
+          "mx-auto flex min-h-0 w-full flex-1 flex-col gap-3",
+          !sharedDock && "max-w-[var(--app-bottom-shell-max-width)]",
+        )}
+      >
         {!sharedDock && link?.state === "unlinked" ? (
           <p className={cn("shrink-0", CHAT_WELCOME_COPY_CLASSNAME)}>
-            A local model on your trusted machine. Requests and replies travel
+            A local model on your trusted computer. Requests and replies travel
             through your private pod.
           </p>
         ) : null}
-        {/* No card frame: One's transcript sits directly on the workspace
-            surface, and a bordered box here read as a widget inside the page
-            rather than the conversation itself. */}
+        {showHermesSwitch && hermesDevice ? (
+          <HermesSwitchCard
+            deviceId={hermesDevice.id}
+            deviceName={hermesDevice.name}
+            onSwitched={handleHermesSwitched}
+            className="shrink-0"
+          />
+        ) : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Before a panel can claim its seat, suppress One's cloud launcher.
-              Both Puppy transports project their own editor into that seat. */}
           <AgentDockPortal
             enabled={sharedDock}
-            active={active && (localBridge === null || (conversations !== undefined && !conversations.some(conversation => conversation.id === activeConversationId)))}
-            visible={false} suppressed
-          >{null}</AgentDockPortal>
-          {history?.error ? <div data-puppy-chat-notice={sharedDock || undefined} role="status" className="p-4 text-sm">{history.error}
-            <Button variant="ghost" onClick={history.refresh}>Try again</Button></div> : null}
+            active={
+              active &&
+              conversations !== undefined &&
+              !conversations.some((conversation) => conversation.id === activeConversationId)
+            }
+            visible={false}
+            suppressed
+          >
+            {null}
+          </AgentDockPortal>
+          {history?.error ? (
+            <div data-puppy-chat-notice={sharedDock || undefined} role="status" className="p-4 text-sm">
+              {history.error}
+              <Button variant="ghost" onClick={history.refresh}>
+                Try again
+              </Button>
+            </div>
+          ) : null}
           {active && !relayOffline && pendingReferenceAttachments.length > 0 && onRemoveReferenceAttachment ? (
             <AgentDockExtrasPortal enabled={sharedDock} active={active}>
               <AgentAttachmentDraftTray
@@ -345,42 +429,59 @@ function PuppyChatSurface({
               />
             </AgentDockExtrasPortal>
           ) : null}
-          {history?.owner ? history.conversations.filter(row => row.id === activeConversationId || running.includes(row.id)).map(row => {
-            const selected = row.id === activeConversationId;
-            return <SavedPuppyPanel key={row.id} owner={history.owner!} row={row} onSaved={history.saved}
-              refresh={history.refresh} onBusy={onBusy} conversationId={row.id} active={active && selected}
-              sharedDock={sharedDock} composerDisabled={composerDisabled || !active || !selected}
-              referenceAttachments={readyReferenceAttachments}
-              onClearReferenceAttachments={onClearReferenceAttachments}
-              leadingControls={wikiAttachControls}
-              pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud} className={cn(!selected && "hidden")} />;
-          }) : conversations === undefined ? panel(active) : (
+          {history?.owner ? (
+            history.conversations
+              .filter((row) => row.id === activeConversationId || running.includes(row.id))
+              .map((row) => {
+                const selected = row.id === activeConversationId;
+                return (
+                  <SavedPuppyPanel
+                    key={row.id}
+                    owner={history.owner!}
+                    row={row}
+                    onSaved={history.saved}
+                    refresh={history.refresh}
+                    onBusy={onBusy}
+                    conversationId={row.id}
+                    active={active && selected}
+                    sharedDock={sharedDock}
+                    composerDisabled={composerDisabled || !active || !selected}
+                    referenceAttachments={readyReferenceAttachments}
+                    onClearReferenceAttachments={onClearReferenceAttachments}
+                    leadingControls={wikiAttachControls}
+                    pickerHost={pickerHost}
+                    modelMenu={modelMenu}
+                    onReturnToCloud={onReturnToCloud}
+                    className={cn(!selected && "hidden")}
+                  />
+                );
+              })
+          ) : conversations === undefined ? (
+            panel(active)
+          ) : (
             <>
               {conversations.length === 0 ? (
                 <div className="flex flex-1 items-center justify-center p-4">
-                  <Button disabled={composerDisabled || !active || relayOffline} onClick={onCreateConversation}>Start a Puppy chat</Button>
+                  <Button
+                    disabled={composerDisabled || !active || relayOffline}
+                    onClick={onCreateConversation}
+                  >
+                    Start a Puppy chat
+                  </Button>
                 </div>
               ) : null}
-              {conversations.map((conversation) => localBridge === null ? null : localBridge ? (
-                <HermesChatPanel
-                  key={conversation.id}
-                  active={active && activeConversationId === conversation.id}
-                  sharedDock={sharedDock}
-                  composerDisabled={composerDisabled || !active || activeConversationId !== conversation.id}
-                  referenceAttachments={readyReferenceAttachments}
-                  onClearReferenceAttachments={onClearReferenceAttachments}
-                  leadingControls={wikiAttachControls}
-                  accessory={activeConversationId === conversation.id ? sheet : undefined}
-                  className={cn(activeConversationId !== conversation.id && "hidden")}
-                />
-              ) : (
+              {conversations.map((conversation) => (
                 <PrivatePuppyInferencePanel
-                  pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud}
+                  pickerHost={pickerHost}
+                  modelMenu={modelMenu}
+                  onReturnToCloud={onReturnToCloud}
                   key={conversation.id}
                   conversationId={conversation.id}
                   active={active && activeConversationId === conversation.id}
                   sharedDock={sharedDock}
-                  composerDisabled={composerDisabled || !active || activeConversationId !== conversation.id}
+                  composerDisabled={
+                    composerDisabled || !active || activeConversationId !== conversation.id
+                  }
                   referenceAttachments={readyReferenceAttachments}
                   onClearReferenceAttachments={onClearReferenceAttachments}
                   leadingControls={wikiAttachControls}

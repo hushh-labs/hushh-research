@@ -41,7 +41,11 @@ import { isPuppyLiveOnBuild } from "@/lib/one/owner-cloud";
 import { cn } from "@/lib/utils";
 import { TrustedDeviceProofFields } from "./trusted-device-proof-fields";
 import { ProfileDisclosureGroup, ProfileInlineDisclosure } from "./profile-disclosure-group";
-import { PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
+import {
+  HermesSwitchCard,
+  PuppyPairingCard,
+  isHermesPairedDevice,
+} from "@/components/agent/puppy-pairing-card";
 import { PUPPY_SETUP, UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
 
 /** Trusted devices is a recursive Profile-pane detail, not a standalone page. */
@@ -98,6 +102,12 @@ export default function TrustedDevicesPage({
   const hasRevokedDesktop = linkedDevices.some(
     (device) => isDesktopDevicePlatform(device.platform) && device.status === "revoked",
   );
+  const hermesMacs = activeLinkedDevices.filter(
+    (device) =>
+      device.platform === "macos" &&
+      isHermesPairedDevice(device) &&
+      model.puppyAccess[device.device_id] !== false,
+  );
 
   const pageContent = (
     <>
@@ -142,6 +152,16 @@ export default function TrustedDevicesPage({
               <Button type="button" size="sm" variant="outline" disabled={model.refreshing || revoking} onClick={() => void model.refresh()}>Refresh devices</Button>
             </div>
           ) : null}
+          {showPuppySetup && isPuppyLiveOnBuild() && !loading && !model.error && hermesMacs.map((mac) => (
+            <HermesSwitchCard
+              key={mac.device_id}
+              deviceId={mac.device_id}
+              deviceName={mac.device_name}
+              platform={mac.platform}
+              onSwitched={() => void model.refresh()}
+              className="mb-4"
+            />
+          ))}
           {puppyNotice ? (
             <p role="status" className="text-sm text-muted-foreground">{puppyNotice}</p>
           ) : null}

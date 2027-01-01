@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
+import { usePuppyLink } from "@/lib/services/use-puppy-link";
 import { HEARTBEAT_FRESH_MS } from "@/lib/trusted-device/sync-display";
 import { watchPuppyPairing } from "@/lib/services/puppy-link-store";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";

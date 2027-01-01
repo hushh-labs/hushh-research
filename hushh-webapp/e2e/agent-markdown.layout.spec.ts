@@ -57,10 +57,9 @@ test.beforeAll(async () => {
           /^@\/lib\/firebase(?:\/(?:auth-context|config))?$/,
           /^@\/lib\/services\/auth-service$/,
           /^@\/lib\/services\/api-service$/,
-          /^@\/lib\/hermes\/use-puppy-link$/,
+          /^@\/lib\/services\/use-puppy-link$/,
           /^@\/lib\/services\/puppy-one-service$/,
-          /^@\/components\/agent\/puppy-model-picker$/,
-          /^@\/components\/agent\/(?:puppy-resource-monitor|private-puppy-inference-panel)$/,
+          /^@\/components\/agent\/(?:puppy-machine-sheet|private-puppy-inference-panel)$/,
         ].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") })),
         {
           find: /^@\/components\/agent\/agent-structured-experience$/,
