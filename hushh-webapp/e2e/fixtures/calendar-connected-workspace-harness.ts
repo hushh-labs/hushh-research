@@ -323,6 +323,8 @@ export async function openFixture(page: Page, width: number, locked = false, var
       return route.fulfill({ json: { review_id: reviewId, review_token: "synthetic-memory-only-review-token".repeat(2), title: event.title,
         start: event.start, end: event.end,
         response_status: body.response_status || "declined", calendar_id: body.calendar_id, expires_at: "2030-01-01T00:00:00Z",
+        // Accepting reads every calendar again, with the same answer the card's own check gives.
+        ...(body.response_status === "accepted" ? { availability: { state: "busy", complete: true, checked_at: new Date(qaNow).toISOString(), accounts: [], suggested_openings: [] } } : {}),
         conflicts: body.response_status === "accepted" ? [{ title: "QA Existing meeting", start: { dateTime: "2026-10-14T04:30:00Z" }, end: { dateTime: "2026-10-14T05:00:00Z" } }] : [],
         openings: body.offer_times ? [{ start_at: "2030-10-15T04:30:00Z", end_at: "2030-10-15T05:00:00Z" }] : [],
         recipient: body.offer_times || body.send_message ? "qa-organizer-0@example.test" : null, subject: body.offer_times ? "Another time for QA Product Sync" : body.send_message ? "Unable to attend QA Product Sync" : null,
