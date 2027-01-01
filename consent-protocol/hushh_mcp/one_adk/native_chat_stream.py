@@ -228,6 +228,7 @@ async def native_chat_frames(
         started = False
         saw_follow_ups = False
         turn_results: list[Any] = []
+        people_answer = ""
         saw_location_proposal = False
         saw_non_location_domain_tool = False
         finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
@@ -296,7 +297,10 @@ async def native_chat_frames(
                     # review boundary to the app.
                     continue
                 if event.author == "one" and responses:
+                    from hushh_mcp.one_adk.people_reply import turn_outcome
+
                     turn_results.extend(responses)
+                    people_answer = turn_outcome(turn_results)
                     for resp in responses:
                         if resp.name == FOLLOW_UP_TOOL_NAME:
                             raw_follow = resp.response if isinstance(resp.response, dict) else {}
@@ -380,6 +384,10 @@ async def native_chat_frames(
                     ):
                         account_answer = True
                     yield r_offer
+                if people_answer:
+                    from hushh_mcp.one_adk.people_reply import projected_event
+
+                    event = projected_event(event, people_answer)
                 if frame := encode_native_chat_output(
                     event,
                     location_chat_review=location_chat_review,

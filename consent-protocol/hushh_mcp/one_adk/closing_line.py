@@ -22,6 +22,7 @@ from hushh_mcp.one_adk.account_status import missing_accounts
 from hushh_mcp.one_adk.drive_offer import may_offer, show_steps_beside
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.follow_up_suggestions import normalize_next_steps, shown_next_steps
+from hushh_mcp.one_adk.people_reply import project_answer
 from hushh_mcp.one_adk.reply_card_reconciler import (
     collect_turn_emitted_actions,
     extract_follow_up_labels,
@@ -96,11 +97,14 @@ def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
     if getattr(llm_response, "partial", False):
         if content is not None:
             _hold_back(invocation, content)
+            project_answer(callback_context, llm_response)
         return
     _HELD.pop(invocation, None)
     if content is None:
         return
     asked = _take_lines(content)
+    if project_answer(callback_context, llm_response):
+        return
     made = {part.function_call.name for part in content.parts or [] if part.function_call}
     if not made <= _BESIDE or callback_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return

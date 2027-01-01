@@ -50,7 +50,7 @@ QuestionKind = Literal["leave_out", "new_meeting", "invite"]
 
 
 class ChoiceAnswer(BaseModel):
-    """One reading. No field has a default: an incomplete answer is not an answer."""
+    """A time change alongside a choice must be explicit."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -58,6 +58,7 @@ class ChoiceAnswer(BaseModel):
     points: list[str] = Field(max_length=MAX_OFFERS)
     question: Literal["yes", "no", "none"]
     only_time: bool
+    changes_time: bool = False
     separate: bool
     called_off: bool
     sure: bool
@@ -103,6 +104,7 @@ class Reading(NamedTuple):
     question: Literal["yes", "no", "none"] = "none"
     asked: Question | None = None
     only_time: bool = False
+    changes_time: bool = False
     separate: bool = False
     called_off: bool = False
 
@@ -309,6 +311,7 @@ def _settled(answer: ChoiceAnswer, keys: list[set[Hashable]], owner: str, asked:
         question=question,
         asked=asked,
         only_time=answer.only_time,
+        changes_time=answer.changes_time or answer.only_time,
         separate=answer.separate,
         # A no to what One just asked settles that question. The rest stays as it was.
         called_off=answer.called_off and question == "none",

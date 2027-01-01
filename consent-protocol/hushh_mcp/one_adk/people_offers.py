@@ -29,7 +29,7 @@ from dataclasses import replace
 from typing import Any
 
 from hushh_mcp.one_adk.approval_policy import always_allowed
-from hushh_mcp.one_adk.choice_answer import Offer, Open, names_one, owner_answer
+from hushh_mcp.one_adk.choice_answer import Offer, Open, choice_buttons, names_one, owner_answer
 from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.person_lookup import PersonLookup, search_scope
@@ -53,16 +53,30 @@ def _binding(context: Any, owner: str) -> list[str]:
     return [owner, str(context.state.get("hussh:conversation_id") or "")]
 
 
+def retire_choices(context: Any) -> None:
+    """Forget a previous directory question while preserving declined requests."""
+    held = read_private(context.state.get, _OFFERED)
+    if isinstance(held, dict) and held.get("found"):
+        write_private(context.state, _OFFERED, {**held, "found": {}})
+    if context.state.get(CONNECT_DIRECTIVE):
+        context.state[CONNECT_DIRECTIVE] = None
+
+
 def _held(context: Any, owner: str) -> dict[str, Any]:
     held = read_private(context.state.get, _OFFERED)
     if isinstance(held, dict) and held.get("binding") == _binding(context, owner):
         scope = search_scope(context)
-        if scope == "anywhere":
-            return held
-        # A numbered directory choice must not outlive permission to use its source.
+        now = time.time()
         found = {}
-        if scope == "mutuals":
-            for name, entry in held["found"].items():
+        for name, entry in held["found"].items():
+            # Filter before refreshing a name. Otherwise a fresh lookup can
+            # renew the old number or picked flag on an expired choice.
+            until = entry.get("until")
+            if not isinstance(until, (int, float)) or not now < until <= now + TTL_SECONDS:
+                continue
+            if scope == "anywhere":
+                found[name] = entry
+            elif scope == "mutuals":
                 rows = [row for row in entry["rows"] if row.get("mutuals", 0) > 0]
                 if rows:
                     found[name] = {**entry, "rows": rows}
@@ -91,6 +105,7 @@ def note_people(context: Any, owner: str, people: list[PersonLookup]) -> None:
                 rows.append(
                     {
                         **earlier.get(same, {}),
+                        "needs_review": person.needs_review,
                         "id": same,
                         "name": row["name"],
                         "relationship": row["relationship"],
@@ -271,11 +286,13 @@ async def offer_cards(
         for row in view.get(key) or ()
     }
     cards, missing = [], []
+    choices: list[Offer] = []
+    needs_review = False
     for view in views:
         matches = view.get("directory_matches") or []
         known = held["found"].get(normalize_spoken_name(view["name"]), {})
         rows = known.get("rows", [])
-        if view["status"] != "discoverable_unconnected" or len(rows) != len(matches):
+        if not rows or view["status"] != "discoverable_unconnected" or len(rows) != len(matches):
             continue
         if known["until"] <= time.time():
             continue
@@ -287,6 +304,7 @@ async def offer_cards(
                     one["turn"] = turn
                 used.add(one["number"])
                 match["number"] = one["number"]
+                choices.append(_offer(one, view["name"]))
                 if one["card"].get("role"):
                     match["role"] = one["card"]["role"]
             continue
@@ -297,6 +315,7 @@ async def offer_cards(
         elif row["card"].get("ref") and row["relationship"] in _CARD_STATES:
             row["shown_ref"] = row["card"]["ref"]
             cards.append(_shown(row))
+            needs_review |= bool(row.get("needs_review"))
         elif row["relationship"] in _CARD_STATES:
             missing.append(row["name"])
         if any(
@@ -321,6 +340,32 @@ async def offer_cards(
             "name in one line, and that no request was sent. Never say you opened or showed it.",
         }
     if not cards:
+        if (
+            not resume
+            and not missing
+            and len(views) == 1
+            and (steps := choice_buttons(context, choices))
+        ):
+            result["next_steps"] = steps
+            result["next_step"] = (
+                "Ask which person the owner means. Let the app list choices. "
+                "On their answer, call list_my_connections again with the same query."
+            )
+        # Keep an existing numbered recipient question intact. Generic
+        # connection recovery would displace the remaining person's choices.
+        elif (missing and not (resume and used)) or (
+            asked
+            and not resume
+            and any(
+                v.get("status") not in {"matched_unique", "discoverable_unconnected"} for v in views
+            )
+        ):
+            from hushh_mcp.one_adk.address_review import DIRECTIVE
+
+            if not context.state.get(DIRECTIVE):
+                from hushh_mcp.one_adk.follow_up_suggestions import connection_retry_steps
+
+                result["next_steps"] = connection_retry_steps()
         if missing:
             context.state[CONNECT_DIRECTIVE] = {
                 "kind": "action",
@@ -340,6 +385,7 @@ async def offer_cards(
         asked
         and not resume
         and not other_question
+        and not needs_review
         and not missing
         and any(card["relationship"] == "none" for card in cards)
         # A model can repeat an earlier lookup after a bare reply.
@@ -478,6 +524,10 @@ def connection_next_steps(
             **({"missing_field": active_task.missing_field} if active_task.missing_field else {}),
         }
 
+    # Preserve the verified picker when multiple sources were searched.
+    if has_profile_card or has_numbered_directory:
+        return updated
+
     # Verified Review address card emitted: keep the verified prompt and bridge into active task.
     if address_review_emitted and has_history:
         bridge_note = ""
@@ -505,9 +555,8 @@ def connection_next_steps(
         )
         return updated
 
-    # Profile card or multi-person disambiguation already owns the next interaction.
-    if has_profile_card or has_numbered_directory:
-        return updated
+    # A request to connect is independent of permission to use other sources.
+    history_allowed = search_scope(context) in {"anywhere", "no_directory"}
 
     # No card emitted (e.g., Review address grant unavailable, not_found, or request_connection
     # with no directory match): emit concrete tappable follow-up options anchored to HeldTask.
@@ -516,14 +565,12 @@ def connection_next_steps(
             _short_chip(f"Use an email address for {primary_name}"),
             _short_chip(f"Skip {primary_name} and prepare the meeting"),
         ]
-        if has_history:
-            steps[0] = _short_chip(f"Use {primary_name}'s past-meeting email")
         task_phrase = (
             f'your "{waiting_event_title}" meeting' if waiting_event_title else "the meeting"
         )
         guidance = (
             f"Do not mention a Review address button or card because none was shown. "
-            f"Offer to add {primary_name} to {task_phrase} using their past-meeting address or an "
+            f"Offer to add {primary_name} to {task_phrase} using an "
             f"email the owner types, or continue without {primary_name}."
         )
     elif waiting_connector == "gmail":
@@ -531,13 +578,15 @@ def connection_next_steps(
             _short_chip(f"Enter {primary_name}'s email for the draft"),
             _short_chip(f"Search my mail for {primary_name}"),
         ]
-        if has_history:
-            steps[0] = _short_chip(f"Use {primary_name}'s past address for the draft")
+        if not history_allowed:
+            steps[1] = _short_chip("Try another name")
         guidance = (
             "Do not mention a Review address button or card because none was shown. "
-            f"Offer to use an email the owner provides for {primary_name} or search mail."
+            f"Offer to use an email the owner provides for {primary_name}."
         )
     elif request_connection or has_history:
+        if not history_allowed or updated.get("no_card_for"):
+            return updated
         steps = [
             _short_chip(f"Search my contacts for {primary_name}"),
             _short_chip(f"Enter {primary_name}'s email to invite them"),
