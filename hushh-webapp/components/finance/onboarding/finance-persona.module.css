@@ -52,6 +52,9 @@
   color: var(--app-accent);
   font-variant-numeric: tabular-nums;
 }
+:is(.questions, .detailedQuestion) fieldset > :not(legend) {
+  clear: both;
+}
 :is(.questions, .detailedQuestion) fieldset > p {
   clear: both;
   margin-bottom: 0.5rem;

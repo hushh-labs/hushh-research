@@ -29,6 +29,26 @@ describe("AgentMarkdown", () => {
     expect(stackOf(["Dec 20, 2026", "owner.with.a.long.name@example.test", "notifications@long-company-name.example", "Receipt", "Open in Gmail"])).toBe("always");
   });
 
+  it("renders wide tables at the card width and keeps empty cells empty", () => {
+    const losers = [
+      "| Ticker | Market Value | Cost Basis | Unrealized Loss | Loss % | Breakeven Needed | Price Basis | Suggested Action |",
+      "| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
+      "| PFE | $39,502.50 | $42,750.00 | -$3,247.50 | -7.6% | +8.22% | Live/latest quote | Hold / Watch |",
+      "| POTX | $3,720.00 | $8,120.00 | -$4,400.00 | -54.19% | +118.28% | | Hold / Watch |",
+    ].join("\n");
+
+    const { container } = render(<AgentMarkdown text={losers} />);
+    const region = within(container).getByRole("region", { name: "Table" });
+    expect(region.dataset.stack).toBe("always");
+    expect(region.className).toContain("rounded-[10px]");
+    expect(region.className).not.toContain("border-t-[color:var(--app-accent)]");
+    expect(region.parentElement?.className).toContain("grid-cols-[minmax(0,32rem)]");
+
+    const secondRowCells = [...container.querySelectorAll("tbody tr")[1]!.querySelectorAll("td")];
+    expect(secondRowCells[0]!.querySelector(".agent-md-cell-value")?.textContent).toBe("POTX");
+    expect(secondRowCells[6]!.innerHTML).toBe("");
+  });
+
   it("names every value, and lets an address wrap only between its words", () => {
     render(<AgentMarkdown text={"| Sender | Link |\n| --- | --- |\n| first.last@example.test | [Open in Gmail](https://mail.example.test/1) |"} />);
     const [sender, link] = screen.getAllByRole("cell");

@@ -9225,8 +9225,15 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   box-shadow: inset 0 -1px 0 var(--agent-md-rule);
 }
 
-/* A table with more in it than its box can show becomes one labelled block per
- * row, so no address is cut mid-word and no column hides past the edge. */
+@media (hover: hover) {
+  .agent-md-table tbody tr:hover > td {
+    background: var(--agent-md-table-header);
+  }
+}
+
+/* A table with more in it than its box can show becomes one Muse key-value
+ * section per row, with the lead column as the row title and paired edge-to-edge
+ * metric rows below it. */
 .agent-md-table {
   @variant stacked {
     &,
@@ -9242,39 +9249,72 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     }
     tbody tr {
       display: block;
-      padding-block: 0.5rem;
+      padding: 0.75rem 1rem;
+    }
+    tbody tr:hover > td {
+      background: transparent;
     }
     tbody tr:not(:last-child) {
       box-shadow: inset 0 -1px 0 var(--agent-md-rule);
     }
     tbody tr > td {
-      display: flow-root;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      column-gap: 1rem;
+      row-gap: 0.25rem;
       position: static;
       min-width: 0;
       max-width: none;
-      margin-inline-start: 5rem;
-      padding: 0.25rem 0.75rem;
+      margin: 0;
+      padding: 0.25rem 0;
       border: 0;
       box-shadow: none;
       background: transparent;
       text-align: start !important;
+      font-size: 0.8125rem;
+      line-height: 1.25rem;
       white-space: normal;
       overflow-wrap: anywhere;
     }
     tbody td:empty {
       display: none;
     }
-    tbody td::before {
+    tbody tr > td[data-label]::before {
       content: attr(data-label);
-      float: inline-start;
-      width: 4.5rem;
-      margin-inline-start: -5rem;
+      flex: 0 1 auto;
+      max-width: 48%;
       color: var(--agent-md-muted);
       font-weight: 400;
+      white-space: normal;
+      overflow-wrap: break-word;
+    }
+    tbody tr > td > .agent-md-cell-value {
+      flex: 1 1 0%;
+      min-width: 0;
+      text-align: end;
       overflow-wrap: anywhere;
     }
     tbody tr > :first-child {
+      flex-direction: row-reverse;
+      padding-top: 0;
+      padding-bottom: 0.5rem;
+      margin-bottom: 0.25rem;
+      box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--foreground) 7%, transparent);
+      font-size: 0.9375rem;
       font-weight: 600;
+      line-height: 1.25rem;
+    }
+    tbody tr > :first-child[data-label]::before {
+      flex: 0 0 auto;
+      max-width: 40%;
+      text-align: end;
+      font-size: 0.75rem;
+      line-height: 1.25rem;
+      font-weight: 500;
+    }
+    tbody tr > :first-child > .agent-md-cell-value {
+      text-align: start;
     }
   }
 }

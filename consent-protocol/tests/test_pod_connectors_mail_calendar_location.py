@@ -583,6 +583,25 @@ async def test_pod_mail_accounts_inventory_keeps_hub_grants_read_only(
 
 
 @pytest.mark.asyncio
+async def test_orphaned_calendar_client_cannot_claim_access_or_bind_a_read() -> None:
+    held = _cred("calendar", scopes=_CALENDAR_READ, client_profile="owner_client")
+    creds.set_active_connector_credentials({"calendar": held})
+    conns = pod_google_connections.PodGoogleConnections(owner_user_id="owner-1", local_only=True)
+    assert creds.effective_credential_status(held) == creds.STATUS_NEEDS_REAUTH
+    request = {"user_id": "owner-1", "service": "calendar"}
+    status = await conns.status(**request)
+    inventory = await conns.calendar_accounts_status(user_id="owner-1")
+    for result in (status, inventory, *inventory["accounts"]):
+        assert result["connected"] is False
+        assert result["status"] == creds.STATUS_NEEDS_REAUTH
+    assert await conns.read_grant_binding(**request) is None
+    assert not await conns.has_service_scope(**request, scope=_CALENDAR_READ[0])
+    with pytest.raises(GoogleConnectionError) as error:
+        await conns.access_token(**request, access_level="read")
+    assert error.value.reason_code == "google_reauthorization_required"
+
+
+@pytest.mark.asyncio
 async def test_pod_google_connections_list_token_passes_account_id_and_degrades_gracefully() -> (
     None
 ):

@@ -32,7 +32,7 @@ from hushh_mcp.one_adk.approval_policy import always_allowed
 from hushh_mcp.one_adk.choice_answer import Offer, Open, names_one, owner_answer
 from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-from hushh_mcp.one_adk.person_lookup import PersonLookup
+from hushh_mcp.one_adk.person_lookup import PersonLookup, search_scope
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.services.connect_person_ref import TTL_SECONDS, is_connect_ref
@@ -56,7 +56,17 @@ def _binding(context: Any, owner: str) -> list[str]:
 def _held(context: Any, owner: str) -> dict[str, Any]:
     held = read_private(context.state.get, _OFFERED)
     if isinstance(held, dict) and held.get("binding") == _binding(context, owner):
-        return held
+        scope = search_scope(context)
+        if scope == "anywhere":
+            return held
+        # A numbered directory choice must not outlive permission to use its source.
+        found = {}
+        if scope == "mutuals":
+            for name, entry in held["found"].items():
+                rows = [row for row in entry["rows"] if row.get("mutuals", 0) > 0]
+                if rows:
+                    found[name] = {**entry, "rows": rows}
+        return {**held, "found": found}
     return {"binding": _binding(context, owner), "found": {}, "declined": []}
 
 
@@ -386,7 +396,7 @@ async def offer_connection(
     if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return result
     typed = [*owner_named(context, [name, asked]), name][0]
-    look = reach(context, owner, [typed])
+    look = reach(context, owner, [typed], relationship=True)
     people = await lookup_people(owner, [typed], **{**look, "history": None})
     if typed != name:
         full = normalize_spoken_name(name)

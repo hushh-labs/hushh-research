@@ -98,4 +98,14 @@ describe("marketplace client card layout contract", () => {
     expect(source).toContain("Save lead");
     expect(source).toContain("View connections");
   });
+
+  it("wires browser-direct Google Contacts fallback into marketplace contact matching", () => {
+    const source = readMarketplacePage();
+
+    expect(source).toContain("shouldUseGoogleContactsFallbackBeforeProbe");
+    expect(source).toContain("preloadGoogleContactsAuth");
+    expect(source).toContain("requestGoogleContactsToken");
+    expect(source).toContain("googlePeopleContactSource");
+    expect(source).toContain("isGoogleContactsConsentCancelled");
+  });
 });

@@ -161,6 +161,8 @@ export function LocalSidebar({
         searchFirst
         hideCreateButton
         compactRows
+        ownedOrigin="local"
+        showOriginLabels
         activeConversationId={page === "chat" ? (chatId ?? null) : null}
         onCreateNew={onNewChat}
         onSelectConversation={onOpenChat}

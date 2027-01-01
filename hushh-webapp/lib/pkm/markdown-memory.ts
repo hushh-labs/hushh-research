@@ -327,13 +327,26 @@ async function storedDocumentFields(current: unknown, document: {
   revisions?: MemoryV2Revision[]; updatedAt: string; origin?: MemoryV3SourceKind;
   forget?: boolean;
   upload?: { name: string; text: string };
+  corePagePrivacy?: Readonly<Record<string, MemoryPageSensitivity>>;
 }): Promise<Record<string, unknown>> {
   const root = record(current);
-  if (!isMemoryV2Markdown(document.markdown)) return {
-    markdown: document.markdown,
-    ...(Object.keys(document.sourceSummaries).length || root._source_summaries ? { _source_summaries: document.sourceSummaries } : {}),
-    ...(document.checkpoint ? { _chat_memory: document.checkpoint } : {}),
-  };
+  if (!isMemoryV2Markdown(document.markdown)) {
+    const existingSens = readMemorySensitivity(root[MEMORY_SENSITIVITY_SLOT]);
+    const hasCorePrivacy = Boolean(document.corePagePrivacy && Object.keys(document.corePagePrivacy).length > 0);
+    const nextPages = hasCorePrivacy ? { ...(existingSens?.pages ?? {}) } : null;
+    if (nextPages && document.corePagePrivacy) {
+      for (const [slug, level] of Object.entries(document.corePagePrivacy)) {
+        const key = slug.trim().toLowerCase();
+        nextPages[key] = nextPages[key] === "private" || level === "private" ? "private" : "standard";
+      }
+    }
+    return {
+      markdown: document.markdown,
+      ...(Object.keys(document.sourceSummaries).length || root._source_summaries ? { _source_summaries: document.sourceSummaries } : {}),
+      ...(document.checkpoint ? { _chat_memory: document.checkpoint } : {}),
+      ...(nextPages ? { [MEMORY_SENSITIVITY_SLOT]: { schema_version: "one.memory.sensitivity.v1", pages: nextPages } } : {}),
+    };
+  }
   const slot = record(root[MEMORY_V2_SLOT]);
   // The first save after style.md joined keeps the exact document it replaces.
   const before = typeof slot.markdown === "string" ? omitCredentialsFromMemory(slot.markdown) : "";
@@ -368,6 +381,7 @@ async function storedDocumentFields(current: unknown, document: {
   const sensitivity = await reconcileMemorySensitivityWithIds({
     previous: root[MEMORY_SENSITIVITY_SLOT],
     markdown: feedClean,
+    corePagePrivacy: document.corePagePrivacy,
   });
   return {
     // Apps from before the paged document need the classic field to exist.
@@ -745,6 +759,7 @@ export async function loadMarkdownMemory(params: {
   vaultKey: string;
   vaultOwnerToken: string;
   forceRefresh?: boolean;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<CachedMarkdownMemory | null> {
   observeMemoryChanges(params);
   const existing = peekMarkdownMemory(params.userId);
@@ -769,6 +784,7 @@ export async function loadMarkdownMemory(params: {
 
 async function readMarkdownMemory(params: {
   userId: string; vaultKey: string; vaultOwnerToken: string; forceRefresh?: boolean;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<CachedMarkdownMemory | null> {
   const epoch = snapshotVaultSessionEpoch();
   const generation = snapshotMarkdownMemoryGeneration();
@@ -780,6 +796,7 @@ async function readMarkdownMemory(params: {
     vaultOwnerToken: params.vaultOwnerToken,
     forceRefresh: params.forceRefresh,
     backgroundRefresh: false,
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
   });
   if (
     !isVaultSessionEpochCurrent(epoch) ||
@@ -1350,6 +1367,8 @@ export async function replaceMarkdownMemoryDocument(params: {
   beforeEffect: () => Promise<void>;
   /** Version-history label for the document this write replaces. */
   revisionReason?: "owner_edit" | "restore" | "undo" | "older_notes";
+  corePagePrivacy?: Readonly<Record<string, MemoryPageSensitivity>>;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
   return replaceMarkdownMemory({ ...params, revisionReason: params.revisionReason ?? "owner_edit",
     confirmation: { confirmedByUser: true, surface: "web", source: "pkm_memory_edited_button" } });
@@ -1468,6 +1487,8 @@ async function replaceMarkdownMemory(params: {
   revisionReason?: string;
   forget?: boolean;
   upload?: { name: string; text: string };
+  corePagePrivacy?: Readonly<Record<string, MemoryPageSensitivity>>;
+  allowCloudDuringLocalWorkspace?: boolean;
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
   const local = peekMarkdownMemory(params.userId);
   if (local && local.markdown !== params.expectedMarkdown) return { success: false, conflict: true, message: "memory.md changed while you were editing. Your draft is still here." };
@@ -1522,6 +1543,7 @@ async function replaceMarkdownMemory(params: {
     confirmation: params.confirmation,
     beforeEffect: params.beforeEffect,
     mayPublish: () => isVaultSessionEpochCurrent(epoch),
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     build: async (context) => {
       const stored = await openStoredDocument(params.userId, context.currentDomainData);
       kycIntakeCompletedAt = stored?.kycIntakeCompletedAt ?? kycIntakeCompletedAt;
@@ -1582,7 +1604,8 @@ async function replaceMarkdownMemory(params: {
         ? pushMemoryV2Revision(priorRevisions, currentMarkdown, params.revisionReason ?? "update")
         : readMemoryV2Revisions(priorRevisions);
       writtenFields = await storedDocumentFields(context.currentDomainData, { markdown: nextMarkdown, sourceSummaries,
-        checkpoint: chatMemoryCheckpoint, revisions, updatedAt, origin: originOf(params.revisionReason), forget: isForget, upload: params.upload });
+        checkpoint: chatMemoryCheckpoint, revisions, updatedAt, origin: originOf(params.revisionReason), forget: isForget, upload: params.upload,
+        corePagePrivacy: params.corePagePrivacy });
       const committedMarkdown = isMemoryV2Markdown(nextMarkdown) && typeof record(writtenFields[MEMORY_V2_SLOT]).markdown === "string"
         ? String(record(writtenFields[MEMORY_V2_SLOT]).markdown)
         : nextMarkdown;

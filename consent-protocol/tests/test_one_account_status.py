@@ -200,6 +200,32 @@ def _context(*parts: types.Part, call_id: str = "c0") -> SimpleNamespace:
     )
 
 
+async def test_same_turn_connect_retry_keeps_one_live_and_restored_action(connector) -> None:
+    """A retry must not grant a second connect action or hide a different provider."""
+    from hushh_mcp.one_adk.history_projection import _safe_workspace_connector_setup_descriptor
+    from hushh_mcp.one_adk.native_chat_output import project_post_tool_a2ui_surfaces
+
+    context = _context(_connect("calendar"))
+    first = await connector.call("calendar", context)
+    second = await connector.call("calendar", context)
+    other = await connector.call("gmail", context)
+    connector.status.update(status="permission_required")
+    changed = await connector.call("calendar", context)
+    again = await connector.call("calendar", _context(_connect("calendar")))
+    for payload, expected in [
+        (first, True),
+        (second, False),
+        (other, True),
+        (changed, True),
+        (again, True),
+    ]:
+        assert bool(project_post_tool_a2ui_surfaces("manage_connector", payload)) is expected
+        part = types.Part(
+            function_response=types.FunctionResponse(name="manage_connector", response=payload)
+        )
+        assert bool(_safe_workspace_connector_setup_descriptor(None, [part])) is expected
+
+
 @pytest.mark.parametrize("providers", [("gmail",), ("gmail", "calendar")])
 async def test_the_connect_card_ends_the_answer_it_belongs_to(connector, providers) -> None:
     parts = [types.Part(text=WHY), *map(_connect, providers)]

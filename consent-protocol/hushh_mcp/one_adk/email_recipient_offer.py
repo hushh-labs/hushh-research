@@ -31,7 +31,7 @@ from hushh_mcp.one_adk.person_history import (
     opened_rows,
     sealed_rows,
 )
-from hushh_mcp.one_adk.person_lookup import CONNECTIONS, PersonLookup, _choice
+from hushh_mcp.one_adk.person_lookup import CONNECTIONS, PersonLookup, _choice, search_scope
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name, split_spoken_names
 
@@ -66,8 +66,11 @@ def _entries(context: Any, owner: str) -> list[dict[str, Any]]:
     ):
         return []
     entries: list[dict[str, Any]] = []
+    include_history = search_scope(context) in {"anywhere", "no_directory"}
     for entry in held["entries"]:
         source = entry.get("source")
+        if source and not include_history:
+            continue
         entries += opened_rows([entry], *_binding(context, owner)) if source else [dict(entry)]
     return entries
 

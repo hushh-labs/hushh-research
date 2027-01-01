@@ -84,11 +84,21 @@ export type GmailTodoEvent = {
   title?: string | null;
 };
 
+export type LocalMigrationVerificationReceipt = {
+  migrationId: string;
+  sourceDeviceId: string;
+  completedAt: string;
+  verifiedByDeviceId?: string;
+  verifiedAt?: string;
+};
+
 export type TodoListState = {
   tasks: TodoItem[];
   selectedCapabilities?: TaskCapability[];
   /** What the owner calls their mailboxes. Kept here because the Overview's decisions already are, sealed and on every device. */
   mailboxNames?: SavedMailboxName[];
+  /** Cross-device non-sensitive receipt confirming local-to-cloud migration arrived on another device. */
+  localMigrationReceipt?: LocalMigrationVerificationReceipt;
 };
 
 /** What the owner chose that is not a task. */
@@ -98,6 +108,7 @@ export type TodoWriteParams = {
   userId: string;
   vaultKey: string;
   vaultOwnerToken: string;
+  allowCloudDuringLocalWorkspace?: boolean;
 };
 
 type PrivateTodoData = {
@@ -105,6 +116,7 @@ type PrivateTodoData = {
   updatedAt?: unknown;
   selectedCapabilities?: unknown;
   mailboxNames?: unknown;
+  localMigrationReceipt?: unknown;
 };
 
 type MutableTodoFields = Pick<TodoItem, "title" | "date" | "time" | "notes">;
@@ -458,6 +470,26 @@ export function isLiveAgentTodo(task: TodoItem): boolean {
   );
 }
 
+export function readLocalMigrationReceipt(
+  domainData: Record<string, unknown> | null | undefined,
+): LocalMigrationVerificationReceipt | null {
+  const raw = privateTodoData(domainData).localMigrationReceipt;
+  if (!isRecord(raw)) return null;
+  const migrationId = text(raw.migrationId, 128);
+  const sourceDeviceId = text(raw.sourceDeviceId, 128);
+  const completedAt = text(raw.completedAt, 64);
+  if (!migrationId || !sourceDeviceId || !completedAt) return null;
+  const verifiedByDeviceId = text(raw.verifiedByDeviceId, 128) || undefined;
+  const verifiedAt = text(raw.verifiedAt, 64) || undefined;
+  return {
+    migrationId,
+    sourceDeviceId,
+    completedAt,
+    ...(verifiedByDeviceId ? { verifiedByDeviceId } : {}),
+    ...(verifiedAt ? { verifiedAt } : {}),
+  };
+}
+
 export function readTodoListState(
   domainData: Record<string, unknown> | null | undefined,
 ): TodoListState {
@@ -467,6 +499,7 @@ export function readTodoListState(
         .map(normalizeItem)
         .filter((item): item is TodoItem => item !== null)
     : [];
+  const localMigrationReceipt = readLocalMigrationReceipt(domainData);
 
   return {
     tasks: tasks.sort((left, right) =>
@@ -478,6 +511,7 @@ export function readTodoListState(
       ))],
     } : {}),
     ...(privateData.mailboxNames ? { mailboxNames: readMailboxNames(privateData.mailboxNames) } : {}),
+    ...(localMigrationReceipt ? { localMigrationReceipt } : {}),
   };
 }
 
@@ -502,6 +536,7 @@ async function write(
         ? { authorizationMode: "owner_task_reminder", surface: "web", source }
         : { confirmedByUser: true, surface: "web", source },
     idempotencyScope,
+    allowCloudDuringLocalWorkspace: params.allowCloudDuringLocalWorkspace,
     ...(isCurrent && {
       beforeEffect: async () => {
         await verifyAuthority?.();
@@ -955,6 +990,23 @@ export const TodoListPkmService = {
   saveMailboxName(params: TodoWriteParams, address: string, name: string, isCurrent?: () => boolean) {
     return write(params, "one_todo_list_owner_mailbox_name", `one_todo_list:mailbox_name:${nowTodoId()}`,
       current => current.tasks, current => ({ mailboxNames: withMailboxName(current.mailboxNames ?? [], address, name) }), isCurrent);
+  },
+
+  /** Persist a non-sensitive cross-device migration verification receipt inside sealed one_todos state. */
+  saveLocalMigrationReceipt(
+    params: TodoWriteParams,
+    receipt: LocalMigrationVerificationReceipt,
+    isCurrent?: () => boolean,
+  ) {
+    const scope = `one_todo_list:migration_receipt:${receipt.migrationId}:${receipt.verifiedByDeviceId ?? "pending"}`;
+    return write(
+      params,
+      "one_todo_list_owner_confirmed_update",
+      scope,
+      (current) => current.tasks,
+      () => ({ localMigrationReceipt: receipt }),
+      isCurrent,
+    );
   },
 
   update(

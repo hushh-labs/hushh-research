@@ -294,3 +294,47 @@ it.each([
   expect(window.history.length).toBe(entries);
   view.unmount();
 });
+
+it("hides cloud chrome when a signed-in desktop user is inside the local workspace", async () => {
+  const { setLocalWorkspaceActive } = await import("@/lib/desktop/local-principal");
+  const prevDesktop = window.__HUSHH_DESKTOP__;
+  window.__HUSHH_DESKTOP__ = {
+    bridgeVersion: 1,
+    platform: "macos",
+    appVersion: "1.0.0",
+    getExecutionTarget: async () => "local",
+    setExecutionTarget: async (target) => target,
+    getLocalPrincipalState: async () => ({
+      mode: "cloud_linked",
+      localProfileId: "local-1",
+      vaultUnlocked: true,
+      cloudPlacement: "private_sandbox",
+    }),
+    startLocal: async () => ({
+      mode: "cloud_linked",
+      localProfileId: "local-1",
+      vaultUnlocked: true,
+      cloudPlacement: "private_sandbox",
+    }),
+    getKeyringStatus: async () => ({
+      backend: "keychain",
+      secureAvailable: true,
+      ephemeralSessionOnly: false,
+    }),
+    openExternalAuth: async () => {},
+  };
+  try {
+    vault.isVaultUnlocked = true;
+    window.history.replaceState(null, "", "/");
+    act(() => setLocalWorkspaceActive(true));
+    const view = render(<Providers enableRetainedPrimaryTabs><div>Local shell</div></Providers>);
+    expect(screen.getByTestId("bottom-shell")).toHaveAttribute("data-navigation-hidden", "true");
+    act(() => setLocalWorkspaceActive(false));
+    expect(screen.getByTestId("bottom-shell")).toHaveAttribute("data-navigation-hidden", "false");
+    view.unmount();
+  } finally {
+    act(() => setLocalWorkspaceActive(false));
+    if (prevDesktop === undefined) Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
+    else window.__HUSHH_DESKTOP__ = prevDesktop;
+  }
+});

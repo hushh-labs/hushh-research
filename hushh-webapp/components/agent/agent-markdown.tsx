@@ -563,10 +563,16 @@ const components: Components = {
   ),
   table: ({ children, node }) => {
     const stack = stringProperty(node, "dataStack") ?? undefined;
-    // A reply shrinks to its content. The track asks for a full reading width and
-    // takes what there is, so a table that depends on its box is never squeezed.
+    // A reply shrinks to its content. Stacked-always tables align to the shared
+    // 32rem Muse card width; tables that stay tabular on desktop keep the full
+    // reading track so columns are never squeezed.
     return (
-      <div className={cn("my-3 first:mt-0 last:mb-0", stack && "grid grid-cols-[minmax(0,46rem)]")}>
+      <div
+        className={cn(
+          "my-3 first:mt-0 last:mb-0",
+          stack && (stack === "always" ? "grid grid-cols-[minmax(0,32rem)]" : "grid grid-cols-[minmax(0,46rem)]"),
+        )}
+      >
         <div
           data-agent-table-scroll
           data-stack={stack}
@@ -575,7 +581,7 @@ const components: Components = {
           tabIndex={0}
           className={cn("max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-[10px] border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]", stack && "@container")}
         >
-          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13.5px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--agent-md-table-header)]/70 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
+          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13.5px] leading-5 tabular-nums [&_tbody_tr]:transition-colors">
             {children}
           </table>
         </div>
@@ -601,6 +607,7 @@ const components: Components = {
   },
   td: ({ children, style, node }) => {
     const explicitAlign = resolveCellAlignment(style, node);
+    const hasContent = hastText(node).trim().length > 0 || (node?.children?.length ?? 0) > 0;
     return (
       <td
         role="cell"
@@ -609,7 +616,7 @@ const components: Components = {
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn("bg-[color:var(--agent-md-table-surface)] px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
       >
-        {children}
+        {hasContent ? <span className="agent-md-cell-value">{children}</span> : null}
       </td>
     );
   },

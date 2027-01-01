@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -10,10 +11,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_vault_owner_token, verify_user_id_match
+from hushh_mcp.services.google_connection_cached_token import BearerLifetime
 from hushh_mcp.services.google_connection_contract import CALENDAR_LIST_READ_SCOPE
 from hushh_mcp.services.google_connection_service import (
     GoogleConnectionError,
     GoogleConnectionService,
+    GoogleGrantRejected,
     _scopes_cover,
     get_google_connection_service,
 )
@@ -326,7 +329,9 @@ async def broker_pod_google_access_token(
     if payload.service == "calendar":
         svc = get_google_connection_service()
         try:
-            st = await svc.status(user_id=owner_id, service="calendar", account_id=acct)
+            state, email, scope_csv, binding = await svc.calendar_broker_grant(
+                user_id=owner_id, account_id=acct
+            )
         except HTTPException:
             raise
         except GoogleConnectionError as exc:
@@ -341,25 +346,37 @@ async def broker_pod_google_access_token(
             raise HTTPException(
                 status_code=503, detail={"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"}
             ) from None
-        if not st.get("connected"):
-            raw_status = str(st.get("status") or "disconnected")
-            if raw_status == "needs_reauth":
+        # A linked but under-scoped account needs a new grant. Inventory
+        # requests must be able to report this without issuing a bearer.
+        if (
+            payload.action == "grant"
+            and state == "connected"
+            and not binding
+            and not _scopes_cover(
+                set(scope_csv.replace(",", " ").split()),
+                set(GoogleConnectionService.scopes("calendar", "read")),
+            )
+        ):
+            state = "needs_reauth"
+        if state != "connected":
+            if state == "needs_reauth":
                 return {
                     "status": "needs_reauth",
                     "connected": False,
                     "credentialId": f"hub-calendar:{acct}:reauth",
                     "generation": 1,
-                    "accountSubject": str(st.get("google_email") or owner_id),
-                    "accountEmail": str(st.get("google_email") or ""),
+                    "accountSubject": email or owner_id,
+                    "accountEmail": email,
                     "grantedScopes": [],
                     "connectedAtMs": 0,
                 }
             return {"status": "absent", "connected": False}
-        scopes = _normalize_calendar_scopes(
-            [s for s in str(st.get("scope_csv") or "").split() if s]
-        )
-        email = str(st.get("google_email") or "")
-        digest = hashlib.sha256(f"{email}|{' '.join(scopes)}".encode()).hexdigest()[:16]
+        if not binding:
+            raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+        scopes = _normalize_calendar_scopes(scope_csv.replace(",", " ").split())
+        # Keep old clients' opaque 16-hex format. An identical email and scopes on a
+        # replacement grant must invalidate prior reviews and cached Pod tokens.
+        digest = hashlib.sha256(json.dumps([binding, email, scopes]).encode()).hexdigest()[:16]
         base = {
             "status": "connected",
             "connected": True,
@@ -372,12 +389,14 @@ async def broker_pod_google_access_token(
         }
         if payload.action == "grant":
             return base
+        lifetime = BearerLifetime()
         try:
             if payload.level == "read_calendar_list":
                 token = await svc.calendar_list_access_token(
                     user_id=owner_id,
                     account_id=acct,
                     force_refresh=payload.force_refresh,
+                    lifetime=lifetime,
                 )
             else:
                 token = await svc.access_token(
@@ -386,9 +405,23 @@ async def broker_pod_google_access_token(
                     access_level="manage" if payload.level == "manage" else "read",
                     account_id=acct,
                     force_refresh=payload.force_refresh,
+                    lifetime=lifetime,
                 )
+            current = await svc.read_grant_binding(
+                user_id=owner_id,
+                service="calendar",
+                account_id=acct,
+                expected_calendar_email=email.casefold(),
+            )
+            if current != binding:
+                raise HTTPException(409, detail={"code": "calendar_connection_changed"})
+            ttl = lifetime.remaining_seconds(datetime.now(UTC))
+            if ttl <= 0:
+                raise HTTPException(503, detail={"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"})
         except HTTPException:
             raise
+        except GoogleGrantRejected:
+            raise HTTPException(401, detail={"code": "google_reauthorization_required"}) from None
         except GoogleConnectionError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
@@ -403,7 +436,7 @@ async def broker_pod_google_access_token(
             raise HTTPException(
                 status_code=503, detail={"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"}
             ) from None
-        return {**base, "accessToken": token, "expiresInS": 900}
+        return {**base, "accessToken": token, "expiresInS": min(900, ttl)}
 
     if payload.service == "gmail":
         from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415

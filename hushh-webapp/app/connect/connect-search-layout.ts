@@ -22,15 +22,39 @@
 /** The narrowest supported phone has to be able to read all of it. */
 export const CONNECT_SEARCH_PLACEHOLDER = "Search by name or mail";
 
-/** Left inset clears the search glyph; the right one is conditional. */
+/**
+ * Compact 36px pill shell matching the 36px Connect segmented tab strip above it.
+ * Right padding collapses when the concentric 36px clear button is present.
+ */
+export const CONNECT_SEARCH_SHELL_CLASSNAME =
+  "relative flex h-9 min-h-9 w-full items-center rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-3.5 transition-[background-color,border-color,box-shadow] focus-within:border-[color:var(--app-accent)] focus-within:ring-[color:var(--app-focus-ring)] focus-within:ring-[3px]";
+
+/** Used while the shell has no clear button, keeping left and right insets equal. */
+export const CONNECT_SEARCH_SHELL_PLAIN_CLASSNAME = "pr-3.5";
+
+/** Used while the concentric 36px clear button occupies the right endcap. */
+export const CONNECT_SEARCH_SHELL_CLEARABLE_CLASSNAME = "pr-0";
+
+/** Leading magnifying glass sized to the 14px body rung with an 8px text gap. */
+export const CONNECT_SEARCH_ICON_CLASSNAME =
+  "pointer-events-none mr-2 size-3.5 shrink-0 text-[color:var(--app-secondary-label)]";
+
+/** Clips the compensated mobile input cleanly between the icon and right edge. */
+export const CONNECT_SEARCH_VIEWPORT_CLASSNAME =
+  "relative h-full min-w-0 flex-1 overflow-hidden";
+
+/**
+ * Computed font-size stays 16px on mobile/touch so iOS Safari never auto-zooms
+ * on focus, while scale-[0.875] over a 114.2857% box paints exact 14px visuals
+ * matching the One 16/14/12 body rung. Desktop (>=768px fine pointer) renders
+ * native 14px at scale-100.
+ */
 export const CONNECT_SEARCH_INPUT_CLASSNAME =
-  "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 shadow-none [--connect-input-size:16px] [--type-input-value-size:var(--connect-input-size)] [--type-input-value-line:var(--one-type-body-line)] md:[@media(pointer:fine)]:[--connect-input-size:var(--one-type-body-size)]";
+  "absolute left-0 top-1/2 h-[114.2857%] min-h-0 w-[114.2857%] origin-left -translate-y-1/2 scale-[0.875] rounded-none border-0 border-transparent bg-transparent px-0 py-0 shadow-none focus-visible:border-transparent focus-visible:ring-0 [--connect-input-size:16px] [--type-input-value-size:var(--connect-input-size)] [--type-input-value-line:var(--one-type-body-line)] md:[@media(pointer:fine)]:static md:[@media(pointer:fine)]:top-auto md:[@media(pointer:fine)]:h-full md:[@media(pointer:fine)]:w-full md:[@media(pointer:fine)]:translate-y-0 md:[@media(pointer:fine)]:scale-100 md:[@media(pointer:fine)]:[--connect-input-size:var(--one-type-body-size)]";
 
-/** Added only while the clear button is actually in the gutter. */
-export const CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME = "pr-11";
-
-/** Used while the gutter is empty, so the placeholder gets the space back. */
-export const CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME = "pr-3.5";
+/** Concentric clear button with a 44px touch target over the 36px right endcap. */
+export const CONNECT_SEARCH_CLEAR_BUTTON_CLASSNAME =
+  "relative z-10 flex size-9 min-h-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground before:absolute before:-inset-1 before:content-['']";
 
 /**
  * Directory people are compact rows in one column at every width, the same

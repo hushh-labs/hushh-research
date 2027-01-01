@@ -1065,4 +1065,214 @@ describe("Puppy chats sidebar visual parity", () => {
       "Remember that my cousin AaravZqx lives in Jaipur near Hawa Mahal Palace",
     );
   });
+
+  it("shows unified cloud, Puppy, and desktop-only local chats with execution and storage labels", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const selectOrigin = vi.fn();
+    const renameCloud = vi.fn();
+    const deleteCloud = vi.fn();
+    const unifiedRows: AgentChatConversation[] = [
+      { ...conversations[0], id: "cloud_1", title: "Cloud thread", chat_origin: "cloud" },
+      { ...conversations[0], id: "puppy_1", title: "Puppy thread", chat_origin: "puppy" },
+      { ...conversations[0], id: "local_1", title: "Local thread", chat_origin: "local" },
+    ];
+
+    try {
+      // Off desktop (web/iOS/Android): local chats never appear.
+      Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
+      const webView = renderSidebar({
+        conversations: unifiedRows,
+        activeConversationId: "cloud_1",
+        showOriginLabels: true,
+        onSelectConversationOrigin: selectOrigin,
+        onRenameConversation: renameCloud,
+        onDeleteConversation: deleteCloud,
+      });
+      expect(screen.getByText("Cloud thread")).toBeInTheDocument();
+      expect(screen.getByText("Puppy thread")).toBeInTheDocument();
+      expect(screen.queryByText("Local thread")).toBeNull();
+      expect(screen.getByText("Cloud")).toBeInTheDocument();
+      expect(screen.getByText("Paired computer")).toBeInTheDocument();
+      expect(screen.queryByText("This computer")).toBeNull();
+      webView.unmount();
+
+      // On the owning desktop computer: all three appear in one list with clear labels.
+      Object.assign(window, { __HUSHH_DESKTOP__: {} });
+      renderSidebar({
+        conversations: unifiedRows,
+        activeConversationId: "cloud_1",
+        showOriginLabels: true,
+        onSelectConversationOrigin: selectOrigin,
+        onRenameConversation: renameCloud,
+        onDeleteConversation: deleteCloud,
+      });
+
+      const localRow = screen.getByRole("button", { name: /^Local thread/ });
+      expect(within(localRow).getByText("This computer")).toBeInTheDocument();
+      expect(within(localRow).getByText("Saved on this computer")).toBeInTheDocument();
+      const puppyRow = screen.getByRole("button", { name: /^Puppy thread/ });
+      expect(within(puppyRow).getByText("Paired computer")).toBeInTheDocument();
+      expect(within(puppyRow).getByText("Saved in cloud")).toBeInTheDocument();
+      const cloudRow = screen.getByRole("button", { name: /^Cloud thread/ });
+      expect(within(cloudRow).getByText("Cloud")).toBeInTheDocument();
+      expect(within(cloudRow).getByText("Saved in cloud")).toBeInTheDocument();
+
+      // Only the owned cloud row exposes rename/delete actions.
+      expect(screen.getByRole("button", { name: "Open actions for Cloud thread" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Open actions for Puppy thread" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Open actions for Local thread" })).toBeNull();
+
+      // Selecting local/Puppy routes through origin callback without hitting cloud fetch or edit handlers.
+      fireEvent.click(localRow);
+      expect(selectOrigin).toHaveBeenCalledWith("local_1", "local");
+      fireEvent.click(puppyRow);
+      expect(selectOrigin).toHaveBeenCalledWith("puppy_1", "puppy");
+      expect(renameCloud).not.toHaveBeenCalled();
+      expect(deleteCloud).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("uses Chats heading without contradictory subtitle on unified Puppy surface and routes cross-origin clicks", () => {
+    const selectOrigin = vi.fn();
+    const unifiedRows: AgentChatConversation[] = [
+      { ...conversations[0], id: "cloud_1", title: "Cloud thread", chat_origin: "cloud" },
+      { ...conversations[0], id: "puppy_1", title: "Puppy thread", chat_origin: "puppy" },
+    ];
+    const view = renderSidebar({
+      conversations: unifiedRows,
+      activeConversationId: "puppy_1",
+      mode: "mobile",
+      surface: "puppy",
+      showOriginLabels: true,
+      onSelectConversationOrigin: selectOrigin,
+    });
+
+    expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
+    expect(screen.queryByText("Puppy chats")).toBeNull();
+    expect(screen.queryByTestId("agent-history-puppy-subtitle")).toBeNull();
+    expect(screen.queryByText("Chats stay on your device.")).toBeNull();
+
+    // Tapping cloud row switches cleanly via origin callback.
+    fireEvent.click(screen.getByRole("button", { name: /^Cloud thread/ }));
+    expect(selectOrigin).toHaveBeenLastCalledWith("cloud_1", "cloud");
+
+    // Tapping pinned Puppy routes to Puppy row, never cloud_1.
+    fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
+    expect(selectOrigin).toHaveBeenLastCalledWith("puppy_1", "puppy");
+
+    // Desktop unified Puppy view also uses Chats without contradictory subtitle.
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={unifiedRows}
+        activeConversationId={null}
+        mode="desktop"
+        surface="puppy"
+        showOriginLabels
+        onSelectConversationOrigin={selectOrigin}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Puppy chats")).toBeNull();
+    expect(screen.queryByText("Chats stay on your device.")).toBeNull();
+    expect(screen.getByText("Chats")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
+    expect(selectOrigin).toHaveBeenLastCalledWith("puppy_1", "puppy");
+  });
+
+  it("wraps origin labels with flex spacing and no middot separator", () => {
+    renderSidebar({
+      conversations: [{ ...conversations[0], id: "local_1", title: "Local chat", chat_origin: "local" }],
+      ownedOrigin: "local",
+      showOriginLabels: true,
+    });
+    const originRow = document.querySelector<HTMLElement>("[data-agent-history-row-origin='local']");
+    expect(originRow).not.toBeNull();
+    expect(originRow).toHaveClass("flex", "flex-wrap", "gap-x-2", "gap-y-0.5");
+    expect(originRow?.textContent).not.toContain("·");
+    expect(originRow?.textContent).not.toContain("...");
+    expect(within(originRow!).getByText("This computer")).toBeInTheDocument();
+    expect(within(originRow!).getByText("Saved on this computer")).toBeInTheDocument();
+  });
+
+  it("names a compact row's place only when it differs from the list", () => {
+    renderSidebar({
+      conversations: [
+        { ...conversations[0], id: "local_1", title: "Local chat", chat_origin: "local" },
+        { ...conversations[0], id: "cloud_1", title: "Cloud chat", chat_origin: "cloud" },
+      ],
+      ownedOrigin: "local",
+      showOriginLabels: true,
+      compactRows: true,
+    });
+    expect(document.querySelector("[data-agent-history-row-origin='local']")).toBeNull();
+    expect(document.querySelector("[data-agent-history-row-origin='cloud']")).not.toBeNull();
+  });
+
+  it("shows a compact Local chats locked notice with an Unlock button on desktop", () => {
+    const onUnlock = vi.fn();
+    renderSidebar({
+      conversations: [{ ...conversations[0], id: "cloud_1", title: "Cloud chat", chat_origin: "cloud" }],
+      showOriginLabels: true,
+      localChatsLocked: true,
+      onUnlockLocalChats: onUnlock,
+    });
+    const notice = screen.getByTestId("agent-history-local-locked");
+    expect(notice).toHaveTextContent("Local chats locked");
+    fireEvent.click(screen.getByTestId("agent-history-unlock-local"));
+    expect(onUnlock).toHaveBeenCalledOnce();
+  });
+
+  it("projects unified cloud and Puppy rows with origin labels on native history and excludes local rows off desktop", async () => {
+    const selectOrigin = vi.fn();
+    const rename = vi.fn();
+    const remove = vi.fn();
+    Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
+    const unifiedRows: AgentChatConversation[] = [
+      { ...conversations[0], id: "cloud_1", title: "Cloud thread", chat_origin: "cloud" },
+      { ...conversations[0], id: "puppy_1", title: "Puppy thread", chat_origin: "puppy" },
+      { ...conversations[0], id: "local_1", title: "Local thread", chat_origin: "local" },
+    ];
+    const { sections, actions } = nativeHistoryProjection({
+      owner: "owner",
+      vaultEpoch: 1,
+      ready: true,
+      open: true,
+      surface: "one",
+      conversations: unifiedRows,
+      showOriginLabels: true,
+      selectOrigin,
+      selected: "cloud_1",
+      pending: null,
+      loading: false,
+      create: vi.fn(),
+      select: vi.fn(),
+      rename,
+      remove,
+      setOpen: vi.fn(),
+    });
+    const rows = sections.filter(section => section.id.startsWith("group-")).flatMap(section => section.rows);
+    expect(rows.map(row => row.label)).toEqual(["Cloud thread", "Puppy thread"]);
+    const cloudRow = rows.find(row => row.label === "Cloud thread")!;
+    const puppyRow = rows.find(row => row.label === "Puppy thread")!;
+    expect(cloudRow.detail).toContain("Cloud, Saved in cloud");
+    expect(puppyRow.detail).toContain("Paired computer, Saved in cloud");
+    expect(cloudRow.renameActionId).toBeDefined();
+    expect(cloudRow.deleteActionId).toBeDefined();
+    expect(puppyRow.renameActionId).toBeUndefined();
+    expect(puppyRow.deleteActionId).toBeUndefined();
+    const choice = {
+      documentId: "public", ownerEpoch: "opaque", ownerGeneration: 1, revision: 1,
+      family: "history" as const, updateSequence: 1, privacyGeneration: 0,
+      sequence: 1, interactionGeneration: 1, action: "row" as const,
+    };
+    await actions.rows.get(puppyRow.id)?.({ ...choice, rowId: puppyRow.id });
+    expect(selectOrigin).toHaveBeenCalledWith("puppy_1", "puppy");
+  });
 });
