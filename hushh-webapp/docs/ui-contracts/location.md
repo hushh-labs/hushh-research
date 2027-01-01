@@ -1229,7 +1229,8 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Also select {label} as an individual contact; already included through {includedThroughCircle.circle.name} | [L5021](../../components/one-location/redesign/location-redesign-hub.tsx#L5021) |
 | Select {label} for private sharing | [L5022](../../components/one-location/redesign/location-redesign-hub.tsx#L5022) |
 | Included through {includedThroughCircle.circle.name} | [L5052](../../components/one-location/redesign/location-redesign-hub.tsx#L5052), [L5064](../../components/one-location/redesign/location-redesign-hub.tsx#L5064) |
-| Connected · Location receiving unavailable | [L5054](../../components/one-location/redesign/location-redesign-hub.tsx#L5054) |
+| Needs to open One | [location-redesign-hub.tsx](../../components/one-location/redesign/location-redesign-hub.tsx) |
+| Not ready yet | [location-redesign-hub.tsx](../../components/one-location/redesign/location-redesign-hub.tsx) |
 | Circle | [L5068](../../components/one-location/redesign/location-redesign-hub.tsx#L5068) |
 | This person | [L5110](../../components/one-location/redesign/location-redesign-hub.tsx#L5110) |
 | less than a minute more | [L5123](../../components/one-location/redesign/location-redesign-hub.tsx#L5123) |
