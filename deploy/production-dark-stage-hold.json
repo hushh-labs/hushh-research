@@ -1,12 +1,12 @@
 {
   "active": true,
-  "train": "26.12.13",
-  "live_baseline_sha": "8ad5c7d4e86d38f8876633a4213a88c0e4abba63",
+  "train": "26.12.19",
+  "live_baseline_sha": "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
   "dark_stage_tag": "stage",
   "dark_stage_urls": [
     "https://stage.one.hussh.ai",
     "https://stage.one.hussh.si",
     "https://stage.api.hussh.ai"
   ],
-  "guidance": "Keep public traffic on the live revision. For 26.12.13 use traffic_posture=stage_dark, standard phone phase and promote_dark_train=false. Verify the stage tag at 0% and keep Gmail request processing disabled. Require independent mixed-writer erasure proof and approved preparation of 505 through 508. Preserve the 495 through 504 receipts and omit strict 497. Retain expanded columns and the 508 erasure hook on application rollback. Before a fresh live cutover to one.hussh.si, obtain explicit authorization from Kushal after dark verification, clear the hold separately, drain legacy writers and qualify strict 497."
+  "guidance": "26.12.19 (a654071b0ca0bc48a19446cc2ccde48ae0ddbf52) is live on Production. Keep public traffic on the live baseline and run unpromoted trunk work behind dark staging with traffic_posture=stage_dark and promote_dark_train=false. Before a cleared live release (such as 27.1.1), obtain explicit founder authorization after dark verification, clear this hold separately (active=false), and pass traffic_posture=live with promote_dark_train=true so deploy-production.yml reconciles the Production Confidential Sandbox cluster and Edge Gateway instead of skipping it."
 }

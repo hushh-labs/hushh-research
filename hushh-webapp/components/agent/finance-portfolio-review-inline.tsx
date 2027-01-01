@@ -5,7 +5,8 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { ChevronDown, Search } from "@/components/icons";
 import { PortfolioAgentReview } from "@/components/finance/advisor/portfolio-agent-review";
@@ -147,17 +148,17 @@ export function FinancePortfolioReviewInline({
         />
       ) : (
         <>
-          <SurfaceCard>
+          <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
             <SurfaceCardContent className="p-4">
               <h2 className="ui-text-section-label">Portfolio review</h2>
               <p className="ui-text-helper-text">{vaultUnlockPrompt("to view your portfolio review.")}</p>
             </SurfaceCardContent>
-          </SurfaceCard>
+          </div>
           <PortfolioAnalysis />
         </>
       )}
 
-      <SurfaceCard role="region" aria-label="Talk to an advisor">
+      <div role="region" aria-label="Talk to an advisor" className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
         <SurfaceCardContent className="px-4 py-1.5">
           <Collapsible>
             <div className="flex flex-wrap items-center justify-between gap-x-2">
@@ -208,7 +209,7 @@ export function FinancePortfolioReviewInline({
             </CollapsibleContent>
           </Collapsible>
         </SurfaceCardContent>
-      </SurfaceCard>
+      </div>
 
       {context && activeOverlay?.kind === "request" ? (
         <AdvisorRequestFlow

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import Literal
 
+from pydantic import Field
+
 from hushh_mcp.one_adk.location_chat_proposal import (
     TOOL_NAME,
     VOICE_LOCATION_CHAT_FEATURE,
     LocationChatIntent,
     LocationChatProposal,
     OfferedLocationChatAction,
+    _resolve_location_proposal_affordances,
     make_location_chat_proposal,
 )
 from hushh_mcp.one_voice.tools.base import (
@@ -67,6 +70,9 @@ REPLACED_TOOLS = frozenset(
 
 class ReviewLocationInput(LocationChatIntent, ToolInput):
     action: OfferedLocationChatAction
+    explicit_public_link_requested: bool | None = Field(
+        default=None, alias="explicitPublicLinkRequested"
+    )
 
 
 class ReviewLocationResult(ToolResult):
@@ -83,8 +89,26 @@ class ReviewLocationResult(ToolResult):
 async def review_location(ctx: ToolContext, args: ReviewLocationInput) -> ToolResult:
     if ctx.services.get(VOICE_LOCATION_CHAT_FEATURE) is not True:
         return Rejected(reason_code="location_chat_review_unavailable")
+    allow_public_link, affordances_payload = _resolve_location_proposal_affordances(
+        args,
+        explicit_public_link_requested=args.explicit_public_link_requested,
+    )
+    if args.action == "share_public" and not allow_public_link:
+        return Rejected(
+            reason_code="explicit_public_link_required",
+            spoken_facts=[
+                "A public location link requires an explicit request for a public link by name."
+            ],
+        )
+    intent = LocationChatIntent.model_validate(
+        args.model_dump(exclude={"explicit_public_link_requested"})
+    )
+    proposal = make_location_chat_proposal(intent)
+    proposal.affordances = affordances_payload
+    if args.action == "share_public" and allow_public_link:
+        proposal.explicit_public_link_requested = True
     return ReviewLocationResult(
-        proposal=make_location_chat_proposal(args),
+        proposal=proposal,
         spoken_facts=["You can review it here."],
     )
 

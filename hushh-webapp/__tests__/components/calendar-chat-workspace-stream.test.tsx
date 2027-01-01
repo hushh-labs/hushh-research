@@ -2074,8 +2074,8 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     act(()=>{useOneConversationSession.getState().createHandoff({reason:"user_requested",calendarRequest:{
       ownerId:"owner",request:"Review pending Calendar invites",
     }});});
-    expect(await screen.findByRole("button",{name:"Apply 4 replies"})).toBeVisible();
-    expect(screen.getAllByRole("button",{name:/Open invitation:/})).toHaveLength(4);
+    expect(await screen.findAllByRole("button",{name:/Open invitation:/})).toHaveLength(4);
+    expect(screen.queryByRole("button",{name:"Apply 4 replies"})).toBeNull();
     expect(screen.queryByRole("button",{name:/Jump to latest/})).toBeNull();
     expect(screen.queryByText(/Thought process|Used 1 tool|host@example/)).toBeNull();
   });

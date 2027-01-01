@@ -172,6 +172,7 @@ def revision_inventory(
         ):
             raise ValueError("workos_revision_identity_invalid")
         _instant(created)
+        from workos_history import is_maintenance_notice
         from workos_recovery_bridge import contract, live, scope
 
         if (
@@ -187,6 +188,8 @@ def revision_inventory(
                 "capable": False,
                 closed_key: False,
             }
+            continue
+        if is_maintenance_notice(row, project=project, service=service, live=True):
             continue
         sha = _source(labels, check)
         containers = spec.get("containers") or []
@@ -521,7 +524,12 @@ def review_history(
             )
 
             validate_operational(operational_observation, *context)
-    from workos_history import audit_scope, require_closed, revision_name
+    from workos_history import (
+        audit_scope,
+        is_maintenance_notice,
+        require_closed,
+        revision_name,
+    )
     from workos_recovery_bridge import (
         DISPLACED_COMPLETIONS,
         contract,
@@ -593,6 +601,13 @@ def review_history(
         if id(event) in bridge_events:
             continue
         for template, completed_name, completion in audit_templates:
+            if is_maintenance_notice(
+                template,
+                project=project,
+                service=service,
+                completed_name=completed_name,
+            ):
+                continue
             metadata = template.get("metadata") or {}
             sha = _source(metadata.get("labels") or {}, check)
             if not completion and not metadata.get("name") and completed_name is None:

@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { AlertCircleIcon, LinkIcon, UserCircleIcon, UsersThreeIcon } from "@/components/icons";
+import { AlertCircleIcon, ChevronRight, LinkIcon, UserCircleIcon, UsersThreeIcon } from "@/components/icons";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { AvatarBubble } from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -74,6 +76,7 @@ export function DualModeShareChooser({
   step,
   requesting = false,
   busy = false,
+  allowPublicLink = false,
   locationPosture = "on",
   postureBusy = false,
   onFixPosture,
@@ -88,6 +91,7 @@ export function DualModeShareChooser({
   step: DualModeShareStep;
   requesting?: boolean;
   busy?: boolean;
+  allowPublicLink?: boolean;
   locationPosture?: "on" | "off" | "paused";
   postureBusy?: boolean;
   onFixPosture?: () => void;
@@ -261,7 +265,7 @@ export function DualModeShareChooser({
             </Button>
           ) : null}
 
-          {!requesting && onChoosePublicLink ? (
+          {!requesting && allowPublicLink && onChoosePublicLink ? (
             <Button
               type="button"
               size="sm"
@@ -287,7 +291,7 @@ export function DualModeShareChooser({
           </Button>
         </div>
       ) : (
-        <div className="space-y-2.5 rounded-2xl border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-3.5">
+        <div className={cn(ONE_CHAT_MUSE_CARD_CLASSNAME, "space-y-2.5 p-3.5")}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Button
@@ -318,7 +322,7 @@ export function DualModeShareChooser({
                   Circles{typeof circlesCount === "number" ? ` (${circlesCount})` : ""}
                 </Button>
               ) : null}
-              {!requesting && onChoosePublicLink ? (
+              {!requesting && allowPublicLink && onChoosePublicLink ? (
                 <Button
                   type="button"
                   size="sm"
@@ -413,7 +417,7 @@ export function DualModeShareChooser({
                   ? `No connections matched “${query.trim()}”.`
                   : requesting
                     ? "No connections found yet. Connect with someone first to ask for their location."
-                    : "No eligible connections found yet. You can create a temporary public link instead."}
+                    : "No eligible connections found yet. Connect with someone first to share privately."}
               </p>
             )
           ) : circles.length ? (
@@ -558,6 +562,7 @@ export function DualModeChoicePills({
   targets,
   startIndex = 0,
   busy = false,
+  allowPublicLink = false,
   canOfferPublicFallback = false,
   canOfferConnectionsFallback = false,
   emptyCircle,
@@ -572,6 +577,7 @@ export function DualModeChoicePills({
   targets: readonly MainLocationTarget[];
   startIndex?: number;
   busy?: boolean;
+  allowPublicLink?: boolean;
   canOfferPublicFallback?: boolean;
   canOfferConnectionsFallback?: boolean;
   emptyCircle?: { id: string; name: string };
@@ -586,10 +592,13 @@ export function DualModeChoicePills({
     return renderInHost(
       <div
         data-testid="location-chat-choice-pills"
-        className="mt-2.5 flex w-full max-w-[min(100%,34rem)] flex-col gap-1.5"
+        className={cn(ONE_CHAT_MUSE_CARD_CLASSNAME, "mt-2 flex flex-col gap-1.5 p-[10px] text-left")}
         role="group"
         aria-label="Choose a match"
       >
+        <strong className="block px-0.5 pb-0.5 text-sm font-semibold text-foreground">
+          Choose a match
+        </strong>
         {targets.map((target, idx) => (
           <button
             key={target.personUserId ?? target.circleId ?? target.grantId ?? target.requestId ?? `${target.label}-${idx}`}
@@ -597,36 +606,44 @@ export function DualModeChoicePills({
             disabled={busy}
             onClick={() => onSelectTarget(target)}
             className={cn(
-              "flex min-h-11 w-full items-center gap-3 rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2 text-left text-sm transition-colors",
-              "hover:bg-muted/60 focus-visible:outline focus-visible:outline-2 disabled:opacity-60",
+              "group relative flex min-h-[max(44px,2.75rem)] w-full cursor-pointer items-center justify-between gap-3 overflow-hidden rounded-[8px] border border-dashed border-muted-foreground/55 bg-transparent px-3 py-2.5 text-left text-sm text-foreground/90 transition-[color,background-color,border-color,opacity,transform] motion-reduce:transition-none",
+              "[@media(hover:hover)_and_(pointer:fine)]:hover:border-foreground/50 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04]",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)] active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60",
             )}
           >
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-foreground">
-              {startIndex + idx + 1}
-            </span>
-            {target.photoUrl ? (
-              <AvatarBubble
-                userId={target.personUserId}
-                initials={initialsForName(target.label)}
-                size={28}
-                imageUrl={target.photoUrl}
-              />
-            ) : null}
-            <span className="min-w-0 flex-1">
-              <span className="block break-words font-medium text-foreground">{target.label}</span>
-              {target.detail ? (
-                <span className="block break-words text-xs text-muted-foreground">{target.detail}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-xs font-semibold tabular-nums text-foreground">
+                {startIndex + idx + 1}
+              </span>
+              {target.photoUrl ? (
+                <AvatarBubble
+                  userId={target.personUserId}
+                  initials={initialsForName(target.label)}
+                  size={28}
+                  imageUrl={target.photoUrl}
+                />
               ) : null}
+              <span className="min-w-0 flex-1">
+                <span className="block break-words font-medium leading-5 text-foreground">{target.label}</span>
+                {target.detail ? (
+                  <span className="block break-words text-xs text-muted-foreground">{target.detail}</span>
+                ) : null}
+              </span>
             </span>
+            <ChevronRight
+              className="h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:translate-x-0.5 [@media(hover:hover)_and_(pointer:fine)]:group-hover:text-[color:var(--app-accent-deep)]"
+              aria-hidden
+            />
+            <MaterialRipple variant="none" effect="glass" disabled={busy} />
           </button>
         ))}
-        <div className="pt-0.5">
+        <div className="flex justify-end pt-0.5">
           <Button
             type="button"
             size="sm"
             variant="ghost"
             disabled={busy}
-            className="min-h-10 rounded-full px-3 text-muted-foreground"
+            className="min-h-9 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
             onClick={onCancel}
           >
             Cancel
@@ -637,7 +654,9 @@ export function DualModeChoicePills({
     );
   }
 
-  if (!primaryActions && !canOfferPublicFallback && !canOfferConnectionsFallback && !emptyCircle) {
+  const showPublicFallback = Boolean(allowPublicLink && canOfferPublicFallback && onChoosePublicLink);
+
+  if (!primaryActions && !showPublicFallback && !canOfferConnectionsFallback && !emptyCircle) {
     return null;
   }
 
@@ -654,11 +673,11 @@ export function DualModeChoicePills({
           asChild
           size="sm"
           variant="default"
-          className="min-h-11 gap-2 rounded-full px-4"
+          className="h-auto min-h-11 max-w-full whitespace-normal py-2 text-center gap-2 rounded-full px-4"
         >
           <Link href={`${ROUTES.ONE_LOCATION}?tab=people&action=circle&circleId=${encodeURIComponent(emptyCircle.id)}`}>
             <UsersThreeIcon className="size-4 shrink-0" aria-hidden="true" />
-            <span>Add members to {emptyCircle.name}</span>
+            <span className="break-words text-center">Add members to {emptyCircle.name}</span>
           </Link>
         </Button>
       ) : null}
@@ -675,7 +694,7 @@ export function DualModeChoicePills({
           <span>Pick from my connections</span>
         </Button>
       ) : null}
-      {canOfferPublicFallback && onChoosePublicLink ? (
+      {showPublicFallback ? (
         <Button
           type="button"
           size="sm"
@@ -698,7 +717,7 @@ export function DualModeChoicePills({
       >
         Cancel
       </Button>
-      {canOfferPublicFallback && onChoosePublicLink ? (
+      {showPublicFallback ? (
         <p className="w-full text-xs text-muted-foreground">
           Anyone with a temporary public link can see your live location until it ends.
         </p>

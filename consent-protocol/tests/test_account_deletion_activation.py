@@ -328,6 +328,57 @@ def test_maintenance_notice_requires_exact_receipt(maintenance_case, changed):
     assert not deleted and not any(argv[0] == "bash" for argv in calls)
 
 
+@pytest.mark.parametrize(
+    "changed", [None, "image", "account", "label", "source", "env", "volumes", "tag", "traffic"]
+)
+def test_notice_from_a_stopped_window_does_not_block_activation(
+    maintenance_case, monkeypatch, changed
+):
+    module, args, calls, deleted, notice, traffic = maintenance_case
+    earlier = copy.deepcopy(notice)
+    earlier["metadata"].update(
+        name="consent-protocol-notice-122", uid="earlier", labels={"maintenance-notice": "122"}
+    )
+    earlier["status"]["imageDigest"] = "gcr.io/hushh-pda/maintenance-responder@sha256:" + "c" * 64
+    spec = earlier["spec"]
+    if changed == "image":
+        earlier["status"]["imageDigest"] = "gcr.io/hushh-pda/app@sha256:" + "c" * 64
+    elif changed == "account":
+        spec["serviceAccountName"] = "app@hushh-pda.iam.gserviceaccount.com"
+    elif changed == "label":
+        earlier["metadata"]["labels"] = {"maintenance-notice": "121"}
+    elif changed == "source":
+        earlier["metadata"]["labels"]["deploy-sha"] = "b" * 40
+    elif changed == "env":
+        spec["containers"][0]["env"].append({"name": "EXTRA", "value": "1"})
+    elif changed == "volumes":
+        spec["volumes"] = [{"name": "data"}]
+    elif changed in {"tag", "traffic"}:
+        traffic.append(
+            {"revisionName": earlier["metadata"]["name"], "percent": 0, "tag": "notice-122"}
+            if changed == "tag"
+            else {"revisionName": earlier["metadata"]["name"], "percent": 1}
+        )
+    original = module.run
+
+    def run(argv, **kwargs):
+        value = original(argv, **kwargs)
+        if argv[:4] == ["gcloud", "run", "revisions", "list"]:
+            return json.dumps([*json.loads(value), earlier])
+        return value
+
+    monkeypatch.setattr(module, "run", run)
+    evidence = {"status": "blocked"}
+    if changed is not None:
+        with pytest.raises(ValueError, match="maintenance_notice_"):
+            module.activate(args, evidence)
+        assert not any(argv[0] == "bash" for argv in calls)
+    else:
+        module.activate(args, evidence)
+        assert evidence["status"] == "activated"
+    assert not deleted and not any("update-traffic" in argv for argv in calls)
+
+
 def test_production_pending_activation_is_durable_and_never_mutates_readers_or_fence(
     activation_case, monkeypatch, tmp_path
 ):

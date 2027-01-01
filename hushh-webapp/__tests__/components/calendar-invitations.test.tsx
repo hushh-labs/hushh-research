@@ -604,9 +604,13 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
   const events = ["Huddle","BugBash","Tech","Standup"].map((title,i)=>({...pending, title,
     id:String(i).repeat(64), recurring_event_id:"master"+i,review_ref:String(i).repeat(64),review_revision:"a".repeat(64),series_available:true,
     conflict_summary:"Overlaps Growth",conflicts:[pending],next_time:"Mon, Jan 4 · 11:30 PM - 1:00 AM IST"}));
-  const review={card:"1893456000."+"c".repeat(24),chat:"chat",total:4,rows:events.map((event,i)=>({ref:event.review_ref,revision:event.review_revision,proof:"b".repeat(64),decision:i%2?"accepted" as const:"declined" as const,scope:"series" as const,reason:"Review the schedule."}))};
-  expect(readReview(review,"wrong")).toBeUndefined();
-  expect(readReview(review,"chat")).toEqual(review);
+  const advisoryOnly={card:"1893456000."+"c".repeat(24),chat:"chat",total:4,rows:events.map((event,i)=>({ref:event.review_ref,revision:event.review_revision,proof:"b".repeat(64),decision:i%2?"accepted" as const:"declined" as const,scope:"series" as const,reason:"Review the schedule."}))};
+  expect(readReview(advisoryOnly,"wrong")).toBeUndefined();
+  // Without explicit `asked`, signed advice stays advisory and never pre-populates `decision`.
+  const parsedAdvisory = readReview(advisoryOnly, "chat")!;
+  expect(parsedAdvisory.rows.every((row) => row.decision === undefined && row.suggested_decision !== undefined)).toBe(true);
+
+  const review=readReview({...advisoryOnly, asked: events.map((event) => event.review_ref)}, "chat")!;
   const session={owner:"owner",account:"default",start:"2030-01-01",end:"2030-02-01",zone:"UTC",review,current:()=>true};
   const requests: {scope:string;ref:string;attempt:number;response:string}[][]=[];
   mock.pod.mockImplementation(async (_path:string,init:RequestInit)=>{
@@ -647,12 +651,73 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
   expect(await screen.findByRole("link",{name:"Join meeting"})).toBeVisible();
 });
 
+it("P0 #3: never pre-selects conflicting advice, never selects on note edit, and submits only the confirmed subset", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const { readReview } = await import("@/lib/calendar/invitation-review");
+  const events = ["Standup", "Budget Review", "Optional Sync"].map((title, i) => ({
+    ...pending,
+    title,
+    id: String(i + 1).repeat(64),
+    recurring_event_id: `series-${i + 1}`,
+    review_ref: String(i + 1).repeat(64),
+    review_revision: "a".repeat(64),
+    series_available: true,
+    conflict_summary: i === 0 ? "Overlaps Core" : "No conflicts",
+    conflicts: i === 0 ? [pending] : [],
+  }));
+  const advisoryReview = readReview({
+    card: "1893456000." + "c".repeat(24),
+    chat: "chat",
+    total: 3,
+    rows: [
+      { ref: events[0]!.review_ref, revision: "a".repeat(64), proof: "b".repeat(64), suggested_decision: "declined", suggested_scope: "series", reason: "Clashes." },
+      { ref: events[1]!.review_ref, revision: "a".repeat(64), proof: "b".repeat(64), suggested_decision: "declined", suggested_scope: "series", reason: "Optional." },
+      { ref: events[2]!.review_ref, revision: "a".repeat(64), proof: "b".repeat(64), suggested_decision: "accepted", suggested_scope: "series", reason: "Open." },
+    ],
+  }, "chat")!;
+  const sentBatches: Array<Array<{ ref: string; response: string; scope: string; note: string }>> = [];
+  mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
+    const { items } = JSON.parse(String(init.body));
+    sentBatches.push(items);
+    return Response.json({ results: items.map((item: { response: string }) => ({ ...item, status: item.response })) });
+  });
+  const session = { owner: "owner", account: "default", start: "2030-01-01", end: "2030-02-01", zone: "UTC", review: advisoryReview, current: () => true };
+  render(<CalendarSeriesReview session={session} events={events} complete getIdToken={async () => "test"} onBusyChange={() => undefined} />);
+
+  // Conflicting advice must NOT render an automatic "Apply 3 replies" batch button.
+  expect(screen.queryByRole("button", { name: /Apply \d+ repl/i })).toBeNull();
+
+  // Opening the second invitation and editing ONLY the note selects NOTHING and never defaults to series.
+  fireEvent.click(screen.getByRole("button", { name: "Open invitation: Budget Review" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("button", { name: "This event" })).toHaveAttribute("aria-pressed", "true");
+  expect(dialog.getByRole("button", { name: "All events" })).toHaveAttribute("aria-pressed", "false");
+  fireEvent.change(dialog.getByLabelText("Note to organiser (optional)"), { target: { value: "Joining remotely" } });
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: /Apply \d+ repl/i })).toBeNull();
+  expect(sentBatches).toHaveLength(0);
+
+  // Explicitly tapping Accept on the second invitation submits strictly that 1 ref with instance scope.
+  const secondCard = screen.getByRole("article", { name: "Budget Review" });
+  fireEvent.click(within(secondCard).getByRole("button", { name: "Accept" }));
+  expect(await screen.findByText("1 reply confirmed")).toBeVisible();
+  expect(sentBatches).toHaveLength(1);
+  expect(sentBatches[0]).toEqual([
+    expect.objectContaining({
+      ref: events[1]!.review_ref,
+      response: "accepted",
+      scope: "instance",
+      note: "Joining remotely",
+    }),
+  ]);
+});
+
 it("says how far This and following reaches before a reply, and how far it went after", async () => {
   const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
   const { readReview } = await import("@/lib/calendar/invitation-review");
   const event = { ...pending, title: "Standup", id: "1".repeat(64), recurring_event_id: "daily", review_ref: "1".repeat(64), review_revision: "a".repeat(64),
     series_available: true, following_available: true, conflict_summary: "No conflicts", conflicts: [] };
-  const review = readReview({ card: "1893456000." + "c".repeat(24), chat: "chat", total: 1, rows: [{ ref: event.review_ref, revision: event.review_revision, proof: "b".repeat(64),
+  const review = readReview({ card: "1893456000." + "c".repeat(24), chat: "chat", total: 1, asked: [event.review_ref], rows: [{ ref: event.review_ref, revision: event.review_revision, proof: "b".repeat(64),
     decision: "accepted", scope: "series", reason: "" }] }, "chat")!;
   mock.pod.mockImplementation(async (_path: string, init: RequestInit) => Response.json({ results: JSON.parse(String(init.body)).items.map((item: { response: string }) => ({
     ...item, status: item.response, dates: { scope: "following", saved: 60, failed: 0, through: "2030-12-12" } })) }));
@@ -672,7 +737,7 @@ it("explains a refused All events in the chat card and offers the open dates nex
   const { readReview } = await import("@/lib/calendar/invitation-review");
   const event = { ...pending, title: "Standup", id: "1".repeat(64), recurring_event_id: "daily", review_ref: "1".repeat(64), review_revision: "a".repeat(64),
     series_available: true, following_available: true, conflict_summary: "No conflicts", conflicts: [] };
-  const review = readReview({ card: "1893456000." + "c".repeat(24), chat: "chat", total: 1, rows: [{ ref: event.review_ref, revision: event.review_revision, proof: "b".repeat(64),
+  const review = readReview({ card: "1893456000." + "c".repeat(24), chat: "chat", total: 1, asked: [event.review_ref], rows: [{ ref: event.review_ref, revision: event.review_revision, proof: "b".repeat(64),
     decision: "accepted", scope: "series", reason: "" }] }, "chat")!;
   const sent: { scope: string; attempt: number }[] = [];
   mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
@@ -794,8 +859,8 @@ it("requires a final selection before including Maybe in a mixed batch", async (
     response_status: i ? "needsAction" as const : "tentative" as const, series_available: true,
   }));
   const rows = events.map((event, i) => ({ ref: event.review_ref, revision: event.review_revision,
-    proof: "b".repeat(64), decision: i ? "declined" as const : "tentative" as const, reason: "" }));
-  const review = { card: Math.floor(Date.now() / 1000) + "." + "c".repeat(24), chat: "chat", total: 2, rows };
+    proof: "b".repeat(64), decision: i ? "declined" as const : "tentative" as const, scope: "series" as const, reason: "" }));
+  const review = { card: Math.floor(Date.now() / 1000) + "." + "c".repeat(24), chat: "chat", total: 2, asked: events.map((event) => event.review_ref), rows };
   const session = { owner: "owner", account: "default", start: "2030-10-01", end: "2030-11-01", zone: "UTC", review, current: () => true };
   mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
     const { items } = JSON.parse(String(init.body));
@@ -813,6 +878,121 @@ it("requires a final selection before including Maybe in a mixed batch", async (
   expect(JSON.parse(mock.pod.mock.calls[0]![1].body).items).toMatchObject([
     { response: "accepted", scope: "series" }, { response: "declined", scope: "series" },
   ]);
+});
+
+it("lets the owner deselect a preselected multi-RSVP row so it is excluded from Apply and uses text-foreground for suggested labels", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const events = ["Standup", "Budget Review", "Optional Sync"].map((title, i) => ({
+    ...pending,
+    title,
+    review_ref: String(i + 1).repeat(64),
+    review_revision: "a".repeat(64),
+    response_status: "needsAction" as const,
+    series_available: true,
+  }));
+  const rows = [
+    {
+      ref: events[0]!.review_ref,
+      revision: events[0]!.review_revision,
+      proof: "b".repeat(64),
+      decision: "accepted" as const,
+      scope: "instance" as const,
+      reason: "Asked",
+    },
+    {
+      ref: events[1]!.review_ref,
+      revision: events[1]!.review_revision,
+      proof: "b".repeat(64),
+      decision: "accepted" as const,
+      scope: "instance" as const,
+      reason: "Asked",
+    },
+    {
+      ref: events[2]!.review_ref,
+      revision: events[2]!.review_revision,
+      proof: "b".repeat(64),
+      suggested_decision: "declined" as const,
+      suggested_scope: "instance" as const,
+      reason: "Advisory",
+    },
+  ];
+  const review = {
+    card: Math.floor(Date.now() / 1000) + "." + "d".repeat(24),
+    chat: "chat",
+    total: 3,
+    asked: [events[0]!.review_ref, events[1]!.review_ref],
+    rows,
+  };
+  const session = {
+    owner: "owner",
+    account: "default",
+    start: "2030-10-01",
+    end: "2030-11-01",
+    zone: "UTC",
+    review,
+    current: () => true,
+  };
+  mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
+    const { items } = JSON.parse(String(init.body));
+    return Response.json({
+      results: items.map((item: { response: string }) => ({ ...item, status: item.response })),
+    });
+  });
+
+  // 1. Advisory suggestion label on unasked row uses high-contrast text-foreground.
+  const advisoryOnly = render(
+    <CalendarSeriesReview
+      session={{ ...session, review: { ...review, asked: undefined } }}
+      events={events}
+      complete
+      getIdToken={async () => "test"}
+      onBusyChange={() => undefined}
+    />,
+  );
+  const suggestedLabel = advisoryOnly.getByText(/Suggested: Decline/i);
+  expect(suggestedLabel.className).toContain("text-foreground");
+  advisoryOnly.unmount();
+
+  // 2. Deselecting a preselected asked row removes it from the Apply batch instead of reselecting the original.
+  const threeAsked = {
+    ...session,
+    review: {
+      ...review,
+      asked: events.map((e) => e.review_ref),
+      rows: events.map((e) => ({
+        ref: e.review_ref,
+        revision: e.review_revision,
+        proof: "b".repeat(64),
+        decision: "accepted" as const,
+        scope: "instance" as const,
+        reason: "Asked",
+      })),
+    },
+  };
+  render(
+    <CalendarSeriesReview
+      session={threeAsked}
+      events={events}
+      complete
+      getIdToken={async () => "test"}
+      onBusyChange={() => undefined}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Apply 3 replies" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Open invitation: Standup" }));
+  const choices = within(screen.getByRole("group", { name: "Change batch choice" }));
+  const acceptBtn = choices.getByRole("button", { name: "Accept" });
+  expect(acceptBtn).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(acceptBtn);
+  expect(acceptBtn).toHaveAttribute("aria-pressed", "false");
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Apply 3 replies" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Apply 2 replies" }));
+  expect(await screen.findByText("2 replies confirmed")).toBeVisible();
+  const submittedRefs = JSON.parse(mock.pod.mock.calls[0]![1].body).items.map(
+    (item: { ref: string }) => item.ref,
+  );
+  expect(submittedRefs).toEqual([events[1]!.review_ref, events[2]!.review_ref]);
 });
 
 it("guards the shared batch transport against expired sessions, stale revisions and invalid results",async()=>{

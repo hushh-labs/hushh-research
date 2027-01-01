@@ -1594,6 +1594,7 @@ class PublicationSourceReaderTest(unittest.TestCase):
         for sha in (
             "9194104246e90869623d85041a932c64aa55b575",
             "4e204c312db4615e2dfce2e4c1c6e7417f4acf5b",
+            "311040c110ff0c07261f0d9e1e1efb08199015a0",
         ):
             with self.subTest(sha=sha):
                 self.assertIn(sha, profile_evidence.STATIC_GUARD_SOURCES)

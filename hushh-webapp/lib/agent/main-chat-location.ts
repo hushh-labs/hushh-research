@@ -468,13 +468,41 @@ export async function resolveMainLocationChoices(params: {
       }));
     const emptyCircleMatch = (rawName: string) => {
       const stripped = normalize(rawName.replace(/\s+circle$/i, ""));
-      return allShareableCircles.find(
+      const namedMatch = allShareableCircles.find(
         (circle) =>
           typeof circle.memberCount === "number" &&
           circle.memberCount <= 1 &&
           (normalize(circle.name) === normalize(rawName) ||
             normalize(circle.name.replace(/\s+circle$/i, "")) === stripped),
       );
+      if (namedMatch) return namedMatch;
+      if (stripped === "family") {
+        const familyCircles = allShareableCircles.filter((circle) => circle.kind === "family");
+        const nonEmptyFamily = familyCircles.filter(
+          (circle) => !(typeof circle.memberCount === "number" && circle.memberCount <= 1),
+        );
+        if (!nonEmptyFamily.length && familyCircles.length === 1) {
+          return familyCircles[0];
+        }
+      }
+      return undefined;
+    };
+    const familyKindCircleTargets = (rawName: string): MainLocationTarget[] => {
+      const stripped = normalize(rawName.replace(/\s+circle$/i, ""));
+      if (stripped !== "family") return [];
+      return allShareableCircles
+        .filter(
+          (circle) =>
+            circle.kind === "family" &&
+            !(typeof circle.memberCount === "number" && circle.memberCount <= 1),
+        )
+        .map((circle) => ({
+          label: circle.name,
+          circleId: circle.id,
+          ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
+          ...(typeof circle.memberCount === "number" ? { memberCount: circle.memberCount } : {}),
+          detail: "Circle",
+        }));
     };
     let fallbackAllPeoplePromise: Promise<MainLocationTarget[]> | null = null;
     const loadFallbackAllPeople = () => {
@@ -522,6 +550,17 @@ export async function resolveMainLocationChoices(params: {
         }
         // Bare names from Chat can name either a connection or a Circle.
         const choice = audienceChoice(query, targets, !page.hasMore);
+        if (!choice.targets.length && !people.length) {
+          const familyTargets = familyKindCircleTargets(query);
+          if (familyTargets.length) {
+            return {
+              label: query,
+              targets: familyTargets,
+              requiresSelection: true,
+              exactMatch: false,
+            };
+          }
+        }
         if (!choice.targets.length && !choice.unavailableReason && /\bcircle$/i.test(query.trim())) {
           const cleanCircle = query.trim().replace(/\s+circle$/i, "");
           return {
@@ -569,6 +608,16 @@ export async function resolveMainLocationChoices(params: {
       else {
         const resolved = audienceChoice(exact[0]?.label || qualified, circleTargets, true);
         if (!resolved.targets.length && !resolved.unavailableReason) {
+          const familyTargets = familyKindCircleTargets(name);
+          if (familyTargets.length) {
+            choices.push({
+              label: name,
+              targets: familyTargets,
+              requiresSelection: true,
+              exactMatch: false,
+            });
+            continue;
+          }
           choices.push({
             ...resolved,
             label: qualified || name,

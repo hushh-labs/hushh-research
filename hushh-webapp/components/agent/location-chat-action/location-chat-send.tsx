@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { Button } from "@/components/ui/button";
 
 /** Keep the action beside the current chat reply as its conversation advances. */
@@ -41,7 +42,7 @@ export function LocationChatSend({
     </div>
   );
   const controls = onNoteChange ? (
-    <div className="mt-2.5 max-w-md space-y-2.5 rounded-2xl border border-border/75 bg-card p-3 shadow-xs">
+    <div className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} mt-2.5 space-y-2.5 p-3.5`}>
       <input
         type="text"
         aria-label="SMS alert note"

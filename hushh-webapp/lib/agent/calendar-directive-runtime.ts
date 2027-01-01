@@ -1,5 +1,5 @@
 import { calendarProposalReviewError } from "@/lib/agent/calendar-proposal-review";
-import { readCalendarUndo } from "@/lib/agent/calendar-undo";
+import { readCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import type { CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import type {
@@ -55,6 +55,27 @@ export function calendarFailureText(error: unknown): string {
   }
   if (error instanceof Error && error.message.trim()) return error.message;
   return "The Calendar change could not be completed.";
+}
+
+function isUndoAllowedForExecution(result: CalendarExecution, undo: CalendarUndo | null): boolean {
+  if (!undo) return false;
+  // Once external guest mail leaves (or guest presence is unknown), Undo is never offered.
+  if (undo.tellsGuests) return false;
+  if (result.affordances?.allow_undo === false) return false;
+  if (
+    result.dispatch_state === "sent" ||
+    result.dispatch_state === "unknown" ||
+    result.dispatch_state === "not_attempted"
+  ) {
+    return false;
+  }
+  const event = result.event;
+  if (event?.attendees_omitted === true) return false;
+  if (Array.isArray(event?.attendees) && event.attendees.some((attendee) => attendee && attendee.self !== true)) {
+    return false;
+  }
+  if (result.action !== "cancel" && event?.is_organizer === false) return false;
+  return true;
 }
 
 /**
@@ -131,10 +152,11 @@ export async function runCalendarDirective(
             : `Scheduled ${eventTitle}.`
         : payload.metadataOnly === true ? `Updated ${eventTitle}.` : `Rescheduled ${eventTitle}.`;
 
-  const calendarUndo = readCalendarUndo(result.undo, {
+  const rawCalendarUndo = readCalendarUndo(result.undo, {
     accountId: String(payload.accountId),
     title: String(payload.title || result.event.title || "the event"),
   });
+  const calendarUndo = isUndoAllowedForExecution(result, rawCalendarUndo) ? rawCalendarUndo : null;
 
   return {
     ...(calendarUndo ? { calendarUndo } : {}),
