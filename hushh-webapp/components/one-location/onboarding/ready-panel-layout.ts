@@ -1,7 +1,6 @@
 import { cn } from "@/lib/utils";
 import {
   COMPACT_ONBOARDING_DIALOG_SIZE_CLASSNAME,
-  COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
   COMPACT_ONBOARDING_INSETS_CLASSNAME,
   COMPACT_ONBOARDING_SHEET_RADIUS_CLASSNAME,
   SAVE_LOCATION_SURFACE_BORDER_CLASSNAME,
@@ -19,12 +18,11 @@ export const READY_SURFACE_CLASSNAME = cn(
 );
 
 export const READY_MAP_CLASSNAME = cn(
-  "h-[clamp(148px,26dvh,224px)] sm:h-[clamp(144px,22dvh,188px)] w-full shrink-0 overflow-hidden border border-black/[0.06] dark:border-white/[0.08]",
-  COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+  "h-[clamp(176px,31dvh,264px)] sm:h-[clamp(180px,28dvh,228px)] w-full shrink-0 overflow-hidden",
 );
 
 export const READY_CODE_CLASSNAME =
-  "mt-1.5 select-all whitespace-nowrap font-mono text-[22px] sm:text-2xl font-bold uppercase leading-tight tracking-[0.08em] sm:tracking-[0.12em] text-[color:var(--app-label)]";
+  "select-all whitespace-nowrap font-mono text-[16px] sm:text-[18px] font-bold uppercase leading-tight tracking-[0.06em] sm:tracking-[0.08em] text-[color:var(--app-accent)]";
 
 export const READY_PANEL_CLASSNAME =
   "relative flex min-h-0 min-w-0 flex-col overflow-hidden";

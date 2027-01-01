@@ -13,12 +13,14 @@ import {
 import {
   ArrowLeft,
   Check,
+  CheckCircle2,
   ChevronRight,
   ContactsBookIcon,
   Copy,
   KeyRound,
   Loader2,
   Share2,
+  X,
 } from "@/components/icons";
 import { SaveLocationModal, type SaveLocationModalProps } from "./save-location-modal";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
@@ -613,6 +615,9 @@ function ReadyScreen({
   mapPoint,
   mapEmptyLabel,
   placeSaved = false,
+  savedPlaceLabel = null,
+  savedNoticeDismissed = false,
+  onDismissSavedNotice,
   invite,
   loading,
   error,
@@ -658,6 +663,9 @@ function ReadyScreen({
   /** What the map band says when there is no coordinate to draw. */
   mapEmptyLabel: string;
   placeSaved?: boolean;
+  savedPlaceLabel?: string | null;
+  savedNoticeDismissed?: boolean;
+  onDismissSavedNotice?: () => void;
   invite: OnboardingCircleInvite | null;
   loading: boolean;
   error: string | null;
@@ -698,6 +706,7 @@ function ReadyScreen({
   onSyncDifferentGoogleAccount?: () => void;
 }) {
   const formattedCode = invite ? formatCircleCode(invite.code) : "";
+  const showSavedBanner = placeSaved && !savedNoticeDismissed;
   const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
@@ -709,7 +718,7 @@ function ReadyScreen({
       className={READY_SURFACE_CLASSNAME}
       data-testid="one-location-onboarding-ready-surface"
     >
-      <header className="col-span-full shrink-0">
+      <header className="col-span-full -mx-4 shrink-0 border-b border-[color:var(--app-separator)]/70 px-4 pb-2.5 sm:-mx-[15px] sm:px-[15px]">
         <div className="flex min-h-11 items-center justify-between gap-2 sm:gap-3">
           <button type="button" onClick={onBack} disabled={leaving || completing || joinBusy || contactState.kind === "busy" || addingContactIds.length > 0} className={cn(SHELL_ICON_BUTTON_CLASSNAME, "!h-11 !w-11 shrink-0")} aria-label="Go back">
             <ArrowLeft className="h-5 w-5" aria-hidden />
@@ -727,68 +736,114 @@ function ReadyScreen({
         data-testid="one-location-onboarding-ready-panel"
       >
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-1">
-          <div className="relative shrink-0">
-            <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />
-            {placeSaved ? (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-[color:var(--app-primary-surface)]/95 px-2.5 py-1 text-[11px] font-semibold leading-4 text-[color:var(--app-success)] shadow-xs ring-1 ring-inset ring-black/[0.06] backdrop-blur-sm dark:ring-white/[0.1]"
+          <div
+            data-testid="onboarding-ready-map-card"
+            className={cn(
+              "shrink-0 overflow-hidden bg-[color:var(--app-primary-surface)] shadow-[0_1px_3px_rgba(15,23,42,0.05),0_0_0_1px_var(--app-separator)] dark:shadow-[0_0_0_1px_var(--app-separator)]",
+              COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+            )}
+          >
+            <OnboardingLiveMap
+              point={mapPoint}
+              emptyLabel={mapEmptyLabel}
+              showLocationBadges
+              className={cn(
+                READY_MAP_CLASSNAME,
+                showSavedBanner
+                  ? "rounded-t-[16px]"
+                  : COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+              )}
+            />
+            {showSavedBanner ? (
+              <div
+                data-testid="onboarding-saved-place-banner"
+                className="flex items-center gap-3 border-t border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 py-3"
               >
-                <Check className="h-3 w-3 shrink-0" strokeWidth={2.5} aria-hidden />
-                Place saved
-              </span>
+                <CheckCircle2
+                  className="h-5 w-5 shrink-0 text-[color:var(--app-label)]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <p
+                    data-location-type-role="row-title"
+                    className="font-semibold leading-5 text-[color:var(--app-label)]"
+                  >
+                    Location saved securely.
+                  </p>
+                  {savedPlaceLabel ? (
+                    <p
+                      data-location-type-role="row-description"
+                      className="truncate text-[color:var(--app-secondary-label)]"
+                    >
+                      {savedPlaceLabel}
+                    </p>
+                  ) : null}
+                </div>
+                {onDismissSavedNotice ? (
+                  <button
+                    type="button"
+                    onClick={onDismissSavedNotice}
+                    aria-label="Dismiss saved location notice"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)] transition-colors hover:bg-[color:var(--app-separator)] hover:text-[color:var(--app-label)]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          <div className="flex shrink-0 flex-col gap-1.5">
-            <p
-              data-location-type-role="section-heading"
-              className="px-1 text-[13px] font-semibold leading-[18px] text-[color:var(--app-secondary-label)]"
-            >
-              Ways to connect
-            </p>
-            <div
-              className={cn(
-                "shrink-0 overflow-hidden border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none",
-                COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
-              )}
-              data-testid="one-location-onboarding-invite-card"
-              data-one-ready-code
-            >
-              {loading ? (
-                <div data-location-type-role="row-description" className="flex min-h-[56px] items-center justify-center gap-2 px-4 py-3 text-sm text-[color:var(--app-secondary-label)]">
-                  <Loader2 className="h-4 w-4 animate-spin" /> Getting your code
-                </div>
-              ) : error ? (
-                <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-3.5 text-center">
-                  <p data-location-type-role="row-description" className="max-w-[280px] text-sm leading-5 text-[color:var(--app-secondary-label)]">
-                    {error}
-                  </p>
-                  <Button
-                    data-location-type-role="compact-action"
-                    type="button"
-                    variant="outline"
-                    size="action"
-                    onClick={onPrepareCode}
-                    disabled={leaving || completing}
-                    className="min-h-11 w-full rounded-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
-                  >
-                    Try again
-                  </Button>
-                </div>
-              ) : invite ? (
-                <div className="p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <p data-location-type-role="row-title" className="text-one-label font-medium text-[color:var(--app-secondary-label)]">
+          <div
+            className={cn(
+              "shrink-0 border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] dark:shadow-none",
+              COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+            )}
+            data-testid="one-location-onboarding-invite-card"
+            data-one-ready-code
+          >
+            {loading ? (
+              <div data-location-type-role="row-description" className="flex min-h-20 items-center justify-center gap-2 text-sm text-[color:var(--app-secondary-label)]">
+                <Loader2 className="h-5 w-5 animate-spin" /> Getting your code
+              </div>
+            ) : error ? (
+              <div className="flex min-h-20 flex-col items-center justify-center gap-3 text-center">
+                <p data-location-type-role="row-description" className="max-w-[280px] text-sm leading-5 text-[color:var(--app-secondary-label)]">
+                  {error}
+                </p>
+                <Button
+                  data-location-type-role="compact-action"
+                  type="button"
+                  size="action"
+                  onClick={onPrepareCode}
+                  disabled={leaving || completing}
+                  className="w-full rounded-full"
+                >
+                  Try again
+                </Button>
+              </div>
+            ) : invite ? (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5 text-left">
+                    <p data-location-type-role="row-title" className="font-semibold leading-5 text-[color:var(--app-label)]">
                       Your circle code
                     </p>
                     {/* Kept, shortened. The expiry changes what the person does with
                       the code, so it stays; "You can get a fresh one any time" is a
                       reassurance about a screen they have not reached yet. */}
-                    <p data-location-type-role="row-description" className="shrink-0 text-one-caption text-[color:var(--app-secondary-label)]">
+                    <p data-location-type-role="row-description" className="text-one-caption text-[color:var(--app-secondary-label)]">
                       Expires in 72 hours
                     </p>
                   </div>
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]" aria-hidden="true">
+                    <KeyRound className="h-4 w-4" />
+                  </span>
+                </div>
+                <div className="mt-3 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[color:var(--app-accent-tint)] px-3 py-2 text-center">
+                  <span className="shrink-0 text-[14px] font-semibold text-[color:var(--app-accent)]/80">
+                    Code:
+                  </span>
                   <p
                     data-location-type-exception="invitation-code"
                     className={READY_CODE_CLASSNAME}
@@ -799,84 +854,90 @@ function ReadyScreen({
                   >
                     {formattedCode}
                   </p>
-                  <div className="mt-3 grid grid-cols-2 items-center gap-2.5">
-                    <Button
-                      data-location-type-role="utility-action"
-                      type="button"
-                      variant="outline"
-                      size="action"
-                      onClick={onCopy}
-                      className="min-h-11 w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
-                    >
-                      {copied ? (
-                        <Check className="h-4 w-4" strokeWidth={2.5} />
-                      ) : (
-                        <Copy className="h-4 w-4" strokeWidth={2} />
-                      )}
-                      {copied ? "Copied" : "Copy"}
-                    </Button>
-
-                    <Button
-                      data-location-type-role="utility-action"
-                      type="button"
-                      variant="outline"
-                      size="action"
-                      onClick={onShare}
-                      className="min-h-11 w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
-                    >
-                      <Share2 className="h-4 w-4" strokeWidth={2} />
-                      Share
-                    </Button>
-                  </div>
                 </div>
-              ) : onPrepareCode ? (
-                <button
-                  type="button"
-                  aria-label="Get circle code"
-                  onClick={onPrepareCode}
-                  disabled={leaving || completing}
-                  className="flex min-h-[56px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)] disabled:opacity-50"
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]" aria-hidden="true">
+                <div className="mt-3 grid grid-cols-2 items-center gap-2.5">
+                  <Button
+                    data-location-type-role="utility-action"
+                    type="button"
+                    variant="outline"
+                    size="action"
+                    onClick={onCopy}
+                    className="min-h-11 w-full rounded-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
+                  >
+                    {copied ? (
+                      <Check className="h-4 w-4" strokeWidth={2.5} />
+                    ) : (
+                      <Copy className="h-4 w-4" strokeWidth={2} />
+                    )}
+                    {copied ? "Copied" : "Copy"}
+                  </Button>
+
+                  <Button
+                    data-location-type-role="utility-action"
+                    type="button"
+                    variant="outline"
+                    size="action"
+                    onClick={onShare}
+                    className="min-h-11 w-full rounded-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
+                  >
+                    <Share2 className="h-4 w-4" strokeWidth={2} />
+                    Share
+                  </Button>
+                </div>
+              </>
+            ) : onPrepareCode ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5 text-left">
+                    <p data-location-type-role="row-title" className="text-[14px] font-semibold leading-5 text-[color:var(--app-label)]">
+                      Invite people to your circle
+                    </p>
+                    <p data-location-type-role="row-description" className="text-[12px] leading-4 text-[color:var(--app-secondary-label)]">
+                      Creates a circle if you don&apos;t have one.
+                    </p>
+                  </div>
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]" aria-hidden="true">
                     <KeyRound className="h-4 w-4" />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span data-location-type-role="row-title" className="block text-[15px] font-semibold leading-5 text-[color:var(--app-label)]">
-                      Get circle code
-                    </span>
-                    <span data-location-type-role="row-description" className="mt-0.5 block text-[12px] leading-4 text-[color:var(--app-secondary-label)]">
-                      Creates a circle if you don&apos;t have one.
-                    </span>
-                  </span>
-                  <span aria-hidden="true" className="shrink-0 text-[13px] font-semibold text-[color:var(--app-accent)]">
-                    Get
-                  </span>
+                </div>
+                <button
+                  data-location-type-role="compact-action"
+                  type="button"
+                  onClick={onPrepareCode}
+                  disabled={leaving || completing}
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] px-4 font-semibold text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)]/80 active:opacity-90 disabled:opacity-50"
+                >
+                  Get circle code
                 </button>
-              ) : null}
+              </div>
+            ) : null}
+          </div>
 
-              {(loading || error || invite || onPrepareCode) && (joinEnabled || contactsAvailable) ? (
-                <div aria-hidden="true" className="mx-4 h-px bg-[color:var(--app-separator)]" />
-              ) : null}
-
-              {joinEnabled || contactsAvailable ? (
-                <div data-testid="onboarding-ready-actions-card">
-                  {joinEnabled ? (
-                    <div data-testid="onboarding-join-circle">
-                      <button
-                        type="button"
-                        onClick={() => onToggleDisclosure("join")}
-                        aria-expanded={activeDisclosure === "join"}
-                        aria-controls="onboarding-join-circle-panel"
-                        aria-haspopup="dialog"
-                        className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
-                        data-testid="onboarding-join-circle-toggle"
-                      >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
-                          <KeyRound className="h-4 w-4" aria-hidden />
-                        </span>
-                        <span data-location-type-role="utility-action" className="min-w-0 flex-1 break-words">Join a circle with a code</span>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                      </button>
+          {joinEnabled || contactsAvailable ? (
+            <div
+              data-testid="onboarding-ready-actions-card"
+              className={cn(
+                "shrink-0 overflow-hidden border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-[0_1px_3px_rgba(15,23,42,0.05)] dark:shadow-none",
+                COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+              )}
+            >
+              {joinEnabled ? (
+                <div data-testid="onboarding-join-circle">
+                  <button
+                    type="button"
+                    onClick={() => onToggleDisclosure("join")}
+                    aria-expanded={activeDisclosure === "join"}
+                    aria-controls="onboarding-join-circle-panel"
+                    aria-haspopup="dialog"
+                    className="flex min-h-[54px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
+                    data-testid="onboarding-join-circle-toggle"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                      <KeyRound className="h-4 w-4" aria-hidden />
+                    </span>
+                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 break-words">Join a circle with a code</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </button>
                       <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "join"} onClose={() => onCloseDisclosure("join")} title="Join a circle with a code" busy={joinBusy} centered>
                         <div
                           id="onboarding-join-circle-panel"
@@ -990,7 +1051,7 @@ function ReadyScreen({
                   ) : null}
 
                   {joinEnabled && contactsAvailable ? (
-                    <div aria-hidden="true" className="mx-4 h-px bg-[color:var(--app-separator)]" />
+                    <div aria-hidden="true" className="ml-[64px] mr-4 h-px bg-[color:var(--app-separator)]/70" />
                   ) : null}
 
                   {contactsAvailable ? (
@@ -1001,9 +1062,9 @@ function ReadyScreen({
                         aria-expanded={activeDisclosure === "contacts"}
                         aria-controls="onboarding-contacts-panel"
                         aria-haspopup="dialog"
-                        className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
+                        className="flex min-h-[54px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
                           <ContactsBookIcon className="h-4 w-4" aria-hidden />
                         </span>
                         <span data-location-type-role="utility-action" className="min-w-0 flex-1 break-words">Sync contacts</span>
@@ -1033,9 +1094,7 @@ function ReadyScreen({
                     </div>
                   ) : null}
                 </div>
-              ) : null}
-            </div>
-          </div>
+          ) : null}
         </div>
 
         {/* The SAME surface as the panel it sits inside, by token rather than
@@ -1186,6 +1245,8 @@ export function OneLocationOnboardingFlow({
 
   const [leaving, setLeaving] = useState(false);
   const [localPlaceSaved, setPlaceSaved] = useState(false);
+  const [savedPlaceLabel, setSavedPlaceLabel] = useState<string | null>(null);
+  const [savedNoticeDismissed, setSavedNoticeDismissed] = useState(false);
   const placeSaved = savedPlace || localPlaceSaved;
   const placeSaveInFlightRef = useRef(false);
   const [locationPreparing, setLocationPreparing] = useState(false);
@@ -1615,6 +1676,17 @@ export function OneLocationOnboardingFlow({
             try {
               const saved = await place.onSave(...args);
               if (saved !== true) return false;
+              const [category, label] = args;
+              const trimmedLabel = label.trim();
+              setSavedPlaceLabel(
+                trimmedLabel ||
+                  (category === "home"
+                    ? "Home"
+                    : category === "work"
+                      ? "Work"
+                      : "Saved place"),
+              );
+              setSavedNoticeDismissed(false);
               setPlaceSaved(true);
               setScreen("ready");
               return true;
@@ -1630,6 +1702,9 @@ export function OneLocationOnboardingFlow({
             mapPoint={finaleMapPoint}
             mapEmptyLabel="Turn on Location when you're ready."
             placeSaved={placeSaved}
+            savedPlaceLabel={savedPlaceLabel}
+            savedNoticeDismissed={savedNoticeDismissed}
+            onDismissSavedNotice={() => setSavedNoticeDismissed(true)}
             invite={circleInvite}
             loading={circleInviteLoading}
             error={circleInviteError}
