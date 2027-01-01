@@ -39,14 +39,21 @@ class ConversationTitle(BaseModel):
     def concise_complete_title(cls, value: str | None) -> str | None:
         if value is None:
             return None
+        if value != value.strip():
+            raise ValueError("Title must not have leading or trailing whitespace")
         words = value.split(" ")
-        simple_phrase = 3 <= len(words) <= 6 and all(
-            part.isascii() and part.isalpha()
-            for word in words
-            for part in word.translate(_WORD_SEPARATORS).split(" ")
-        )
-        if not simple_phrase or clean_title_input(value) != value:
-            raise ValueError("Title must be a plain phrase of three to six words")
+        if not 2 <= len(words) <= 6:
+            raise ValueError("Title must be a plain phrase of two to six words")
+        for index, word in enumerate(words):
+            if word == "&":
+                if index == 0 or index == len(words) - 1:
+                    raise ValueError("Title must be a plain phrase of two to six words")
+                continue
+            parts = word.translate(_WORD_SEPARATORS).split(" ")
+            if not parts or not all(part.isascii() and part.isalnum() for part in parts):
+                raise ValueError("Title must be a plain phrase of two to six words")
+        if clean_title_input(value) != value:
+            raise ValueError("Title must not contain private identifiers or secrets")
         return value
 
 
@@ -68,10 +75,15 @@ def clean_title_input(text: str) -> str:
 
 def title_copies_owner(title: str, user_lines: list[str]) -> bool:
     def words(value: str) -> str:
-        folded = "".join(letter if "a" <= letter <= "z" else " " for letter in value.casefold())
+        folded = "".join(
+            ch if ("a" <= ch <= "z" or "0" <= ch <= "9") else " " for ch in value.casefold()
+        )
         return " ".join(folded.split())
 
-    normalized = f" {words(title)} "
+    title_words = words(title)
+    if not title_words:
+        return False
+    normalized = f" {title_words} "
     return any(normalized in f" {words(line)} " for line in user_lines)
 
 

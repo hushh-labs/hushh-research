@@ -36,9 +36,10 @@ from hushh_mcp.services.chat_key import current_request_chat_key
 from hushh_mcp.services.pod_subject_work import ends_on_revoke
 
 logger = logging.getLogger(__name__)
-_JOB_TIMEOUT = 10.0
-_MODEL_TIMEOUT = 6.0
+_JOB_TIMEOUT = 18.0
+_MODEL_TIMEOUT = 12.0
 _MAX_JOBS = 4
+_WRITE_CAS_ATTEMPTS = 3
 _OWNER_WINDOW_SECONDS = 60
 _OWNER_WINDOW_LIMIT = 12
 _TITLE_ACTIVITIES = READ_TOOLS.keys() | MESSAGE_READ_TOOLS | OUTSIDE_TEXT_TOOLS
@@ -52,6 +53,63 @@ class TitleContext:
     turns: list[dict[str, str]]
     source_ids: tuple[str, ...]
     backfilled: bool
+
+
+def _turn_has_completed_reply(events: list[Any]) -> bool:
+    """True when the turn produced a completed answer, proposal, or review card."""
+    if any(successful_answer_completion(event, events) for event in events):
+        return True
+    for event in events:
+        if (
+            getattr(event, "author", None) == "user"
+            or getattr(event, "partial", False)
+            or getattr(event, "interrupted", False)
+            or getattr(event, "error_code", None)
+        ):
+            continue
+        is_final = getattr(event, "is_final_response", None)
+        if not (callable(is_final) and is_final()):
+            continue
+        if getattr(event, "long_running_tool_ids", None):
+            return True
+        actions = getattr(event, "actions", None)
+        if getattr(actions, "skip_summarization", False) and (
+            hasattr(event, "get_function_responses") and event.get_function_responses()
+        ):
+            return True
+    return False
+
+
+def _last_visible_assistant_event(events: list[Any]) -> tuple[Any, str] | None:
+    """Return the last visible model text event in a completed turn."""
+    for event in reversed(events):
+        if (
+            getattr(event, "author", None) == "user"
+            or getattr(event, "partial", False)
+            or getattr(event, "interrupted", False)
+            or getattr(event, "error_code", None)
+        ):
+            continue
+        if getattr(getattr(event, "content", None), "role", None) != "model":
+            continue
+        text = public_text(event)
+        if text:
+            return event, text
+    return None
+
+
+def _sources_still_valid(visible: Session, attempt: TitleContext) -> bool:
+    """Verify every event used to derive the title is still visible and unredacted."""
+    if not attempt.source_ids:
+        return False
+    tagged, _ = redaction_for_history(visible.state)
+    hidden = hidden_continuation_invocations(visible.state)
+    live_ids = {
+        event.id
+        for event in visible.events
+        if event.id and event.invocation_id not in tagged and event.invocation_id not in hidden
+    }
+    return all(source_id in live_ids for source_id in attempt.source_ids)
 
 
 def title_context(
@@ -75,7 +133,7 @@ def title_context(
     if not newest or (run_id is not None and newest != f"run:{run_id}"):
         return None
     newest_events = invocations[newest]
-    if not any(successful_answer_completion(event, newest_events) for event in newest_events):
+    if not _turn_has_completed_reply(newest_events):
         return None
     if any(
         event.invocation_id in tagged or event.invocation_id in hidden for event in newest_events
@@ -112,7 +170,7 @@ def title_context(
         if any(event.invocation_id in tagged for event in events):
             allow_replies = False
             continue
-        if not any(successful_answer_completion(event, events) for event in events):
+        if not _turn_has_completed_reply(events):
             continue
         owner_text = clean_title_input(public_text(users[0]))[:640]
         if not owner_text.strip():
@@ -135,11 +193,14 @@ def title_context(
         # turn has external context, use only owner text and catalog activities.
         allow_replies = allow_replies and not (tools - _PRESENTATION_ONLY)
         if allow_replies:
-            for event in reversed(events):
-                if event.author != "user" and successful_answer_completion(event, events):
-                    turn["assistant"] = clean_title_input(public_text(event))[:420]
-                    source_ids.append(event.id)
-                    break
+            reply_hit = _last_visible_assistant_event(events)
+            if reply_hit is not None:
+                reply_event, reply_text = reply_hit
+                cleaned_reply = clean_title_input(reply_text)[:420]
+                if cleaned_reply.strip():
+                    turn["assistant"] = cleaned_reply
+                    if reply_event.id:
+                        source_ids.append(reply_event.id)
         selected = invocation
     if not selected or (selected != newest and not backfilled):
         return None
@@ -266,23 +327,24 @@ async def evaluate_title(owner: Any, thread_id: str, *, run_id: str | None, mode
     ):
         return
 
-    await owner.require_access()
-    latest = await read()
-    if (
-        latest is None
-        or latest.state.get(TITLE_ATTEMPTS) != claim
-        or await context(latest, allow_backfill) != attempt
-    ):
-        return
-    fence = await current_deletion_fence(owner.owner, hushh_id=owner.hushh_id, log=owner.log)
-    if fence is not None and (fence.unreadable or fence.matches_text(title)):
-        return
-    if await owner.sessions.write_automatic_title(
-        latest,
-        attempt={**claim, "active": None, "source_ids": list(attempt.source_ids)},
-        title=title,
-    ):
-        notify_conversation_title_changed(owner.owner, thread_id)
+    for _cas_attempt in range(_WRITE_CAS_ATTEMPTS):
+        await owner.require_access()
+        latest = await read()
+        if latest is None or latest.state.get(TITLE_ATTEMPTS) != claim:
+            return
+        [visible_latest] = await readable_sessions(owner.log, owner.owner, [latest])
+        if not _sources_still_valid(visible_latest, attempt):
+            return
+        fence = await current_deletion_fence(owner.owner, hushh_id=owner.hushh_id, log=owner.log)
+        if fence is not None and (fence.unreadable or fence.matches_text(title)):
+            return
+        if await owner.sessions.write_automatic_title(
+            latest,
+            attempt={**claim, "active": None, "source_ids": list(attempt.source_ids)},
+            title=title,
+        ):
+            notify_conversation_title_changed(owner.owner, thread_id)
+            return
 
 
 def schedule_title(owner: Any, thread_id: str, *, run_id: str | None, model: Any) -> None:

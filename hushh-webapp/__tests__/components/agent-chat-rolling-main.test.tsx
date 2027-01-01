@@ -205,16 +205,120 @@ it("routes a Feed update to Main once, without replacing the existing transcript
   expect(hasRetainedNewChat("owner")).toBe(false);
 });
 
-it("returns to Main after leaving a manually selected secondary thread", async () => {
+it("keeps a manually selected secondary thread active across route navigation and retained tab switches", async () => {
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
   const view = render(workspace());
   await screen.findByText("Saved answer from main");
   fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Side chat/ }));
   await screen.findByText("Saved answer from side");
+  expect(selectedInAppChat("owner")).toBe("side");
+
+  // Retained bottom-tab round trip must stay on the active side chat, not reset to Main.
+  path.mockReturnValue("/one/feed");
+  view.rerender(workspace());
+  path.mockReturnValue("/");
+  view.rerender(workspace());
+  await screen.findByText("Saved answer from side");
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+  expect(selectedInAppChat("owner")).toBe("side");
+
+  // Navigating to a non-retained route (unmount + remount) must also restore the active side chat.
   view.unmount();
   render(workspace());
-  expect(screen.getByText("Saved answer from main")).toBeVisible();
-  expect(screen.queryByText("Saved answer from side")).toBeNull();
+  await screen.findByText("Saved answer from side");
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+});
+
+it("keeps a newly messaged side chat active across tab switches and retains its saved title", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  let createdId = "";
+  let createdTitle = "New chat";
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (route, init) => {
+    if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (route !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    createdId = threadId;
+    createdTitle = "Austin Weekend Plan";
+    const answer = JSON.stringify({
+      id: "evt-side-1",
+      author: "one",
+      partial: false,
+      content: { parts: [{ text: "Here is your Austin weekend plan." }] },
+    });
+    return new Response(
+      `event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\ndata: ${answer}\n\nevent: done\ndata: {}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  });
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({
+      conversations: [
+        ...(createdId
+          ? [{
+              id: createdId,
+              is_main_chat: false,
+              title: createdTitle,
+              status: "active",
+              message_count: 2,
+            }]
+          : []),
+        side,
+        main,
+      ],
+    }),
+  );
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) =>
+    conversationId === createdId
+      ? Response.json({
+          conversation_id: createdId,
+          messages: [
+            { id: "u1", role: "user", status: "complete", conversation_id: createdId, content: "Plan my Austin trip" },
+            { id: "a1", role: "assistant", status: "complete", conversation_id: createdId, content: "Here is your Austin weekend plan." },
+          ],
+        })
+      : transcript(conversationId),
+  );
+  try {
+    const view = render(workspace());
+    await screen.findByText("Saved answer from main");
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+    await waitFor(() => expect(hasRetainedNewChat("owner")).toBe(true));
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), {
+      target: { value: "Plan my Austin trip" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Here is your Austin weekend plan.");
+    await waitFor(() => expect(createdId).not.toBe(""));
+    expect(selectedInAppChat("owner")).toBe(createdId);
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-chat-header-status")).toHaveTextContent("Austin Weekend Plan"),
+    );
+
+    // Switch bottom tabs and come back: must stay on the newly messaged side chat with its saved title.
+    path.mockReturnValue("/connect");
+    view.rerender(workspace());
+    path.mockReturnValue("/");
+    view.rerender(workspace());
+    await screen.findByText("Here is your Austin weekend plan.");
+    expect(screen.queryByText("Saved answer from main")).toBeNull();
+    expect(screen.getByTestId("agent-chat-header-status")).toHaveTextContent("Austin Weekend Plan");
+
+    // Full remount (non-retained navigation) must also reopen that side chat with its saved title.
+    view.unmount();
+    render(workspace());
+    await screen.findByText("Here is your Austin weekend plan.");
+    expect(screen.queryByText("Saved answer from main")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-chat-header-status")).toHaveTextContent("Austin Weekend Plan"),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    clearActiveAgentTurnSession("owner");
+  }
 });
 
 it("brings an unsent email back when the page loads, for the open chat only", async () => {

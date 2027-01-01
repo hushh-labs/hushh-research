@@ -27,6 +27,7 @@ import {
   hydrateAgentChatHistoryFromEncryptedCache,
   loadAgentChatConversationHistory,
   loadOlderAgentChatConversationHistory,
+  patchAgentChatHistoryConversation,
   peekAgentChatConversationMessages,
   peekAgentChatHistoryCache,
   pendingAgentChatHistoryWarmup,
@@ -726,5 +727,97 @@ describe("agent chat history memory cache", () => {
       vaultKey: realVaultKey,
     });
     expect(reloaded?.totalFocusedCount).toBe(25);
+  });
+
+  it("never reverts a saved non-placeholder title back to New chat across upserts, stale list refreshes, or reloads", async () => {
+    await deleteEncryptedOwnerUiRecords();
+    const realVaultKey = "d4".repeat(32);
+    const userId = "user-title-persistence";
+    const sideRow = {
+      id: "side-chat-1",
+      is_main_chat: false,
+      title: "New chat",
+      status: "active",
+      message_count: 2,
+      created_at: "2026-12-28T00:00:00Z",
+      updated_at: "2026-12-28T00:00:00Z",
+      last_message_at: "2026-12-28T00:00:00Z",
+    };
+
+    mocks.list.mockResolvedValueOnce([sideRow]);
+    await warmAgentChatHistoryCache({
+      userId,
+      vaultOwnerToken: "token",
+      vaultKey: realVaultKey,
+    });
+
+    // Start a list refresh that will resolve late with stale "New chat".
+    let resolveStaleList!: (rows: (typeof sideRow)[]) => void;
+    mocks.list.mockImplementationOnce(
+      () => new Promise<(typeof sideRow)[]>((resolve) => { resolveStaleList = resolve; }),
+    );
+    const staleRefresh = warmAgentChatHistoryCache({
+      userId,
+      vaultOwnerToken: "token",
+      vaultKey: realVaultKey,
+      force: true,
+    });
+
+    // While the stale list refresh is in flight, a real title lands.
+    patchAgentChatHistoryConversation({
+      userId,
+      conversation: {
+        ...sideRow,
+        title: "Austin Weekend Itinerary",
+        title_revision: "rev-1",
+        undoable: true,
+      },
+      vaultKey: realVaultKey,
+    });
+    expect(peekAgentChatHistoryCache(userId)?.conversations[0]?.title).toBe(
+      "Austin Weekend Itinerary",
+    );
+
+    // The in-flight stale list refresh resolves with "New chat" and must NOT revert the title.
+    resolveStaleList([sideRow]);
+    const refreshed = await staleRefresh;
+    expect(refreshed.conversations[0]?.title).toBe("Austin Weekend Itinerary");
+    expect(refreshed.conversations[0]?.title_revision).toBe("rev-1");
+
+    // Subsequent upserts without a title or with placeholder "New chat" must keep the saved title.
+    upsertAgentChatHistoryConversation({
+      userId,
+      conversationId: sideRow.id,
+      messages,
+      title: "New chat",
+      isMainChat: false,
+      vaultKey: realVaultKey,
+    });
+    expect(peekAgentChatHistoryCache(userId)?.conversations[0]?.title).toBe(
+      "Austin Weekend Itinerary",
+    );
+
+    // Reload from encrypted storage preserves the real title.
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(userId);
+    const reloaded = await hydrateAgentChatHistoryFromEncryptedCache({
+      userId,
+      vaultKey: realVaultKey,
+    });
+    expect(reloaded?.conversations[0]?.title).toBe("Austin Weekend Itinerary");
+
+    // Explicit owner undo may intentionally restore "New chat".
+    patchAgentChatHistoryConversation({
+      userId,
+      conversation: {
+        ...sideRow,
+        title: "New chat",
+        title_revision: null,
+        undoable: false,
+      },
+      vaultKey: realVaultKey,
+      allowPlaceholderTitle: true,
+    });
+    expect(peekAgentChatHistoryCache(userId)?.conversations[0]?.title).toBe("New chat");
   });
 });

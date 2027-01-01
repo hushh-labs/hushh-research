@@ -32,6 +32,12 @@ const CONVERSATION_LIMIT = 20;
 const MESSAGE_LIMIT = 30;
 const PERSISTED_MESSAGE_CAP = MESSAGE_LIMIT * 2;
 const CHAT_HISTORY_IDB_NAMESPACE = "chat-history:v1";
+const PLACEHOLDER_CHAT_TITLE = "new chat";
+
+function isPlaceholderChatTitle(title: string | null | undefined): boolean {
+  const normalized = typeof title === "string" ? title.trim().toLowerCase() : "";
+  return !normalized || normalized === PLACEHOLDER_CHAT_TITLE;
+}
 
 type ConversationPaginationState = {
   hasMore: boolean;
@@ -83,7 +89,12 @@ const warmupsByUser = new Map<string, HistoryWarmup>();
 const hydrationsByUser = new Map<string, Promise<AgentChatHistorySnapshot | null>>();
 const historyLoadsByKey = new Map<string, Promise<AgentChatMessage[]>>();
 const generationByUser = new Map<string, number>();
+const titleMutationVersionByUser = new Map<string, number>();
 let globalGeneration = 0;
+
+function bumpTitleMutationVersion(userId: string): void {
+  titleMutationVersionByUser.set(userId, (titleMutationVersionByUser.get(userId) || 0) + 1);
+}
 
 if (typeof window !== "undefined") {
   window.addEventListener(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, (event) => {
@@ -323,11 +334,19 @@ export function upsertAgentChatHistoryConversation(input: {
   const safeMessages = Array.isArray(input.messages) ? input.messages : [];
   const normalizedInputTitle =
     typeof input.title === "string" ? input.title.trim() : "";
+  const resolvedTitle =
+    normalizedInputTitle &&
+    (!isPlaceholderChatTitle(normalizedInputTitle) || isPlaceholderChatTitle(prior?.title))
+      ? normalizedInputTitle
+      : prior?.title?.trim() || normalizedInputTitle || "New chat";
+  if (!isPlaceholderChatTitle(resolvedTitle) && resolvedTitle !== prior?.title) {
+    bumpTitleMutationVersion(input.userId);
+  }
   const updated: AgentChatConversation = {
     ...prior,
     is_main_chat: prior ? prior.is_main_chat : input.isMainChat,
     id: input.conversationId,
-    title: normalizedInputTitle || prior?.title || "New chat",
+    title: resolvedTitle,
     status: prior?.status || "active",
     model: prior?.model ?? null,
     message_count: safeMessages.length,
@@ -366,6 +385,47 @@ export function upsertAgentChatHistoryConversation(input: {
   });
 }
 
+export function patchAgentChatHistoryConversation(input: {
+  userId: string;
+  conversation: AgentChatConversation;
+  vaultKey?: string;
+  /** Explicit owner undo or server-confirmed reset may intentionally restore "New chat". */
+  allowPlaceholderTitle?: boolean;
+}): void {
+  const existing = entriesByUser.get(input.userId);
+  if (!existing) return;
+  const targetId = input.conversation.id;
+  if (!targetId) return;
+  const index = existing.conversations.findIndex((item) => item.id === targetId);
+  if (index < 0) return;
+  const prior = existing.conversations[index]!;
+  const incomingTitle =
+    typeof input.conversation.title === "string" ? input.conversation.title.trim() : "";
+  const resolvedTitle =
+    input.allowPlaceholderTitle
+      ? incomingTitle || "New chat"
+      : incomingTitle &&
+          (!isPlaceholderChatTitle(incomingTitle) || isPlaceholderChatTitle(prior.title))
+        ? incomingTitle
+        : prior.title?.trim() || incomingTitle || "New chat";
+  if (!isPlaceholderChatTitle(resolvedTitle)) {
+    bumpTitleMutationVersion(input.userId);
+  }
+  const merged: AgentChatConversation = {
+    ...prior,
+    ...input.conversation,
+    title: resolvedTitle,
+  };
+  const nextConversations = [...existing.conversations];
+  nextConversations[index] = merged;
+  const nextEntry: AgentChatHistoryCacheEntry = {
+    ...existing,
+    conversations: nextConversations,
+  };
+  entriesByUser.set(input.userId, nextEntry);
+  persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry);
+}
+
 /** Presentation liveness only; cached history never grants request authority. */
 export function isAgentChatHistorySnapshotCurrent(userId: string, value: AgentChatHistorySnapshot): boolean {
   return value.ownerId === userId && value.cacheGeneration === generationFor(userId);
@@ -378,6 +438,7 @@ export function clearAgentChatHistoryCache(
   const includeDevice = options?.includeDevice !== false;
   if (userId) {
     generationByUser.set(userId, (generationByUser.get(userId) || 0) + 1);
+    titleMutationVersionByUser.delete(userId);
     entriesByUser.delete(userId);
     warmupsByUser.delete(userId);
     hydrationsByUser.delete(userId);
@@ -390,6 +451,7 @@ export function clearAgentChatHistoryCache(
     return;
   }
   globalGeneration += 1;
+  titleMutationVersionByUser.clear();
   entriesByUser.clear();
   warmupsByUser.clear();
   hydrationsByUser.clear();
@@ -470,7 +532,9 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
       }
       dispatched = true;
       let conversations: AgentChatConversationList;
+      let fetchTitleMutationVersion = titleMutationVersionByUser.get(input.userId) || 0;
       for (;;) {
+        fetchTitleMutationVersion = titleMutationVersionByUser.get(input.userId) || 0;
         try {
           conversations = await listAgentChatConversations({
             userId: input.userId,
@@ -489,15 +553,40 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
         pending = undefined;
       }
       const previous = entriesByUser.get(input.userId);
+      const currentTitleMutationVersion = titleMutationVersionByUser.get(input.userId) || 0;
+      const mergedConversations =
+        previous && currentTitleMutationVersion > fetchTitleMutationVersion
+          ? (() => {
+              const priorById = new Map(previous.conversations.map((item) => [item.id, item]));
+              return conversations.map((row) => {
+                const prior = priorById.get(row.id);
+                if (
+                  prior &&
+                  isPlaceholderChatTitle(row.title) &&
+                  !isPlaceholderChatTitle(prior.title)
+                ) {
+                  return {
+                    ...row,
+                    title: prior.title,
+                    ...(prior.title_revision !== undefined
+                      ? { title_revision: prior.title_revision }
+                      : {}),
+                    ...(prior.undoable !== undefined ? { undoable: prior.undoable } : {}),
+                  };
+                }
+                return row;
+              });
+            })()
+          : conversations;
       const messagesByConversation = new Map(previous?.messagesByConversation || []);
-      const validIds = new Set(conversations.map((conversation) => conversation.id));
+      const validIds = new Set(mergedConversations.map((conversation) => conversation.id));
       for (const conversationId of messagesByConversation.keys()) {
         if (!validIds.has(conversationId)) messagesByConversation.delete(conversationId);
       }
 
       const fetchedFocusedCount = conversations._countMeta?.focusedCount;
       const next: AgentChatHistoryCacheEntry = {
-        conversations,
+        conversations: mergedConversations,
         ...(typeof fetchedFocusedCount === "number"
           ? { totalFocusedCount: fetchedFocusedCount }
           : {}),

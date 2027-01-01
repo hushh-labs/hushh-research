@@ -579,3 +579,209 @@ async def test_owner_title_budget_survives_replicas_and_rejects_other_key(tmp_pa
 
         with pytest.raises(ChatKeyUnavailableError):
             await pod_chat_titles._take_budget(replica("other"))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Email Summary",
+        "Portfolio Review",
+        "Q4 Tax Planning",
+        "2026 Budget Plan",
+        "Top 5 Priorities",
+        "Travel & Dining",
+    ],
+)
+def test_accepts_two_word_alphanumeric_and_ampersand_titles(title):
+    parsed = titles.ConversationTitle(ref="c0", title=title)
+    assert parsed.title == title
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Singleword",
+        "& Leading Ampersand",
+        "Trailing Ampersand &",
+        " Leading Space",
+        "Trailing Space ",
+        "Email sample@example.test",
+    ],
+)
+def test_rejects_single_word_dangling_symbols_whitespace_and_pii_titles(title):
+    with pytest.raises(ValidationError):
+        titles.ConversationTitle(ref="c0", title=title)
+
+
+def test_title_copies_owner_distinguishes_alphanumeric_tokens():
+    assert titles.title_copies_owner("Q4 Tax Planning", ["Help me with Q4 tax planning"]) is True
+    assert titles.title_copies_owner("Q4 Tax Planning", ["Help me with Q3 tax planning"]) is False
+
+
+def test_sidecar_closing_turn_preserves_visible_assistant_reply_text():
+    from google.adk.events import EventActions
+
+    from hushh_mcp.one_adk.follow_up_suggestions import FOLLOW_UP_TOOL_NAME
+    from hushh_mcp.one_adk.pod_chat_titles import title_context
+
+    opener = Event(
+        id="msg-user-1",
+        author="user",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        content=types.Content(role="user", parts=[types.Part(text="Plan my weekend in Austin")]),
+    )
+    model_answer = Event(
+        id="msg-model-1",
+        author="one",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(text="Here is a three day itinerary covering downtown and Zilker Park."),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call-followups",
+                        name=FOLLOW_UP_TOOL_NAME,
+                        args={"suggestions": ["Add restaurants"]},
+                    )
+                ),
+            ],
+        ),
+    )
+    sidecar_done = Event(
+        id="msg-sidecar-1",
+        author="one",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        actions=EventActions(skip_summarization=True),
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-followups",
+                        name=FOLLOW_UP_TOOL_NAME,
+                        response={"status": "shown"},
+                    )
+                )
+            ],
+        ),
+    )
+    attempt = title_context(
+        session().model_copy(update={"events": [opener, model_answer, sidecar_done]}),
+        run_id="run-1",
+    )
+    assert attempt is not None
+    assert attempt.turns == [
+        {
+            "owner": "Plan my weekend in Austin",
+            "assistant": "Here is a three day itinerary covering downtown and Zilker Park.",
+        }
+    ]
+    assert "msg-model-1" in attempt.source_ids
+
+
+def test_skip_summarization_proposal_turn_is_eligible_for_turn_one_title():
+    from google.adk.events import EventActions
+
+    from hushh_mcp.one_adk.pod_chat_titles import title_context
+
+    opener = Event(
+        id="msg-user-1",
+        author="user",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        content=types.Content(
+            role="user", parts=[types.Part(text="Share my live location with Alex")]
+        ),
+    )
+    tool_call = Event(
+        id="msg-call-1",
+        author="one",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call-loc",
+                        name="propose_location_action",
+                        args={"action": "share_live"},
+                    )
+                )
+            ],
+        ),
+    )
+    tool_response = Event(
+        id="msg-resp-1",
+        author="one",
+        invocation_id="turn-1",
+        custom_metadata={"runId": "run-1"},
+        actions=EventActions(skip_summarization=True),
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-loc",
+                        name="propose_location_action",
+                        response={"status": "proposal_ready"},
+                    )
+                )
+            ],
+        ),
+    )
+    attempt = title_context(
+        session().model_copy(update={"events": [opener, tool_call, tool_response]}),
+        run_id="run-1",
+    )
+    assert attempt is not None
+    assert attempt.turns == [{"owner": "Share my live location with Alex"}]
+
+
+@pytest.mark.asyncio
+async def test_turn_one_title_commits_even_when_turn_two_starts_mid_generation(
+    pod_title_store, monkeypatch
+):
+    from hushh_mcp.one_adk import pod_chat_titles, pod_chat_transport
+    from hushh_mcp.one_adk.history_descriptors import _session_title
+
+    owner, reopen = pod_title_store
+    await _append_turn(owner.sessions, 1, "Plan my weekend in Austin", "Here is a weekend plan.")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    notified = Mock()
+    monkeypatch.setattr(pod_chat_transport, "notify_conversation_title_changed", notified)
+
+    async def slow_title(**_kwargs):
+        started.set()
+        await release.wait()
+        return _model_title("Austin Weekend Itinerary")
+
+    monkeypatch.setattr(pod_chat_titles, "generate_titles", AsyncMock(side_effect=slow_title))
+    task = asyncio.create_task(
+        pod_chat_titles.evaluate_title(owner, "chat", run_id="run-1", model="owner-model")
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        # Owner sends a second message before turn 1's title call finishes.
+        second_user = Event(
+            id="message-2-user",
+            author="user",
+            invocation_id="turn-2",
+            custom_metadata={"runId": "run-2"},
+            content=types.Content(role="user", parts=[types.Part(text="Add brunch spots too")]),
+        )
+        chat = await _saved_chat(reopen())
+        await reopen().append_event(chat, second_user)
+    finally:
+        release.set()
+        await task
+
+    reloaded = await _saved_chat(reopen())
+    assert _session_title(reloaded) == "Austin Weekend Itinerary"
+    assert any(event.id == "message-2-user" for event in reloaded.events)
+    notified.assert_called_once_with("owner", "chat")
