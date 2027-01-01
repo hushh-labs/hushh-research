@@ -74,8 +74,32 @@ function inviteLabel(rawUrl: string, label: string): string {
   }
 }
 
+/**
+ * Show the actual public location URL through `/view/<name>/...` while keeping
+ * the secret bearer token hidden. Copy, Share, and `href` still receive the
+ * full canonical URL.
+ */
 export function formatPublicInviteDisplayUrl(rawUrl: string): string {
-  return inviteLabel(rawUrl, "Live location");
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  const canonical = canonicalPublicInvitePath(trimmed);
+  const viewMatch = canonical.match(
+    /^(https?:\/\/[^?#]+\/view\/|\/one\/location\/view\/)([^/?#]+)(\/.*)?$/i,
+  );
+  if (viewMatch) {
+    const prefix = viewMatch[1]!;
+    const segment = viewMatch[2]!;
+    const trailingPath = viewMatch[3] ?? "";
+    const dotIndex = segment.indexOf(".");
+    if (dotIndex > 0) {
+      return `${prefix}${segment.slice(0, dotIndex)}/...`;
+    }
+    if (trailingPath) {
+      return `${prefix}${segment}/...`;
+    }
+    return `${prefix}...`;
+  }
+  return inviteLabel(canonical, "Live location");
 }
 
 export function formatCircleInviteDisplayUrl(rawUrl: string): string {

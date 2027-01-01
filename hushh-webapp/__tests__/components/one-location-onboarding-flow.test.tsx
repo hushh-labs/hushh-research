@@ -127,25 +127,28 @@ describe("OneLocationOnboardingFlow introduction", () => {
       );
     }
 
-    it("renders a purposeful pre-permission showcase without prompting GPS on mount, then updates address status after failure", async () => {
+    it("auto-requests location once on entry and keeps manual address entry accessible when the silent auto probe returns false", async () => {
       const onPrepareLocation = vi.fn().mockResolvedValue(false);
       render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
 
-      expect(onPrepareLocation).not.toHaveBeenCalled();
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "auto"));
       const hero = screen.getByTestId("onboarding-place-prepermission-hero");
-      expect(within(hero).getByText("Ready to find your spot")).toBeTruthy();
-      expect(within(hero).getByText("Allow location access to find your place.")).toBeTruthy();
-      expect(within(hero).getByText("Used to find and save this place")).toBeTruthy();
-      expect(screen.getByText("Not set yet")).toBeTruthy();
+      expect(within(hero).getByText("Ready to pin your place")).toBeTruthy();
+      expect(within(hero).getByText("Allow location access to detect your address automatically.")).toBeTruthy();
+      expect(screen.queryByText("Save places like home and work. Then you can share your location and check in with one tap.")).toBeNull();
+      expect(screen.queryByText("Used only to find and save this place in your vault.")).toBeNull();
+      expect(screen.getByRole("button", { name: "Enter address manually" })).toBeEnabled();
+      expect(screen.queryByText("Not set yet")).toBeNull();
       expect(screen.queryByText("Not found yet")).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(2, "retry"));
       await screen.findByText(/Couldn't find your location/);
-      expect(screen.getByText("Not found yet")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Retry location capture" })).toBeEnabled();
     });
 
     it.each([false, "rejects"] as const)(
-      "requests location on a tap and offers a retry after failure (%s)",
+      "auto-requests once on mount and offers a retry after manual failure (%s)",
       async (outcome) => {
         const onPrepareLocation =
           outcome === "rejects"
@@ -153,11 +156,12 @@ describe("OneLocationOnboardingFlow introduction", () => {
             : vi.fn().mockResolvedValue(outcome);
         const props = createProps({ onPrepareLocation });
         render(<ControlledFlow {...props} />);
+        await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "auto"));
         fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
         await screen.findByText(/Couldn't find your location/);
-        expect(onPrepareLocation).toHaveBeenCalledTimes(1);
+        expect(onPrepareLocation).toHaveBeenCalledTimes(2);
         fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
-        await waitFor(() => expect(onPrepareLocation).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(onPrepareLocation).toHaveBeenCalledTimes(3));
         await screen.findByText(/Couldn't find your location/);
         expect(screen.queryByTestId("one-location-onboarding-ready")).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
@@ -167,14 +171,12 @@ describe("OneLocationOnboardingFlow introduction", () => {
       },
     );
 
-    it("waits for a real user tap before showing the blocked-browser recovery card on web, without a duplicate Check again button", async () => {
+    it("surfaces the blocked-browser recovery card when auto-ask is denied without a duplicate Check again button", async () => {
       const deniedError = Object.assign(new Error("User denied Geolocation"), { code: 1 });
       const onPrepareLocation = vi.fn().mockRejectedValue(deniedError);
       render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
 
-      expect(screen.queryByTestId("location-permission-recovery")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
-      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "retry"));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "auto"));
       expect(await screen.findByTestId("location-permission-recovery")).toBeInTheDocument();
       // Onboarding already provides the primary Retry location capture button, so no duplicate Check again CTA.
       expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
@@ -187,9 +189,9 @@ describe("OneLocationOnboardingFlow introduction", () => {
       );
     });
 
-    it("retries an explicit capture and saves a manually entered address when the map is offline", async () => {
+    it("retries an explicit capture after auto-ask misses and saves a manually entered address when the map is offline", async () => {
       const onSave = vi.fn().mockResolvedValue(true);
-      const capture = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      const capture = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
       const recaptured = { latitude: 20, longitude: 73 };
       const onPick = vi.fn();
       function OfflineSetup() {
@@ -204,12 +206,13 @@ describe("OneLocationOnboardingFlow introduction", () => {
         })} />;
       }
       render(<OfflineSetup />);
+      await waitFor(() => expect(capture).toHaveBeenNthCalledWith(1, "auto"));
       fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       await screen.findByText(/Couldn't find your location/);
-      expect(capture).toHaveBeenNthCalledWith(1, "retry");
+      expect(capture).toHaveBeenNthCalledWith(2, "retry");
       expect(screen.queryByRole("button", { name: "Save & continue" })).toBeNull();
       fireEvent.click(await screen.findByRole("button", { name: "Retry location capture" }));
-      await waitFor(() => expect(capture).toHaveBeenNthCalledWith(2, "retry"));
+      await waitFor(() => expect(capture).toHaveBeenNthCalledWith(3, "retry"));
       await screen.findByText(/Map preview unavailable/);
       expect(onPick).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Edit address details" }));
@@ -221,7 +224,7 @@ describe("OneLocationOnboardingFlow introduction", () => {
       expect(screen.getByTestId("one-location-onboarding-ready")).toBeTruthy();
     });
 
-    it("coalesces location acquisition and consumes Back while it settles", async () => {
+    it("coalesces auto location acquisition and consumes Back while it settles", async () => {
       const routeId = "/one/location";
       let resolveLocation!: (ready: boolean) => void;
       const onPrepareLocation = vi.fn(() => new Promise<boolean>((resolve) => {
@@ -232,9 +235,9 @@ describe("OneLocationOnboardingFlow introduction", () => {
           {...createProps({ onPrepareLocation })}
         />,
       );
-      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       expect(await screen.findByRole("button", { name: /Finding location/ })).toBeDisabled();
       expect(onPrepareLocation).toHaveBeenCalledTimes(1);
+      expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "auto");
       expect(screen.getByRole("button", { name: "Set up later" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
       act(() => {
@@ -247,28 +250,25 @@ describe("OneLocationOnboardingFlow introduction", () => {
       expect(onPrepareLocation).toHaveBeenCalledTimes(1);
     });
 
-    it("waits for the account session and does not request again for a saved place", async () => {
+    it("waits for the account session to auto-request once and does not request again for a saved place", async () => {
       const onPrepareLocation = vi.fn().mockResolvedValue(true);
       const props = createProps();
       const view = render(<ControlledFlow {...props} />);
-      view.rerender(<ControlledFlow {...props} onPrepareLocation={onPrepareLocation} />);
-      await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
       expect(onPrepareLocation).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
+      view.rerender(<ControlledFlow {...props} onPrepareLocation={onPrepareLocation} />);
       await waitFor(() => expect(onPrepareLocation).toHaveBeenCalledTimes(1));
+      expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "auto");
       view.unmount();
       render(<ControlledFlow {...props} onPrepareLocation={onPrepareLocation} savedPlace />);
       await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
       expect(onPrepareLocation).toHaveBeenCalledTimes(1);
     });
 
-    it("leaves Strict Mode mounts passive until the owner requests a fix", async () => {
+    it("auto-requests location only once under Strict Mode", async () => {
       const onPrepareLocation = vi.fn().mockResolvedValue(true);
       render(<StrictMode><ControlledFlow {...createProps({ onPrepareLocation })} /></StrictMode>);
-      await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
-      expect(onPrepareLocation).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       await waitFor(() => expect(onPrepareLocation).toHaveBeenCalledTimes(1));
+      expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "auto");
     });
   });
 

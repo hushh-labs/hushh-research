@@ -14,10 +14,19 @@ import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy"
 import { nativeWorkspacePresentationActive, nativeShellFeedbackAvailable, subscribeNativeWorkspacePresentation } from "@/lib/capacitor/native-workspace-presence"
 
-// Sonner writes its own offset variables after style. Use the placement API
-// so desktop and mobile consume the same live shell measurements.
-const offsets = {
-  top: "calc(var(--notice-top, var(--top-inset, 0px)) + 12px)",
+// Sonner writes its own offset variables after style. Anchor notices at true
+// top-center (safe-area + 8px mobile matching NativeFeedbackPresentation.swift,
+// safe-area + 12px desktop) so they float at the top edge instead of dropping
+// over page cards, maps, tabs, or subtitles.
+const desktopOffsets = {
+  top: "calc(var(--top-inset, 0px) + 12px)",
+  bottom: "calc(var(--app-bottom-shell-height, var(--app-bottom-inset, 0px)) + 12px)",
+  left: "var(--app-bottom-shell-inline-inset, 1rem)",
+  right: "var(--app-bottom-shell-inline-inset, 1rem)",
+}
+
+const mobileOffsets = {
+  top: "calc(var(--top-inset, 0px) + 8px)",
   bottom: "calc(var(--app-bottom-shell-height, var(--app-bottom-inset, 0px)) + 12px)",
   left: "var(--app-bottom-shell-inline-inset, 1rem)",
   right: "var(--app-bottom-shell-inline-inset, 1rem)",
@@ -41,9 +50,9 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
       position="top-center"
-      offset={offsets}
-      mobileOffset={offsets}
-      duration={3600}
+      offset={desktopOffsets}
+      mobileOffset={mobileOffsets}
+      duration={2800}
       expand={false}
       visibleToasts={1}
       gap={10}

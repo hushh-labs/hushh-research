@@ -16,8 +16,10 @@ import {
   formatLifecycleEventLabel,
 } from "@/components/consent/consent-history-trails";
 import { useAuth } from "@/hooks/use-auth";
-import { humanizeConsentScope } from "@/lib/consent/consent-display";
-import { formatRequestedAt } from "@/lib/consent/consent-owner-copy";
+import {
+  formatRequestedAt,
+  plainEnglishConsentTrailLabel,
+} from "@/lib/consent/consent-owner-copy";
 import {
   ConsentCenterService,
   type ConsentCenterActor,
@@ -142,9 +144,10 @@ export function HandshakeTimeline({
           }),
           detail:
             [
-              entry.scope
-                ? entry.scope_description || humanizeConsentScope(entry.scope)
-                : null,
+              plainEnglishConsentTrailLabel({
+                scope: entry.scope,
+                label: entry.scope_description,
+              }),
               formatRequestedAt(entry.issued_at),
             ]
               .filter(Boolean)

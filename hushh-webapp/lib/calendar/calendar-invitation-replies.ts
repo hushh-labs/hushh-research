@@ -26,7 +26,7 @@ import { dayBounds } from "./calendar-schedule-model";
  * requested.
  */
 
-import { invitationAccountField } from "./calendar-invitation-reads";
+import { invitationAccountField, rememberedInvitation } from "./calendar-invitation-reads";
 
 export type ReplyContext = {
   event: CalendarInvitation; custody: "private" | "shared"; zone: string; startAt: string; endAt: string;
@@ -77,17 +77,19 @@ function requireReply(ctx: ReplyContext, response: (typeof ANSWERS)[number]) {
 export async function answerPrivately(ctx: ReplyContext, answer: { response: "accepted" | "declined" | "tentative"; reason?: string; acceptConflicts?: boolean }): Promise<CalendarAttendanceResult> {
   requireReply(ctx, answer.response);
   const reason = (answer.reason ?? "").trim();
-  const response = await ApiService.ownerPodRequest("actions/calendar/invitation-response", {
-    method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
-      ...(ctx.event.response_status === "tentative" ? { allow_change: true } : {}),
-      ...(reason ? { reason } : {}), ...(answer.acceptConflicts ? { accept_conflicts: true } : {}),
-      ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
-    }),
-  }, false, undefined, undefined, ctx.isEffectCurrent);
-  if (!response.ok) throw await calendarError(response, "Calendar could not save your response.");
-  return validated(await response.json() as CalendarAttendanceResult);
+  const body = JSON.stringify({
+    id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
+    ...(ctx.event.response_status === "tentative" ? { allow_change: true } : {}),
+    ...(reason ? { reason } : {}), ...(answer.acceptConflicts ? { accept_conflicts: true } : {}),
+    ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
+  });
+  return rememberedInvitation({ event: ctx.event, timeZone: ctx.zone, accountId: ctx.accountId, isEffectCurrent: ctx.isEffectCurrent }, async () => {
+    const response = await ApiService.ownerPodRequest("actions/calendar/invitation-response", {
+      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body,
+    }, false, undefined, undefined, ctx.isEffectCurrent);
+    if (!response.ok) throw await calendarError(response, "Calendar could not save your response.");
+    return validated(await response.json() as CalendarAttendanceResult);
+  });
 }
 
 function base(ctx: ReplyContext, firebaseIdToken: string) {
@@ -348,6 +350,5 @@ export function outcomeNotice(result: CalendarAttendanceResult, organizerFirst: 
     if (offered) return { ok: true, text: email === "sent" ? `Suggestion sent to ${organizerFirst}. The time is held for you.` : "The time is held for you." };
     return { ok: true, text: email === "sent" ? `Invitation declined. Reply sent to ${organizerFirst}.` : "Invitation declined." };
   }
-  if (calendar === "tentative") return { ok: true, text: "Marked as maybe." };
-  return { ok: true, text: "Invitation accepted." };
+  return { ok: true, text: `${calendar === "tentative" ? "Marked as maybe." : "Invitation accepted."}${email === "sent" ? ` Reply sent to ${organizerFirst}.` : ""}` };
 }

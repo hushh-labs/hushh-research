@@ -254,6 +254,7 @@ async def review_invitations(schedule, snapshot, user_id, binding):
             next_time=when(first, zone),
             review_ref=review_ref(first),
             series_available=bool(first.get("master_revision")),
+            following_available=bool(first.get("master_revision")),
             conflicts=clashes,
             conflict_summary=note or "No conflicts",
             daily_block=block,
@@ -284,6 +285,7 @@ async def review_invitations(schedule, snapshot, user_id, binding):
                     next_time=when(occurrence, zone),
                     recurrence_summary=label,
                     series_available=False,
+                    following_available=False,
                 )
                 rows.append(occurrence)
     for event in events:

@@ -152,6 +152,32 @@ export const OneLocationStateResource = {
     return true;
   },
 
+  /** Mark confirmed revoked public links immediately so Now/Links stay in sync with Stop all. */
+  mergeRevokedPublicInvites(
+    userId: string,
+    inviteIds: readonly string[],
+    fallbackState?: OneLocationState,
+  ): boolean {
+    const revokedSet = new Set(
+      inviteIds.map((id) => String(id || "").trim()).filter(Boolean),
+    );
+    if (!revokedSet.size) return false;
+    const current = this.readPresentation(userId) ?? fallbackState;
+    if (!current || !Array.isArray(current.publicInvites)) return false;
+
+    let matched = false;
+    const publicInvites = current.publicInvites.map((invite) => {
+      if (!revokedSet.has(invite.id)) return invite;
+      matched = true;
+      return { ...invite, status: "revoked" as const };
+    });
+    if (!matched) return false;
+
+    this.invalidate(userId);
+    this.write(userId, { ...current, publicInvites });
+    return true;
+  },
+
   /** Apply one server-confirmed replacement atomically, without guessing by peer. */
   applyCreatedOwnerGrant(
     userId: string,

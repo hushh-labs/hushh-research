@@ -475,7 +475,7 @@ describe("OneDashboardPage", () => {
       screen.getByRole("link", { name: "Open Messages" }).getAttribute("href"),
     ).toBe(ROUTES.ONE_MESSAGES);
 
-    expect(screen.getByTestId("one-agent-tile-location")).toHaveTextContent("No data");
+    expect(screen.getByTestId("one-agent-tile-location")).toHaveTextContent("0shares");
     expect(countRosterMetrics(container, "0", "actions")).toBe(0);
     expect(countRosterMetrics(container, "—", "actions")).toBeGreaterThan(0);
     expect(screen.queryByText("Ready")).toBeNull();

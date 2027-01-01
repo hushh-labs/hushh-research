@@ -2003,12 +2003,16 @@ class ProductionVerificationTests(unittest.TestCase):
                 mock.patch.object(maintenance, "review") as mk_review,
                 mock.patch.object(maintenance, "record") as mk_record,
                 mock.patch("maintenance_revisions.prepare") as rev_prep,
+                mock.patch("maintenance_revisions.probe_tags", return_value=("stage",)) as rev_tags,
+                mock.patch("maintenance_revisions.reset_templates") as rev_reset,
                 mock.patch("maintenance_revisions.application", return_value={"metadata": {"annotations": {}}}),
             ):
                 mdb.return_value.__enter__.return_value = {}
                 maintenance.main("preflight")
                 unlocked.assert_called_once()
                 inv.assert_called_once()
+                rev_prep.assert_called_once()
+                rev_tags.assert_called_once()
                 pf_db.assert_called_once()
                 pf_mon.assert_called_once()
                 pf_tasks.assert_called_once()
@@ -2017,7 +2021,84 @@ class ProductionVerificationTests(unittest.TestCase):
                 mk_backup.assert_not_called()
                 mk_review.assert_not_called()
                 mk_record.assert_not_called()
-                rev_prep.assert_not_called()
+                rev_reset.assert_not_called()
+
+            # Real read-only prepare + check_clients when deployer SA appears in 24h audit log
+            # (reproduces UAT run 53076913972 KeyError: 'templates').
+            def fake_prepare(plan_obj):
+                plan_obj["tags"] = {"consent-protocol": {"stage": window["stage"]}, "hushh-webapp": {}}
+                plan_obj["templates"] = {"consent-protocol": window["api"], "hushh-webapp": window["web"]}
+                plan_obj["notices"] = {
+                    "consent-protocol": "consent-protocol-notice-99001",
+                    "hushh-webapp": "hushh-webapp-notice-99001",
+                }
+                return {}
+
+            ready_services = {
+                "consent-protocol": {
+                    "metadata": {"name": "consent-protocol", "generation": 5},
+                    "spec": {"template": {"metadata": {"name": window["api"]}}},
+                    "status": {
+                        "observedGeneration": 5,
+                        "latestCreatedRevisionName": window["api"],
+                        "latestReadyRevisionName": window["api"],
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "traffic": [
+                            {"revisionName": window["api"], "percent": 100},
+                            {"revisionName": window["stage"], "tag": "stage"},
+                        ],
+                    },
+                },
+                "hushh-webapp": {
+                    "metadata": {"name": "hushh-webapp", "generation": 3},
+                    "spec": {"template": {"metadata": {"name": window["web"]}}},
+                    "status": {
+                        "observedGeneration": 3,
+                        "latestCreatedRevisionName": window["web"],
+                        "latestReadyRevisionName": window["web"],
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "traffic": [{"revisionName": window["web"], "percent": 100}],
+                    },
+                },
+            }
+            now_iso = maintenance.time.strftime("%Y-%m-%dT%H:%M:%SZ", maintenance.time.gmtime())
+            deployer_audit = [
+                {
+                    "logName": f"projects/{cfg.PRODUCTION.project}/logs/cloudaudit.googleapis.com%2Factivity",
+                    "timestamp": now_iso,
+                    "resource": {
+                        "type": "cloudsql_database",
+                        "labels": {
+                            "database_id": f"{cfg.PRODUCTION.project}:{cfg.PRODUCTION.instance}",
+                        },
+                    },
+                    "protoPayload": {
+                        "methodName": "cloudsql.instances.connect",
+                        "authenticationInfo": {"principalEmail": principal},
+                    },
+                }
+                for principal in (cfg.PRODUCTION.runtime_account, cfg.PRODUCTION.deployer_account)
+            ]
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, env, clear=False),
+                mock.patch.object(maintenance, "unlocked"),
+                mock.patch.object(maintenance, "inventory"),
+                mock.patch.object(maintenance, "maintenance_database") as mdb2,
+                mock.patch.object(maintenance, "preflight_database"),
+                mock.patch.object(maintenance, "preflight_monitoring"),
+                mock.patch.object(maintenance, "preflight_tasks"),
+                mock.patch.object(maintenance, "restore_audit"),
+                mock.patch.object(maintenance, "cloud", return_value=deployer_audit),
+                mock.patch("maintenance_revisions.prepare", side_effect=fake_prepare) as rev_prep2,
+                mock.patch("maintenance_revisions.service", side_effect=lambda name: ready_services[name]),
+                mock.patch("maintenance_revisions.reset_templates") as rev_reset2,
+                mock.patch("maintenance_revisions.application", return_value={"metadata": {"annotations": {}}}),
+            ):
+                mdb2.return_value.__enter__.return_value = {}
+                maintenance.main("preflight")
+                rev_prep2.assert_called_once()
+                rev_reset2.assert_not_called()
 
         # Verify continue_plan reads only the two pinned digests and continue recovers cleanly.
         locked_plan = {
