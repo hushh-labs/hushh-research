@@ -11,7 +11,15 @@ import {
   SPRING_PRESETS,
   type SpringDriverHandle,
 } from "@hushh/morphy/physics/closed-form-spring";
-import { afterNextPaint, createFrameWriter, softCeiling, trackedDistance } from "@hushh/morphy/physics/gesture-frame";
+import {
+  afterNextPaint,
+  claimSurfaceSpring,
+  createFrameWriter,
+  interruptSurfaceSpring,
+  releaseSurfaceSpring,
+  softCeiling,
+  trackedDistance,
+} from "@hushh/morphy/physics/gesture-frame";
 import { landSidePaneClosed, renderedDrawerOffset } from "./drawer-motion";
 
 const EDGE_BACK_LANE = 28;
@@ -26,7 +34,9 @@ const COMMIT_VELOCITY = 0.52;
 const SCROLL_MOMENTUM_LOCKOUT_MS = 180;
 const WHEEL_MIN_OPEN_DELTA_X = 14;
 const TRACKPAD_IDLE_MS = 90;
+type GestureInput = "pointer" | "touch" | "wheel";
 type Gesture = {
+  input: GestureInput;
   identifier: number | null; x: number; y: number; time: number;
   axis: "undecided" | "horizontal";
   initialOpen: boolean; surface: HTMLElement;
@@ -49,10 +59,13 @@ function excludedTarget(target: EventTarget | null, surface: HTMLElement) {
   return Boolean(window.getSelection()?.toString());
 }
 
-function domBlocked() {
-  return Boolean(document.querySelector(
-    'html.kb-open, [data-slot="dialog-content"][data-state="open"], [data-slot="sheet-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="command"], [data-profile-preview]:not([hidden]), [data-testid="profile-pane"]:not([aria-hidden="true"])',
-  ));
+function domBlocked(semantic: HTMLElement) {
+  if (document.querySelector(
+    'html.kb-open, [data-slot="dialog-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="command"], [data-profile-preview]:not([hidden]), [data-testid="profile-pane"]:not([aria-hidden="true"])',
+  )) return true;
+  return Array.from(
+    document.querySelectorAll('[data-slot="sheet-content"][data-state="open"]'),
+  ).some((node) => node !== semantic);
 }
 
 /** Presentation-only pull. The drawer owner supplies geometry and its authored
@@ -127,6 +140,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     const stopSpring = (): number | null => {
       const current = spring;
       spring = null;
+      if (current) releaseSurfaceSpring(panel, current);
       if (!current?.getState().running) return null;
       current.cancel();
       return current.getState().value;
@@ -204,7 +218,8 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       drawnDistance = open ? current.width : 0;
       // The same spring as a tap: continuous with the finger's velocity,
       // critically damped, interruptible at any frame.
-      spring = runCompositorSpring({
+      let handle: SpringDriverHandle | null = null;
+      handle = runCompositorSpring({
         tracks,
         from,
         to: open ? current.width : 0,
@@ -212,9 +227,14 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
         onComplete: () => {
           if (currentGeneration !== generation) return;
           spring = null;
+          if (handle) releaseSurfaceSpring(panel, handle);
           clear(current); settling = null; releaseNativeShell();
         },
       });
+      if (handle.getState().running) {
+        spring = handle;
+        claimSurfaceSpring(panel, handle);
+      }
     };
     const cancel = () => {
       window.clearTimeout(wheelTimer);
@@ -226,18 +246,25 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       else if (gesture?.axis === "horizontal") settle(gesture, nextOpen);
       else gesture = null;
     };
-    const begin = (event: TouchEvent | WheelEvent, identifier: number | null, x: number, y: number) => {
+    const begin = (
+      event: TouchEvent | PointerEvent | WheelEvent,
+      input: GestureInput,
+      identifier: number | null,
+      x: number,
+      y: number,
+    ) => {
       const initialOpen = wasOpen.current;
       const origin = event.currentTarget as HTMLElement;
       if (!initialOpen && performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) return;
       if ((initialOpen ? origin === surface : origin !== surface) ||
           semantic.getAttribute("aria-hidden") !== String(!initialOpen) || x <= EDGE_BACK_LANE ||
-          (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) || domBlocked() || excludedTarget(event.target, origin)) return;
+          (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) ||
+          domBlocked(semantic) || excludedTarget(event.target, origin)) return;
       // Include the authored closed shadow clearance, not just panel width.
       const width = initialOpen ? panel.offsetWidth + shadowClearance + panel.offsetLeft : Math.max(panel.offsetWidth, panel.offsetLeft - panel.getBoundingClientRect().left);
       if (width <= 0) return;
       // A running spring stops where it is drawn and the finger continues it.
-      const caught = stopSpring();
+      const caught = stopSpring() ?? interruptSurfaceSpring(panel);
       // A tab/button-driven entry is also re-grabbable. Do not jump to its
       // endpoint just because the active CSS transition was not our own pull.
       const offset = caught === null ? renderedDrawerOffset(panel) : 0;
@@ -248,63 +275,19 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       generation += 1;
       settling = null;
       writer.cancel();
-      velocityTracker.reset(x, event.timeStamp);
-      gesture = { identifier, x, y, slop: 0,
-        time: event.timeStamp, axis: interrupted ? "horizontal" : "undecided", initialOpen, surface: origin, width, distance, moved: false, panel, semantic, scrim };
+      const startedAt = event.timeStamp || performance.now();
+      velocityTracker.reset(x, startedAt);
+      gesture = { input, identifier, x, y, slop: 0,
+        time: startedAt, axis: interrupted ? "horizontal" : "undecided", initialOpen, surface: origin, width, distance, moved: false, panel, semantic, scrim };
       if (interrupted) { present(gesture); draw(gesture, distance); }
     };
-    const start = (event: TouchEvent) => {
-      // A fresh touch ends the prior drag's synthetic-click sequence even if
-      // settlement or an excluded control prevents this touch becoming a pan.
-      suppressClickUntil = 0;
-      if (event.touches.length !== 1) { cancel(); return; }
-      const touch = event.touches[0];
-      if (!touch) return;
-      if (gesture) cancel();
-      begin(event, touch.identifier, touch.clientX, touch.clientY);
-    };
-    // A trackpad sends pixel deltas without touchstart/touchend. Only claim a
-    // directed horizontal pan. Nested scrollers, pinch zoom and Back keep priority.
-    const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.shiftKey || event.deltaMode !== 0 || !event.cancelable ||
-          event.defaultPrevented || (gesture && gesture.identifier !== null)) return;
-      if (!gesture) {
-        const ratio = wasOpen.current ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
-        if (
-          (!wasOpen.current &&
-            (Math.abs(event.deltaX) < WHEEL_MIN_OPEN_DELTA_X ||
-              performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS)) ||
-          Math.abs(event.deltaX) <= Math.max(1, Math.abs(event.deltaY) * ratio) ||
-          (wasOpen.current ? event.deltaX < 0 : event.deltaX > 0)
-        ) return;
-        begin(event, null, event.clientX, event.clientY);
-        wheelTravel = 0;
-      }
-      const current: Gesture | null = gesture;
-      if (!current || current.identifier !== null) return;
-      if (domBlocked() || current.surface.closest("[inert], [hidden]")) { cancel(); return; }
-      event.preventDefault();
-      event.stopPropagation();
-      wheelTravel -= event.deltaX;
-      if (current.axis !== "horizontal") { current.axis = "horizontal"; present(current); }
-      writer.schedule(trackedDistance(current.distance + wheelTravel, current.width));
-      window.clearTimeout(wheelTimer);
-      wheelTimer = window.setTimeout(() => {
-        if (gesture !== current) return;
-        const travel = current.initialOpen ? -wheelTravel : wheelTravel;
-        const commit = travel >= COMMIT_DISTANCE && !domBlocked();
-        settle(current, commit ? !current.initialOpen : current.initialOpen, commit);
-      }, TRACKPAD_IDLE_MS);
-    };
-    const move = (event: TouchEvent) => {
+    const trackMove = (event: TouchEvent | PointerEvent, x: number, y: number) => {
       if (!gesture) return;
-      if (event.touches.length !== 1) { cancel(); return; }
-      const touch = Array.from(event.touches).find(point => point.identifier === gesture?.identifier);
       // Cheap ownership checks only: no document query or layout read per move.
-      if (!touch || semantic.getAttribute("aria-hidden") !== String(!gesture.initialOpen) ||
+      if (semantic.getAttribute("aria-hidden") !== String(!gesture.initialOpen) ||
           gesture.surface.closest("[inert], [hidden]")) { cancel(); return; }
-      const dx = touch.clientX - gesture.x;
-      const dy = touch.clientY - gesture.y;
+      const dx = x - gesture.x;
+      const dy = y - gesture.y;
       const axisLock = gesture.initialOpen ? AXIS_LOCK_CLOSE : AXIS_LOCK_OPEN;
       const ratio = gesture.initialOpen ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
       if (Math.abs(dx) >= axisLock) gesture.moved = true;
@@ -320,39 +303,126 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
         if (Math.max(Math.abs(dx), Math.abs(dy)) < axisLock) return;
         const directed = gesture.initialOpen ? -dx : dx;
         if (directed <= 0 || Math.abs(dx) < Math.abs(dy) * ratio || (!gesture.initialOpen && nativeShellOverlayBlocked()) ||
-            domBlocked()) { gesture = null; return; }
+            domBlocked(semantic)) { gesture = null; return; }
         gesture.axis = "horizontal";
         gesture.slop = Math.sign(dx) * axisLock;
         present(gesture);
       }
-      velocityTracker.push(touch.clientX, event.timeStamp);
+      // Once horizontal drag locks, block native vertical scroll & overscroll from fighting the drawer.
+      if (event.cancelable) event.preventDefault();
+      velocityTracker.push(x, event.timeStamp || performance.now());
       suppressClickUntil = performance.now() + 500;
       event.stopPropagation(); // Keep owned moves local; Profile already yields to the open drawer.
       writer.schedule(trackedDistance(gesture.distance + dx - gesture.slop, gesture.width));
     };
-    const end = (event: TouchEvent) => {
+    const finishDrag = (event: TouchEvent | PointerEvent, x: number, y: number) => {
       if (!gesture) return;
-      const touch = Array.from(event.changedTouches).find(point => point.identifier === gesture?.identifier);
-      if (!touch) { cancel(); return; }
       if (gesture.axis !== "horizontal") { gesture = null; return; }
       if (!gesture.moved) { settle(gesture, wasOpen.current); return; }
-      velocityTracker.push(touch.clientX, event.timeStamp);
-      const dx = touch.clientX - gesture.x;
-      const dy = touch.clientY - gesture.y;
+      const timestamp = event.timeStamp || performance.now();
+      velocityTracker.push(x, timestamp);
+      const dx = x - gesture.x;
+      const dy = y - gesture.y;
       event.stopPropagation();
       suppressClickUntil = performance.now() + 500;
       const directed = gesture.initialOpen ? -dx : dx;
-      const instantVx = velocityTracker.velocityPxPerSec(event.timeStamp);
+      const instantVx = velocityTracker.velocityPxPerSec(timestamp);
       const directedVx = gesture.initialOpen ? -instantVx : instantVx;
-      const avgVelocity = directed / Math.max(1, event.timeStamp - gesture.time);
+      const avgVelocity = directed / Math.max(1, timestamp - gesture.time);
       const directedVelocity = Math.max(avgVelocity, directedVx / 1000);
       const projectedTravel = directed + ((Math.max(0, directedVx) / 1000) * 0.992) / (1 - 0.992);
       const ratio = gesture.initialOpen ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
       const minVelocityDist = gesture.initialOpen ? AXIS_LOCK_CLOSE * 2 : MIN_VELOCITY_COMMIT_OPEN;
-      const committed = !domBlocked() && semantic.getAttribute("aria-hidden") === String(!gesture.initialOpen) &&
+      const committed = !domBlocked(semantic) && semantic.getAttribute("aria-hidden") === String(!gesture.initialOpen) &&
         directed >= Math.abs(dy) * ratio &&
         (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= minVelocityDist && directedVelocity >= COMMIT_VELOCITY));
       settle(gesture, committed ? !gesture.initialOpen : gesture.initialOpen, true, instantVx);
+    };
+    const pointerStart = (event: PointerEvent) => {
+      // Only claim primary touch pointers so mouse text selection stays untouched.
+      if (event.pointerType !== "touch" || event.isPrimary === false) return;
+      suppressClickUntil = 0;
+      if (gesture?.input === "touch") return;
+      if (gesture) cancel();
+      begin(event, "pointer", event.pointerId, event.clientX, event.clientY);
+    };
+    const pointerMove = (event: PointerEvent) => {
+      if (gesture?.input !== "pointer" || gesture.identifier !== event.pointerId) return;
+      trackMove(event, event.clientX, event.clientY);
+    };
+    const pointerEnd = (event: PointerEvent) => {
+      if (gesture?.input !== "pointer" || gesture.identifier !== event.pointerId) return;
+      finishDrag(event, event.clientX, event.clientY);
+    };
+    const pointerCancel = (event: PointerEvent) => {
+      if (gesture?.input !== "pointer" || gesture.identifier !== event.pointerId) return;
+      cancel();
+    };
+    const start = (event: TouchEvent) => {
+      // A fresh touch ends the prior drag's synthetic-click sequence even if
+      // settlement or an excluded control prevents this touch becoming a pan.
+      suppressClickUntil = 0;
+      if (event.touches.length !== 1) { cancel(); return; }
+      if (gesture?.input === "pointer") return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      if (gesture) cancel();
+      begin(event, "touch", touch.identifier, touch.clientX, touch.clientY);
+    };
+    // A trackpad sends pixel deltas without touchstart/touchend. Only claim a
+    // directed horizontal pan. Nested scrollers, pinch zoom and Back keep priority.
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaMode !== 0 || !event.cancelable ||
+          event.defaultPrevented || (gesture && gesture.input !== "wheel")) return;
+      if (!gesture) {
+        const ratio = wasOpen.current ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
+        if (
+          (!wasOpen.current &&
+            (Math.abs(event.deltaX) < WHEEL_MIN_OPEN_DELTA_X ||
+              performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS)) ||
+          Math.abs(event.deltaX) <= Math.max(1, Math.abs(event.deltaY) * ratio) ||
+          (wasOpen.current ? event.deltaX < 0 : event.deltaX > 0)
+        ) return;
+        begin(event, "wheel", null, event.clientX, event.clientY);
+        wheelTravel = 0;
+      }
+      const current: Gesture | null = gesture;
+      if (!current || current.input !== "wheel") return;
+      if (domBlocked(semantic) || current.surface.closest("[inert], [hidden]")) { cancel(); return; }
+      event.preventDefault();
+      event.stopPropagation();
+      wheelTravel -= event.deltaX;
+      if (current.axis !== "horizontal") { current.axis = "horizontal"; present(current); }
+      writer.schedule(trackedDistance(current.distance + wheelTravel, current.width));
+      window.clearTimeout(wheelTimer);
+      wheelTimer = window.setTimeout(() => {
+        if (gesture !== current) return;
+        const travel = current.initialOpen ? -wheelTravel : wheelTravel;
+        const commit = travel >= COMMIT_DISTANCE && !domBlocked(semantic);
+        settle(current, commit ? !current.initialOpen : current.initialOpen, commit);
+      }, TRACKPAD_IDLE_MS);
+    };
+    const move = (event: TouchEvent) => {
+      if (!gesture) return;
+      if (event.touches.length !== 1) { cancel(); return; }
+      if (gesture.input === "pointer") {
+        // Pointermove cannot cancel native touch scroll/overscroll; prevent default here once horizontal axis locks.
+        if (gesture.axis === "horizontal") {
+          if (event.cancelable) event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+      if (gesture.input !== "touch") return;
+      const touch = Array.from(event.touches).find(point => point.identifier === gesture?.identifier);
+      if (!touch) { cancel(); return; }
+      trackMove(event, touch.clientX, touch.clientY);
+    };
+    const end = (event: TouchEvent) => {
+      if (!gesture || gesture.input !== "touch") return;
+      const touch = Array.from(event.changedTouches).find(point => point.identifier === gesture?.identifier);
+      if (!touch) { cancel(); return; }
+      finishDrag(event, touch.clientX, touch.clientY);
     };
     const click = (event: MouseEvent) => {
       // A horizontal drag over a chat row/scrim must not select/delete/close it.
@@ -374,17 +444,22 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (settling) clear(settling);
       gesture = null; settling = null; releaseNativeShell();
     };
-    const options = { passive: true } as const;
+    const passiveOptions = { passive: true } as const;
+    const nonPassiveOptions = { passive: false } as const;
     surface.addEventListener("scroll", onSurfaceScroll, { capture: true, passive: true });
     const surfaces = [surface, semantic, scrim];
     for (const node of surfaces) {
-      node.addEventListener("wheel", wheel, { passive: false });
-      node.addEventListener("touchstart", start, options);
-      node.addEventListener("touchmove", move, options);
-      node.addEventListener("touchend", end, options);
-      node.addEventListener("touchcancel", cancel, options);
+      node.addEventListener("wheel", wheel, nonPassiveOptions);
+      node.addEventListener("pointerdown", pointerStart, passiveOptions);
+      node.addEventListener("touchstart", start, passiveOptions);
+      node.addEventListener("touchmove", move, nonPassiveOptions);
+      node.addEventListener("touchend", end, passiveOptions);
+      node.addEventListener("touchcancel", cancel, passiveOptions);
       node.addEventListener("click", click, true);
     }
+    window.addEventListener("pointermove", pointerMove, { capture: true, passive: true });
+    window.addEventListener("pointerup", pointerEnd, { capture: true, passive: true });
+    window.addEventListener("pointercancel", pointerCancel, { capture: true });
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("resize", resized);
     window.addEventListener("blur", cancel);
@@ -400,12 +475,16 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       surface.removeEventListener("scroll", onSurfaceScroll, true);
       for (const node of surfaces) {
         node.removeEventListener("wheel", wheel);
+        node.removeEventListener("pointerdown", pointerStart);
         node.removeEventListener("touchstart", start);
         node.removeEventListener("touchmove", move);
         node.removeEventListener("touchend", end);
         node.removeEventListener("touchcancel", cancel);
         node.removeEventListener("click", click, true);
       }
+      window.removeEventListener("pointermove", pointerMove, true);
+      window.removeEventListener("pointerup", pointerEnd, true);
+      window.removeEventListener("pointercancel", pointerCancel, true);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("resize", resized);
       window.removeEventListener("blur", cancel);
