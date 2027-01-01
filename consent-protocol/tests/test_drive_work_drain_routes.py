@@ -26,6 +26,9 @@ def client(monkeypatch):
     monkeypatch.setenv("DRIVE_WORK_DRAIN_ENABLED", "true")
     monkeypatch.setenv("DRIVE_WORKER_MODE", "true")
     monkeypatch.delenv("DRIVE_WORKER_V1_ONLY", raising=False)
+    monkeypatch.delenv("DRIVE_WORKER_REMOVALS_ONLY", raising=False)
+    monkeypatch.delenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", raising=False)
+    monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.setenv("DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID", PROJECT)
     monkeypatch.setenv("DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL", SERVICE_ACCOUNT)
     monkeypatch.setenv("DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE", AUDIENCE)
@@ -472,6 +475,7 @@ def test_issued_maintenance_confines_api_to_separate_authenticated_stage(client,
         ("DRIVE_WORK_DRAIN_ENABLED", "true"),
         ("DRIVE_WORKER_MODE", "true"),
         ("DRIVE_WORKER_V1_ONLY", "true"),
+        ("DRIVE_WORKER_REMOVALS_ONLY", "true"),
         ("K_SERVICE", "consent-protocol-drive-worker"),
     ):
         with monkeypatch.context() as change:
@@ -480,10 +484,190 @@ def test_issued_maintenance_confines_api_to_separate_authenticated_stage(client,
     verifier.assert_not_called()
     assert post().status_code == 401
     verifier.return_value = _claims(email=PRODUCTION_SERVICE_ACCOUNT, aud=PRODUCTION_AUDIENCE)
-    for stage in ("documents", "groups", "sharing", "suggestions", "v1"):
+    for stage in ("documents", "groups", "sharing", "suggestions", "v1", "removals"):
         assert post(stage).status_code == 400
     drain.assert_not_awaited()
     response = post()
     assert response.status_code == 200
     assert response.json()["workers"]["refunds"] == {"succeeded": 1}
     drain.assert_awaited_once_with(stage="issued", max_jobs_per_worker=20, deadline_seconds=205)
+
+
+def test_three_drive_worker_roles_enforce_mutual_exclusion_and_stage_isolation(client, monkeypatch):
+    """All three isolated Drive roles (v1, removals, issued) are mutually exclusive and fail closed."""
+    _production_configuration(monkeypatch)
+    verifier = Mock(return_value=_claims(email=PRODUCTION_SERVICE_ACCOUNT, aud=PRODUCTION_AUDIENCE))
+    monkeypatch.setattr(routes, "_verify_drive_work_drain_oidc_token", verifier)
+    purge = AsyncMock(
+        return_value={
+            "oauth_scrubbed": 0,
+            "native_picker_scrubbed": 0,
+            "oauth_deleted": 0,
+            "native_picker_deleted": 0,
+            "picker_sessions_deleted": 0,
+            "mcp_pending_calls_deleted": 0,
+        }
+    )
+    monkeypatch.setattr(
+        routes,
+        "ConnectorAttemptRetention",
+        lambda: type("Retention", (), {"purge_batch": lambda self: purge()})(),
+    )
+    drain = AsyncMock(return_value={"workers": {}})
+    monkeypatch.setattr(routes, "DriveWorkDrain", lambda: type("Drain", (), {"run": drain})())
+
+    def post(payload):
+        return client.post(PATH, headers=_authorized_headers(), json=payload)
+
+    # 1. Enabling all 3 isolation flags simultaneously fails closed (404 before OIDC)
+    # both on a worker host and on the API service host.
+    for worker_mode, drain_enabled, service_name in (
+        ("true", "true", "consent-protocol-drive-worker"),
+        ("false", "false", "consent-protocol"),
+        ("true", "true", "consent-protocol"),
+    ):
+        with monkeypatch.context() as conflict:
+            conflict.setenv("DRIVE_WORKER_MODE", worker_mode)
+            conflict.setenv("DRIVE_WORK_DRAIN_ENABLED", drain_enabled)
+            conflict.setenv("K_SERVICE", service_name)
+            conflict.setenv("DRIVE_WORKER_V1_ONLY", "true")
+            conflict.setenv("DRIVE_WORKER_REMOVALS_ONLY", "true")
+            conflict.setenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "true")
+            for stage in ("v1", "removals", "issued", "documents"):
+                response = post({"stage": stage})
+                assert response.status_code == 404
+                assert response.json()["detail"]["code"] == "DRIVE_WORK_DRAIN_DISABLED"
+    # Pairwise role flag conflicts also fail closed before OIDC.
+    for flags in (
+        {
+            "DRIVE_WORKER_MODE": "true",
+            "DRIVE_WORK_DRAIN_ENABLED": "true",
+            "DRIVE_WORKER_V1_ONLY": "true",
+            "DRIVE_WORKER_REMOVALS_ONLY": "true",
+            "DRIVE_ISSUED_MAINTENANCE_ENABLED": "false",
+        },
+        {
+            "DRIVE_WORKER_MODE": "false",
+            "DRIVE_WORK_DRAIN_ENABLED": "false",
+            "K_SERVICE": "consent-protocol",
+            "DRIVE_WORKER_V1_ONLY": "true",
+            "DRIVE_WORKER_REMOVALS_ONLY": "false",
+            "DRIVE_ISSUED_MAINTENANCE_ENABLED": "true",
+        },
+        {
+            "DRIVE_WORKER_MODE": "false",
+            "DRIVE_WORK_DRAIN_ENABLED": "false",
+            "K_SERVICE": "consent-protocol",
+            "DRIVE_WORKER_V1_ONLY": "false",
+            "DRIVE_WORKER_REMOVALS_ONLY": "true",
+            "DRIVE_ISSUED_MAINTENANCE_ENABLED": "true",
+        },
+    ):
+        with monkeypatch.context() as conflict:
+            for key, value in flags.items():
+                conflict.setenv(key, value)
+            for stage in ("v1", "removals", "issued"):
+                assert post({"stage": stage}).status_code == 404
+    verifier.assert_not_called()
+    purge.assert_not_awaited()
+    drain.assert_not_awaited()
+
+    # 2. Ordinary worker rejects v1, removals, and issued stages fail-closed (400) before work.
+    with monkeypatch.context() as ordinary_worker:
+        ordinary_worker.setenv("DRIVE_WORKER_MODE", "true")
+        ordinary_worker.setenv("DRIVE_WORK_DRAIN_ENABLED", "true")
+        ordinary_worker.setenv("DRIVE_WORKER_V1_ONLY", "false")
+        ordinary_worker.setenv("DRIVE_WORKER_REMOVALS_ONLY", "false")
+        ordinary_worker.setenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "false")
+        for forbidden in ({"stage": "v1"}, {"stage": "removals"}, {"stage": "issued"}):
+            response = post(forbidden)
+            assert response.status_code == 400
+            assert response.json()["detail"]["code"] == "DRIVE_WORK_DRAIN_INVALID_STAGE"
+        purge.assert_not_awaited()
+        drain.assert_not_awaited()
+
+    # 3. v1-only worker rejects issued and removals requests fail-closed (400) before work.
+    with monkeypatch.context() as v1_worker:
+        v1_worker.setenv("DRIVE_WORKER_MODE", "true")
+        v1_worker.setenv("DRIVE_WORK_DRAIN_ENABLED", "true")
+        v1_worker.setenv("DRIVE_WORKER_V1_ONLY", "true")
+        v1_worker.setenv("DRIVE_WORKER_REMOVALS_ONLY", "false")
+        v1_worker.setenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "false")
+        for forbidden in (
+            {"stage": "issued"},
+            {"stage": "removals"},
+            {},
+            {"stage": "documents"},
+            {"stage": "suggestions"},
+            {"stage": "sharing"},
+        ):
+            response = post(forbidden)
+            assert response.status_code == 400
+            assert response.json()["detail"]["code"] == "DRIVE_WORK_DRAIN_INVALID_STAGE"
+        purge.assert_not_awaited()
+        drain.assert_not_awaited()
+        assert post({"stage": "v1"}).status_code == 200
+        drain.assert_awaited_once_with(stage="v1", max_jobs_per_worker=20, deadline_seconds=205)
+
+    purge.reset_mock()
+    drain.reset_mock()
+
+    # 3. removals-only worker rejects v1 and issued requests fail-closed (400) before work.
+    with monkeypatch.context() as removals_worker:
+        removals_worker.setenv("DRIVE_WORKER_MODE", "true")
+        removals_worker.setenv("DRIVE_WORK_DRAIN_ENABLED", "true")
+        removals_worker.setenv("DRIVE_WORKER_V1_ONLY", "false")
+        removals_worker.setenv("DRIVE_WORKER_REMOVALS_ONLY", "true")
+        removals_worker.setenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "false")
+        for forbidden in (
+            {"stage": "v1"},
+            {"stage": "issued"},
+            {},
+            {"stage": "documents"},
+            {"stage": "suggestions"},
+            {"stage": "sharing"},
+            {"stage": "groups"},
+        ):
+            response = post(forbidden)
+            assert response.status_code == 400
+            assert response.json()["detail"]["code"] == "DRIVE_WORK_DRAIN_INVALID_STAGE"
+        purge.assert_not_awaited()
+        drain.assert_not_awaited()
+        response = post({"stage": "removals"})
+        assert response.status_code == 200
+        assert response.json()["retention"] == {}
+        purge.assert_not_awaited()
+        drain.assert_awaited_once_with(
+            stage="removals", max_jobs_per_worker=20, deadline_seconds=205
+        )
+
+    purge.reset_mock()
+    drain.reset_mock()
+
+    # 4. issued-only maintenance worker rejects v1 and removals requests fail-closed (400).
+    with monkeypatch.context() as issued_worker:
+        issued_worker.setenv("K_SERVICE", "consent-protocol")
+        issued_worker.setenv("DRIVE_WORKER_MODE", "false")
+        issued_worker.setenv("DRIVE_WORK_DRAIN_ENABLED", "false")
+        issued_worker.setenv("DRIVE_WORKER_V1_ONLY", "false")
+        issued_worker.setenv("DRIVE_WORKER_REMOVALS_ONLY", "false")
+        issued_worker.setenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "true")
+        for forbidden in (
+            {"stage": "v1"},
+            {"stage": "removals"},
+            {},
+            {"stage": "documents"},
+            {"stage": "suggestions"},
+            {"stage": "sharing"},
+            {"stage": "groups"},
+        ):
+            response = post(forbidden)
+            assert response.status_code == 400
+            assert response.json()["detail"]["code"] == "DRIVE_WORK_DRAIN_INVALID_STAGE"
+        purge.assert_not_awaited()
+        drain.assert_not_awaited()
+        response = post({"stage": "issued"})
+        assert response.status_code == 200
+        assert response.json()["retention"] == {}
+        purge.assert_not_awaited()
+        drain.assert_awaited_once_with(stage="issued", max_jobs_per_worker=20, deadline_seconds=205)

@@ -351,6 +351,7 @@ jobs:
     needs: [validate-dispatch, deployment-security]
     name: Deploy Production Scope
     env:
+      DRIVE_ISSUED_REQUESTED: ${{ vars.DRIVE_ISSUED_MAINTENANCE_PROD_ENABLED == 'true' && 'true' || 'false' }}
       MAINTENANCE_ENVIRONMENT: production
       MAINTENANCE_BUCKET: ${{ vars.PRODUCTION_MAINTENANCE_BUCKET }}
       MAINTENANCE: ${{ (inputs.operation == 'maintenance_261219' || inputs.operation == 'maintenance_continue') && 'true' || 'false' }}
@@ -2496,6 +2497,23 @@ jobs:
           if grep -q '^[[:space:]]*_DRIVE_WORK_DRAIN_ENABLED:' deploy/backend.cloudbuild.yaml; then
             DRIVE_SUBSTITUTIONS+=",_DRIVE_WORK_DRAIN_ENABLED=${drive_work_enabled}"
           fi
+          drive_issued="${DRIVE_ISSUED_REQUESTED:-false}"
+          if [[ "${TRAFFIC_POSTURE:-stage_dark}" != live || "$PHONE_DEPLOY_PHASE" == cold || "${MAINTENANCE:-false}" == true || "${{ inputs.restoration_validation_run != '' }}" == true ]]; then
+            drive_issued=false
+          elif [[ "$drive_issued" == true ]]; then
+            if [[ "$drive_work_enabled" == true || "${DRIVE_WORKER_MODE:-false}" != false || "${DRIVE_WORKER_V1_ONLY:-false}" != false || "${DRIVE_WORKER_REMOVALS_ONLY:-false}" != false ]]; then
+              echo "Drive issued maintenance conflicts with ordinary drain or a Drive worker role." >&2
+              exit 1
+            fi
+            DRIVE_SUBSTITUTIONS+=",_DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID=${GCP_PROJECT_ID},_DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL=drive-work-drain-sched@${GCP_PROJECT_ID}.iam.gserviceaccount.com,_DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE=${CONSENT_API_PUBLIC_ORIGIN}"
+          fi
+          if grep -q '^  _DRIVE_ISSUED_MAINTENANCE_ENABLED:' deploy/backend.cloudbuild.yaml; then
+            DRIVE_SUBSTITUTIONS+=",_DRIVE_ISSUED_MAINTENANCE_ENABLED=${drive_issued}"
+          elif [[ "$drive_issued" == true ]]; then
+            echo "Target lacks Drive issued maintenance support." >&2
+            exit 1
+          fi
+          echo "drive_issued=$drive_issued" >> "$GITHUB_OUTPUT"
           DRIVE_SUBSTITUTIONS+=",_ONE_EMAIL_ADDRESS=one@hushh.ai,_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE,_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER,_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM"
           if grep -Fq '_ONE_LIFECYCLE_REMINDERS_ENABLED:' deploy/backend.cloudbuild.yaml; then
             DRIVE_SUBSTITUTIONS+=",_ONE_LIFECYCLE_REMINDERS_ENABLED=${{ vars.ONE_LIFECYCLE_REMINDERS_PROD_ENABLED || 'false' }}"
@@ -3782,6 +3800,51 @@ jobs:
               --format='json(metadata)' > /tmp/prod-backend-origin-revision.json
           fi
 
+      - name: Report Drive issued maintenance
+        id: issued-status
+        if: always() && (steps.deploy-backend.outputs.drive_issued != '' || steps.final-state.outputs.backend_serving != '')
+        shell: bash
+        env:
+          CANDIDATE: ${{ steps.deploy-backend.outputs.drive_issued }}
+          SERVING: ${{ steps.final-state.outputs.backend_serving }}
+        run: |
+          set -euo pipefail
+          live=null
+          if [[ -n "$SERVING" ]]; then
+            live="$(gcloud run revisions describe "$SERVING" --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
+              --format='json(spec.containers)' | jq -r '
+                [.spec.containers[0].env[] | select(.name == "DRIVE_ISSUED_MAINTENANCE_ENABLED") | .value]
+                | if . == ["true"] then true elif . == [] or . == ["false"] then false else null end')" || live=null
+          fi
+          live="${live:-null}"
+          effective="${CANDIDATE:-$live}"
+          jq -n --argjson requested "$DRIVE_ISSUED_REQUESTED" --argjson effective "$effective" --argjson live "$live" \
+            '{drive_issued_maintenance_requested: $requested, drive_issued_maintenance_effective: $effective, drive_issued_maintenance_live: $live}' \
+            > "$RUNNER_TEMP/prod-drive-issued.json"
+          message=""
+          if [[ "$DRIVE_ISSUED_REQUESTED" == true && ( "$effective" == false || "$live" == false ) ]]; then
+            scope="Serving backend"
+            if [[ "$live" != false ]]; then scope="Candidate backend"; fi
+            message="$scope refunds and payouts are OFF, redeploy needed"
+          elif [[ "$DRIVE_ISSUED_REQUESTED" == false && "$live" == true ]]; then
+            message="Serving backend refunds and payouts are ON despite the OFF request, redeploy needed"
+          elif [[ "$PHONE_DEPLOY_PHASE" != cold && "$live" != true && "$live" != false ]]; then
+            message="Could not verify live Drive refunds and payouts. Check the serving revision."
+          fi
+          if [[ -n "$message" ]]; then
+            echo "::warning::$message"
+            echo "**Drive issued maintenance** $message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish cold Drive issued maintenance receipt
+        if: always() && env.PHONE_DEPLOY_PHASE == 'cold' && steps.issued-status.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: prod-drive-issued-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prod-drive-issued.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Prove dark stage routes and retained database capacity
         id: dark-proof
         if: always() && env.TRAFFIC_POSTURE == 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && steps.classify.outputs.release_failed == 'false' && steps.final-state.outcome == 'success'
@@ -3952,6 +4015,8 @@ jobs:
                   "drive_jobs": "${{ steps.rollback-paused-drive-worker.outcome }}",
               },
           }
+          if "${{ steps.issued-status.outcome }}" == "success":
+              payload.update(json.loads((Path(os.environ["RUNNER_TEMP"]) / "prod-drive-issued.json").read_text()))
           if "${{ steps.scope.outputs.deploy_backend }}" != "true":
               payload.pop("phone_rollback")
               if payload["status"] == "healthy":
