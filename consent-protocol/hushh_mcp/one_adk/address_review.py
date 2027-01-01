@@ -71,6 +71,7 @@ def valid(slots: Any) -> bool:
         isinstance(slots, dict)
         and set(slots) == {"choices", "expires"}
         and type(slots["expires"]) is int
+        and now() < slots["expires"] <= now() + _TTL + 5
         and isinstance(slots["choices"], list)
         and 1 <= len(slots["choices"]) <= 5
         and all(
@@ -86,15 +87,19 @@ def valid(slots: Any) -> bool:
     )
 
 
+def retire(context: Any) -> None:
+    write_private(context.state, ACTION, None)
+    context.state[DIRECTIVE] = None
+
+
 async def offer(context: Any, owner: str, people: list[Any]) -> bool:
     state = getattr(context, "state", None)
     if state is None:
         return False
-    state[DIRECTIVE] = None
+    retire(context)
     chat = state.get("hussh:conversation_id")
     if not chat or state.get("temp:one_execution_surface") != "typed_chat":
         return False
-    write_private(state, ACTION, None)
     rows = [
         (p.name, row) for p in people if p.status == "address_from_history" for row in p.history
     ]
@@ -119,13 +124,17 @@ async def offer(context: Any, owner: str, people: list[Any]) -> bool:
             "expires": expires,
             "source": source,
             "query": name,
+            "hint": hint,
             "turn": getattr(context, "invocation_id", ""),
             "grant": _digest(handle, bindings[source]),
             "choice": _digest(handle, row["email"], row["name"]),
         }
         choices.append({"id": handle, "hint": hint})
     slots = {"choices": choices, "expires": expires}
-    if not valid(slots):
+    # An owner limit can change while a provider grant is being checked.
+    from hushh_mcp.one_adk.person_lookup import search_scope
+
+    if not valid(slots) or search_scope(context) in {"connections", "mutuals"}:
         return False
     write_private(state, ACTION, records)
     state[DIRECTIVE] = {
@@ -148,7 +157,7 @@ async def reveal(
     if (
         not held
         or held["scope"] != [owner, chat, ACTION]
-        or held["expires"] <= now()
+        or not now() < held["expires"] <= now() + _TTL + 5
         or (live_turns is not None and held["turn"] not in live_turns)
     ):
         return None
@@ -162,7 +171,11 @@ async def reveal(
     if not reader or not before or not hmac.compare_digest(held["grant"], _digest(handle, before)):
         return None
     found = await reader(context, owner, [name])
-    if before != await grant(owner, source) or held["expires"] <= now():
+    if (
+        before != await grant(owner, source)
+        or held["expires"] <= now()
+        or (read_private(state.get, ACTION) or {}).get(handle) != held
+    ):
         return None
     for row in found.get(name, []):
         if row["source"] == source and hmac.compare_digest(
