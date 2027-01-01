@@ -127,21 +127,22 @@ describe("OneLocationOnboardingFlow introduction", () => {
       );
     }
 
-    it("renders a purposeful pre-permission showcase without prompting GPS on mount, then updates address status after failure", async () => {
+    it("renders a purposeful split-sheet pre-permission showcase without prompting GPS on mount, keeping manual address entry accessible", async () => {
       const onPrepareLocation = vi.fn().mockResolvedValue(false);
       render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
 
       expect(onPrepareLocation).not.toHaveBeenCalled();
       const hero = screen.getByTestId("onboarding-place-prepermission-hero");
-      expect(within(hero).getByText("Ready to find your spot")).toBeTruthy();
-      expect(within(hero).getByText("Allow location access to find your place.")).toBeTruthy();
-      expect(within(hero).getByText("Used to find and save this place")).toBeTruthy();
-      expect(screen.getByText("Not set yet")).toBeTruthy();
+      expect(within(hero).getByText("Ready to pin your place")).toBeTruthy();
+      expect(within(hero).getByText("Allow location access to detect your address automatically.")).toBeTruthy();
+      expect(screen.getByText("Used only to find and save this place in your vault.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Enter address manually" })).toBeEnabled();
+      expect(screen.queryByText("Not set yet")).toBeNull();
       expect(screen.queryByText("Not found yet")).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       await screen.findByText(/Couldn't find your location/);
-      expect(screen.getByText("Not found yet")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Retry location capture" })).toBeEnabled();
     });
 
     it.each([false, "rejects"] as const)(

@@ -42,25 +42,67 @@ export function useCircleDiscoveryCardModel({
   onSetupCircles,
 }: CircleDiscoveryCardProps) {
   const contentId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const [hidden, setHidden] = useState<CircleStarterId[]>([]);
   const unavailable = !snapshot.loading && Boolean(snapshot.error);
   const needsSetup = !snapshot.loading && !snapshot.available && !unavailable;
+  const customCircleCount = snapshot.circles.filter(
+    (circle) =>
+      !circle.isSystem &&
+      circle.systemKind !== "trusted" &&
+      circle.systemKind !== "sms",
+  ).length;
+  const expanded = userExpanded ?? customCircleCount <= 2;
   const suggestions = CIRCLE_STARTERS.filter(
     (starter) =>
       !hidden.includes(starter.id) &&
       !findStarterCircle(snapshot.circles, starter),
   );
-  return { snapshot, creating, onUseStarter, onRetryCircles, onSetupCircles, contentId, expanded,
-    toggle: () => setExpanded(value => !value), hidden, restore: () => setHidden([]),
-    hide: (id: CircleStarterId) => setHidden(current => [...current, id]), unavailable, needsSetup, suggestions };
+  return {
+    snapshot,
+    creating,
+    onUseStarter,
+    onRetryCircles,
+    onSetupCircles,
+    contentId,
+    expanded,
+    showAll,
+    toggleShowAll: () => setShowAll((value) => !value),
+    toggle: () => setUserExpanded((current) => !(current ?? customCircleCount <= 2)),
+    hidden,
+    restore: () => setHidden([]),
+    hide: (id: CircleStarterId) => setHidden((current) => [...current, id]),
+    unavailable,
+    needsSetup,
+    suggestions,
+  };
 }
 export type CircleDiscoveryCardModel = ReturnType<typeof useCircleDiscoveryCardModel>;
 export function CircleDiscoveryCard(props: CircleDiscoveryCardProps) {
   return <CircleDiscoveryCardBody model={useCircleDiscoveryCardModel(props)} />;
 }
 export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardModel }) {
-  const { snapshot, creating, onUseStarter, onRetryCircles, onSetupCircles, contentId, expanded, toggle, hidden, restore, hide, unavailable, needsSetup, suggestions } = model;
+  const {
+    snapshot,
+    creating,
+    onUseStarter,
+    onRetryCircles,
+    onSetupCircles,
+    contentId,
+    expanded,
+    showAll,
+    toggleShowAll,
+    toggle,
+    hidden,
+    restore,
+    hide,
+    unavailable,
+    needsSetup,
+    suggestions,
+  } = model;
+  const visibleSuggestions = showAll ? suggestions : suggestions.slice(0, 3);
+  const remainingCount = Math.max(0, suggestions.length - visibleSuggestions.length);
   return (
     <section
       data-testid="connect-living-connections"
@@ -68,34 +110,42 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
       className={styles.ideas}
     >
       <div className={styles.ideaHeader}>
-        <button
-          type="button"
-          className={styles.ideaToggle}
-          aria-expanded={expanded}
-          aria-controls={contentId}
-          onClick={toggle}
-        >
-          Circle ideas
-          <ChevronDown
-            aria-hidden="true"
-            className={`size-4 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`}
-          />
-        </button>
-        {hidden.length ? (
-          <Button
+        <h3 className={styles.ideaHeading}>Suggested circles</h3>
+        <div className="flex items-center gap-1">
+          {hidden.length ? (
+            <Button
+              type="button"
+              variant="plain"
+              size="compact"
+              className={`min-h-11 ${styles.quietAction}`}
+              onClick={restore}
+            >
+              Restore hidden
+            </Button>
+          ) : null}
+          <button
             type="button"
-            variant="plain"
-            size="compact"
-            className={`min-h-11 ${styles.quietAction}`}
-            onClick={restore}
+            className={styles.ideaToggle}
+            aria-expanded={expanded}
+            aria-controls={contentId}
+            aria-label={expanded ? "Hide Circle ideas" : "Show Circle ideas"}
+            onClick={toggle}
           >
-            Restore hidden
-          </Button>
-        ) : null}
+            <span>{expanded ? "Hide" : "Show"}</span>
+            <ChevronDown
+              aria-hidden="true"
+              className={`size-3.5 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`}
+            />
+          </button>
+        </div>
       </div>
       {expanded ? (
-        <div id={contentId} data-circle-discovery-content="">
-          {suggestions.map((starter) => (
+        <div
+          id={contentId}
+          data-circle-discovery-content=""
+          className={styles.circleGroup}
+        >
+          {visibleSuggestions.map((starter) => (
             <div
               key={starter.id}
               className={styles.ideaRow}
@@ -108,7 +158,7 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
                   needsSetup ? onSetupCircles() : onUseStarter(starter)
                 }
                 aria-label={`Setup ${starter.label} circle`}
-                className="flex flex-1 items-center justify-between gap-2 text-left"
+                className="flex flex-1 items-center justify-between gap-3 text-left"
               >
                 <span className="min-w-0 flex-1">
                   <strong>
@@ -118,15 +168,16 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
                 </span>
                 <span
                   aria-hidden="true"
-                  className="shrink-0 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] px-3 py-1 text-[12px] font-semibold text-[color:var(--app-accent)]"
+                  className="shrink-0 text-[13px] font-semibold text-[color:var(--app-accent)]"
                 >
-                  + Use
+                  + Add
                 </span>
               </button>
               <Button
                 type="button"
                 variant="plain"
                 size="icon-touch"
+                className="min-h-11 min-w-11 shrink-0 text-[color:var(--app-secondary-label)]"
                 aria-label={`Hide ${starter.label} suggestion`}
                 disabled={Boolean(creating)}
                 onClick={() => hide(starter.id)}
@@ -135,30 +186,47 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
               </Button>
             </div>
           ))}
+          {remainingCount > 0 || (showAll && suggestions.length > 3) ? (
+            <button
+              type="button"
+              onClick={toggleShowAll}
+              className="flex min-h-11 w-full items-center justify-center border-t border-[color:var(--app-separator)] px-4 text-[13px] font-semibold text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-neutral-fill)]"
+            >
+              {remainingCount > 0
+                ? `Show ${remainingCount} more ${remainingCount === 1 ? "idea" : "ideas"}`
+                : "Show fewer ideas"}
+            </button>
+          ) : null}
           {!suggestions.length ? (
-            <p className="py-4 text-xs text-muted-foreground">
+            <p className="px-4 py-4 text-xs text-muted-foreground">
               No suggestions to show.
             </p>
           ) : null}
           {unavailable ? (
-            <Button
-              type="button"
-              variant="plain"
-              size="compact"
-              onClick={onRetryCircles}
-            >
-              Retry circles
-            </Button>
+            <div className="border-t border-[color:var(--app-separator)] px-4 py-1">
+              <Button
+                type="button"
+                variant="plain"
+                size="compact"
+                className="min-h-11"
+                onClick={onRetryCircles}
+              >
+                Retry circles
+              </Button>
+            </div>
           ) : null}
           {needsSetup ? (
-            <Button
-              type="button"
-              variant="plain"
-              size="compact"
-              onClick={onSetupCircles}
-            >
-              Finish setting up One
-            </Button>
+            <div className="border-t border-[color:var(--app-separator)] px-4 py-1">
+              <Button
+                type="button"
+                variant="plain"
+                size="compact"
+                className="min-h-11"
+                onClick={onSetupCircles}
+              >
+                Finish setting up One
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : null}

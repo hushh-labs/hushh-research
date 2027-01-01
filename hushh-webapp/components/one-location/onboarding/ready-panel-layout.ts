@@ -19,7 +19,7 @@ export const READY_SURFACE_CLASSNAME = cn(
 );
 
 export const READY_MAP_CLASSNAME = cn(
-  "h-[clamp(124px,21dvh,164px)] w-full shrink-0 overflow-hidden border border-black/[0.06] dark:border-white/[0.08]",
+  "h-[clamp(148px,26dvh,224px)] sm:h-[clamp(144px,22dvh,188px)] w-full shrink-0 overflow-hidden border border-black/[0.06] dark:border-white/[0.08]",
   COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
 );
 

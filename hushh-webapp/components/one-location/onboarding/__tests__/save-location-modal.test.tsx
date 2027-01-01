@@ -1966,9 +1966,12 @@ describe("SaveLocationModal", () => {
 
       expect(
         screen.getByText(
-          "Save places like home and work. Then you can share your location and check in with one tap.",
+          "Allow location access to detect your address automatically.",
         ),
       ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Enter address manually" }),
+      ).toBeEnabled();
       // Do not show or pre-select Home before a location fix is captured.
       expect(screen.queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
       const errorText = screen.getByText("Couldn't find your location.");
