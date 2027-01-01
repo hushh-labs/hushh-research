@@ -132,8 +132,12 @@ class TestDisplayNameAndPhotoResolution:
             uid="firebase-uid-123456789012345",
             display_name="firebase-uid-123456789012345",
             provider_data=[
-                _Provider("apple.com", display_name="Apple Name", photo_url="https://apple.test/a.png"),
-                _Provider("google.com", display_name="Google Name", photo_url="https://google.test/g.png"),
+                _Provider(
+                    "apple.com", display_name="Apple Name", photo_url="https://apple.test/a.png"
+                ),
+                _Provider(
+                    "google.com", display_name="Google Name", photo_url="https://google.test/g.png"
+                ),
             ],
         )
         assert resolve_firebase_display_name(user) == "Google Name"
