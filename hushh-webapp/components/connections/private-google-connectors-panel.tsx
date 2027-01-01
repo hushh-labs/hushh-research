@@ -215,6 +215,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     setBusy(null);
     setMessage('');
     setHandoff(null);
+    setFailedSignIn(null);
     setBackgroundBusy(null);
     setMailAccountBusyId(null);
   }, [visit]);

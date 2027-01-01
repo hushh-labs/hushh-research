@@ -43,6 +43,19 @@ test("a refused second account offers Try again that adds an account again", asy
   await waitFor(() => expect(result.current.retrySignIn).toBeNull());
 });
 
+test("keeps a failed Gmail retry out of a new Calendar visit", async () => {
+  google.connect.mockResolvedValueOnce({ ok: false, code: "SCOPE_NOT_GRANTED" });
+  const { result, rerender } = renderHook(
+    (visitKey: string) => usePrivateGoogleConnectorsModel({ open: true, visitKey }),
+    { initialProps: "gmail" },
+  );
+  await act(async () => { await result.current.addConnectorAccount("gmail"); });
+  expect(result.current.retrySignIn).toBeTypeOf("function");
+  rerender("calendar");
+  await waitFor(() => expect(result.current.retrySignIn).toBeNull());
+  expect(google.connect).toHaveBeenCalledTimes(1);
+});
+
 test("reconnecting an account drops the Try again of an earlier add", async () => {
   google.connect.mockResolvedValue({ ok: false, code: "SCOPE_NOT_GRANTED" });
   const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
