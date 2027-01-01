@@ -11,10 +11,11 @@ import {
 } from "./security-policy.mjs";
 
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
+const POPUP = { width: 520, height: 720, autoHideMenuBar: true };
 const CRASHES_ALLOWED = 3;
 const CRASHES_COUNT_FOR = 60_000;
 
-const openOutside = (address: string) => {
+export const openOutside = (address: string) => {
   if (isSafeToOpenOutside(address)) void shell.openExternal(address);
 };
 
@@ -22,18 +23,26 @@ const openOutside = (address: string) => {
 const isOne = (address: string) =>
   isAllowedWindowNavigation(address) || address.startsWith(`blob:${DEFAULT_LOCAL_APP_ORIGIN}/`);
 
-/** Keeps every window on One's packaged pages. Other sites open in the browser. */
-export function keepOnOne(contents: WebContents) {
+/**
+ * Keeps every window on One's packaged pages. Other sites open in the browser, and `leave` first
+ * gets the chance to bring their answer back.
+ */
+export function keepOnOne(
+  contents: WebContents,
+  leave: (page: WebContents, address: string) => boolean,
+) {
   const stay = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
     if (isOne(event.url)) return;
     event.preventDefault();
-    if (event.isMainFrame) openOutside(event.url);
+    if (event.isMainFrame && !leave(contents, event.url)) openOutside(event.url);
   };
   contents.on("will-frame-navigate", stay);
   contents.on("will-redirect", stay);
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
     if (isOne(url)) return { action: "allow" };
+    // One opens an empty window first, and then sends it to the provider.
+    if (url === "about:blank") return { action: "allow", overrideBrowserWindowOptions: POPUP };
     openOutside(url);
     return { action: "deny" };
   });

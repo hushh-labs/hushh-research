@@ -2345,6 +2345,25 @@ export class ApiService {
     });
   }
 
+  /** Approve one desktop sign-in; returns the one-time code for the app on this computer. */
+  static async approveDesktopSignIn(codeChallenge: string): Promise<string> {
+    const authToken = await this.getFirebaseToken();
+    const response = await apiFetch("/api/auth/desktop/approve", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken ?? ""}` },
+      cache: "no-store",
+      body: JSON.stringify({ code_challenge: codeChallenge }),
+    });
+    const body = await response.json().catch(() => null);
+    if (response.ok && typeof body?.code === "string") return body.code;
+    if (response.status === 404) throw new Error("Desktop sign-in is not available here.");
+    throw new Error(
+      typeof body?.detail?.message === "string"
+        ? body.detail.message
+        : "Couldn’t approve this sign-in. Try again.",
+    );
+  }
+
   static async attachTrustedDeviceVaultHandoff(
     authorizationId: string,
     data: {

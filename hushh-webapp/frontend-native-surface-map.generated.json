@@ -47,6 +47,14 @@
       "file": "app/api/app-config/review-mode/session/route.ts"
     },
     {
+      "template": "/api/auth/desktop/approve",
+      "file": "app/api/auth/desktop/approve/route.ts"
+    },
+    {
+      "template": "/api/auth/desktop/exchange",
+      "file": "app/api/auth/desktop/exchange/route.ts"
+    },
+    {
       "template": "/api/auth/email/capabilities",
       "file": "app/api/auth/email/capabilities/route.ts"
     },
@@ -1315,6 +1323,59 @@
         "route": "/design-system",
         "classification": "excluded-web-only",
         "reason": "Internal reference-design storybook and visual review lab surface for component craft sign-off; not shipped to signed-in app users."
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/desktop/sign-in",
+      "page_file": "app/desktop/sign-in/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "hidden",
+        "exemption_reason": "Desktop app sign-in approval intentionally suppresses the app shell while the person confirms which account to use.",
+        "shell_verification_file": null,
+        "shell_verification_includes": [],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.desktop.sign.in",
+          "purpose": "Let the person approve or leave a desktop app sign-in themselves.",
+          "screen": "app",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain that the approval cannot continue and return to the One desktop app.",
+            "cancelled": "Respect the cancellation. Nothing was approved.",
+            "failed": "Stay on this page and offer one safe retry.",
+            "timeout": "Return to the One desktop app and start sign-in again.",
+            "callback_error": "Return to the One desktop app without exposing the one-time code.",
+            "route_mismatch": "Use only the desktop sign-in route."
+          },
+          "completion_boundary": "The approval completes only after the signed-in person presses Approve and the browser opens the desktop app's listener on this computer.",
+          "next_route": null,
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/desktop/sign-in",
+        "classification": "excluded-web-only",
+        "reason": "The desktop app opens this page in the person's browser to approve one sign-in. Its same-origin web proxy issues a single-use code for the app on that computer."
       },
       "shell": {
         "app_page_shell": false,
@@ -12713,5 +12774,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "7d5dec719b6f96ace9d9d5f894b5c404c1e7f18f64bf55f081bf9cf471fbb9b9"
+  "content_sha256": "74582e7724f14154c1ce7885e99caded3c59caaefc51254659068673b7c9bed8"
 }

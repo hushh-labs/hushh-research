@@ -1,5 +1,6 @@
 "use client";
 
+import { oneWebOrigin } from "@/lib/desktop/account";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -106,7 +107,7 @@ async function completeSelectedMailOAuth(params: {
   }>("mail/connect/complete", {
     user_id: params.userId, account_id: params.accountId,
     code: params.code, state: params.state,
-    redirect_uri: `${window.location.origin}/one/profile/google/oauth/return`,
+    redirect_uri: `${oneWebOrigin()}/one/profile/google/oauth/return`,
   }, params.idToken);
   if (!params.isEffectCurrent() || value.service !== "gmail" ||
       value.completed_account_id !== params.accountId || value.connected !== true)

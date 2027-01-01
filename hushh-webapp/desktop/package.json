@@ -12,7 +12,7 @@
     "check": "tsc && npm test",
     "test": "node --test \"tests/*.test.mjs\"",
     "e2e": "node e2e/run.mjs",
-    "test:window": "npm run build && node --test \"tests/*.e2e.mjs\"",
+    "test:window": "npx cross-env NEXT_PUBLIC_APP_URL=http://127.0.0.1:41999 npm run build && node --test \"tests/*.e2e.mjs\"",
     "dist": "npm run engine && npm run build && electron-builder --config electron-builder.mjs"
   },
   "main": "out/main.mjs",

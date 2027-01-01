@@ -100,6 +100,7 @@ import { ACCOUNT_SESSION_VALIDATION_BUDGET_MS } from "@/lib/auth/account-session
 import { clearAccountDeletionActive, markAccountDeletionActive } from "@/lib/auth/account-deletion-activity";
 import { shouldSkipAmbientIdentityHydrationForAutomation } from "@/lib/testing/native-test";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
+import { desktopAccount } from "@/lib/desktop/account";
 import { settleSignOutNotifications } from "@/lib/auth/sign-out-notifications";
 import { replaceWindowLocation } from "@/lib/utils/browser-navigation";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
@@ -299,6 +300,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   // Hussh state
   const [userId, setUserId] = useState<string | null>(null);
+  useEffect(() => void desktopAccount()?.report(userId), [userId]);
 
   const userRef = useRef<User | null>(null);
   const principalRef = useRef<AccountPrincipalBinding | null>(null);

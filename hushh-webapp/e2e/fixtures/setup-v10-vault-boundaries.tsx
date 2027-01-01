@@ -73,6 +73,8 @@ export const resetRecaptcha = () => undefined;
 export const executeLostVaultAccountDeletion = async () => { throw new Error("Deletion is disabled in the visual fixture"); };
 export const lostVaultDeletionErrorMessage = () => "Deletion is disabled in the visual fixture";
 export const linkedDeletionMessage = () => "Deletion is disabled in the visual fixture";
+export const linkedDeletionNeedsAnotherChoice = () => false;
+export const linkedDeletionNeedsClaim = () => false;
 export const linkedDeletionNeedsFreshProof = () => false;
 
 /* eslint-disable @next/next/no-img-element -- Browser fixture preserves image geometry. */

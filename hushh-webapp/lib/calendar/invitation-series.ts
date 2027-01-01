@@ -1,5 +1,5 @@
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
-import { canReviewInvitation, readReview, submitInvitations, type Decision, type Result, type Review, type ReviewSession } from "./invitation-review";
+import { canReviewInvitation, readReview, submitInvitations, type Decision, type Result, type Review, type ReviewSession, type Scope } from "./invitation-review";
 
 /**
  * Whole-series replies from the Invitations tab. The list already shows a pending series as one
@@ -47,19 +47,52 @@ export function nextDate(event: CalendarInvitation): string {
   return event.next_time?.split(" · ")[0] || "this date";
 }
 
-export async function answerSeries(session: ReviewSession, event: CalendarInvitation, response: Decision, note: string): Promise<Result> {
-  const [result] = await submitInvitations(session, [{ event, choice: { response, scope: "series", note: note.trim().replace(/\s+/g, " ") }, attempt: 0 }]);
+/** The three choices for a repeating meeting, in Google's order. */
+export const SCOPES: readonly { value: Scope; label: string }[] = [
+  { value: "instance", label: "This event" },
+  { value: "following", label: "This and following" },
+  { value: "series", label: "All events" },
+];
+
+const ANSWERED: Record<Decision, string> = { accepted: "Yes", declined: "No", tentative: "Maybe" };
+const plural = (count: number) => `${count} date${count === 1 ? "" : "s"}`;
+
+/** What a reply to more than one date did, in one line, or null when the server did not say. */
+export function seriesOutcome(answer: Decision, value: unknown, zone: string): { ok: boolean; text: string } | null {
+  const said = value as { scope?: string; settled?: boolean; saved?: number; failed?: number | null; through?: string } | null | undefined;
+  const label = ANSWERED[answer];
+  if (said?.scope === "series") return said.settled
+    ? { ok: true, text: `${label} saved for all events.` }
+    : { ok: false, text: `${label} saved. Some dates may differ, so check your calendar.` };
+  if (said?.scope !== "following" || !Number.isInteger(said.saved)) return null;
+  if (said.failed === null) return { ok: false, text: `${label} saved for this date only. Later dates couldn't be checked.` };
+  if (said.failed) return { ok: false, text: `${label} saved for ${plural(said.saved!)}. ${plural(said.failed)} couldn't be saved.` };
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(said.through ?? "") ? `${said.through}T12:00:00Z` : said.through ?? "";
+  const last = Number.isFinite(Date.parse(day)) ? new Intl.DateTimeFormat("en-US", {
+    timeZone: day === said.through ? zone : "UTC", month: "short", day: "numeric", year: "numeric",
+  }).format(new Date(day)) : "";
+  return { ok: true, text: `${label} saved for ${plural(said.saved!)}${last ? `, up to ${last}` : ""}.` };
+}
+
+export async function answerSeries(session: ReviewSession, event: CalendarInvitation, response: Decision, note: string, scope: Exclude<Scope, "instance"> = "series"): Promise<Result> {
+  const [result] = await submitInvitations(session, [{ event, choice: { response, scope, note: note.trim().replace(/\s+/g, " ") }, attempt: 0 }]);
   return result!;
 }
 
+/** Why All events was refused before anything was saved, and what to choose instead. */
+export function seriesRefusal(dates: unknown): string | null {
+  const refused = (dates as { refused?: string } | null | undefined)?.refused;
+  return refused === "answered" ? "You already answered some dates, so nothing was saved. Choose This and following."
+    : refused === "unchecked" ? "Some dates couldn’t be checked, so nothing was saved. Choose This event." : null;
+}
+
 /** What happened, never more than Calendar confirmed. */
-export function seriesNotice(status: Result["status"]): { ok: boolean; text: string } {
+export function seriesNotice(status: Result["status"], dates?: unknown, zone = "UTC"): { ok: boolean; text: string } {
   switch (status) {
-    case "accepted": return { ok: true, text: "Whole series accepted." };
-    case "declined": return { ok: true, text: "Whole series declined." };
-    case "tentative": return { ok: true, text: "Whole series marked as maybe." };
+    case "accepted": case "declined": case "tentative":
+      return seriesOutcome(status, dates, zone) ?? { ok: true, text: `${ANSWERED[status]} saved.` };
     case "changed": return { ok: false, text: "This series changed, so nothing was sent. Check it and reply again." };
-    case "failed": return { ok: false, text: "Your reply wasn’t saved. Try again." };
+    case "failed": return { ok: false, text: seriesRefusal(dates) ?? "Your reply wasn’t saved. Try again." };
     default: return { ok: false, text: "Calendar didn’t confirm your reply. Check the invitation before trying again." };
   }
 }

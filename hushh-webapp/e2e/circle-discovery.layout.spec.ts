@@ -102,8 +102,12 @@ for (const width of [320, 393, 768, 1440]) {
     await page.addScriptTag({ content: script });
     await awaitProductFont(page);
     const hero = page.getByTestId("connect-living-connections");
+    await expect(hero.getByRole("button", { name: /^Setup .* circle$/ })).toHaveCount(3);
+    await hero.getByRole("button", { name: /Show 3 more ideas/ }).click();
+    await expect(hero.getByRole("button", { name: /^Setup .* circle$/ })).toHaveCount(6);
+    await hero.getByRole("button", { name: "Hide Circle ideas" }).click();
     await expect(hero.getByRole("button", { name: /^Setup .* circle$/ })).toHaveCount(0);
-    await hero.getByRole("button", { name: /Circle ideas/ }).click();
+    await hero.getByRole("button", { name: "Show Circle ideas" }).click();
     await expect(hero.getByRole("button", { name: /^Setup .* circle$/ })).toHaveCount(6);
     await hero.getByRole("button", { name: "Setup Finance circle" }).click();
     await expect(hero.getByTestId("circle-starter-finance")).toHaveCount(0);

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge } from "./models";
 import type { LocalAgentBridge } from "./agent";
 import type { LocalVaultBridge } from "./vault";
@@ -28,6 +29,7 @@ export interface DesktopBridge {
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
   readonly marketplaceMultiDeviceReady?: boolean;
+  readonly account: DesktopAccountBridge;
   /** Missing when this build has no model engine. */
   readonly models?: LocalModelsBridge;
   getExecutionTarget(): Promise<DesktopExecutionTarget>;
@@ -83,6 +85,12 @@ export function isDesktopRuntime(): boolean {
     return true;
   }
   return process.env.NEXT_PUBLIC_DESKTOP_BUILD === "true";
+}
+
+/** Whether this build of the desktop app can sign in, which it does in the browser. */
+export function canSignIn(): boolean {
+  const bridge = typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__;
+  return Boolean(bridge && "account" in bridge);
 }
 
 /**

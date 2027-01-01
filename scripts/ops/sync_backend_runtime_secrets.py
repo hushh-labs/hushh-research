@@ -386,6 +386,8 @@ def _build_backend_runtime_config(args: argparse.Namespace) -> dict[str, Any]:
             args, "one_voice_mail_schedule_send_enabled", "false"
         ),
         "one_voice_mail_drafts_enabled": getattr(args, "one_voice_mail_drafts_enabled", "false"),
+        # Desktop app sign-in through the browser. Only the Dev workflow passes true.
+        "desktop_sign_in_enabled": getattr(args, "desktop_sign_in_enabled", "false"),
         "mail_scheduled_drain_enabled": getattr(args, "mail_scheduled_drain_enabled", "false"),
         "hushh_tech_developer_app_id": getattr(args, "hushh_tech_developer_app_id", ""),
         "hushh_tech_allowed_audience": getattr(args, "hushh_tech_allowed_audience", ""),
@@ -622,6 +624,7 @@ def main() -> int:
     parser.add_argument(
         "--mail-scheduled-drain-enabled", default="false", choices=["true", "false"]
     )
+    parser.add_argument("--desktop-sign-in-enabled", default="false", choices=["true", "false"])
     parser.add_argument("--hushh-tech-developer-app-id", default="")
     parser.add_argument("--hushh-tech-allowed-audience", default="")
     parser.add_argument("--hushh-tech-allowed-redirect-uris", default="")

@@ -29,6 +29,7 @@ flowchart TD
 | `DB_HOST` | same | Yes | |
 | `DB_PORT` | same | No (default 5432) | |
 | `DB_NAME` | same | No (default postgres) | |
+| `DESKTOP_SIGN_IN_ENABLED` | `hushh_mcp/runtime_settings.py` | No (default off) | Flag for desktop app sign-in through the browser; off means `/api/auth/desktop/*` answers 404 |
 | `WORKOS_SSO_ENABLED` | `hushh_mcp/runtime_settings.py` | No (default off) | Flag for WorkOS enterprise SSO routes; off means every SSO route answers 404 |
 | `WORKOS_API_KEY` | `hushh_mcp/services/enterprise_sso/workos_adapter.py` | Only when SSO is on | Secret. Also the root the SSO `state` signing key is derived from |
 | `WORKOS_CLIENT_ID` | same | Only when SSO is on | Not secret; kept beside the key |
@@ -253,6 +254,7 @@ example file or local Secret Manager read does not establish deployed parity.
 | `DB_HOST` | Yes | No | Local: `.env`; Prod: Cloud Run env | Pooler host |
 | `DB_PORT` | No | No | Local: `.env`; Prod: Cloud Run env (default 5432) | |
 | `DB_NAME` | No | No | Local: `.env`; Prod: Cloud Run env (default postgres) | |
+| `DESKTOP_SIGN_IN_ENABLED` | No | No | Local: `.env`; Hosted: `BACKEND_RUNTIME_CONFIG_JSON` | Default off. Only the Dev deploy passes `true` |
 | `WORKOS_SSO_ENABLED` | No | No | Local: `.env`; Deployed: Cloud Run env, set by the deploy from `_WORKOS_SSO_ENABLED` (UAT: GitHub variable `WORKOS_SSO_UAT_ENABLED`, default `false`) | Default off |
 | `WORKOS_API_KEY` | Only when SSO is on | Yes | Local: `.env`; Deployed: Secret Manager secret named exactly `WORKOS_API_KEY` | Never in `NEXT_PUBLIC_*`. `deploy/sso/bind_workos.sh` binds it only if the secret exists in the deploy project |
 | `WORKOS_CLIENT_ID` | Only when SSO is on | No | Local: `.env`; Deployed: Secret Manager secret named exactly `WORKOS_CLIENT_ID` | Same optional binding |

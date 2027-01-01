@@ -78,7 +78,7 @@ export type OneAgentMode = {
   isExploreOnly: boolean;
 };
 
-type AgentMetric = OneAgentMode["primaryMetric"];
+export type AgentMetric = OneAgentMode["primaryMetric"];
 type AgentRosterView = "grid" | "list";
 type AgentMetricTone = "default" | "positive" | "accent" | "warning" | "muted";
 
@@ -210,12 +210,6 @@ function isPositiveMover(
 
 const savedMemoryCounts = new WeakMap<NonNullable<ReturnType<typeof peekMarkdownMemory>>, number>();
 
-function locationAgeUnit(ageMs: number) {
-  if (ageMs < 3_600_000) return { unit: 60_000, suffix: "m" };
-  if (ageMs < 86_400_000) return { unit: 3_600_000, suffix: "h" };
-  return { unit: 86_400_000, suffix: "d" };
-}
-
 /**
  * Read-only cache metrics for the One roster. These never trigger a fetch and
  * only expose existing, non-sensitive workspace summaries.
@@ -285,14 +279,11 @@ export function resolveCachedAgentMetrics(
   const location = !readsPaused && owner?.userId === userId
     ? cache.peek<OneLocationState>(CACHE_KEYS.ONE_LOCATION_STATE(userId))
     : null;
-  if (location && Array.isArray(location.data?.ownerGrants) &&
-      Number.isFinite(location.ageMs) && location.timestamp > 0 && location.timestamp <= Date.now()) {
+  if (location && Array.isArray(location.data?.ownerGrants)) {
     const count = countLiveOutboundLocationShares(location.data, userId);
-    const { unit, suffix } = locationAgeUnit(location.ageMs);
-    const age = Math.floor(location.ageMs / unit);
     metrics.location = {
       value: String(count),
-      label: `${count === 1 ? "share" : "shares"} ${age || "<1"}${suffix} ago`,
+      label: count === 1 ? "share" : "shares",
     };
   }
 
@@ -343,7 +334,7 @@ function useCachedAgentMetrics(
   userId: string | null | undefined,
   readsPaused: boolean,
 ): Record<string, AgentMetric> {
-  const [revision, setRevision] = useState(0);
+  const [, setRevision] = useState(0);
 
   useEffect(() => {
     if (!userId) return;
@@ -371,25 +362,7 @@ function useCachedAgentMetrics(
     };
   }, [userId]);
 
-  const metrics = resolveCachedAgentMetrics(userId, readsPaused);
-  const label = metrics.location?.label;
-  useEffect(() => {
-    if (!userId || !label) return;
-    const entry = CacheService.getInstance().peek(CACHE_KEYS.ONE_LOCATION_STATE(userId));
-    if (!entry) return;
-    const { unit } = locationAgeUnit(entry.ageMs);
-    const next = entry.timestamp + (Math.floor(entry.ageMs / unit) + 1) * unit;
-    const refresh = () => {
-      if (!document.hidden && Date.now() >= next) setRevision((current) => current + 1);
-    };
-    const timer = setTimeout(refresh, next - Date.now());
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [userId, label, revision]);
-  return metrics;
+  return resolveCachedAgentMetrics(userId, readsPaused);
 }
 
 // AgentSectionIcon mounts the descriptor's component directly. Keep its type
@@ -414,7 +387,7 @@ function needsFirstSetup(capabilityId: string, status?: CapabilityStatus): boole
   return capabilityId !== "location" && status?.state === "not-started";
 }
 
-function buildModes(
+export function buildModes(
   statusById: Record<string, CapabilityStatus>,
   cachedMetrics: Record<string, AgentMetric>,
   setupDismissed: boolean,
@@ -495,7 +468,7 @@ function resolvePrimaryMetric({
   capabilityId: string;
   status?: CapabilityStatus;
 }): OneAgentMode["primaryMetric"] {
-  if (capabilityId === "location") return { value: "", label: "No data" };
+  if (capabilityId === "location") return { value: "0", label: "shares" };
   if (capabilityId === "consent") {
     if (!status || status.state === "unknown") {
       return { value: "--", label: "checking" };
@@ -662,15 +635,22 @@ function AgentMetric({
 
 function AgentGridItem({
   mode,
+  onOpen,
   className,
 }: {
   mode: OneAgentMode;
+  onOpen?: (mode: OneAgentMode) => void;
   className?: string;
 }) {
   return (
     <Link
       href={mode.href}
       prefetch={false}
+      onClick={onOpen && ((event) => {
+        event.preventDefault();
+        onOpen(mode);
+      })}
+      data-no-route-transition={onOpen && "true"}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       data-testid={`one-agent-tile-${mode.id}`}
@@ -711,11 +691,20 @@ function AgentGridItem({
   );
 }
 
-function AgentListRow({ mode, last }: { mode: OneAgentMode; last: boolean }) {
+function AgentListRow({ mode, last, onOpen }: {
+  mode: OneAgentMode;
+  last: boolean;
+  onOpen?: (mode: OneAgentMode) => void;
+}) {
   return (
     <Link
       href={mode.href}
       prefetch={false}
+      onClick={onOpen && ((event) => {
+        event.preventDefault();
+        onOpen(mode);
+      })}
+      data-no-route-transition={onOpen && "true"}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       title={mode.description}
@@ -841,6 +830,46 @@ export type OneAgentRosterProps = {
   displayName?: string | null;
 };
 
+/** Grid or list, and what is shown of the agents. */
+export function useAgentRosterView(modes: OneAgentMode[]) {
+  const [view, setView] = useState<AgentRosterView>(readPersistedRosterView);
+  const [animateViewChange, setAnimateViewChange] = useState(false);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (!animateViewChange) return;
+    const timeout = window.setTimeout(() => setAnimateViewChange(false), 320);
+    return () => window.clearTimeout(timeout);
+  }, [animateViewChange]);
+  const visibleModes = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return modes;
+    return modes.filter((mode) =>
+      [
+        mode.title,
+        mode.description,
+        mode.primaryMetric.value,
+        mode.primaryMetric.label,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized),
+    );
+  }, [modes, query]);
+
+  const selectView = (next: AgentRosterView) => {
+    if (next === view) return;
+    setAnimateViewChange(true);
+    setView(next);
+    try {
+      window.localStorage.setItem(AGENT_ROSTER_VIEW_STORAGE_KEY, next);
+    } catch {
+      // Storage can be disabled without blocking a local display change.
+    }
+  };
+
+  return { modes, visibleModes, view, selectView, animateViewChange, query, setQuery };
+}
+
 export function useOneAgentRosterModel({
   capabilityStatusById,
   userId,
@@ -956,50 +985,17 @@ export function useOneAgentRosterModel({
       ? { value: "—", label: "actions" }
       : { value: String(messagesUnreadCount), label: messagesUnreadCount === 1 ? "action" : "actions" },
   }, setupDismissed, startsEachFeature);
-  const [view, setView] = useState<AgentRosterView>(readPersistedRosterView);
-  const [animateViewChange, setAnimateViewChange] = useState(false);
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    if (!animateViewChange) return;
-    const timeout = window.setTimeout(() => setAnimateViewChange(false), 320);
-    return () => window.clearTimeout(timeout);
-  }, [animateViewChange]);
-  const visibleModes = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return modes;
-    return modes.filter((mode) =>
-      [
-        mode.title,
-        mode.description,
-        mode.primaryMetric.value,
-        mode.primaryMetric.label,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized),
-    );
-  }, [modes, query]);
-
-  const selectView = (next: AgentRosterView) => {
-    if (next === view) return;
-    setAnimateViewChange(true);
-    setView(next);
-    try {
-      window.localStorage.setItem(AGENT_ROSTER_VIEW_STORAGE_KEY, next);
-    } catch {
-      // Storage can be disabled without blocking a local display change.
-    }
-  };
-
-  return { modes, visibleModes, view, selectView, animateViewChange, query, setQuery, userId };
+  return { ...useAgentRosterView(modes), userId };
 }
 
 export function OneAgentRoster(props: OneAgentRosterProps) {
   return <OneAgentRosterBody model={useOneAgentRosterModel(props)} />;
 }
 
-export function OneAgentRosterBody({ model }: {
-  model: ReturnType<typeof useOneAgentRosterModel>;
+export function OneAgentRosterBody({ model, onOpen }: {
+  model: ReturnType<typeof useAgentRosterView>;
+  /** Opens an agent in place of following its link. */
+  onOpen?: (mode: OneAgentMode) => void;
 }) {
   const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery } = model;
 
@@ -1075,7 +1071,7 @@ export function OneAgentRosterBody({ model }: {
               className="grid w-full grid-cols-[repeat(3,minmax(80px,1fr))] justify-center gap-x-1.5 gap-y-1.5 min-[430px]:grid-cols-[repeat(3,minmax(92px,1fr))] sm:gap-x-3 sm:gap-y-6"
             >
               {visibleModes.map((mode) => (
-                <AgentGridItem key={mode.id} mode={mode} />
+                <AgentGridItem key={mode.id} mode={mode} onOpen={onOpen} />
               ))}
             </div>
           </div>
@@ -1085,7 +1081,7 @@ export function OneAgentRosterBody({ model }: {
             className="group/agent-list overflow-hidden rounded-[20px] border border-[rgba(60,60,67,.10)] bg-white/95 shadow-[0_16px_42px_-28px_rgba(0,0,0,.12)] dark:border-white/[0.1] dark:bg-[#0A0A0C] dark:shadow-[0_12px_40px_-20px_rgba(0,0,0,0.85)]"
           >
             {visibleModes.map((mode, index) => (
-              <AgentListRow key={mode.id} mode={mode} last={index === visibleModes.length - 1} />
+              <AgentListRow key={mode.id} mode={mode} onOpen={onOpen} last={index === visibleModes.length - 1} />
             ))}
           </div>
         )}
