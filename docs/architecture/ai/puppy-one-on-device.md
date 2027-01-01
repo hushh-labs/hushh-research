@@ -2,13 +2,18 @@
 
 [Ai](README.md)
 
-**Status:** implemented and measured on real hardware, 2026-08-28; status and
-toggle wiring audited and repaired 2026-09-02 (see the last section).
+**Status:** historical measurement reference, 2026-08-28; status and toggle
+wiring audited 2026-09-02. The localhost `/api/hermes/*` Next.js bridge
+routes, `hushh-webapp/lib/hermes/*`, `hermes-chat-panel.tsx`,
+`puppy-model-picker.tsx`, `puppy-local-controls.tsx`,
+`puppy-resource-monitor.tsx`, and the hub `puppy_relay.py` route have since
+been retired.
 
-The measurements below concern local execution. One also has a bounded remote
-inference path through a private pod and sealed device relay, in each environment
-where Puppy is enabled. The loopback bridge described here remains local-only. See the
-[canonical relay view](../views/deployment.md#puppy-and-direct-connections)
+The measurements below record historical local execution. Current Puppy chat
+runs exclusively through the owner's private pod and the One desktop app relay
+in each environment where Puppy is enabled. See the
+[Puppy module](../modules/puppy.md), the
+[canonical relay view](../views/deployment.md#puppy-and-direct-connections),
 and [current acceptance evidence](../../operations/acceptance/private-agents.md).
 
 ## Visual Map
@@ -32,10 +37,10 @@ Two names, one thing, and they are not interchangeable in code.
 | **Puppy One** | The product the owner sees | UI copy, docs, marketing |
 | **Hermes** | The runtime that implements it | Code, config, schema, env vars |
 
-Identifiers stay `hermes_*`. `HERMES_API_SERVER_KEY`, the `trusted_devices`
-table, and every route under `/api/hermes/` keep their spelling. Renaming an
-identifier to match the brand silently breaks a config file that already exists
-on the owner's machine, and buys nothing.
+Identifiers for Hermes vault enrollment stay `hermes_*` and the
+`trusted_devices` table keeps its spelling so existing WhatsApp and Source
+Library vault links continue working. The retired `/api/hermes/*` webapp proxy
+routes and `HERMES_API_SERVER_KEY` bridge no longer ship in `hushh-webapp`.
 
 ## The claim, and what enforces it
 
@@ -221,10 +226,11 @@ being described as deployed.
 | Presence push | `hermes_cli/hussh_one_pkm/presence.py` |
 | PKM write path | `hermes_cli/hussh_one_pkm/service.py` |
 | Chat surface | `hushh-webapp/app/one/puppy/page.tsx` |
-| AG-UI translation | `hushh-webapp/app/api/hermes/chat/stream/route.ts` |
-| Model picker | `hushh-webapp/components/agent/puppy-model-picker.tsx` |
-| Resource monitor | `hushh-webapp/components/agent/puppy-resource-monitor.tsx` |
-| Resource proxy | `hushh-webapp/app/api/hermes/resources/route.ts` |
+| Remote chat panel | `hushh-webapp/components/agent/private-puppy-inference-panel.tsx` |
+| Remote model picker | `hushh-webapp/components/agent/puppy-remote-model-picker.tsx` |
+| Machine status sheet | `hushh-webapp/components/agent/puppy-machine-sheet.tsx` |
+| Pairing and switch card | `hushh-webapp/components/agent/puppy-pairing-card.tsx` |
+| Retired localhost bridge | Removed (`/api/hermes/*`, `hushh-webapp/lib/hermes/*`) |
 | Puppy One mode in Agent Chat | `hushh-webapp/components/agent/puppy-one-surface.tsx` |
 | Heartbeat allow-list | `consent-protocol/hushh_mcp/services/trusted_device_service.py` |
 
@@ -307,9 +313,9 @@ in the fork at
 
 | Surface | Source of truth | State after the audit |
 | --- | --- | --- |
-| `/one/puppy` header dot and model name | Two authorities, in order. `GET /api/hermes/status` (the gateway's `/health/detailed` on loopback) when the bridge is connected; otherwise `trusted_devices.last_heartbeat_at` through `fetchPuppyLink`, One's own record of the device | Repaired twice. First, the gateway did not name its model in that payload and the route read a field that never existed, so a connected agent showed no model; the gateway now reports `model` and `provider` there and the route reads every shape. Second, on a deployed origin the loopback is a Cloud Run container and never the owner's Mac, so the dot said "not connected" to every deployed viewer; it now turns green with the device name when One has a fresh heartbeat, and says "last seen …" when it has a stale one. The bridge keeps the pill whenever it is connected. |
-| Model picker | `GET /api/hermes/models` reading the gateway's `/api/model/options` | Repaired. The gateway names a provider by `slug` and lists models as strings with a capabilities map; the route mapped `id` and `{id}` objects, so every provider and model rendered as an empty string. |
-| Model pin | `POST /api/hermes/models` to the gateway's `/api/model/set` | Repaired. That route existed only in the Hermes dashboard, never in the loopback API server, so every pin from One answered "could not change the model". The API server now serves it with the same expensive-model confirmation and next-session semantics. |
+| `/one/puppy` header dot and model name | Historical audit read `GET /api/hermes/status` first, then `trusted_devices.last_heartbeat_at`. | Retired. The app now reads `trusted_devices.last_heartbeat_at` through `fetchPuppyLink` and serves model selection through the pod-backed desktop relay. |
+| Model picker | Historical audit read `GET /api/hermes/models` from the loopback API server. | Retired. Replaced by `GET /api/one/pod/puppy/models` and `puppy-remote-model-picker.tsx`. |
+| Model pin | Historical audit posted `POST /api/hermes/models` to `/api/model/set`. | Retired. Replaced by pod-backed model selection for the One desktop app relay. |
 | One's model picker in the workspace header | `ModelPreferenceService`, One's own cloud model preference | One's control only, and absent in Puppy One. It used to render there, so the header said "Puppy One · on your machine" with a Gemini chip beside it and choosing an item silently rewrote the CLOUD agent's model from the on-device surface. Gated on the surface rather than hidden, so the write is not merely invisible but unreachable. |
 | `on-device` / `any model` pill | Browser state, sent per turn as the provider pin | Now remembered per browser. It reset to on-device on every reload while the header kept the last choice. |
 | Bridge on/off | `HERMES_API_SERVER_KEY` in the webapp's server-side env, same value as `API_SERVER_KEY` in `~/.hermes/.env` | Documented in `.env.example`. It was absent from every env template, so a localhost stack rendered "not connected" with a healthy gateway beside it. |
@@ -321,24 +327,16 @@ in the fork at
 
 ## What a person sees when Puppy One is not here
 
-The bridge under `/api/hermes/*` reaches a gateway over loopback ON THE SERVER
-(`lib/hermes/bridge-config.ts` refuses any other host). On
-`uat.one.hushh.ai` and `one.hushh.ai` that loopback is the Cloud Run
-container, never the person's Mac, so the bridge is "not connected" for every
-deployed viewer, permanently, and it used to say so with a developer's hint
-about a server env key.
+The legacy server-side loopback bridge under `/api/hermes/*` and
+`hushh-webapp/lib/hermes/*` has been retired. Every viewer on every origin now
+uses one authority: the backend heartbeat (`trusted_devices.last_heartbeat_at`
+and `heartbeat`, read through `fetchPuppyLink` in
+`lib/services/puppy-one-service.ts`) for **whether the person's computer is
+connected to their account**, and the owner's private pod relay to reach the
+One desktop app for model lists and turns.
 
-The link now has two authorities, and each answers a different question. The
-backend heartbeat (`trusted_devices.last_heartbeat_at` and `heartbeat`, read
-through `fetchPuppyLink` in `lib/services/puppy-one-service.ts`) is the source
-of truth for **whether the person's machine is connected to their account**,
-for every viewer on every origin. The loopback bridge is the source of truth
-for **legacy local controls only**: the model picker and on-device controls stay
-gated on it because those need a gateway the server can actually reach. The
-private-agent composer uses the owner-pod Puppy relay described below and never
-falls back to this loopback bridge. The two never contradict each other on one surface, because
-a connected bridge keeps the header pill and the machine sheet's live reading,
-and the heartbeat speaks only when the bridge has nothing to say.
+Earlier audit notes below describe how the retired localhost bridge behaved on
+2026-09-02 and are retained for history only.
 
 `derivePuppyLink` is pure and uses the same `HEARTBEAT_FRESH_MS` window the
 devices page uses for "Active now", so the two surfaces cannot disagree about
@@ -347,13 +345,13 @@ one machine.
 | State | Source of truth | What is shown | The way out |
 | --- | --- | --- | --- |
 | Checking | Neither authority has answered yet: the shared link store returns null until its first read lands, which goes through a Firebase token and a backend roundtrip while the bridge answers instantly on a deployed origin | Muted pill "checking…" with a spinner rather than the grey dot (that dot already means "there is no machine"). Empty state: "Checking Puppy One…"; composer placeholder the same, and still disabled, because not knowing yet is not permission to send. | Wait. Nothing about the machine is implied, and the read is bounded before it resolves to one of the rows below. |
-| Local bridge connected | `GET /api/hermes/status` on loopback | Green pill with the model name, the composer, the model picker, the on-device pill, the live machine reading in the sheet | Nothing to do |
+| Local bridge connected (retired) | Historical `GET /api/hermes/status` on loopback | Removed along with `/api/hermes/*`. Current local model chat uses the One desktop app relay over the private pod. | Use the One desktop app |
 | Live | An active trusted device with a heartbeat inside `HEARTBEAT_FRESH_MS` | Green pill "connected · {device}". Empty state: "Puppy One is connected to your account on {device} · {model} · seen {relative}. Chat here works from that machine." with a Trusted devices link; the composer placeholder says "Chat with Puppy One from {device}". The sheet shows the heartbeat snapshot under "As reported to Hussh One {relative}" (the configured model, busy and sessions, brand and processor, memory, battery). | Use the machine, or open Trusted devices |
 | Quiet | An active device exists, none has reported inside the window | Muted pill "last seen {relative}". Empty state: "Puppy One on {device} was last seen {relative}. It answers only while that Mac is on and awake, so waking it is the first thing to try. If it stays quiet after that, run /hussh-one status on that machine." with a Trusted devices link; composer placeholder "Puppy One on {device} is quiet right now", hedged to the same strength as the copy. A device that has never reported is "trusted but has not reported yet", with no claim that it is offline and no wake instruction. | Wake that Mac; if it stays quiet, `/hussh-one status` on it, or open Trusted devices |
 | Unlinked | No trusted device rows at all | Muted pill "not connected". Empty state: "Puppy One isn't connected to your account yet. Install it on your Mac, then run /hussh-one connect." with the [Get Puppy One on GitHub](https://github.com/hushh-labs/hussh-one-hermes#hussh-one-fork) anchor and the Trusted devices link; composer placeholder "Connect Puppy One to start". | Install from GitHub, then `/hussh-one connect` |
 | Revoked | Only revoked rows remain | Muted pill "not connected". Empty state: "Puppy One was unlinked from this account. On that machine, run /hussh-one connect." with the Trusted devices link (unlinking can be done from another session or by someone else on the account, so this is news, and that page is the only one that says which device and when). No install anchor: that machine already has Puppy One on it. (`connect`, not `reconnect`: a revoked device is sealed and the agent's own remedy is a fresh connect; `reconnect` repairs an expired login on a still-trusted machine and refuses to run otherwise.) | On that machine, `/hussh-one connect`, or open Trusted devices |
 | Unavailable | The device list could not be read (signed out, backend down, malformed payload) | Muted pill "not connected". Empty state: "Couldn't check your Puppy One link right now." A brief backend hiccup never reads as a broken machine. | Reload; nothing about the device is implied |
-| Developer hint | The bridge's own `message` ("Set HERMES_API_SERVER_KEY …") | Rendered ONLY when `window.location.hostname` is `localhost` or `127.0.0.1` and the app is not the native shell (`lib/hermes/local-host.ts`). It can appear on two surfaces and both are guarded: as a second muted line under the chat empty state, and inside the machine sheet (both the readings line and the jobs line). Off that machine the sheet says "Live readings can only be taken on the machine Puppy One runs on." instead, once, and the jobs probe adds nothing. | Set the key in the webapp's server env, same value as `API_SERVER_KEY` in `~/.hermes/.env` |
+| Developer hint (retired) | Historical `HERMES_API_SERVER_KEY` bridge hint | Removed with `lib/hermes/local-host.ts` and `/api/hermes/*`. | Pair the One desktop app |
 | Machine sheet, off the serving machine | `isLocalHost()` | "This machine" in the sheet's own branches means the machine the page is SERVED from. Off it, both the not-configured and the unreachable branch say "Live readings can only be taken on the machine Puppy One runs on." rather than telling the reader their own phone is at fault or naming a server env key. No remedy is offered there: opening the page on the Mac does not help either (the bridge is loopback on the SERVER), and the ways out belong to the chat panel directly below. | Use the machine, or open Trusted devices |
 
 One fact, one place. The strip above the chat speaks only for the DEVICE's

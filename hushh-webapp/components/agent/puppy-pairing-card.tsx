@@ -42,25 +42,74 @@ export function isHermesPairedDevice(
   );
 }
 
+/** Display label for a linked desktop device platform. */
+export function desktopPlatformLabel(platform?: string | null): string {
+  switch (platform?.trim().toLowerCase()) {
+    case "macos":
+    case "darwin":
+      return "Mac";
+    case "windows":
+    case "win32":
+      return "Windows";
+    case "linux":
+      return "Linux";
+    default:
+      return "this computer";
+  }
+}
+
+function platformSubjectCopy(platform?: string | null): {
+  subject: string;
+  possessive: string;
+  fallbackName: string;
+} {
+  const label = desktopPlatformLabel(platform);
+  if (label === "Mac") {
+    return {
+      subject: "Your Mac",
+      possessive: "Your Mac's",
+      fallbackName: "your Mac",
+    };
+  }
+  if (label === "Windows" || label === "Linux") {
+    return {
+      subject: `Your ${label} computer`,
+      possessive: `Your ${label} computer's`,
+      fallbackName: `your ${label} computer`,
+    };
+  }
+  return {
+    subject: "This computer",
+    possessive: "This computer's",
+    fallbackName: "this computer",
+  };
+}
+
 /**
- * Guided switch for Macs paired through Hermes.
+ * Guided switch for computers paired through Hermes.
  *
  * Turns off only the model relay grant (`setPuppyAccess(..., false)`).
- * Never unlinks or revokes the trusted device, so the Mac's vault link keeps
+ * Never unlinks or revokes the trusted device, so the vault link keeps
  * working for Hermes WhatsApp, Source Library, saving to One's memory, form
  * filling, and scheduled jobs.
  */
 export function HermesSwitchCard({
   deviceId,
-  deviceName = "your Mac",
+  deviceName,
+  platform,
+  hideSteps = false,
   onSwitched,
   className,
 }: {
   deviceId: string;
   deviceName?: string;
+  platform?: string | null;
+  hideSteps?: boolean;
   onSwitched?: (outcome: { revocationPending: boolean }) => void;
   className?: string;
 }) {
+  const { subject, possessive, fallbackName } = platformSubjectCopy(platform);
+  const displayDeviceName = deviceName?.trim() || fallbackName;
   const { userId } = useAuth();
   const { vaultOwnerToken } = useVault();
   const [switching, setSwitching] = useState(false);
@@ -127,26 +176,28 @@ export function HermesSwitchCard({
         />
         <div className="min-w-0 space-y-1">
           <p className="font-medium text-foreground">
-            Switch {deviceName} to the One desktop app
+            Switch {displayDeviceName} to the One desktop app
           </p>
           <p className="text-muted-foreground">
-            This turns off only the Hermes model relay. Your Mac stays linked to
-            your vault, so WhatsApp, Source Library, saving to One&apos;s
+            This turns off only the Hermes model relay. {subject} stays linked
+            to your vault, so WhatsApp, Source Library, saving to One&apos;s
             memory, form filling, and scheduled jobs keep working.
           </p>
         </div>
       </div>
 
-      <ol className="list-decimal space-y-1.5 pl-6 text-muted-foreground">
-        <li>Turn off the Hermes model relay below.</li>
-        <li>
-          Open the One desktop app on {deviceName} and turn on{" "}
-          <strong className="font-medium text-foreground">
-            {RELAY_SETTING_LABEL}
-          </strong>
-          .
-        </li>
-      </ol>
+      {!hideSteps ? (
+        <ol className="list-decimal space-y-1.5 pl-6 text-muted-foreground">
+          <li>Turn off the Hermes model relay below.</li>
+          <li>
+            Open the One desktop app on {displayDeviceName} and turn on{" "}
+            <strong className="font-medium text-foreground">
+              {RELAY_SETTING_LABEL}
+            </strong>
+            .
+          </li>
+        </ol>
+      ) : null}
 
       {outcome?.kind === "done" ? (
         <p
@@ -155,8 +206,8 @@ export function HermesSwitchCard({
           data-testid="hermes-switch-done"
         >
           {outcome.revocationPending
-            ? "New Hermes model requests are off. Pod access withdrawal finishes when your pod reconnects. Your Mac's vault link is still active."
-            : "Hermes model relay is off. Your Mac's vault link is still active for WhatsApp and Source Library."}
+            ? `New Hermes model requests are off. Pod access withdrawal finishes when your pod reconnects. ${possessive} vault link is still active.`
+            : `Hermes model relay is off. ${possessive} vault link is still active for WhatsApp and Source Library.`}
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
@@ -215,7 +266,7 @@ export function PuppyPairingCard({
   active?: boolean;
   trackSetupTiming?: boolean;
   timingScopeKey?: string;
-  hermesDevice?: PuppyLinkDevice | null;
+  hermesDevice?: (PuppyLinkDevice & { platform?: string | null }) | null;
   onHermesSwitched?: (outcome: { revocationPending: boolean }) => void;
   className?: string;
 }) {
@@ -227,19 +278,34 @@ export function PuppyPairingCard({
 
   useEffect(() => (active ? watchPuppyPairing() : undefined), [active]);
 
+  const showHermesSwitch = Boolean(
+    hermesDevice && isHermesPairedDevice(hermesDevice),
+  );
+
   return (
     <div className={cn("space-y-4", className)} data-testid="puppy-pairing-card">
       {mode === "revoked" && (
         <p>This computer was unlinked. Follow these steps to connect it again.</p>
       )}
-      {hermesDevice && isHermesPairedDevice(hermesDevice) ? (
+      {showHermesSwitch && hermesDevice ? (
         <HermesSwitchCard
           deviceId={hermesDevice.id}
           deviceName={hermesDevice.name}
+          platform={hermesDevice.platform}
+          hideSteps
           onSwitched={onHermesSwitched}
         />
       ) : null}
       <ol className="list-decimal space-y-3 pl-5 text-left leading-relaxed marker:font-medium marker:text-foreground">
+        {showHermesSwitch ? (
+          <li>
+            <strong className="block font-medium text-foreground">
+              Turn off the Hermes model relay
+            </strong>
+            Use the button above so this computer stops answering through
+            Hermes.
+          </li>
+        ) : null}
         <li>
           <strong className="block font-medium text-foreground">
             Open the One desktop app

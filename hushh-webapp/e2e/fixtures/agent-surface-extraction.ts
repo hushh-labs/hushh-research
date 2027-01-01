@@ -69,22 +69,30 @@ export function evaluateShippedExpression(
   return run(...names.map((name) => scope[name]));
 }
 
-const PANEL_PATH = "components/agent/hermes-chat-panel.tsx";
-const PUPPY_PICKER_PATH = "components/agent/puppy-model-picker.tsx";
+const PANEL_PATH = "components/agent/private-puppy-inference-panel.tsx";
+const SURFACE_PATH = "components/agent/puppy-one-surface.tsx";
+const PUPPY_PICKER_PATH = "components/agent/puppy-remote-model-picker.tsx";
 const PUPPY_RIBBON_PATH = "components/agent/puppy-chat-controls.tsx";
-const PUPPY_CONTROLS_PATH = "components/agent/puppy-local-controls.tsx";
+const PUPPY_MACHINE_PATH = "components/agent/puppy-machine-sheet.tsx";
 
 export function readPuppySurface() {
   // --- The Puppy surface's own controls -------------------------------------
 
   const panel = read(PANEL_PATH);
+  const surface = read(SURFACE_PATH);
   const puppyPicker = read(PUPPY_PICKER_PATH);
   const puppyRibbon = read(PUPPY_RIBBON_PATH);
-  const puppyControls = read(PUPPY_CONTROLS_PATH);
+  const puppyMachine = read(PUPPY_MACHINE_PATH);
 
-  // Refuse a fixture whose extracted controls are no longer composed by the panel.
-  one(panel, /<PuppyLocalControls\b/, "the local controls composition", PANEL_PATH);
-  one(panel, /<AgentBarSurface\b/, "the native-aware composer composition", PANEL_PATH);
+  // Refuse a fixture whose extracted controls are no longer composed by the surface.
+  if (!/<PrivatePuppyInferencePanel\b/.test(surface)) {
+    fail("the inference panel composition", SURFACE_PATH);
+  }
+  one(panel, /<PuppyControlRibbon\b/, "the control ribbon composition", PANEL_PATH);
+  one(panel, /<PuppyRemoteModelPicker\b/, "the remote model picker composition", PANEL_PATH);
+  one(panel, /<PuppyComposer\b/, "the Puppy composer composition", PANEL_PATH);
+  one(puppyRibbon, /<AgentBarSurface\b/, "the native-aware composer composition", PUPPY_RIBBON_PATH);
+  one(puppyMachine, /export function PuppyMachineSheet\b/, "the machine sheet component", PUPPY_MACHINE_PATH);
 
   const panelHeaderClass = one(
     puppyRibbon,
@@ -94,53 +102,41 @@ export function readPuppySurface() {
   )[1].replace("${BOTTOM_CHROME_COLUMN_CLASSNAME}", BOTTOM_CHROME_COLUMN_CLASSNAME);
   const panelBodyClass = one(puppyRibbon, /<div className="([^"]+)">\{children\}<\/div>/,
     "the Puppy ribbon body", PUPPY_RIBBON_PATH)[1];
-  const controlsClass = one(puppyControls, /<PuppyControlRibbon accessory=\{accessory\}>\s*<div className="([^"]+)">/,
-    "the Puppy wrapping controls", PUPPY_CONTROLS_PATH)[1];
-  const pickerInstanceClass = one(puppyControls, /<PuppyModelPicker\b[^>]+className="([^"]+)"/,
-    "the Puppy picker placement", PUPPY_CONTROLS_PATH)[1];
-  const pinClasses = one(puppyControls,
-    /aria-pressed=\{onDevice\}\s+className=\{cn\(\s*"([^"]+)",\s*onDevice\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"/,
-    "the Puppy pin sizing and selected state", PUPPY_CONTROLS_PATH);
 
   const puppyComposerPlaceholder = one(
-    panel,
-    /placeholder=\{\s*connected\s*\?\s*"([^"]+)"/,
+    puppyRibbon,
+    /placeholder\s*=\s*"([^"]+)"/,
     "the Puppy composer placeholder",
-    PANEL_PATH,
+    PUPPY_RIBBON_PATH,
   )[1];
 
   const puppySendLabel = one(
-    panel,
+    puppyRibbon,
     /aria-label="(Send to [^"]+)"/,
     "the Puppy send button",
-    PANEL_PATH,
+    PUPPY_RIBBON_PATH,
   )[1];
 
-  const puppyPinLabels = one(
-    puppyControls,
-    /\{onDevice \? "([^"]+)" : "([^"]+)"\}/,
-    "the on-device pin labels",
-    PUPPY_CONTROLS_PATH,
-  );
-
-  const puppyPickerMatch = one(
+  const pickerClass = one(
     puppyPicker,
-    /className=\{cn\(\s*"([^"]+)",\s*className,\s*\)\}\s*title="([^"]+)"/,
-    "the Puppy model picker trigger",
+    /<ShellActionSurface\s+\{\.\.\.trigger\}[\s\S]*?className="([^"]+)"/,
+    "the Puppy remote model picker trigger",
     PUPPY_PICKER_PATH,
-  );
+  )[1];
+
+  const pickerTitle = one(
+    puppyRibbon,
+    /title="([^"]+)"\s+className="h-11 px-2\.5/,
+    "the Puppy machine trigger title",
+    PUPPY_RIBBON_PATH,
+  )[1];
 
   return {
     panelHeaderClass,
     panelBodyClass,
-    controlsClass,
-    pickerInstanceClass,
-    pinOnClass: `${pinClasses[1]} ${pinClasses[2]}`,
     composerPlaceholder: puppyComposerPlaceholder,
     sendLabel: puppySendLabel,
-    pinOnLabel: puppyPinLabels[1],
-    pinOffLabel: puppyPinLabels[2],
-    pickerClass: puppyPickerMatch[1],
-    pickerTitle: puppyPickerMatch[2] ?? fail("Puppy model picker title", PUPPY_PICKER_PATH),
+    pickerClass,
+    pickerTitle: pickerTitle ?? fail("Puppy machine trigger title", PUPPY_RIBBON_PATH),
   };
 }

@@ -219,34 +219,6 @@
       "file": "app/api/finance/[...path]/route.ts"
     },
     {
-      "template": "/api/hermes/chat",
-      "file": "app/api/hermes/chat/route.ts"
-    },
-    {
-      "template": "/api/hermes/chat/stream",
-      "file": "app/api/hermes/chat/stream/route.ts"
-    },
-    {
-      "template": "/api/hermes/jobs",
-      "file": "app/api/hermes/jobs/route.ts"
-    },
-    {
-      "template": "/api/hermes/models",
-      "file": "app/api/hermes/models/route.ts"
-    },
-    {
-      "template": "/api/hermes/resources",
-      "file": "app/api/hermes/resources/route.ts"
-    },
-    {
-      "template": "/api/hermes/sessions",
-      "file": "app/api/hermes/sessions/route.ts"
-    },
-    {
-      "template": "/api/hermes/status",
-      "file": "app/api/hermes/status/route.ts"
-    },
-    {
       "template": "/api/iam/{path*}",
       "file": "app/api/iam/[...path]/route.ts"
     },
@@ -12774,5 +12746,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "74582e7724f14154c1ce7885e99caded3c59caaefc51254659068673b7c9bed8"
+  "content_sha256": "959a1585817131162ffb0175194655aeed230a80748790d14eb13fa086881688"
 }

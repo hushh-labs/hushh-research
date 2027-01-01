@@ -59,7 +59,6 @@ export async function fetchPuppyChatStream(): Promise<Response> {
     headers: { "Content-Type": "text/event-stream" },
   });
 }
-export function PuppyModelPicker() { return null; }
 export function PuppyMachineSheet() { return null; }
 export function PrivatePuppyInferencePanel() {
   throw new Error("Remote pod inference is outside the localhost chat typography fixture.");

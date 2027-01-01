@@ -33,6 +33,6 @@ When implementation is completed and validated, each plan doc must be replaced o
 
 ## Sections
 
-1. [Puppy One on-device tier](./puppy-one-on-device.md) — measured implementation, with stated limits.
-2. [Puppy One outbound rendezvous](./puppy-one-rendezvous.md) — design only; do not build from it yet.
-3. [On-Device AI Future Plan](../../roadmap/on-device/README.md) — planning only.
+1. [Puppy One on-device tier](./puppy-one-on-device.md): measured local execution history; `/api/hermes/*` routes are retired in favor of the pod-backed One desktop app relay.
+2. [Puppy One outbound rendezvous](./puppy-one-rendezvous.md): historical design proposal; do not build from it.
+3. [On-Device AI Future Plan](../../roadmap/on-device/README.md): planning only.

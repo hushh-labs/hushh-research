@@ -26,7 +26,7 @@ test.beforeAll(async () => {
         ...["@/lib/capacitor/native-navigation", "@/lib/capacitor/native-presentation-regions", "@/components/app-ui/native-chat-chrome", "./native-chat-chrome"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx") })),
         { find: /^\.\/files-(?:settings-panel|organization-history)$/, replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx") },
         ...["next/navigation", "@/components/agent/agent-structured-experience"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") })),
-        ...["@/lib/firebase", "@/lib/services/api-service", "@/lib/vault/vault-context", "@/lib/services/owner-pod-endpoint", "@/lib/hermes/local-host", "@/lib/hermes/use-puppy-link", "@/lib/services/puppy-one-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/puppy-machine-boundary.ts") })),
+        ...["@/lib/firebase", "@/lib/services/api-service", "@/lib/vault/vault-context", "@/lib/services/owner-pod-endpoint", "@/lib/services/use-puppy-link", "@/lib/services/puppy-one-service"].map(find => ({ find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), replacement: path.join(root, "e2e/fixtures/puppy-machine-boundary.ts") })),
         { find: "@/lib/agent/use-puppy-catalog", replacement: path.join(root, "e2e/fixtures/puppy-catalog-boundary.ts") },
         { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] }, define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
@@ -46,7 +46,7 @@ test.beforeAll(async () => {
 });
 
 for (const width of [320, 390, 768, 1280]) {
- for (const variant of width === 320 || width === 1280 ? ["remote", "expired", "local"] : ["remote", "expired"]) {
+ for (const variant of ["remote", "expired"]) {
   const expired = variant === "expired";
   test(`Puppy ribbon and One-style composer stay aligned and usable at ${width}px${variant === "remote" ? "" : ` with ${variant} controls`}`, async ({ page }, info) => {
     const errors: string[] = [];

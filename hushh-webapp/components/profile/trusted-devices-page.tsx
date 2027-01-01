@@ -153,6 +153,7 @@ export default function TrustedDevicesPage({
               key={mac.device_id}
               deviceId={mac.device_id}
               deviceName={mac.device_name}
+              platform={mac.platform}
               onSwitched={() => void model.refresh()}
               className="mb-4"
             />

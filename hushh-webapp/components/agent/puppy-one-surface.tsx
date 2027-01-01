@@ -24,6 +24,7 @@ import {
 } from "@/components/agent/agent-attachment-composer";
 import type { AgentMediaAttachment, PendingChatAttachment } from "@/lib/agent/chat-attachments";
 import { useAuth } from "@/lib/firebase";
+import { useVault } from "@/lib/vault/vault-context";
 import { AuthService } from "@/lib/services/auth-service";
 import { ApiService } from "@/lib/services/api-service";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
@@ -252,9 +253,72 @@ function PuppyChatSurface({
   onClearReferenceAttachments,
   onRequireVault,
 }: PuppySurfaceProps & { hushhId: string; ownerId?: string }) {
+  const { vaultOwnerToken: contextVaultOwnerToken } = useVault();
+  const effectiveVaultOwnerToken = vaultOwnerToken ?? contextVaultOwnerToken ?? null;
   const link = usePuppyLink(true, active);
   const relayOffline = link?.state === "quiet";
   const hermesDevice = isHermesPairedDevice(link?.device) ? link?.device ?? null : null;
+  const hermesDeviceId = hermesDevice?.id ?? null;
+  const [puppyAccess, setPuppyAccess] = useState<Record<string, boolean>>({});
+  const [accessLookupFailed, setAccessLookupFailed] = useState<Record<string, true>>({});
+  const [justSwitchedIds, setJustSwitchedIds] = useState<Record<string, true>>({});
+  const accessOwnerRef = useRef(ownerId);
+
+  useEffect(() => {
+    if (accessOwnerRef.current === ownerId) return;
+    accessOwnerRef.current = ownerId;
+    setPuppyAccess({});
+    setAccessLookupFailed({});
+    setJustSwitchedIds({});
+  }, [ownerId]);
+
+  useEffect(() => {
+    if (!active || !hermesDeviceId || !effectiveVaultOwnerToken) return;
+    if (justSwitchedIds[hermesDeviceId]) return;
+    let cancelled = false;
+    const admittedOwner = ownerId;
+    void ApiService.getPuppyAccess(hermesDeviceId, effectiveVaultOwnerToken)
+      .then((enabled) => {
+        if (cancelled || accessOwnerRef.current !== admittedOwner) return;
+        setPuppyAccess((prev) =>
+          prev[hermesDeviceId] === enabled ? prev : { ...prev, [hermesDeviceId]: enabled },
+        );
+        setAccessLookupFailed((prev) => {
+          if (!prev[hermesDeviceId]) return prev;
+          const next = { ...prev };
+          delete next[hermesDeviceId];
+          return next;
+        });
+      })
+      .catch(() => {
+        if (cancelled || accessOwnerRef.current !== admittedOwner) return;
+        setAccessLookupFailed((prev) =>
+          prev[hermesDeviceId] ? prev : { ...prev, [hermesDeviceId]: true },
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, effectiveVaultOwnerToken, hermesDeviceId, justSwitchedIds, ownerId]);
+
+  const hermesAccess = hermesDeviceId ? puppyAccess[hermesDeviceId] : undefined;
+  const showHermesSwitch = Boolean(
+    active &&
+      hermesDevice &&
+      (justSwitchedIds[hermesDevice.id] ||
+        hermesAccess === true ||
+        (hermesAccess === undefined &&
+          (!effectiveVaultOwnerToken || accessLookupFailed[hermesDevice.id]))),
+  );
+  const handleHermesSwitched = useCallback(() => {
+    if (!hermesDeviceId) return;
+    setJustSwitchedIds((prev) =>
+      prev[hermesDeviceId] ? prev : { ...prev, [hermesDeviceId]: true },
+    );
+    setPuppyAccess((prev) =>
+      prev[hermesDeviceId] === false ? prev : { ...prev, [hermesDeviceId]: false },
+    );
+  }, [hermesDeviceId]);
   const [running, setRunning] = useState<string[]>([]);
   const onBusy = useCallback((id: string, busy: boolean) => {
     setRunning((ids) =>
@@ -328,10 +392,11 @@ function PuppyChatSurface({
             through your private pod.
           </p>
         ) : null}
-        {active && hermesDevice ? (
+        {showHermesSwitch && hermesDevice ? (
           <HermesSwitchCard
             deviceId={hermesDevice.id}
             deviceName={hermesDevice.name}
+            onSwitched={handleHermesSwitched}
             className="shrink-0"
           />
         ) : null}

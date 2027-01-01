@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   owner: "owner",
   firebaseUid: "owner",
   hosting: vi.fn(),
+  getPuppyAccess: vi.fn(),
   setPuppyAccess: vi.fn(),
   revokeTrustedDevice: vi.fn(),
 }));
@@ -22,6 +23,7 @@ vi.mock("@/lib/services/auth-service", () => ({
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: {
     getPersonalAgentStatus: mocks.hosting,
+    getPuppyAccess: mocks.getPuppyAccess,
     setPuppyAccess: mocks.setPuppyAccess,
     revokeTrustedDevice: mocks.revokeTrustedDevice,
   },
@@ -90,6 +92,9 @@ beforeEach(() => {
     state: "active",
     hushhId: "pod-1",
   });
+  mocks.getPuppyAccess.mockReset();
+  mocks.getPuppyAccess.mockResolvedValue(true);
+  mocks.setPuppyAccess.mockReset();
   mocks.setPuppyAccess.mockResolvedValue({ enabled: false, revocationPending: false });
   mocks.revokeTrustedDevice.mockReset();
   mocks.link.current = link({ state: "unlinked" });
@@ -131,7 +136,8 @@ describe("PuppyOneSurface", () => {
     );
 
     expect(await screen.findByTestId("private-puppy-panel")).toBeInTheDocument();
-    const card = screen.getByTestId("hermes-switch-card");
+    const card = await screen.findByTestId("hermes-switch-card");
+    expect(mocks.getPuppyAccess).toHaveBeenCalledWith("dev-hermes-1", "owner-capability");
     expect(card).toHaveTextContent("Kushal's Mac");
     expect(card).toHaveTextContent("WhatsApp");
     expect(card).toHaveTextContent("Source Library");
@@ -146,7 +152,42 @@ describe("PuppyOneSurface", () => {
         "owner",
       ),
     );
+    expect(await screen.findByTestId("hermes-switch-done")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Switch off Hermes model relay" }),
+    ).not.toBeInTheDocument();
     expect(mocks.revokeTrustedDevice).not.toHaveBeenCalled();
+  });
+
+  it("hides the Hermes switch card when relay access is already disabled", async () => {
+    mocks.getPuppyAccess.mockResolvedValue(false);
+    mocks.link.current = link({
+      state: "live",
+      activeCount: 1,
+      device: {
+        id: "dev-hermes-off",
+        name: "Kushal's Mac",
+        lastHeartbeatAt: Date.now() - 30_000,
+        lastSyncedAt: null,
+        heartbeat: {
+          agent_version: "0.9.2",
+          current_model: "gemma-4-26b-a4b-qat",
+          busy: false,
+        },
+      },
+    });
+
+    render(
+      <AgentDockProvider>
+        <PuppyOneSurface active sharedDock />
+      </AgentDockProvider>,
+    );
+
+    expect(await screen.findByTestId("private-puppy-panel")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.getPuppyAccess).toHaveBeenCalledWith("dev-hermes-off", "owner-capability"),
+    );
+    expect(screen.queryByTestId("hermes-switch-card")).not.toBeInTheDocument();
   });
 
   it("keeps menu models synced when hidden", async () => {

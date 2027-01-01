@@ -3,9 +3,12 @@
 [Ai](README.md)
 
 **Historical proposal, September 3, 2026.** This document reviews a hub-backed
-command queue, not the current inference relay. The bounded direct path uses
-the owner's private pod and sealed device frames; see the
-[canonical relay view](../views/deployment.md#puppy-and-direct-connections)
+command queue, not the current inference relay. The retired hub
+`puppy_relay.py` route and `/api/hermes/*` localhost bridge have also been
+removed. The current path uses the One desktop app relay over the owner's
+private pod and sealed device frames; see the
+[Puppy module](../modules/puppy.md), the
+[canonical relay view](../views/deployment.md#puppy-and-direct-connections),
 and [current acceptance evidence](../../operations/acceptance/private-agents.md).
 The unimplemented claims below apply to this proposal, not every Puppy capability.
 
@@ -64,10 +67,13 @@ participant.
 
 ## 1. The problem
 
-`hushh-webapp/lib/hermes/bridge-config.ts` resolves every Puppy One route to a
-loopback address and refuses any other host: it parses the hostname and returns
-`null` unless it is one of `127.0.0.1`, `localhost`, `::1`, `[::1]`. That refusal
-is correct and must stay. The bearer it carries, `HERMES_API_SERVER_KEY`, is the
+The retired Hermes bridge config module (formerly under hushh-webapp/lib/hermes,
+now removed) resolved every Puppy One route to a loopback address and refused
+any other host: it parsed the hostname and returned `null` unless it was one of
+`127.0.0.1`, `localhost`, `::1`, `[::1]`. That module and `/api/hermes/*` have
+been removed in favor of the pod-backed One desktop app relay, which never sends
+a loopback gateway key off the machine. The bearer it carried,
+`HERMES_API_SERVER_KEY`, was the
 same value as `API_SERVER_KEY` in the Hermes profile, and the gateway it opens
 accepts `/v1/chat/completions` with the agent's full toolset, so that key is host
 remote-code-execution. Forwarding it to any other host would be handing a
@@ -540,8 +546,8 @@ authorisation.
 
 **Nothing anywhere carries `HERMES_API_SERVER_KEY` off the machine.** The Mac
 calls its own loopback gateway itself, with its own key, from inside its own
-process. The rendezvous does not relax the refusal in
-`hushh-webapp/lib/hermes/bridge-config.ts`; it makes that refusal survivable.
+process. The rendezvous does not relax the loopback boundary that the retired Hermes
+bridge config module enforced; it makes keeping the key local survivable.
 
 ### 4.4 The command vocabulary is closed, and `chat.turn` is still RCE-equivalent
 
@@ -872,9 +878,9 @@ wrong thing first.
 
 - **No inbound anything.** No port on the Mac, no port forwarding, no uPnP, no
   public listener, no reverse SSH, no ngrok, no vendor tunnel.
-- **No forwarding of `HERMES_API_SERVER_KEY`.** The refusal in
-  `hushh-webapp/lib/hermes/bridge-config.ts` stays exactly as it is. This design
-  exists so that refusal costs nothing.
+- **No forwarding of `HERMES_API_SERVER_KEY`.** The retired Hermes bridge config
+  module enforced this loopback boundary before `/api/hermes/*` was removed.
+  This design keeps the key local.
 - **No generic HTTP proxy** to the loopback gateway. A closed command vocabulary
   or nothing.
 - **No tools on a remote turn in Phase 1**, and no tools ever without a separate
@@ -971,7 +977,7 @@ Everything cited above, in one place. The Hermes paths are in the fork,
 
 | Concern | File |
 | --- | --- |
-| The loopback refusal this design works around | `hushh-webapp/lib/hermes/bridge-config.ts` |
+| The retired loopback refusal this design worked around | Removed (formerly the Hermes bridge config module) |
 | Heartbeat route, and its "enforcement never consults it" contract | `consent-protocol/api/routes/account.py` |
 | Heartbeat allow-list, challenge, `signing_payload`, seal, revoke | `consent-protocol/hushh_mcp/services/trusted_device_service.py` |
 | Device-bound token revocation re-check, and the `device:` prefix condition | `consent-protocol/hushh_mcp/consent/token.py` |

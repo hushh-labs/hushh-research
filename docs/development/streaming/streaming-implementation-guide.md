@@ -637,16 +637,11 @@ with `PUPPY_CANCELLED`; the bounded browser stop wait reports
 proves a device-side stop acknowledgement. The UI retains a stopping state until
 the authoritative request settles; late deltas cannot repopulate a cancelled turn.
 
-### Local Hermes chat
+### Local Hermes chat (retired)
 
-The localhost `/api/hermes/chat/stream` bridge follows Hermes’s existing
-session-stream lifetime: request abort and downstream cancellation abort the
-same upstream request, including session preparation. The bridge releases its
-reader and removes listeners on settlement. Hiding the mounted Puppy surface
-does not abort a turn. The Stop control distinguishes an owner cancellation
-from a connection failure and preserves partial text. This is transport
-cancellation under the local Hermes disconnect contract, not a direct-pod Stop
-receipt or proof that an already delivered tool effect was undone.
+The localhost `/api/hermes/chat/stream` bridge has been retired. All Puppy chat
+turns now use the direct pod-backed turn stream described above, routing through
+the One desktop app relay on the owner's private pod.
 
 ## Typed-chat emoji reactions
 

@@ -100,6 +100,8 @@ vi.mock("@/components/agent/puppy-remote-model-picker", () => ({
 import { PrivatePuppyInferencePanel } from "@/components/agent/private-puppy-inference-panel";
 import {
   HermesSwitchCard,
+  PuppyPairingCard,
+  desktopPlatformLabel,
   isHermesPairedDevice,
 } from "@/components/agent/puppy-pairing-card";
 import { RELAY_SETTING_LABEL } from "@/lib/desktop/relay";
@@ -346,12 +348,79 @@ describe("HermesSwitchCard", () => {
     expect(isHermesPairedDevice({ heartbeat: { next_cron_at: 123 } })).toBe(true);
   });
 
+  it("uses platform-specific labels instead of hardcoding Mac", () => {
+    expect(desktopPlatformLabel("macos")).toBe("Mac");
+    expect(desktopPlatformLabel("darwin")).toBe("Mac");
+    expect(desktopPlatformLabel("windows")).toBe("Windows");
+    expect(desktopPlatformLabel("win32")).toBe("Windows");
+    expect(desktopPlatformLabel("linux")).toBe("Linux");
+    expect(desktopPlatformLabel("freebsd")).toBe("this computer");
+    expect(desktopPlatformLabel(undefined)).toBe("this computer");
+
+    const { rerender } = render(
+      <HermesSwitchCard
+        deviceId="tdv-win-1"
+        deviceName="Office PC"
+        platform="windows"
+      />,
+    );
+    const winCard = screen.getByTestId("hermes-switch-card");
+    expect(winCard).toHaveTextContent("Your Windows computer stays linked");
+    expect(winCard.textContent).not.toMatch(/\bMac\b/);
+
+    rerender(
+      <HermesSwitchCard
+        deviceId="tdv-linux-1"
+        deviceName="Home Box"
+        platform="linux"
+      />,
+    );
+    const linuxCard = screen.getByTestId("hermes-switch-card");
+    expect(linuxCard).toHaveTextContent("Your Linux computer stays linked");
+    expect(linuxCard.textContent).not.toMatch(/\bMac\b/);
+
+    rerender(<HermesSwitchCard deviceId="tdv-unknown-1" deviceName="Desk" />);
+    const unknownCard = screen.getByTestId("hermes-switch-card");
+    expect(unknownCard).toHaveTextContent("This computer stays linked");
+    expect(unknownCard.textContent).not.toMatch(/\bMac\b/);
+  });
+
+  it("renders a single unified numbered list inside PuppyPairingCard", () => {
+    const { container, rerender } = render(
+      <PuppyPairingCard
+        mode="unlinked"
+        onCheckConnection={vi.fn()}
+        hermesDevice={{
+          id: "tdv-hermes-win",
+          name: "Work PC",
+          platform: "windows",
+          lastHeartbeatAt: null,
+          lastSyncedAt: null,
+          heartbeat: { agent_version: "0.9.1" },
+        }}
+      />,
+    );
+
+    const card = screen.getByTestId("puppy-pairing-card");
+    expect(card.querySelectorAll("ol")).toHaveLength(1);
+    expect(card.querySelectorAll("ol > li")).toHaveLength(4);
+    expect(screen.getByTestId("hermes-switch-card")).toHaveTextContent(
+      "Your Windows computer stays linked",
+    );
+    expect(card.textContent).not.toMatch(/\bYour Mac\b/);
+
+    rerender(<PuppyPairingCard mode="unlinked" onCheckConnection={vi.fn()} />);
+    expect(container.querySelectorAll("ol")).toHaveLength(1);
+    expect(container.querySelectorAll("ol > li")).toHaveLength(3);
+  });
+
   it("disables only the Hermes model relay and never unlinks the trusted device", async () => {
     const onSwitched = vi.fn();
     render(
       <HermesSwitchCard
         deviceId="tdv-hermes-1"
         deviceName="Bryan's Mac"
+        platform="macos"
         onSwitched={onSwitched}
       />,
     );
@@ -377,7 +446,7 @@ describe("HermesSwitchCard", () => {
     );
     expect(mocks.revokeTrustedDevice).not.toHaveBeenCalled();
     expect(await screen.findByTestId("hermes-switch-done")).toHaveTextContent(
-      "vault link is still active for WhatsApp and Source Library",
+      "Your Mac's vault link is still active for WhatsApp and Source Library",
     );
     expect(onSwitched).toHaveBeenCalledWith({ revocationPending: false });
   });
