@@ -14,7 +14,6 @@ test("the artwork is not positioned from the viewport", async ({ page }) => {
   for (const height of [667, 812, 844, 932]) {
     await page.setViewportSize({ width: 390, height });
     await openFixture(page);
-    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
     const map = page.locator("[data-location-picker-surface]");
@@ -47,11 +46,10 @@ for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
     await openFixture(page, { dark: viewport.width === 430 });
     await expect(page.getByRole("heading", { level: 1, name: "Save your first place" })).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText("Save places like home and work. Then you can share your location and check in with one tap.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Save places like home and work. Then you can share your location and check in with one tap.", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Share live · Check in · SMS (Save My Soul)")).toHaveCount(0);
     const placeHeadingSize = await page.getByRole("heading", { level: 1, name: "Save your first place" }).evaluate(node => parseFloat(getComputedStyle(node).fontSize));
     expect(placeHeadingSize).toBeCloseTo(16, 0);
-    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeInViewport({ ratio: 1 });
@@ -64,12 +62,25 @@ for (const viewport of VIEWPORTS) {
     const mapFrame = (await page.getByTestId("onboarding-place-map").boundingBox())!;
     const controls = (await page.getByTestId("onboarding-place-controls").boundingBox())!;
     expect(mapFrame.y + mapFrame.height).toBeLessThan(controls.y);
-    expect(mapFrame.x).toBeCloseTo(controls.x, 0);
-    expect(mapFrame.width).toBeCloseTo(controls.width, 0);
     const saveButton = page.getByRole("button", { name: "Save & continue" });
     const saveRadius = await saveButton.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
     expect(saveRadius).toBeGreaterThanOrEqual(20);
-    expect((await saveButton.boundingBox())!.width).toBeCloseTo(controls.width, 0);
+    const controlsInset = await page.getByTestId("onboarding-place-controls").evaluate(node => {
+      const style = getComputedStyle(node);
+      return (
+        parseFloat(style.paddingLeft) +
+        parseFloat(style.paddingRight) +
+        parseFloat(style.borderLeftWidth) +
+        parseFloat(style.borderRightWidth)
+      );
+    });
+    if (viewport.width >= 640) {
+      expect(mapFrame.x).toBeCloseTo(controls.x, 0);
+      expect(mapFrame.width).toBeCloseTo(controls.width, 0);
+    } else {
+      expect(controls.width).toBeGreaterThanOrEqual(mapFrame.width);
+    }
+    expect((await saveButton.boundingBox())!.width).toBeCloseTo(controls.width - controlsInset, 1);
     const hint = await page.getByText("Using the captured point.", { exact: true }).evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -105,14 +116,15 @@ for (const scenario of [
 ]) {
   test(`renders pre-permission showcase cleanly (${scenario.name})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: scenario.width, height: scenario.height });
-    await openFixture(page, { dark: scenario.dark });
+    await openFixture(page, { dark: scenario.dark, locationUnavailable: true });
     const hero = page.getByTestId("onboarding-place-prepermission-hero");
-    await expect(hero.getByText("Ready to find your spot", { exact: true })).toBeVisible();
-    await expect(hero.getByText("Allow location access to find your place.", { exact: true })).toBeVisible();
-    await expect(hero.getByText("Used to find and save this place", { exact: true })).toBeVisible();
+    await expect(hero.getByText("Ready to pin your place", { exact: true })).toBeVisible();
+    await expect(hero.getByText("Allow location access to detect your address automatically.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Save places like home and work. Then you can share your location and check in with one tap.", { exact: true })).toHaveCount(0);
     const controls = page.getByTestId("onboarding-place-controls");
-    await expect(controls.getByText("Not set yet", { exact: true })).toBeVisible();
+    await expect(controls.getByText("Not set yet", { exact: true })).toHaveCount(0);
     await expect(controls.getByRole("button", { name: "Use my location", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(controls.getByRole("button", { name: "Enter address manually", exact: true })).toBeInViewport({ ratio: 1 });
     await expect(controls.getByRole("button", { name: "Set up later", exact: true })).toBeInViewport({ ratio: 1 });
     expect(await page.getByTestId("one-location-onboarding-place-screen").evaluate(node => ({
       x: node.scrollWidth > node.clientWidth + 1, y: node.scrollHeight > node.clientHeight + 1,
@@ -129,8 +141,8 @@ for (const width of [390, 1440]) {
 
     const map = page.getByTestId("onboarding-place-map");
     const controls = page.getByTestId("onboarding-place-controls");
-    await expect(map.getByText("Allow location access to find your place.")).toBeVisible();
-    await expect(controls.getByText("Not found yet")).toBeVisible();
+    await expect(map.getByText("Allow location access to detect your address automatically.")).toBeVisible();
+    await expect(controls.getByText("Not found yet")).toHaveCount(0);
     await expect(controls.getByText(/Couldn't find your location/)).toBeVisible();
     const retry = controls.getByRole("button", { name: "Retry location capture" });
     await expect(retry).toBeInViewport();
@@ -141,7 +153,11 @@ for (const width of [390, 1440]) {
     const bounds = (await map.boundingBox())!;
     const below = (await controls.boundingBox())!;
     expect(bounds.y + bounds.height).toBeLessThan(below.y);
-    expect(bounds.width).toBeCloseTo(below.width, 0);
+    if (width >= 640) {
+      expect(bounds.width).toBeCloseTo(below.width, 0);
+    } else {
+      expect(below.width).toBeGreaterThanOrEqual(bounds.width);
+    }
   });
 }
 
@@ -166,7 +182,6 @@ async function expectCompactJoinActions(page: Page) {
 test("uses local Back and keeps optional work in focused sheets", async ({ page }) => {
   await page.setViewportSize({ width: 560, height: 844 });
   await openFixture(page);
-  await page.getByRole("button", { name: "Use my location", exact: true }).click();
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Save & continue" }).click();
   await page.getByRole("button", { name: "Join a circle with a code" }).click();
@@ -214,7 +229,6 @@ for (const width of [320, 390, 1440]) {
 test("keeps actions reachable in a short landscape or zoomed viewport", async ({ page }) => {
   await page.setViewportSize({ width: 667, height: 375 });
   await openFixture(page);
-  await page.getByRole("button", { name: "Use my location", exact: true }).click();
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
   await page.getByRole("button", { name: "Save & continue" }).click();

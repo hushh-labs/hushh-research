@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { ArrowLeft, Loader2, MapPin, Pencil, ShieldCheck } from "@/components/icons";
+import { ArrowLeft, Loader2, MapPin, Pencil } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
@@ -78,7 +78,7 @@ export function OnboardingPlaceScreen({
     <div
       data-testid="one-location-onboarding-place-screen"
       className={cn(
-        "flex h-full min-h-0 flex-col overflow-y-auto",
+        "flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto",
         COMPACT_ONBOARDING_INSETS_CLASSNAME,
         nativeMapShowing ? "bg-transparent" : "bg-[color:var(--app-grouped-background)]",
       )}
@@ -93,16 +93,20 @@ export function OnboardingPlaceScreen({
           <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-tertiary-label)]" />
         </div>
       </header>
-      <p data-location-type-role="row-description" className="mb-2.5 mt-1.5 shrink-0 bg-[color:var(--app-grouped-background)] text-center text-muted-foreground">{ONBOARDING_PLACE_SUBTITLE}</p>
       <div
         className={cn(
-          "grid min-h-0 flex-1 grid-cols-1 gap-3",
-          isLocationBlocked && !hasPoint
-            ? "grid-rows-[minmax(76px,auto)_auto]"
-            : "grid-rows-[minmax(132px,1fr)_auto]",
+          "mt-2.5 flex min-h-0 flex-1 flex-col gap-3",
         )}
       >
-        <div inert={busy && !capturing} className={cn("relative min-h-0 overflow-hidden border border-black/[0.06] dark:border-white/[0.08]", COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME)} data-testid="onboarding-place-map">
+        <div
+          inert={busy && !capturing}
+          className={cn(
+            "relative min-h-[140px] flex-1 overflow-hidden border border-black/[0.06] dark:border-white/[0.08]",
+            isLocationBlocked && !hasPoint && "min-h-[84px] flex-none",
+            COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+          )}
+          data-testid="onboarding-place-map"
+        >
           {hasPoint ? (
             <>
               {map}
@@ -119,12 +123,12 @@ export function OnboardingPlaceScreen({
               aria-live="polite"
               data-testid="onboarding-place-prepermission-hero"
               className={cn(
-                "relative flex h-full min-h-0 flex-col items-center justify-center overflow-hidden bg-[color:var(--app-secondary-surface)] px-4 text-center",
+                "relative flex h-full min-h-0 flex-col items-center justify-center overflow-hidden bg-[color:var(--app-secondary-surface)] px-5 text-center",
                 COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
-                isLocationBlocked ? "gap-1.5 py-3" : "gap-2 py-4 sm:gap-2.5 sm:px-6 sm:py-5",
+                isLocationBlocked ? "gap-1.5 py-3" : "gap-2.5 py-5 sm:px-6",
               )}
             >
-              {/* Subtle stylized map-grid artwork so the pre-permission state feels purposeful instead of a blank white frame */}
+              {/* Subtle stylized map-grid artwork so the pre-permission canvas feels purposeful instead of a blank frame */}
               <svg
                 aria-hidden="true"
                 viewBox="0 0 360 220"
@@ -133,7 +137,7 @@ export function OnboardingPlaceScreen({
               >
                 <defs>
                   <radialGradient id="onboarding-map-glow" cx="50%" cy="46%" r="48%">
-                    <stop offset="0%" stopColor="var(--app-accent, #007aff)" stopOpacity="0.14" />
+                    <stop offset="0%" stopColor="var(--app-accent, #007aff)" stopOpacity="0.16" />
                     <stop offset="100%" stopColor="var(--app-accent, #007aff)" stopOpacity="0" />
                   </radialGradient>
                 </defs>
@@ -147,71 +151,60 @@ export function OnboardingPlaceScreen({
               </svg>
               <div
                 className={cn(
-                  "relative z-10 flex shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)]",
-                  isLocationBlocked ? "h-9 w-9" : "h-12 w-12 sm:h-14 sm:w-14",
+                  "relative z-10 flex shrink-0 items-center justify-center rounded-full bg-[color:var(--app-primary-surface)] text-[color:var(--app-accent)] shadow-sm ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.1]",
+                  isLocationBlocked ? "h-9 w-9" : "h-14 w-14",
                 )}
               >
-                <div
-                  className={cn(
-                    "flex items-center justify-center rounded-full bg-[color:var(--app-primary-surface)] text-[color:var(--app-accent)] shadow-sm ring-1 ring-inset ring-[color:var(--app-accent)]/25",
-                    isLocationBlocked ? "h-7 w-7" : "h-8 w-8 sm:h-10 sm:w-10",
-                  )}
-                >
-                  {capturing ? (
-                    <Loader2 className={isLocationBlocked ? "h-4 w-4 animate-spin" : "h-5 w-5 animate-spin"} aria-hidden />
-                  ) : (
-                    <MapPin className={isLocationBlocked ? "h-4 w-4" : "h-5 w-5"} aria-hidden />
-                  )}
-                </div>
+                {capturing ? (
+                  <Loader2 className={isLocationBlocked ? "h-4 w-4 animate-spin" : "h-6 w-6 animate-spin"} aria-hidden />
+                ) : (
+                  <MapPin className={isLocationBlocked ? "h-4 w-4" : "h-6 w-6"} aria-hidden />
+                )}
               </div>
-              <div className="relative z-10 flex max-w-[260px] flex-col items-center gap-0.5">
+              <div className="relative z-10 flex max-w-[260px] flex-col items-center gap-1">
                 {!capturing && !isLocationBlocked ? (
-                  <p className="text-[15px] font-semibold leading-5 tracking-[-0.2px] text-[color:var(--app-label)]">
-                    Ready to find your spot
+                  <p className="text-[16px] font-semibold leading-5 tracking-[-0.2px] text-[color:var(--app-label)]">
+                    Ready to pin your place
                   </p>
                 ) : null}
                 <p
                   data-location-type-role="row-description"
                   className="text-[color:var(--app-secondary-label)]"
                 >
-                  {capturing ? "Finding your location" : "Allow location access to find your place."}
+                  {capturing ? "Finding your location" : "Allow location access to detect your address automatically."}
                 </p>
               </div>
-              {!capturing && !isLocationBlocked ? (
-                <span className="relative z-10 mt-0.5 hidden items-center gap-1.5 rounded-full bg-[color:var(--app-primary-surface)]/90 px-3 py-1 text-[12px] font-medium leading-4 text-[color:var(--app-secondary-label)] ring-1 ring-inset ring-[color:var(--app-separator)] [@media(min-height:640px)]:inline-flex">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
-                  <span>Used to find and save this place</span>
-                </span>
-              ) : null}
             </div>
           )}
         </div>
-        <div className="bg-[color:var(--app-grouped-background)] flex min-h-0 flex-col gap-2" data-testid="onboarding-place-controls">
-          <button
-            type="button"
-            aria-label="Edit address details"
-            aria-describedby={addressSummaryId}
-            disabled={busy || saved}
-            onClick={() => setEditing(true)}
-            className="flex min-h-11 w-full items-center gap-3 rounded-[16px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3.5 py-2.5 text-left transition-colors hover:bg-[color:var(--app-secondary-surface)] disabled:opacity-60"
-          >
-            <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
-            <span className="min-w-0 flex-1">
-              <span data-location-type-role="row-description" className="block text-muted-foreground">Address</span>
-              <span id={addressSummaryId} data-location-type-role="row-title" className="break-words leading-snug" title={address}>
-                {address ||
-                  (loadingAddress
-                    ? "Finding this address"
-                    : hasPoint
-                      ? "Add an address"
-                      : error || isLocationBlocked
-                        ? "Not found yet"
-                        : "Not set yet")}
+        <div
+          className={cn(
+            "shrink-0 flex flex-col gap-2.5 border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)]",
+            "-mx-4 -mb-[max(env(safe-area-inset-bottom,0px),12px)] rounded-t-[26px] border-t px-4 pt-4 pb-[max(env(safe-area-inset-bottom,0px),12px)] shadow-[0_-4px_20px_rgba(15,23,42,0.05)] dark:shadow-none",
+            "sm:mx-0 sm:mb-0 sm:rounded-[16px] sm:border sm:p-4 sm:shadow-[0_1px_3px_rgba(15,23,42,0.04)]",
+          )}
+          data-testid="onboarding-place-controls"
+        >
+          {hasPoint ? (
+            <button
+              type="button"
+              aria-label="Edit address details"
+              aria-describedby={addressSummaryId}
+              disabled={busy}
+              onClick={() => setEditing(true)}
+              className="flex min-h-11 w-full items-center gap-3 rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)]/70 px-3.5 py-2.5 text-left transition-colors hover:bg-[color:var(--app-secondary-surface)] disabled:opacity-60"
+            >
+              <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span data-location-type-role="row-description" className="block text-muted-foreground">Address</span>
+                <span id={addressSummaryId} data-location-type-role="row-title" className="break-words leading-snug" title={address}>
+                  {address || (loadingAddress ? "Finding this address" : "Add an address")}
+                </span>
               </span>
-            </span>
-            <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-          </button>
-          {!saved && hasPoint ? categoryPicker : null}
+              <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            </button>
+          ) : null}
+          {hasPoint ? categoryPicker : null}
           {saved ? <p data-location-type-role="row-description" className="text-center text-muted-foreground">Place saved.</p> : null}
           {error ? <p role="status" data-location-type-role="status" className="text-left text-[color:var(--app-destructive)]">{error}</p> : null}
           {!error && !saved && hasPoint && !canSave && saveBlockedReason ? (
@@ -231,7 +224,7 @@ export function OnboardingPlaceScreen({
               lastCheckedMessage={lastLocationCheckedMessage}
             />
           ) : null}
-          <footer className="shrink-0 pt-1">
+          <footer className="flex shrink-0 flex-col gap-2 pt-0.5">
             <Button
               type="button"
               size="prominent"
@@ -244,7 +237,19 @@ export function OnboardingPlaceScreen({
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
               {capturing ? "Finding location" : busy ? "Saving" : saved ? "Continue" : !hasPoint ? (error ? "Retry location capture" : "Use my location") : saveFailed ? "Try saving again" : "Save & continue"}
             </Button>
-            <button type="button" onClick={onLater} disabled={busy} data-location-type-role="utility-action" className="mx-auto block min-h-11 px-5 text-[color:var(--app-accent)] disabled:opacity-50">Set up later</button>
+            {!hasPoint && !saved ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="standard"
+                disabled={busy}
+                onClick={() => setEditing(true)}
+                className="flex min-h-11 w-full rounded-full bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill)]"
+              >
+                Enter address manually
+              </Button>
+            ) : null}
+            <button type="button" onClick={onLater} disabled={busy} data-location-type-role="utility-action" className="mx-auto block min-h-11 px-5 text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-label)] disabled:opacity-50">Set up later</button>
           </footer>
         </div>
       </div>

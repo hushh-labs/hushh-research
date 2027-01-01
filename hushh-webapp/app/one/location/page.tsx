@@ -99,6 +99,7 @@ import {
   LOCATION_PKM_DOMAIN,
   loadSavedLocations,
   removeSavedLocation,
+  updateSavedLocation,
   type SavedLocation,
   type SavedLocationCategory,
 } from "@/lib/one-location/saved-locations";
@@ -2548,6 +2549,10 @@ export function OneLocationAgentPageContent({
   } = useLocationOnboardingProgress(auth.userId, mode);
   const [saveLocationModalOpen, setSaveLocationModalOpen] = useState(false);
   const [onboardingPlaceSavedForUser, setOnboardingPlaceSavedForUser] = useState<string | null>(null);
+  const [onboardingSavedLocation, setOnboardingSavedLocation] = useState<{
+    userId: string;
+    id: string;
+  } | null>(null);
   const [savedPlaceCaptureBusy, setSavedPlaceCaptureBusy] = useState(false);
   const placesBannerKey = auth.userId
     ? `one_location_places_banner_dismissed_v1:${auth.userId}`
@@ -15044,15 +15049,41 @@ export function OneLocationAgentPageContent({
           addressDetails: details ?? null,
         };
         const canPersistNow = Boolean(vaultKey && vaultOwnerToken);
+        const inOnboarding = locationOnboardingGate === "show";
         if (vaultKey && vaultOwnerToken) {
-          await addSavedLocation({
-            context: {
-              userId: auth.userId,
-              vaultKey,
-              vaultOwnerToken,
-            },
-            input,
-          });
+          const existingOnboardingId =
+            inOnboarding && onboardingSavedLocation?.userId === auth.userId
+              ? onboardingSavedLocation.id
+              : null;
+          const savedLocations = existingOnboardingId
+            ? await updateSavedLocation({
+                context: {
+                  userId: auth.userId,
+                  vaultKey,
+                  vaultOwnerToken,
+                },
+                id: existingOnboardingId,
+                input,
+              })
+            : await addSavedLocation({
+                context: {
+                  userId: auth.userId,
+                  vaultKey,
+                  vaultOwnerToken,
+                },
+                input,
+              });
+          if (inOnboarding) {
+            const nextId =
+              category === "home" || category === "work"
+                ? category
+                : existingOnboardingId ??
+                  savedLocations[savedLocations.length - 1]?.id ??
+                  null;
+            if (nextId) {
+              setOnboardingSavedLocation({ userId: savingUserId, id: nextId });
+            }
+          }
         } else {
           // Root onboarding deliberately precedes vault creation. Keep the
           // owner-confirmed point and entrance details only in process memory;
@@ -15088,11 +15119,13 @@ export function OneLocationAgentPageContent({
         setOnboardingConfirmedPoint(selectedPoint);
         setSaveLocationModalOpen(false);
         dismissPlacesBanner(false);
-        toast.success(
-          canPersistNow
-            ? "Location saved securely."
-            : "Location ready. One will save it after your private vault is set up.",
-        );
+        if (!inOnboarding) {
+          toast.success(
+            canPersistNow
+              ? "Location saved securely."
+              : "Location ready. One will save it after your private vault is set up.",
+          );
+        }
         return true;
       } catch (error) {
         if (
@@ -15128,7 +15161,9 @@ export function OneLocationAgentPageContent({
     },
     [
       auth.userId,
+      locationOnboardingGate,
       mode,
+      onboardingSavedLocation,
       savedLocationSessionUserId,
       saveLocationAddress,
       saveLocationPoint,
@@ -15438,7 +15473,8 @@ export function OneLocationAgentPageContent({
 
   // Use the saved-place acquisition owner without opening another surface.
   const handlePrepareOnboardingLocation = useCallback(
-    () => openSavedPlaceFromBanner(false, false, true),
+    (reason: "auto" | "retry" = "retry") =>
+      openSavedPlaceFromBanner(false, false, reason === "retry"),
     [openSavedPlaceFromBanner],
   );
 

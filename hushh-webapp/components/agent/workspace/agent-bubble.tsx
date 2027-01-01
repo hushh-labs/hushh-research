@@ -923,21 +923,35 @@ export const AgentBubble = memo(function AgentBubble({
     longPressTarget.messageId !== message.id ||
     message.receiptRedacted || message.consentAccessEnded
   )) setLongPressTarget(null);
-  const openLongPress = (text: string, trigger: HTMLElement) => {
+  const openLongPress = (
+    text: string,
+    trigger: HTMLElement,
+    anchor: { x: number; y: number } | null = null,
+  ) => {
     if (!isVaultSessionEpochCurrent(vaultSessionEpoch) || authSessionGeneration !== getAuthSessionGeneration()) return;
     setLongPressTarget({
-      text, trigger, role: message.role, messageId: message.id, conversationId,
-      authGeneration: authSessionGeneration, unlockGeneration: snapshotVaultUnlockGeneration(),
+      text,
+      trigger,
+      role: message.role,
+      anchor,
+      messageId: message.id,
+      conversationId,
+      authGeneration: authSessionGeneration,
+      unlockGeneration: snapshotVaultUnlockGeneration(),
       hadVaultKey: Boolean(vaultKey),
     });
   };
   const [reportOpen, setReportOpen] = useState(false);
   const userTouchHoldProps = useTouchLongPress(
-    isUser && (userMessageText || hasUserActions) ? trigger => openLongPress(userMessageText, trigger) : undefined,
+    isUser && (userMessageText || hasUserActions)
+      ? (trigger, anchor) => openLongPress(userMessageText, trigger, anchor)
+      : undefined,
   );
   const wholeText = isUser ? userMessageText : isError ? assistantText || message.errorNotice || "" : message.text || assistantText;
   const errorHoldProps = useTouchLongPress(
-    isError && hasResponseActions ? trigger => openLongPress(wholeText, trigger) : undefined,
+    isError && hasResponseActions
+      ? (trigger, anchor) => openLongPress(wholeText, trigger, anchor)
+      : undefined,
   );
   const hoverResponseActions = showResponseActions && !isError && !hasAttachedTurnCards;
   const userActionButtons = showUserActions ? (
@@ -1554,12 +1568,15 @@ export const AgentBubble = memo(function AgentBubble({
                   >
                     <MuseReplyBlocks
                       text={assistantText}
+                      fullText={wholeText}
                       messageId={message.id}
                       conversationId={conversationId}
                       isStreaming={writing || animated.tailSettling}
                       showCursor={writing}
                       showBlockMenus={!isStreaming && !isError}
                       rating={rating}
+                      reported={reported}
+                      onReport={onReport && isAndroid() && hasResponseActions && !isError ? () => setReportOpen(true) : undefined}
                       onRate={!isStreaming && !isError ? onRate : undefined}
                       onRetry={!isStreaming && !isError ? onRetry : undefined}
                       retryDisabled={retryDisabled}
@@ -1602,12 +1619,15 @@ export const AgentBubble = memo(function AgentBubble({
               <>
                 <MuseReplyBlocks
                   text={assistantText}
+                  fullText={wholeText}
                   messageId={message.id}
                   conversationId={conversationId}
                   isStreaming={!isUser && (writing || animated.tailSettling)}
                   showCursor={writing}
                   showBlockMenus={!isStreaming && !isError}
                   rating={rating}
+                  reported={reported}
+                  onReport={onReport && isAndroid() && hasResponseActions && !isError ? () => setReportOpen(true) : undefined}
                   onRate={!isStreaming && !isError ? onRate : undefined}
                   onRetry={!isStreaming && !isError ? onRetry : undefined}
                   retryDisabled={retryDisabled}
