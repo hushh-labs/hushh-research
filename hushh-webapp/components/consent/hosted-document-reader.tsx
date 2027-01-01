@@ -19,7 +19,28 @@ import { captureProductAttempt, type ProductAttempt } from "@/lib/observability/
 
 type Opened = Awaited<ReturnType<typeof openHostedDocuments>>;
 export function documentHostingErrorCopy(error: unknown): string {
+  const errorCode =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as { code: unknown }).code === "string"
+      ? (error as { code: string }).code
+      : "";
   const code = error instanceof Error ? error.message : "";
+  if (errorCode === "drive_delivery_unavailable" || code === "drive_delivery_unavailable") {
+    const detailMessage =
+      typeof error === "object" &&
+      error !== null &&
+      "detailMessage" in error &&
+      typeof (error as { detailMessage: unknown }).detailMessage === "string" &&
+      (error as { detailMessage: string }).detailMessage.trim()
+        ? (error as { detailMessage: string }).detailMessage.trim()
+        : null;
+    if (detailMessage) return detailMessage;
+    return error instanceof Error && error.message && error.message !== "drive_delivery_unavailable"
+      ? error.message
+      : "Google Drive delivery is currently unavailable. Choose One in-app delivery instead.";
+  }
   if (code.includes("key_unavailable")) return "The key for this copy is unavailable. Recover your existing vault key or ask the owner to repair access.";
   if (code.includes("not_delivered")) return "This file has not finished delivery. Other available files can still be opened.";
   if (code.includes("changed")) return "This document changed. Refresh the request before continuing.";

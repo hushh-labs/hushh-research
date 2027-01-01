@@ -17,6 +17,16 @@ from urllib.parse import urlsplit
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
+from hushh_mcp.one_adk.capability_contract import (
+    READ_ONLY_PRIVATE_CAPABILITY,
+    REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+    ConfirmationPolicy,
+    ExternalDispatchClass,
+    PrivacyScope,
+    ReversibleUntil,
+    ToolCapability,
+    tool_capability,
+)
 from hushh_mcp.one_adk.drive_offer import note_card_shown
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.follow_up_suggestions import ends_turn_on_connect_card
@@ -405,6 +415,38 @@ def _calendar_access_message(accounts: list[dict[str, Any]]) -> str:
     )
 
 
+_CONNECTOR_CONNECT_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_CONNECTOR_DISCONNECT_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+
+
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("provider",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+    action_overrides={
+        "status": READ_ONLY_PRIVATE_CAPABILITY,
+        "sync_now": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "connect": _CONNECTOR_CONNECT_CAPABILITY,
+        "add_account": _CONNECTOR_CONNECT_CAPABILITY,
+        "refresh": _CONNECTOR_CONNECT_CAPABILITY,
+        "disconnect": _CONNECTOR_DISCONNECT_CAPABILITY,
+        "remove_account": _CONNECTOR_DISCONNECT_CAPABILITY,
+    },
+)
 async def manage_connector(
     provider: ConnectorProvider,
     tool_context: ToolContext,

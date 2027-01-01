@@ -31,6 +31,19 @@ from google.adk.tools import FunctionTool
 from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 
+from hushh_mcp.one_adk.capability_contract import (
+    FAIL_CLOSED_CAPABILITY,
+    READ_ONLY_PRIVATE_CAPABILITY,
+    REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+    ConfirmationPolicy,
+    ExternalDispatchClass,
+    PrivacyScope,
+    ReversibleUntil,
+    ToolCapability,
+    attach_tool_capability,
+    get_attached_capability,
+    register_toolset_capabilities,
+)
 from hushh_mcp.runtime_settings import one_calendar_enabled, one_mail_enabled, pod_mode
 from hushh_mcp.services.pod_owner_cloud import (
     hosted_ace_runtime,
@@ -237,11 +250,27 @@ class WorkspaceDomainToolset(BaseToolset):
     """Native ADK ``BaseToolset`` gating one Google Workspace domain on live connection."""
 
     provider: WorkspaceDomain
+    TOOL_CAPABILITIES: Mapping[str, ToolCapability] = {}
 
     def __init__(self, provider: WorkspaceDomain, tools: Sequence[Any]) -> None:
         super().__init__()
         self.provider = provider
-        self._tools: tuple[BaseTool, ...] = tuple(_to_adk_tool(entry) for entry in tools)
+        wrapped: list[BaseTool] = []
+        for entry in tools:
+            adk_tool = _to_adk_tool(entry)
+            name = _tool_name(adk_tool)
+            existing = get_attached_capability(adk_tool)
+            if existing is not None:
+                attach_tool_capability(adk_tool, existing, name=name)
+            elif name in self.TOOL_CAPABILITIES:
+                attach_tool_capability(adk_tool, self.TOOL_CAPABILITIES[name], name=name)
+            else:
+                # Fail closed for any undeclared tool added to a workspace toolset.
+                attach_tool_capability(
+                    adk_tool, FAIL_CLOSED_CAPABILITY, name=name, register_name=False
+                )
+            wrapped.append(adk_tool)
+        self._tools: tuple[BaseTool, ...] = tuple(wrapped)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(
             name for name in (_tool_name(tool) for tool in self._tools) if name
@@ -276,8 +305,192 @@ class WorkspaceDomainToolset(BaseToolset):
         return list(self._tools)
 
 
+_GMAIL_SEND_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("recipient", "subject_or_body"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+
+_GMAIL_MANAGE_DRAFTS_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("recipient", "subject_or_body"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+    action_overrides={
+        "list": READ_ONLY_PRIVATE_CAPABILITY,
+        "read": READ_ONLY_PRIVATE_CAPABILITY,
+        "get": READ_ONLY_PRIVATE_CAPABILITY,
+        "save": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "create": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "update": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "delete": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "discard": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "send": _GMAIL_SEND_CAPABILITY,
+        "send_prepared": _GMAIL_SEND_CAPABILITY,
+    },
+)
+
+_GMAIL_MANAGE_SETTINGS_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+    action_overrides={
+        "list_filters": READ_ONLY_PRIVATE_CAPABILITY,
+        "preview_filter": READ_ONLY_PRIVATE_CAPABILITY,
+        "get_vacation": READ_ONLY_PRIVATE_CAPABILITY,
+        "list_send_as": READ_ONLY_PRIVATE_CAPABILITY,
+        "get_forwarding": READ_ONLY_PRIVATE_CAPABILITY,
+        "create_filter": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "delete_filter": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "update_signature": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "update_vacation": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "update_send_as": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+    },
+)
+
+_GMAIL_MANAGE_LABELS_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+    action_overrides={
+        "list": READ_ONLY_PRIVATE_CAPABILITY,
+    },
+)
+
+_DRIVE_SHARE_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("target_file", "recipient"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+    action_overrides={
+        "private_share": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_file", "recipient"),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "public_link": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PUBLIC_EXPLICIT_ONLY,
+            required_clarifications=("target_file",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+    },
+)
+
+_DRIVE_PRIVATE_WRITE_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
+
+
 class CalendarToolset(WorkspaceDomainToolset):
     """Connection-gated Google Calendar read and proposal tools."""
+
+    TOOL_CAPABILITIES: Mapping[str, ToolCapability] = {
+        "calendar_summary": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_insights": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_changes": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_invitations": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_calendars": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_events": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_event_detail": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_availability": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_schedules": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_booking_links": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_free_slots": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_shared_free_slots": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_opening_detail": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_meeting_notes": READ_ONLY_PRIVATE_CAPABILITY,
+        "calendar_evidence_check": READ_ONLY_PRIVATE_CAPABILITY,
+        "propose_calendar_event": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("title", "proposed_time"),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "propose_calendar_reschedule": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_event", "proposed_time"),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "propose_calendar_cancellation": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_event",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "confirm_prepared_calendar_proposal": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("proposal_id",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "open_calendar_invitation": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_event", "response_status"),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "propose_calendar_booking_link": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PUBLIC_EXPLICIT_ONLY,
+            required_clarifications=("schedule_scope",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "propose_calendar_schedule": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=(),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+    }
 
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("calendar", tools)
@@ -306,6 +519,54 @@ class CalendarToolset(WorkspaceDomainToolset):
 class GmailToolset(WorkspaceDomainToolset):
     """Connection-gated direct Gmail read, draft, and mailbox-change tools."""
 
+    TOOL_CAPABILITIES: Mapping[str, ToolCapability] = {
+        "gmail_search_mail": READ_ONLY_PRIVATE_CAPABILITY,
+        "gmail_read_thread": READ_ONLY_PRIVATE_CAPABILITY,
+        "gmail_read_attachment": READ_ONLY_PRIVATE_CAPABILITY,
+        "gmail_list_needs_reply": READ_ONLY_PRIVATE_CAPABILITY,
+        "gmail_mailbox_insights": READ_ONLY_PRIVATE_CAPABILITY,
+        "gmail_scan_receipts": READ_ONLY_PRIVATE_CAPABILITY,
+        "open_gmail_email_draft": _GMAIL_SEND_CAPABILITY,
+        "open_gmail_reply_draft": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_thread", "body"),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "open_gmail_forward_draft": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_thread", "recipient"),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "open_gmail_information_request_reply": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("body",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "gmail_manage_drafts": _GMAIL_MANAGE_DRAFTS_CAPABILITY,
+        "propose_gmail_mailbox_change": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_messages", "mailbox_action"),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "gmail_manage_labels": _GMAIL_MANAGE_LABELS_CAPABILITY,
+        "gmail_manage_settings": _GMAIL_MANAGE_SETTINGS_CAPABILITY,
+        "propose_gmail_todo": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("title",),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+    }
+
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("gmail", tools)
 
@@ -330,6 +591,35 @@ class GmailToolset(WorkspaceDomainToolset):
 class DriveToolset(WorkspaceDomainToolset):
     """Connection-gated Google Drive read, write, and reviewed share tools."""
 
+    TOOL_CAPABILITIES: Mapping[str, ToolCapability] = {
+        "discover_workspace_tools": READ_ONLY_PRIVATE_CAPABILITY,
+        "discover_google_drive_tools": READ_ONLY_PRIVATE_CAPABILITY,
+        "read_workspace_tool": READ_ONLY_PRIVATE_CAPABILITY,
+        "read_google_drive": READ_ONLY_PRIVATE_CAPABILITY,
+        "inspect_selected_drive_files": READ_ONLY_PRIVATE_CAPABILITY,
+        "read_selected_drive_search_result": READ_ONLY_PRIVATE_CAPABILITY,
+        "create_drive_file": _DRIVE_PRIVATE_WRITE_CAPABILITY,
+        "copy_drive_file": _DRIVE_PRIVATE_WRITE_CAPABILITY,
+        "move_drive_file": _DRIVE_PRIVATE_WRITE_CAPABILITY,
+        "comment_on_drive_file": _DRIVE_PRIVATE_WRITE_CAPABILITY,
+        "propose_drive_file_share": _DRIVE_SHARE_CAPABILITY,
+        "propose_drive_share": _DRIVE_SHARE_CAPABILITY,
+        "propose_drive_bulk_share": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("recipient",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "propose_drive_file_trash": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("target_file",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+    }
+
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("drive", tools)
 
@@ -337,8 +627,16 @@ class DriveToolset(WorkspaceDomainToolset):
 class ContactsToolset(WorkspaceDomainToolset):
     """Connection-gated Google Contacts search tool (owner-cloud only)."""
 
+    TOOL_CAPABILITIES: Mapping[str, ToolCapability] = {
+        "search_my_contacts": READ_ONLY_PRIVATE_CAPABILITY,
+    }
+
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("contacts", tools)
+
+
+for _toolset_cls in (CalendarToolset, GmailToolset, DriveToolset, ContactsToolset):
+    register_toolset_capabilities(_toolset_cls.TOOL_CAPABILITIES)
 
 
 def expand_declared_tool_names(tools: Iterable[Any]) -> set[str]:

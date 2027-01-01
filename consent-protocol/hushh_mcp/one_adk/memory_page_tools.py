@@ -22,6 +22,10 @@ from typing import Any
 
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.capability_contract import (
+    READ_ONLY_PRIVATE_CAPABILITY,
+    attach_tool_capability,
+)
 from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID
@@ -771,6 +775,7 @@ async def trace_claim(claim_id: str, tool_context: ToolContext) -> dict[str, Any
 MEMORY_PAGE_TOOLS = (search_wiki, read_wiki_page, trace_claim)
 for _tool in MEMORY_PAGE_TOOLS:
     _tool.__doc__ = WIKI_FUNCTION_DESCRIPTIONS[_tool.__name__]
+    attach_tool_capability(_tool, READ_ONLY_PRIVATE_CAPABILITY)
 
 
 def memory_page_tools() -> list[Any]:

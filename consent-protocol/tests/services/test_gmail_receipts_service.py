@@ -705,6 +705,83 @@ async def test_compose_reconnect_preserves_account_and_prior_scopes(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state, account, refresh, reason",
+    [
+        ("disconnected", "new-account", "", "refresh token"),
+        ("error", "old-account", "", "refresh token"),
+        ("error", "new-account", "fresh", "already connected"),
+    ],
+)
+async def test_new_mail_sign_in_keeps_account_and_refresh_token_bound(
+    monkeypatch, state, account, refresh, reason
+):
+    service = GmailReceiptsService()
+    monkeypatch.setattr(service, "is_configured", lambda: True)
+    monkeypatch.setattr(
+        service,
+        "_exchange_code",
+        AsyncMock(
+            return_value={
+                "access_token": "synthetic",
+                "refresh_token": refresh,
+                "id_token": "synthetic",
+                "scope": "https://www.googleapis.com/auth/gmail.readonly",
+            }
+        ),
+    )
+    monkeypatch.setattr(service, "_decode_id_token_claims", lambda _: {"sub": account})
+    monkeypatch.setattr(
+        service, "_fetch_connection_row", lambda **_: {"status": state, "google_sub": "old-account"}
+    )
+    monkeypatch.setattr(service, "_unseal_token", lambda *_a, **_kw: pytest.fail("retired login"))
+    publish = AsyncMock()
+    monkeypatch.setattr(service, "_publish_connection", publish)
+    with pytest.raises(GmailApiError, match=reason):
+        await service._complete_authorized_connect(
+            user_id="owner",
+            code="synthetic",
+            redirect_uri="",
+            oauth_started_at=datetime.now(timezone.utc),
+        )
+    publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unverified_google_identity_cannot_change_mail_access(monkeypatch):
+    service = GmailReceiptsService()
+    monkeypatch.setattr(service, "_oauth_client_id", lambda: "expected-app")
+    monkeypatch.setattr(
+        service,
+        "_exchange_code",
+        AsyncMock(
+            return_value={
+                "access_token": "synthetic",
+                "id_token": "unverified",
+                "refresh_token": "unused",
+                "scope": "https://www.googleapis.com/auth/gmail.readonly",
+            }
+        ),
+    )
+
+    def reject(_token, _request, *, audience):
+        assert audience == "expected-app"
+        raise ValueError("wrong audience")
+
+    monkeypatch.setattr(
+        gmail_receipts_service_module.google_id_token, "verify_oauth2_token", reject
+    )
+    monkeypatch.setattr(service, "_fetch_connection_row", lambda **_: pytest.fail("early access"))
+    with pytest.raises(GmailApiError, match="verify this account"):
+        await service._complete_authorized_connect(
+            user_id="owner",
+            code="synthetic",
+            redirect_uri="",
+            oauth_started_at=datetime.now(timezone.utc),
+        )
+
+
+@pytest.mark.asyncio
 async def test_send_requires_combined_gmail_scope(monkeypatch):
     service = GmailReceiptsService()
     monkeypatch.setattr(service, "is_configured", lambda: True)

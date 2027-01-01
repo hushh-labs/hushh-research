@@ -1401,37 +1401,29 @@ class GmailReceiptsService:
 
     def _decode_id_token_claims(self, id_token: str | None) -> dict[str, Any]:
         token = _clean_text(id_token)
-        if not token or token.count(".") < 2:
-            return {}
-        parts = token.split(".")
-        try:
-            payload = _b64url_decode(parts[1]).decode("utf-8")
-            parsed = json.loads(payload)
-        except Exception:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-
-    def _verified_profile_display_name(self, id_token: str | None) -> str:
-        """Return a Google profile name only after signature/audience verification."""
-
-        token = _clean_text(id_token)
         if not token:
-            return ""
+            return {}
         try:
             claims = google_id_token.verify_oauth2_token(
-                token,
-                GoogleAuthRequest(),
-                audience=self._oauth_client_id(),
+                token, GoogleAuthRequest(), audience=self._oauth_client_id()
             )
-            if (
-                not isinstance(claims, dict)
-                or not _clean_text(claims.get("sub"))
-                or claims.get("email_verified") is not True
-            ):
-                return ""
-            return ActorIdentityService.validate_display_name(_clean_text(claims.get("name")))
-        except Exception:  # noqa: BLE001 - profile enrichment must not block a durable connect
+        except Exception:  # Never publish a login if identity verification failed.
+            return {}
+        if not isinstance(claims, dict) or not _clean_text(claims.get("sub")):
+            return {}
+        return claims
+
+    @staticmethod
+    def _profile_name_from_claims(claims: dict[str, Any]) -> str:
+        if claims.get("email_verified") is not True:
             return ""
+        try:
+            return ActorIdentityService.validate_display_name(_clean_text(claims.get("name")))
+        except ValueError:
+            return ""
+
+    def _verified_profile_display_name(self, id_token: str | None) -> str:
+        return self._profile_name_from_claims(self._decode_id_token_claims(id_token))
 
     async def _seed_verified_google_display_name(self, *, user_id: str, id_token: str) -> None:
         if not _clean_text(id_token):
@@ -2003,7 +1995,11 @@ class GmailReceiptsService:
         if not access_token:
             raise GmailApiError("Google OAuth did not return an access token", status_code=502)
 
-        claims = self._decode_id_token_claims(id_token)
+        claims = await asyncio.to_thread(self._decode_id_token_claims, id_token)
+        new_sub = _clean_text(claims.get("sub"))
+        if not new_sub:
+            raise GmailApiError("Google did not verify this account.", status_code=409)
+        granted = self._granted_scopes({"scope_csv": scope_csv})
 
         # The legacy SQLAlchemy client is synchronous. OAuth completion runs
         # in Uvicorn's event loop, so every connector read/write here must be
@@ -2012,21 +2008,23 @@ class GmailReceiptsService:
         # A compose reconnect must not swap another Google account into the
         # owner's Mail connector or silently drop an already granted scope.
         existing = await asyncio.to_thread(self._fetch_connection_row, user_id=user_id)
-        if existing and self._derive_connection_state(existing) == "connected":
+        active = self._derive_connection_state(existing) == "connected"
+        # A provider error does not release the account binding or its history.
+        # Only an explicit disconnect permits a different Google identity.
+        if existing and existing.get("status") != "disconnected":
             old_sub = _clean_text(existing.get("google_sub"))
-            new_sub = _clean_text(claims.get("sub"))
-            if not old_sub or not new_sub or old_sub != new_sub:
+            if not old_sub or old_sub != new_sub:
                 raise GmailApiError(
                     "Choose the Google account already connected to Mail.", status_code=409
                 )
-            if not self._granted_scopes(existing).issubset(
-                {value for value in re.split(r"[\s,]+", scope_csv) if value}
-            ):
+            if not self._granted_scopes(existing).issubset(granted):
                 raise GmailApiError(
                     "Keep existing Mail permissions when enabling another capability.",
                     status_code=409,
                 )
-        if not refresh_token and existing:
+        if not granted.intersection({_GMAIL_READONLY_SCOPE, _GMAIL_MODIFY_SCOPE}):
+            raise GmailApiError("Allow Gmail access to continue.", status_code=403)
+        if not refresh_token and existing and active:
             refresh_token = (
                 self._unseal_token(
                     existing.get("refresh_token_ciphertext"),
@@ -2148,14 +2146,16 @@ class GmailReceiptsService:
                 last_sync_status = 'idle',
                 last_sync_error = NULL,
                 updated_at = NOW()
-            WHERE kai_gmail_connections.disconnected_at IS NULL
-               OR kai_gmail_connections.disconnected_at <= :oauth_started_at
+            WHERE (kai_gmail_connections.disconnected_at IS NULL
+               OR kai_gmail_connections.disconnected_at <= :oauth_started_at)
+              AND kai_gmail_connections.send_grant_generation = :observed_generation
             RETURNING user_id
             """,
             {
                 "user_id": user_id,
                 "google_email": _clean_text(claims.get("email")) or None,
-                "google_sub": _clean_text(claims.get("sub")) or None,
+                "google_sub": new_sub,
+                "observed_generation": existing.get("send_grant_generation") if existing else None,
                 "scope_csv": scope_csv,
                 "refresh_token_ciphertext": refresh_env["ciphertext"],
                 "refresh_token_iv": refresh_env["iv"],
@@ -2200,7 +2200,9 @@ class GmailReceiptsService:
         # claim was discarded. Fill only a blank account identity from a
         # signature- and audience-verified token; never replace a chosen name
         # or write this provider value into encrypted PKM.
-        await self._seed_verified_google_display_name(user_id=user_id, id_token=id_token)
+        await self._fill_missing_google_display_name(
+            user_id=user_id, display_name=self._profile_name_from_claims(claims)
+        )
 
         # Persist the first scan before replying to Google. The worker may be
         # accelerated in-process, but the sync-run row is the recovery source
@@ -2249,7 +2251,7 @@ class GmailReceiptsService:
             row={
                 "status": "connected",
                 "google_email": _clean_text(claims.get("email")) or None,
-                "google_sub": _clean_text(claims.get("sub")) or None,
+                "google_sub": new_sub,
                 "scope_csv": scope_csv,
                 "auto_sync_enabled": True,
                 "send_enabled": send_enabled,
@@ -2474,15 +2476,12 @@ class GmailReceiptsService:
         )
 
         row = await asyncio.to_thread(self._fetch_connection_row, user_id=user_id)
-        claim = None
-        if row:
-            # Disable the durable connection first. In-flight workers check this
-            # state, and receipt upserts below also require it, so no Gmail
-            # data can race back into the cache while disconnect is finishing.
-            claim = await asyncio.to_thread(
-                begin_gmail_disconnect,
-                self.db,
-                """
+        # Invalidate an outstanding sign-in even before the first saved login.
+        # Disabling an existing row also fences in-flight receipt workers.
+        claim = await asyncio.to_thread(
+            begin_gmail_disconnect,
+            self.db,
+            """
                 UPDATE kai_gmail_connections
                 SET status = 'disconnected',
                     revoked = TRUE,
@@ -2508,12 +2507,12 @@ class GmailReceiptsService:
                     token_updated_at = NOW(),
                     updated_at = NOW()
                 WHERE user_id = :user_id
-                """,
-                {"user_id": user_id, "watch_enabled": self._watch_enabled()},
-                row,
-                cleanup_sql=_CLEAR_PRIMARY_FOLLOWUPS,
-            )
-
+            """,
+            {"user_id": user_id, "watch_enabled": self._watch_enabled()},
+            row,
+            cleanup_sql=_CLEAR_PRIMARY_FOLLOWUPS,
+        )
+        if row:
             active_runs = await self._execute_raw_async(
                 """
                 SELECT run_id, user_id, status

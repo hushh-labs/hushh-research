@@ -20,7 +20,7 @@ vi.mock("@/components/consent/use-hosted-document-session", () => ({ useHostedDo
 import { CacheService } from "@/lib/services/cache-service";
 import { BackgroundDocumentActivity } from "@/components/consent/background-document-activity";
 import { BackgroundDocumentFilesBody } from "@/components/consent/background-document-files";
-import { HostedDocumentReader } from "@/components/consent/hosted-document-reader";
+import { HostedDocumentReader, documentHostingErrorCopy } from "@/components/consent/hosted-document-reader";
 import { HostedPdfCanvas } from "@/components/consent/hosted-pdf-canvas";
 const session = { userId: "b", vaultKey: "vault", vaultOwnerToken: "token", isCurrent: () => state.current };
 const value = () => ({ package: { accessExpiresAt: new Date(Date.now() + 3000).toISOString(), packageDigest: "digest", interactionId: "interaction", artifacts: [{ artifactId: "original" }, { artifactId: "preview" }] }, manifest: { version: 1, files: [{ fileRef: "ref", name: "Private.pdf", sourceRevision: "v1", originalArtifactId: "original", watermarkedArtifactId: "preview" }] } });
@@ -84,6 +84,12 @@ describe("protected reader entitlement and memory", () => {
     render(<HostedDocumentReader session={session} requestId="request" />); await flush();
     state.package.mockResolvedValue({ ...value().package, packageDigest: "changed" });
     fireEvent.focus(window); await flush(); expect(screen.queryByText("Private.pdf")).not.toBeInTheDocument(); expect(screen.getByRole("alert")).toHaveTextContent("Access ended");
+  });
+  it("preserves the clear Drive-unavailable copy for hosted delivery and checkout refusals", () => {
+    const message = "Google Drive delivery is currently unavailable. Choose One in-app delivery instead.";
+    expect(documentHostingErrorCopy(Object.assign(new Error(message), { code: "drive_delivery_unavailable" }))).toBe(message);
+    expect(documentHostingErrorCopy(Object.assign(new Error("drive_delivery_unavailable"), { code: "drive_delivery_unavailable", detailMessage: message }))).toBe(message);
+    expect(documentHostingErrorCopy(new Error("drive_delivery_unavailable"))).toBe(message);
   });
 });
 

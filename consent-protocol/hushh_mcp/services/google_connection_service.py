@@ -84,6 +84,7 @@ from hushh_mcp.services.google_connection_scope_policy import (
     require_previous_google_scopes,
     selected_grant_scopes,
 )
+from hushh_mcp.services.google_connector_transition_store import invalidate_google_sign_in
 from hushh_mcp.services.google_oauth_attempt import (
     connection_generation,
     decode_attempt,
@@ -2092,6 +2093,7 @@ class GoogleConnectionService:
         def disconnect() -> tuple[str, dict | None]:
             with self.db.engine.begin() as connection:
                 self._lock_google_owner(connection, user_id)
+                invalidate_google_sign_in(connection, user_id)
                 row = (
                     connection.execute(
                         text(
@@ -2197,6 +2199,7 @@ class GoogleConnectionService:
         def disconnect() -> str:
             with self.db.engine.begin() as connection:
                 self._lock_google_owner(connection, user_id)
+                invalidate_google_sign_in(connection, user_id)
                 row = (
                     connection.execute(
                         text("""SELECT * FROM google_calendar_additional_accounts
@@ -2259,6 +2262,7 @@ class GoogleConnectionService:
         def disconnect() -> None:
             with self.db.engine.begin() as connection:
                 self._lock_google_owner(connection, user_id)
+                invalidate_google_sign_in(connection, user_id)
                 row = connection.execute(
                     text("""UPDATE google_calendar_additional_accounts SET
                     gmail_read_enabled = FALSE, gmail_read_generation = gen_random_uuid(),
