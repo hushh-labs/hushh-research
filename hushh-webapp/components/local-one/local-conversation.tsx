@@ -485,6 +485,7 @@ export function LocalConversation({
           }}
         />
         <ConversationComposer
+          variant="pill"
           value={draft}
           onChange={setDraft}
           onSend={sendDraft}
@@ -510,9 +511,9 @@ export function LocalConversation({
                 type="button"
                 data-testid="local-composer-model-switcher"
                 onClick={onChangeModel}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
-                <span className="max-w-[9rem] truncate">{model?.displayName ?? "Model"}</span>
+                <span className="max-w-[9rem] text-left leading-4 [overflow-wrap:anywhere]">{model?.displayName ?? "Model"}</span>
                 <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
               </button>
             ) : undefined

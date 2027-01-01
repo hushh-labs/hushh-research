@@ -222,7 +222,7 @@ export function Attachment({
   return (
     <li className="flex max-w-full items-center gap-2 rounded-xl border border-border/60 bg-foreground/5 px-3 py-2 text-sm">
       <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate">{file.name}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{file.name}</span>
       {file.cut ? <span className="shrink-0 text-muted-foreground">first part only</span> : null}
       {onRemove ? (
         <button

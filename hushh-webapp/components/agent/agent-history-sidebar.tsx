@@ -682,7 +682,7 @@ export function AgentHistorySidebar({
                 className={cn(
                   "min-w-0",
                   compactRows
-                    ? "block truncate text-[12.5px] leading-[18px]"
+                    ? "block whitespace-normal break-words text-[12.5px] leading-[18px]"
                     : "whitespace-normal break-words text-one-label",
                 )}
               >
@@ -831,6 +831,19 @@ export function AgentHistorySidebar({
     );
   }, [searchingMessages, railMode, compactRows, filteredConversations, groupedConversations, renderConversationItem]);
 
+  const searchInput = useRef<HTMLInputElement>(null);
+  const hasSearchShortcut = compactRows && !railMode;
+  useEffect(() => {
+    if (!hasSearchShortcut) return;
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      searchInput.current?.focus();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, [hasSearchShortcut]);
+
   const searchField = (
     <div className="relative min-w-0 flex-1">
       <Search
@@ -838,6 +851,7 @@ export function AgentHistorySidebar({
         aria-hidden="true"
       />
       <Input
+        ref={searchInput}
         type="search"
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
@@ -847,7 +861,7 @@ export function AgentHistorySidebar({
         onKeyDown={(event) => { if (event.key === "Escape" && searchQuery) { event.stopPropagation(); setSearchQuery(""); } }}
         // Short, as in the reference: "Search chats" was cut to "Search ch"
         // in the narrower column. The accessible name keeps the full phrase.
-        placeholder={compactRows ? "Search..." : "Search"}
+        placeholder="Search"
         aria-label="Search chats"
         autoComplete="off"
         autoCorrect="off"

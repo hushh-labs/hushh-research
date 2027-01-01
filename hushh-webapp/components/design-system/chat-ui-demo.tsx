@@ -398,12 +398,13 @@ export function ChatUiDemo() {
             ) : null}
 
             <ConversationComposer
+              variant="pill"
               value={draft}
               onChange={setDraft}
               onSend={handleSend}
               maxLength={4000}
               label="Message One"
-              placeholder="Message One..."
+              placeholder="Message One"
               sendDisabled={!draft.trim()}
               leadingAction={
                 <button

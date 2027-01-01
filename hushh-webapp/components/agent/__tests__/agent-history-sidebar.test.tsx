@@ -45,6 +45,22 @@ function renderSidebar(extra: Partial<Parameters<typeof AgentHistorySidebar>[0]>
 }
 
 describe("AgentHistorySidebar", () => {
+  it("focuses the desktop search with the shortcut it shows, and never cuts a title", () => {
+    const view = renderSidebar({ mode: "desktop", compactRows: true });
+    const search = screen.getByRole("searchbox", { name: "Search chats" });
+    expect(screen.getByText("⌘K")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "k" });
+    expect(search).not.toHaveFocus();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(search).toHaveFocus();
+    expect(screen.getByText("What needs a reply today?").className).not.toMatch(/truncate/);
+    view.unmount();
+
+    renderSidebar({ mode: "desktop" });
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.getByRole("searchbox", { name: "Search chats" })).not.toHaveFocus();
+  });
+
   it("keeps saved Puppy conversations selectable without write controls when offline", () => {
     const props = { surface: "puppy" as const, conversations, readOnly: true };
     renderSidebar({ ...props, createNewDisabled: true });

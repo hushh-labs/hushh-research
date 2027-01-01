@@ -194,11 +194,14 @@ async function assertInsetFollowUpCard(
       radius: style.borderTopLeftRadius,
     };
   }));
+  const finePointer = await page.evaluate(() => matchMedia("(hover:hover) and (pointer:fine)").matches);
   for (const geometry of geometries) {
     expect(geometry.x).toBeGreaterThanOrEqual(cardGeometry.x - 1);
     expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
-    expect(geometry.minHeight).toBeGreaterThanOrEqual(32);
-    expect(geometry.height).toBeGreaterThanOrEqual(31.99);
+    // 44px to tap. Only a wide window with a mouse gets the compact 36px.
+    const floor = viewportWidth >= 640 && finePointer ? 36 : 44;
+    expect(geometry.minHeight).toBeGreaterThanOrEqual(floor);
+    expect(geometry.height).toBeGreaterThanOrEqual(floor - 0.01);
     expect(geometry.borderWidth).toBe("1px");
     expect(geometry.borderStyle).toBe("solid");
     expect(geometry.radius).toBe("10px");

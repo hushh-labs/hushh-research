@@ -232,7 +232,7 @@ function AgentBlockquote({ children, node }: { children?: ReactNode; node: HastE
         data-agent-callout={calloutKind}
         aria-label={label}
         className={cn(
-          "agent-md-callout my-3 rounded-[10px] border px-3.5 py-3 first:mt-0 last:mb-0",
+          "agent-md-callout my-3 rounded-[10px] border px-4 py-3 first:mt-0 last:mb-0",
           `agent-md-callout-${calloutKind}`,
         )}
       >
@@ -248,7 +248,7 @@ function AgentBlockquote({ children, node }: { children?: ReactNode; node: HastE
   return (
     <blockquote
       dir="auto"
-      className="my-3 rounded-r-[10px] border-l-[2.5px] border-[color:var(--app-accent)] bg-[color:var(--agent-md-table-header)] px-3.5 py-2.5 leading-6 text-[color:var(--agent-md-quote)] first:mt-0 last:mb-0"
+      className="my-3 rounded-r-[10px] border-l-[3px] border-[color:var(--app-accent)] bg-[color:var(--agent-md-table-header)] px-4 py-3 leading-6 text-[color:var(--agent-md-quote)] first:mt-0 last:mb-0"
     >
       {children}
     </blockquote>
@@ -591,7 +591,7 @@ const components: Components = {
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn(
-          "max-w-[14rem] whitespace-normal bg-[color:var(--agent-md-table-header)] px-3.5 py-2.5 font-[family-name:var(--font-app-body,system-ui,-apple-system,sans-serif)] text-[11.5px] font-semibold uppercase leading-4 tracking-[0.04em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
+          "max-w-[14rem] whitespace-normal bg-[color:var(--agent-md-table-header)] px-3 py-2 font-[family-name:var(--font-app-body,system-ui,-apple-system,sans-serif)] text-[11.5px] font-semibold uppercase leading-4 tracking-[0.04em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
           explicitAlign ? ALIGN_CLASS[explicitAlign] : null,
         )}
       >
@@ -607,7 +607,7 @@ const components: Components = {
         data-label={stringProperty(node, "dataLabel") ?? undefined}
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
-        className={cn("bg-[color:var(--agent-md-table-surface)] px-3.5 py-2.5 align-top leading-5", cellClassName(node, explicitAlign))}
+        className={cn("bg-[color:var(--agent-md-table-surface)] px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
       >
         {children}
       </td>
@@ -670,7 +670,7 @@ function AgentDetailsBlock({
     >
       <summary
         data-agent-details-summary
-        className="flex cursor-pointer list-none items-center justify-between gap-2 bg-[color:var(--agent-md-table-header)] px-3.5 py-2.5 text-[13.5px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="flex cursor-pointer list-none items-center justify-between gap-2 bg-[color:var(--agent-md-table-header)] px-3 py-2 text-[13.5px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
       >
         <span className="min-w-0 break-words">{summary}</span>
         <ChevronDown

@@ -147,7 +147,7 @@ export function AgentSuggestionList({
             className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,border-color,opacity,transform] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] ${isInset ? "focus-visible:ring-offset-1" : "focus-visible:ring-offset-2"} active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${isStarter
               ? "!min-h-[max(44px,2.75rem)] w-full !justify-start !rounded-lg !border-0 !bg-transparent items-start gap-[clamp(0.4em,1.5vw,0.7em)] !px-0 !py-[0.45em] text-foreground"
               : isInset
-                ? `!min-h-8 !justify-center items-center gap-1.5 !rounded-[10px] border !px-3.5 !py-1.5 text-[13.5px] ${
+                ? `!min-h-11 sm:[@media(hover:hover)_and_(pointer:fine)]:!min-h-9 !justify-center items-center gap-1.5 !rounded-[10px] border !px-3.5 !py-1.5 text-[13.5px] ${
                     isSelected
                       ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] font-semibold"
                       : isPrimaryPill

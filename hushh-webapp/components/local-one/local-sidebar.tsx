@@ -190,8 +190,8 @@ export function LocalSidebar({
               <UserRound aria-hidden className="size-3.5" />
             </span>
             <span className="min-w-0 leading-tight">
-              <span className="block truncate text-[12.5px] font-semibold text-foreground">Profile</span>
-              <span className="block truncate text-[10.5px] text-muted-foreground">Vault &amp; workspace</span>
+              <span className="block text-[12.5px] font-semibold text-foreground">Profile</span>
+              <span className="block text-[10.5px] text-muted-foreground">Vault &amp; workspace</span>
             </span>
           </span>
           <ChevronUp
