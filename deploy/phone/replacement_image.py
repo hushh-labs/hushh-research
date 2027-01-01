@@ -245,3 +245,50 @@ def qualify_replacement_image(source: str, tools: Path, directory: Path) -> dict
         "predecessor": receipt,
         "build_id": build["id"],
     }
+
+
+def qualify_locked_replacement_image(
+    source: str, image: str, tools: Path, directory: Path
+) -> dict:
+    """Requalify an already-locked replacement digest during maintenance_continue without rebuilding."""
+    if not re.fullmatch(r"[a-f0-9]{40}", source) or not re.fullmatch(
+        r"gcr\.io/hushh-pda/consent-protocol@sha256:[a-f0-9]{64}", image
+    ):
+        raise ValueError("phone_rollback_locked_image_invalid")
+    receipt = recheck_main_source(source, tools, directory)
+    manifest = directory / "phone-rollback-locked-manifest.json"
+    manifest.write_bytes(
+        qualify_image.run(
+            ["docker", "buildx", "imagetools", "inspect", "--raw", image],
+        )
+    )
+    pinned = (
+        qualify_image.run(
+            [
+                "python3",
+                str(ROOT / "scripts/ci/resolve-cloud-run-image.py"),
+                "--image-reference",
+                image,
+                "--manifest-json",
+                str(manifest),
+                "--json-output",
+                str(directory / "phone-rollback-locked-image.json"),
+                "--sha",
+                source,
+            ]
+        )
+        .decode()
+        .strip()
+    )
+    if pinned != image:
+        raise ValueError("phone_rollback_locked_image_digest_mismatch")
+    probe = qualify_image.qualify(source, image)
+    recheck_main_source(source, tools, directory, receipt)
+    return {
+        "mode": "cold",
+        "source": source,
+        "image": image,
+        "probe": probe,
+        "predecessor": receipt,
+        "locked_reuse": True,
+    }

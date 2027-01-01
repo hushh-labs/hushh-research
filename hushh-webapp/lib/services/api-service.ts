@@ -11,6 +11,7 @@ import { marketInsightsQuery } from "@/lib/finance/market-insights-query";
  */
 
 import { trackRead } from "@/lib/progress/refresh-activity";
+import { answerLocally, isLocalSession } from "@/lib/services/local-transport";
 import { reportNetworkReachable } from "@/lib/runtime/network-status";
 import { MarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
 export { MarketInsightsEmptyError, MarketNewsSnapshotChangedError, isMarketInsightsEmptyError } from "@/lib/services/market-errors";
@@ -635,6 +636,7 @@ function apiFetch(
   options: ApiFetchOptions = {},
   streaming = false,
 ): Promise<Response> {
+  if (isLocalSession(AuthService.getCurrentUser() !== null)) return answerLocally(path, options);
   const response = performApiFetch(path, options, streaming);
   const isRead = !streaming && (options.method || "GET").toUpperCase() === "GET";
   return isRead ? trackRead(response) : response;

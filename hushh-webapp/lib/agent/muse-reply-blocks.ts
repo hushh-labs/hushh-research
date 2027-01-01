@@ -46,6 +46,14 @@ function isWideBlock(block: string): boolean {
   return false;
 }
 
+/** The whole reply as one block, for a chat that shows each answer in one bubble. */
+export function wholeAssistantReplyBlock(markdown: string): MuseReplyBlock[] {
+  const text = markdown.replace(/\r\n?/g, "\n").trim();
+  return text
+    ? [{ id: "reply", label: "this answer", markdown: text, plainText: stripMarkdownForClipboard(text), wide: false }]
+    : [];
+}
+
 /**
  * Splits a reply into message blocks without changing what the markdown means.
  * A list stays whole across blank lines, a heading keeps what follows it, a

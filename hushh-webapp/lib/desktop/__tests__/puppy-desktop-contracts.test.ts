@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import { evaluateKeyringBackend } from "@/lib/desktop/keyring-policy";
 import {
   buildLlamaServerLaunchSpec,
-  buildLlamaServerRouterArgs,
   validateLoopbackEndpoint,
 } from "@/lib/desktop/local-inference-engine";
 import {
@@ -158,6 +157,30 @@ describe("Signed Model Manifest v1 verifier", () => {
     expect(isHarnessEligibleForRecommendation(verified.models[0]!)).toBe(true);
   });
 
+  it("checks every file of a model that comes in several files", () => {
+    const [model] = buildValidPayload().models;
+    const file = {
+      bytes: 11_520_258_240,
+      sha256: "b".repeat(64),
+      primaryUrl: "https://huggingface.co/hussh/model/resolve/main/part-2.gguf",
+      mirrorUrls: [],
+    };
+    const check = (changes: Partial<typeof file>) => {
+      const { pinnedPublicKeyPem, envelope } = signPayload(
+        buildValidPayload({ models: [{ ...model!, extraFiles: [{ ...file, ...changes }] }] }),
+      );
+      return verifySignedModelManifest(envelope, {
+        pinnedPublicKeyPem,
+        nowMs: 1_800_010_000_000,
+        minAcceptedVersion: 3,
+      });
+    };
+    expect(check({}).models[0]!.extraFiles).toHaveLength(1);
+    expect(() => check({ primaryUrl: "https://example.com/part-2.gguf" })).toThrow("allowlisted");
+    expect(() => check({ sha256: "b" })).toThrow("SHA-256");
+    expect(() => check({ bytes: 0 })).toThrow("byte length");
+  });
+
   it("refuses expired manifests, rollbacks, tampered payloads, untrusted hosts, and uncertified models", () => {
     const payload = buildValidPayload();
     const { pinnedPublicKeyPem, envelope } = signPayload(payload);
@@ -254,7 +277,7 @@ describe("Signed Model Manifest v1 verifier", () => {
   });
 });
 
-describe("OS Keyring fail-closed policy and llama-server router hardening", () => {
+describe("OS Keyring fail-closed policy and llama-server hardening", () => {
   it("accepts verified OS keyrings and hard-refuses Linux basic_text, unknown, and locked stores", () => {
     expect(evaluateKeyringBackend("macos_keychain").allowed).toBe(true);
     expect(evaluateKeyringBackend("windows_dpapi").allowed).toBe(true);
@@ -273,7 +296,7 @@ describe("OS Keyring fail-closed policy and llama-server router hardening", () =
     expect(unknown.code).toBe("KEYRING_UNAVAILABLE");
   });
 
-  it("binds llama-server strictly to loopback with bearer secret in env (never CLI argv), router flags, and CPU fallback", () => {
+  it("binds llama-server strictly to loopback with bearer secret in env (never CLI argv), one model, and CPU fallback", () => {
     expect(validateLoopbackEndpoint("http://127.0.0.1:41234/v1").hostname).toBe("127.0.0.1");
     expect(() => validateLoopbackEndpoint("https://api.openai.com/v1")).toThrow("loopback");
     expect(() => validateLoopbackEndpoint("http://user:pass@127.0.0.1:1234/v1")).toThrow(
@@ -284,21 +307,21 @@ describe("OS Keyring fail-closed policy and llama-server router hardening", () =
     const launch = buildLlamaServerLaunchSpec({
       port: 49200,
       apiKey: token,
-      modelsDir: "/tmp/hussh-models",
-      forceCpuFallback: true,
+      modelPath: "/tmp/hussh-models/one.gguf",
+      extraPaths: ["/tmp/a, b/two.gguf"],
+      modelId: "one",
+      processorOnly: true,
     });
     expect(launch.args).toContain("--host");
     expect(launch.args).toContain("127.0.0.1");
     expect(launch.args).not.toContain("--api-key");
     expect(launch.args).not.toContain(token);
     expect(launch.env.LLAMA_API_KEY).toBe(token);
-    expect(buildLlamaServerRouterArgs({ port: 49200, apiKey: token, modelsDir: "/tmp/hussh-models" })).not.toContain(
-      "--api-key",
-    );
-    expect(launch.args).toContain("--models-dir");
-    expect(launch.args).toContain("--models-max");
-    expect(launch.args).toContain("1");
+    expect(launch.args).toContain("--offline");
+    expect(launch.args).toContain("--no-slots");
+    expect(launch.args).toContain("/tmp/hussh-models/one.gguf");
     expect(launch.args).toContain("--jinja");
+    expect(launch.args[launch.args.indexOf("--shard") + 1]).toBe('"/tmp/a, b/two.gguf"');
     expect(launch.args).toContain("--n-gpu-layers");
     expect(launch.args).toContain("0");
   });

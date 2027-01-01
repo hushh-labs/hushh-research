@@ -84,6 +84,8 @@ type AgentHistorySidebarProps = {
   onClose?: () => void;
   onToggleCollapsed?: () => void;
   onOpenConnectors?: (trigger: HTMLButtonElement) => void;
+  /** Puts the search field above the list instead of below it. */
+  searchFirst?: boolean;
   /** Opens the Get the app prompt. Omitted inside the installed app. */
   onGetApp?: (trigger: HTMLButtonElement) => void;
   /** Whether the Get the app prompt is showing, for its control's state. */
@@ -299,6 +301,7 @@ export function AgentHistorySidebar({
   onClose,
   onToggleCollapsed,
   onOpenConnectors,
+  searchFirst = false,
   onGetApp,
   getAppOpen = false,
   driveActivity,
@@ -842,6 +845,25 @@ export function AgentHistorySidebar({
       />
     </div>
   );
+  const searchControls = railMode ? null : (
+    <div
+      data-agent-history-search-controls
+      className={cn(
+        "flex shrink-0 items-center gap-2 pt-3",
+        !searchFirst && "border-t border-[color:var(--one-chat-divider)]",
+        isMobileMode
+          ? "px-[var(--page-inline-gutter-standard)] pb-3"
+          : "px-4 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]",
+      )}
+    >
+      {searchField}
+      <Button type="button" variant="ghost" size="icon" data-chat-new-button
+        className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
+        onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
+        <Pencil className="size-[19px]" aria-hidden="true" />
+      </Button>
+    </div>
+  );
   // Quiet list rows, as in the reference: no pill outline or glass, only a
   // hover fill. The shared control keeps its focus ring and ripple.
   const footerButtonClassName = cn(
@@ -1160,6 +1182,7 @@ export function AgentHistorySidebar({
           </>
         )}
 
+        {searchFirst ? searchControls : null}
         <div
           onScroll={() => {
             if (openMenuId !== null) setOpenMenuId(null);
@@ -1293,24 +1316,7 @@ export function AgentHistorySidebar({
             ) : null}
           </div>
         ) : null}
-        {!railMode ? (
-          <div
-            data-agent-history-search-controls
-            className={cn(
-              "flex shrink-0 items-center gap-2 border-t border-[color:var(--one-chat-divider)] pt-3",
-              isMobileMode
-                ? "px-[var(--page-inline-gutter-standard)] pb-3"
-                : "px-4 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]",
-            )}
-          >
-            {searchField}
-            <Button type="button" variant="ghost" size="icon" data-chat-new-button
-              className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
-              onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
-              <Pencil className="size-[19px]" aria-hidden="true" />
-            </Button>
-          </div>
-        ) : null}
+        {searchFirst ? null : searchControls}
         </SidePanelMotionBody>
       </aside>
 
