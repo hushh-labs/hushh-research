@@ -1272,19 +1272,6 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           }
         }
         if (
-          draft.action === "share_live" &&
-          draft.shareMode === "task_bound" &&
-          available.length > 0 &&
-          available.every((choice) => choice.targets.length === 0)
-        ) {
-          // Non-connection task recipients (e.g. a pickup/delivery driver) seamlessly
-          // get a task-bound temporary public link instead of a dead-end lookup failure.
-          setIntent({ ...draft, action: "share_public" });
-          setStage("public-share");
-          markInitialized();
-          return;
-        }
-        if (
           ["stop", "extend", "set_duration", "ask_extension", "approve", "decline"].includes(draft.action) &&
           effectiveChoices.length > 0 &&
           effectiveChoices.every((choice) => choice.targets.length === 0 && Boolean(choice.unavailableReason))
@@ -2335,13 +2322,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         if (tier3NotOnHussh.length > 0) {
           tierNotes.push(
-            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link, or create a temporary public link below (anyone with the link can see your live location until it ends).`,
+            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link below to connect first.`,
           );
         }
         if (uncheckedPeople.length > 0) tierNotes.push(uncheckedPeopleNote(uncheckedPeople));
         question = urgentSafetyPrefix + (tierNotes.length
           ? `${namesList} aren’t in your connections yet, so ${actionClause}. ${tierNotes.join(" ")}`
-          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can pick from your connections below, share an invite link, or create a temporary public link (anyone with the link can see your live location until it ends).`);
+          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can pick from your connections below or copy an invite link to connect first.`);
       } else {
         const displayMissing = formatPersonDisplayCase(currentChoice.label);
         const singleTier2 =
@@ -2359,12 +2346,12 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             : currentChoice.unavailableReason ??
               (singleTier2
                 ? singleTier2.relationship === "pending_outgoing"
-                  ? `You already sent a connection request to ${singleTier2.displayName} (waiting for them to accept). Once they accept, you can share right away, or create a temporary public link below.`
-                  : `${singleTier2.displayName} is on Hussh (not connected yet). Tap below to send a connection request — once they accept, you can share right away, or send a temporary public link now.`
+                  ? `You already sent a connection request to ${singleTier2.displayName} (waiting for them to accept). Once they accept, you can share privately right away.`
+                  : `${singleTier2.displayName} is on Hussh (not connected yet). Tap below to send a connection request — once they accept, you can share privately right away.`
                 : openTierNote
                   ? `${displayMissing} isn’t in your connections yet. ${openTierNote}`
                 : intent.action === "share_live" || intent.action === "share_pin"
-                  ? `${displayMissing} isn’t in your connections yet. You can copy an invite link, pick from your connections below, or create a temporary public link (anyone with the link can see your live location until it ends).`
+                  ? `${displayMissing} isn’t in your connections yet. You can pick from your connections below or copy an invite link to connect first.`
                   : intent.action === "ask"
                     ? `${displayMissing} isn’t in your connections yet. Pick from your connections below, or copy an invite link to connect with them first.`
                     : `I couldn’t find an eligible match for ${displayMissing}. What name should I look for?`));
@@ -2512,7 +2499,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       const tier3Text = tier3NotOnHussh.length
         ? ` I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link below.`
         : tier2Matches.length === 0 && !uncheckedText
-          ? ` You can send ${missingList} a temporary public link or copy an invite link below.`
+          ? ` You can copy an invite link below to connect with ${missingList}.`
           : "";
       question = `${question} Note: ${missingList} ${verb} in your connections yet, ${scopeBit}${selected.length === 1 ? "" : "s"}.${tier2Text}${tier3Text}${uncheckedText}`;
     }
@@ -2744,16 +2731,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       if (stage === "private-picker" || stage === "share-menu") {
         const modeChoice = parseShareAudienceModeReply(text);
         if (modeChoice) {
-          if (modeChoice === "public" && intent.action !== "ask") {
-            setIntent({ ...intent, action: "share_public" });
-            setStage("public-share");
-            return true;
-          }
-          if (modeChoice !== "public") {
-            setDualShareStep(modeChoice);
-            setReplySeq((seq) => seq + 1);
-            return true;
-          }
+          setDualShareStep(modeChoice);
+          setReplySeq((seq) => seq + 1);
+          return true;
         }
         const quick = parseQuickAudienceReply(text);
         const cachedDir = ownerId ? peekLocationChatDirectory(ownerId) : null;
@@ -3193,14 +3173,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             ),
           );
         }}
-        onChoosePublicLink={
-          intent.action === "ask"
-            ? undefined
-            : () => {
-                setIntent({ ...intent, action: "share_public" });
-                setStage("public-share");
-              }
-        }
+        allowPublicLink={false}
         onCancel={dismiss}
       />
     ) : null}
@@ -3235,19 +3208,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         emptyCircle={currentChoice.emptyCircle}
         primaryActions={embedThreeTierInChoicePills ? threeTierActionButtons : undefined}
         statusNotice={embedThreeTierInChoicePills ? threeTierStatusNotice : undefined}
-        canOfferPublicFallback={
-          currentChoice.targets.length === 0 &&
-          (intent.action === "share_live" || intent.action === "share_private" || intent.action === "share_options")
-        }
+        allowPublicLink={false}
+        canOfferPublicFallback={false}
         canOfferConnectionsFallback={
           currentChoice.targets.length === 0 &&
           (intent.action === "share_live" || intent.action === "share_private" || intent.action === "share_options" || intent.action === "ask")
         }
         onSelectTarget={selectChoice}
-        onChoosePublicLink={() => {
-          setIntent({ ...intent, action: "share_public", people: undefined, circles: undefined });
-          setStage("public-share");
-        }}
         onChooseConnections={() => {
           setDualShareStep("connections");
           setChoices(null);
@@ -3708,10 +3675,11 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }
 
   const results = settled.map((plan) => renderRecord(plan));
+  const explicitPublicScope = proposal.action === "share_public" || proposal.action === "manage_links";
   if (stage === "share-menu") return <LocationChatActionCard model={{
-    phase: "recovery", title: "Share your location", description: "Who should be able to open your location?",
-    actions: [{ id: "private", label: "Share privately", variant: "primary" }, { id: "public", label: "Create a public link" }],
-  }} onRecover={(action) => setStage(action === "private" ? "private-picker" : "public-share")} />;
+    phase: "recovery", title: "Share your location", description: "Choose people or a Circle to share your location privately.",
+    actions: [{ id: "private", label: "Share privately", variant: "primary" }, { id: "cancel", label: "Cancel" }],
+  }} onRecover={(action) => { if (action === "private") setStage("private-picker"); else dismiss(); }} />;
   if (stage === "private-picker") return <LocationChatSharePicker token={token} ownerId={ownerId} busy={busy} error={error}
     suggestedPeople={proposal.people} suggestedCircles={proposal.circles}
     onSelectionChange={setPickerDraft}
@@ -3722,6 +3690,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       }, targets, version));
     }} />;
   if (stage === "public-share") {
+    if (!explicitPublicScope) {
+      return null;
+    }
     if (!allowReview) {
       if (conversational) return null;
       return (
@@ -3740,7 +3711,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       proposal.intendedAudience?.trim() ||
       [...(proposal.people ?? []), ...(proposal.circles ?? [])].filter(Boolean).join(", ") ||
       undefined;
-    return <LocationChatPublicShare {...childConversation} sendHost={sendHost} token={token} ownerId={ownerId} proposalId={proposal.id} allowReview={allowReview} initialHours={publicDraftHours ?? proposal.durationHours}
+    return <LocationChatPublicShare {...childConversation} sendHost={sendHost} token={token} ownerId={ownerId} proposalId={proposal.id} allowReview={allowReview} explicitPublicScope={explicitPublicScope} initialHours={publicDraftHours ?? proposal.durationHours}
       linkLabel={proposal.placeLabel?.trim() || proposal.taskLabel?.trim() || undefined}
       intendedAudience={resolvedIntendedAudience}
       onCancelled={() => {
@@ -3862,21 +3833,6 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const group = currentChoice ?? choices[0];
     if (!group) return null;
     const items = group.targets;
-    if (!items.length && intent.shareMode === "task_bound") {
-      return <LocationChatActionCard model={{
-        phase: "recovery",
-        title: "Not a Hussh connection",
-        subject: { label: group.label },
-        description: `${group.label} isn’t in your Hussh connections. You can create a revocable 2-hour public link to share for this pickup instead.`,
-        actions: [{ id: "public_fallback", label: "Create 2-hour revocable link", variant: "primary" }, { id: "cancel", label: "Cancel" }],
-      }} busy={busy} onRecover={(actionId, event) => {
-        if (actionId === "cancel") { dismiss(); return; }
-        if (!event.nativeEvent.isTrusted) return;
-        setPublicDraftHours(2);
-        setIntent({ ...intent, action: "share_public", durationHours: 2 });
-        setStage("public-share");
-      }} />;
-    }
     if (!items.length && intent.action === "view" && intent.people?.length) {
       return <LocationChatActionCard model={{
         phase: "recovery", title: "No active share", subject: { label: group.label },

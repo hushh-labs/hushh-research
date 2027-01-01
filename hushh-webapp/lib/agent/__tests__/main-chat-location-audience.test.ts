@@ -152,3 +152,41 @@ it("F33: list_shares includes active live shares, unexpired temporary public lin
     nearbyCheckInId: "presence-1",
   });
 });
+
+it("P0 #9: resolves private Family circle first, asks privately when empty or missing, and excludes non-shareable system circles", async () => {
+  // Empty Family circle (only owner, memberCount=1) returns emptyCircle + private guidance.
+  directory.listCircles.mockResolvedValueOnce([
+    { id: "fam-empty", name: "Family", kind: "family", role: "owner", memberCount: 1 },
+  ]);
+  const [emptyChoice] = await resolve([], ["Family"]);
+  expect(emptyChoice).toMatchObject({
+    label: "Family",
+    targets: [],
+    requiresSelection: true,
+    emptyCircle: { id: "fam-empty", name: "Family" },
+    unavailableReason: expect.stringMatching(/doesn’t have any other members yet/i),
+  });
+  expect(emptyChoice?.unavailableReason).not.toMatch(/public link/i);
+
+  // Shareable kind="family" circle with custom name resolves privately when owner says "Share with family".
+  directory.listCircles.mockResolvedValueOnce([
+    { id: "fam-custom", name: "Home Crew", kind: "family", role: "owner", memberCount: 3 },
+  ]);
+  const [kindChoice] = await resolve([], ["Family"]);
+  expect(kindChoice).toMatchObject({
+    label: "Family",
+    requiresSelection: true,
+    targets: [{ label: "Home Crew", circleId: "fam-custom", memberCount: 3 }],
+  });
+
+  // Foreign system circle named Family is excluded by isShareableLocationCircle.
+  directory.listCircles.mockResolvedValueOnce([
+    { id: "foreign-sms", name: "Family", isSystem: true, systemKind: "sms", role: "member", memberCount: 4 },
+  ]);
+  const [missingChoice] = await resolve([], ["Family"]);
+  expect(missingChoice).toMatchObject({
+    targets: [],
+    unavailableReason: expect.stringMatching(/don’t have a Circle named Family/i),
+  });
+  expect(missingChoice?.unavailableReason).not.toMatch(/public link/i);
+});

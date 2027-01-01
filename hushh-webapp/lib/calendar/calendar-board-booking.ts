@@ -6,6 +6,13 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 export type CalendarExecution = {
   action: "create" | "reschedule" | "cancel";
   gmail_reply?: { status: "sent" | "not_sent" | "outcome_unknown"; message_id?: string };
+  /** Server-settled dispatch state from the Core Capability Contract. */
+  dispatch_state?: "held" | "sent" | "unknown";
+  /** Server-settled card affordances computed from the Core Capability Contract. */
+  affordances?: {
+    allow_undo?: boolean;
+    rendered_actions?: string[];
+  };
   /** The way back, prepared by the server. Read it with `readCalendarUndo`. */
   undo?: unknown;
   event: {
@@ -18,6 +25,9 @@ export type CalendarExecution = {
     status?: string | null;
     conference_url?: string | null;
     conference_status?: string | null;
+    attendees?: Array<{ email?: string | null; self?: boolean | null }> | null;
+    attendees_omitted?: boolean | null;
+    is_organizer?: boolean | null;
   };
 };
 

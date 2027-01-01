@@ -201,6 +201,90 @@ describe("runCalendarDirective", () => {
     ).rejects.toThrow("Calendar review is incomplete");
     expect(GoogleCalendarService.executeProposal).not.toHaveBeenCalled();
   });
+
+  it("P0 #1: omits Undo (plain Done only) once guest mail leaves or guests are unknown, while keeping Undo for guestless private saves", async () => {
+    const futureUndo = {
+      proposal_id: "gcal_undo_1",
+      action: "reschedule",
+      expires_at: "2099-12-02T16:00:00Z",
+      tells_guests: false,
+    };
+
+    // Case 1: Guest move confirmed (dispatch_state="sent", allow_undo=false) -> zero Undo.
+    vi.mocked(GoogleCalendarService.executeProposal).mockResolvedValueOnce({
+      action: "reschedule",
+      dispatch_state: "sent",
+      affordances: { allow_undo: false, rendered_actions: [] },
+      event: {
+        id: "event-guest",
+        title: "Planning",
+        is_organizer: true,
+        attendees: [
+          { email: "me@example.com", self: true },
+          { email: "person@example.com", self: false },
+        ],
+      },
+    });
+    const guestMoved = await runCalendarDirective(directive, "HCT:test", "user-1");
+    expect(guestMoved.status).toBe("completed");
+    expect(guestMoved.calendarUndo).toBeUndefined();
+
+    // Case 2: Defense-in-depth — even if a stale backend attaches undo for guests/unknown, strip it.
+    for (const staleResult of [
+      {
+        action: "reschedule" as const,
+        dispatch_state: "unknown" as const,
+        affordances: { allow_undo: false },
+        undo: futureUndo,
+        event: { id: "event-unknown", title: "Planning", attendees_omitted: true },
+      },
+      {
+        action: "reschedule" as const,
+        undo: { ...futureUndo, tells_guests: true },
+        event: { id: "event-stale-guests", title: "Planning" },
+      },
+      {
+        action: "reschedule" as const,
+        undo: futureUndo,
+        event: {
+          id: "event-returned-guest",
+          title: "Planning",
+          is_organizer: true,
+          attendees: [{ email: "person@example.com", self: false }],
+        },
+      },
+    ]) {
+      vi.mocked(GoogleCalendarService.executeProposal).mockResolvedValueOnce(staleResult);
+      const out = await runCalendarDirective(directive, "HCT:test", "user-1");
+      expect(out.status).toBe("completed");
+      expect(out.calendarUndo).toBeUndefined();
+    }
+
+    // Case 3: Proven guestless private reminder keeps Undo.
+    vi.mocked(GoogleCalendarService.executeProposal).mockResolvedValueOnce({
+      action: "reschedule",
+      dispatch_state: "held",
+      affordances: { allow_undo: true, rendered_actions: ["undo"] },
+      undo: futureUndo,
+      event: {
+        id: "event-private",
+        title: "Hydrate",
+        is_organizer: true,
+        attendees: [],
+      },
+    });
+    const privateResult = await runCalendarDirective(
+      { ...directive, payload: { ...directive.payload, attendees: [], sendUpdates: false } },
+      "HCT:test",
+      "user-1",
+    );
+    expect(privateResult.status).toBe("completed");
+    expect(privateResult.calendarUndo).toMatchObject({
+      proposalId: "gcal_undo_1",
+      action: "reschedule",
+      tellsGuests: false,
+    });
+  });
 });
 
 describe("calendarFailureText (R207-12: Add to Calendar names its cause)", () => {

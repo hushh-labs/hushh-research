@@ -74,6 +74,7 @@ export function DualModeShareChooser({
   step,
   requesting = false,
   busy = false,
+  allowPublicLink = false,
   locationPosture = "on",
   postureBusy = false,
   onFixPosture,
@@ -88,6 +89,7 @@ export function DualModeShareChooser({
   step: DualModeShareStep;
   requesting?: boolean;
   busy?: boolean;
+  allowPublicLink?: boolean;
   locationPosture?: "on" | "off" | "paused";
   postureBusy?: boolean;
   onFixPosture?: () => void;
@@ -261,7 +263,7 @@ export function DualModeShareChooser({
             </Button>
           ) : null}
 
-          {!requesting && onChoosePublicLink ? (
+          {!requesting && allowPublicLink && onChoosePublicLink ? (
             <Button
               type="button"
               size="sm"
@@ -318,7 +320,7 @@ export function DualModeShareChooser({
                   Circles{typeof circlesCount === "number" ? ` (${circlesCount})` : ""}
                 </Button>
               ) : null}
-              {!requesting && onChoosePublicLink ? (
+              {!requesting && allowPublicLink && onChoosePublicLink ? (
                 <Button
                   type="button"
                   size="sm"
@@ -413,7 +415,7 @@ export function DualModeShareChooser({
                   ? `No connections matched “${query.trim()}”.`
                   : requesting
                     ? "No connections found yet. Connect with someone first to ask for their location."
-                    : "No eligible connections found yet. You can create a temporary public link instead."}
+                    : "No eligible connections found yet. Connect with someone first to share privately."}
               </p>
             )
           ) : circles.length ? (
@@ -558,6 +560,7 @@ export function DualModeChoicePills({
   targets,
   startIndex = 0,
   busy = false,
+  allowPublicLink = false,
   canOfferPublicFallback = false,
   canOfferConnectionsFallback = false,
   emptyCircle,
@@ -572,6 +575,7 @@ export function DualModeChoicePills({
   targets: readonly MainLocationTarget[];
   startIndex?: number;
   busy?: boolean;
+  allowPublicLink?: boolean;
   canOfferPublicFallback?: boolean;
   canOfferConnectionsFallback?: boolean;
   emptyCircle?: { id: string; name: string };
@@ -637,7 +641,9 @@ export function DualModeChoicePills({
     );
   }
 
-  if (!primaryActions && !canOfferPublicFallback && !canOfferConnectionsFallback && !emptyCircle) {
+  const showPublicFallback = Boolean(allowPublicLink && canOfferPublicFallback && onChoosePublicLink);
+
+  if (!primaryActions && !showPublicFallback && !canOfferConnectionsFallback && !emptyCircle) {
     return null;
   }
 
@@ -675,7 +681,7 @@ export function DualModeChoicePills({
           <span>Pick from my connections</span>
         </Button>
       ) : null}
-      {canOfferPublicFallback && onChoosePublicLink ? (
+      {showPublicFallback ? (
         <Button
           type="button"
           size="sm"
@@ -698,7 +704,7 @@ export function DualModeChoicePills({
       >
         Cancel
       </Button>
-      {canOfferPublicFallback && onChoosePublicLink ? (
+      {showPublicFallback ? (
         <p className="w-full text-xs text-muted-foreground">
           Anyone with a temporary public link can see your live location until it ends.
         </p>

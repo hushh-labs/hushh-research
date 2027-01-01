@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocationChatActionPanel } from "@/components/agent/location-chat-action-panel";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
+import { LocationChatPublicShare } from "@/components/agent/location-chat-action/location-chat-public-share";
 import { LocationChatSafety } from "@/components/agent/location-chat-action/location-chat-safety";
 import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import { LocationChatE2eActions } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
@@ -74,6 +75,7 @@ vi.mock("@/lib/one-location/service", () => ({
     openAppSettings: vi.fn(async () => ({ opened: true })),
     openLocationSettings: vi.fn(async () => ({ opened: true })),
     revokeAllOwnerGrants: vi.fn(),
+    createPublicInvite: vi.fn(),
     reverseGeocode: vi.fn(async () => ({ name: null, formattedAddress: null })),
   },
 }));
@@ -142,7 +144,10 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
   it("parses natural dual-mode audience & quick recipient replies and strips phantom reload CTAs", () => {
     expect(parseShareAudienceModeReply("from my connections")).toBe("connections");
     expect(parseShareAudienceModeReply("with my circle")).toBe("circles");
-    expect(parseShareAudienceModeReply("temporary public link")).toBe("public");
+    // P0 #9: parseShareAudienceModeReply cannot authorize public link creation.
+    expect(parseShareAudienceModeReply("temporary public link")).toBeNull();
+    expect(parseShareAudienceModeReply("public")).toBeNull();
+    expect(parseShareAudienceModeReply("3")).toBeNull();
     expect(parseQuickAudienceReply("Neelesh for 15 minutes")).toEqual({
       query: "Neelesh",
       explicitCircle: false,
@@ -198,7 +203,8 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     expect(connectionsBtn).toBeVisible();
     expect(sendHost.contains(connectionsBtn)).toBe(true);
     expect(screen.getByRole("button", { name: /With my circle/i })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Public link/i })).toBeVisible();
+    // P0 #9: Public link is NEVER offered on private share choosers unless explicitly requested.
+    expect(screen.queryByRole("button", { name: /Public link/i })).toBeNull();
     expect(restoreMainLocationPlans).not.toHaveBeenCalled();
 
     // Typing "with my circle" switches locally in 0ms and disambiguates duplicate Trusted + hussh/hushh circles inside sendHost.
@@ -494,10 +500,11 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     expect(histRow?.getAttribute("data-agent-settled-row")).toBe("true");
   });
 
-  it("offers Pick from connections and Create temporary public link fallbacks when recipient is unknown", async () => {
+  it("P0 #9: offers private Pick from connections fallback when recipient is unknown with ZERO public link affordance", async () => {
     vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([
       { label: "rahul", targets: [] },
     ]);
+    const transcript = vi.fn();
     render(
       <LocationChatActionPanel
         proposal={{ id: "unknown-rahul", action: "share_live", people: ["rahul"], durationHours: 0.5, conversation: true }}
@@ -506,12 +513,128 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
         allowReview
         isFreshProposal
         onUnlock={() => {}}
-        onConversationText={vi.fn()}
+        onConversationText={transcript}
       />,
     );
 
     expect(await screen.findByRole("button", { name: /Pick from my connections/i })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Create temporary public link/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Create temporary public link/i })).toBeNull();
+    expect(screen.queryByText(/temporary public link/i)).toBeNull();
+    expect(transcript.mock.calls.flat().join(" ")).not.toMatch(/temporary public link/i);
+  });
+
+  it("P0 #9: 'Share with family' stays private even when Family is empty or unmatched, while explicit public link request requires confirmation", async () => {
+    // 1. Empty Family circle -> private Add members + Pick from connections ONLY, zero public link.
+    vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([
+      {
+        label: "Family",
+        targets: [],
+        requiresSelection: true,
+        exactMatch: false,
+        emptyCircle: { id: "c-fam-empty", name: "Family" },
+        unavailableReason:
+          "Family doesn’t have any other members yet. Add members to Family in Circles, or pick from your connections below.",
+      },
+    ]);
+    const familyTranscript = vi.fn();
+    const emptyFamily = render(
+      <LocationChatActionPanel
+        proposal={{ id: "share-family-empty", action: "share_live", circles: ["Family"], conversation: true }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={familyTranscript}
+      />,
+    );
+    expect(await screen.findByRole("link", { name: /Add members to Family/i })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Pick from my connections/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /public link/i })).toBeNull();
+    expect(OneLocationService.createPublicInvite).not.toHaveBeenCalled();
+    emptyFamily.unmount();
+
+    // 2. Unmatched task_bound share does NOT auto-convert to share_public.
+    vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([
+      { label: "Driver", targets: [] },
+    ]);
+    const taskBound = render(
+      <LocationChatActionPanel
+        proposal={{
+          id: "share-task-unmatched",
+          action: "share_live",
+          shareMode: "task_bound",
+          people: ["Driver"],
+          durationHours: 1,
+          conversation: true,
+        }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("button", { name: /Pick from my connections/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Create public link/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Create temporary public link/i })).toBeNull();
+    taskBound.unmount();
+
+    // 3. LocationChatPublicShare refuses publication if explicitPublicScope is false.
+    const blockedPublic = render(
+      <LocationChatPublicShare
+        token="tok-1"
+        ownerId={ownerId}
+        proposalId="blocked-public-1"
+        explicitPublicScope={false}
+        initialHours={1}
+        loadState={vi.fn(async () => ({ publicInvites: [] }) as never)}
+        capture={vi.fn()}
+        renderPoint={() => null}
+        messageForError={String}
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Create public link/i })).toBeNull();
+    expect(OneLocationService.createPublicInvite).not.toHaveBeenCalled();
+    blockedPublic.unmount();
+
+    // 4. Separate explicit "Create a public share link" proposal requires explicit tap confirmation.
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValueOnce({
+      latitude: 18.52,
+      longitude: 73.85,
+      capturedAt: new Date().toISOString(),
+      sourcePlatform: "web",
+    } as never);
+    vi.mocked(OneLocationService.createPublicInvite).mockResolvedValueOnce({
+      invite: {
+        id: "pub-explicit-1",
+        ownerUserId: ownerId,
+        status: "active",
+        durationHours: 1,
+        expiresAt: future,
+      },
+      publicUrl: "https://one.hussh.si/one/location/view/explicit-token",
+    } as never);
+    render(
+      <LocationChatActionPanel
+        proposal={{ id: "explicit-public-1", action: "share_public", durationHours: 1, conversation: true }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={vi.fn()}
+      />,
+    );
+    const createBtn = await screen.findByRole("button", { name: "Create public link" });
+    expect(OneLocationService.createPublicInvite).not.toHaveBeenCalled();
+    fireEvent.click(createBtn);
+    await waitFor(() => expect(OneLocationService.createPublicInvite).toHaveBeenCalledOnce());
   });
 
   it("surfaces inline Turn on Location banner when account sharing is off and recovers in 1 tap", async () => {

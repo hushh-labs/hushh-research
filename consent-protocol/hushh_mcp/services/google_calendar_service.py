@@ -2348,8 +2348,32 @@ class GoogleCalendarService:
                             "Calendar account changed. Review the meeting again.",
                             status_code=409,
                         )
+                    prior_clean = dict(prior)
+                    prior_undo = prior_clean.get("undo")
+                    prior_event = prior_clean.get("event")
+                    prior_has_guests = isinstance(prior_event, dict) and (
+                        prior_event.get("attendees_omitted") is True
+                        or any(
+                            isinstance(item, dict) and item.get("self") is not True
+                            for item in prior_event.get("attendees") or []
+                        )
+                        or (
+                            prior_clean.get("action") != "cancel"
+                            and prior_event.get("is_organizer") is False
+                        )
+                    )
+                    if (
+                        prior_clean.get("dispatch_state") in {"sent", "unknown"}
+                        or (
+                            isinstance(prior_clean.get("affordances"), dict)
+                            and prior_clean["affordances"].get("allow_undo") is False
+                        )
+                        or (isinstance(prior_undo, dict) and prior_undo.get("tells_guests") is True)
+                        or prior_has_guests
+                    ):
+                        prior_clean.pop("undo", None)
                     return {
-                        **prior,
+                        **prior_clean,
                         "status": "confirmed",
                         "alreadyConfirmed": True,
                     }
@@ -2365,6 +2389,7 @@ class GoogleCalendarService:
 
         insights_receipt = None
         before: dict[str, Any] | None = None
+        sent_updates = "none"
         try:
             plan = proposal_options.open_review_plan(
                 action=proposal["action"], plan=plan, client_review_contract=client_review_contract
@@ -2415,10 +2440,15 @@ class GoogleCalendarService:
                     ),
                 )
             if action == "create":
+                if calendar_undo.is_undo(plan):
+                    calendar_undo.reject_guest_undo(action, plan, current=None)
                 if plan.get("opening_selection") or plan.get("shared_opening_selection"):
                     await booking.check_opening(self, user_id=user_id, plan=plan, binding=binding)
                 if plan.get("linked_gmail_reply"):
                     await self._preflight_linked_reply(user_id, plan)
+                sent_updates = guest_notice.send_updates(
+                    plan["send_updates"], self._event_payload(plan)
+                )
                 response = await booking.execute_create(
                     self,
                     user_id=user_id,
@@ -2440,6 +2470,7 @@ class GoogleCalendarService:
                 self._check_secondary_event_copy(plan, current)
                 before = current
                 if calendar_undo.is_undo(plan):
+                    calendar_undo.reject_guest_undo(action, plan, current=current)
                     calendar_undo.require_unchanged(plan, current)
                 elif current.get("etag") != proposal.get("expected_event_etag"):
                     raise GoogleConnectionError(
@@ -2503,11 +2534,10 @@ class GoogleCalendarService:
                     # Sending it again would email every guest about nothing.
                     response = current
                     if patch_body:
-                        patch_params = {
-                            "sendUpdates": guest_notice.send_updates(
-                                plan["send_updates"], current, patch_body
-                            )
-                        }
+                        sent_updates = guest_notice.send_updates(
+                            plan["send_updates"], current, patch_body
+                        )
+                        patch_params = {"sendUpdates": sent_updates}
                         if "conferenceData" in patch_body:
                             patch_params["conferenceDataVersion"] = "1"
                         response = await self._request(
@@ -2535,15 +2565,14 @@ class GoogleCalendarService:
                     cancelling_with_receipt = bool(
                         plan.get("cancel_reason") or cancellation_receipt_id
                     )
+                    sent_updates = guest_notice.send_updates(plan["send_updates"], current)
                     await self._request(
                         user_id=user_id,
                         method="DELETE",
                         path=booking.event_path(plan),
                         access="manage",
                         expected_binding=binding,
-                        params={
-                            "sendUpdates": guest_notice.send_updates(plan["send_updates"], current)
-                        },
+                        params={"sendUpdates": sent_updates},
                         headers=headers,
                     )
                     response = {"id": plan["event_id"], "status": "cancelled"}
@@ -2566,21 +2595,44 @@ class GoogleCalendarService:
                 await self.proposals.settle_cancellation(
                     user_id=user_id, receipt_id=cancellation_receipt_id, executed=True
                 )
-            undo = await calendar_undo.prepare_undo(
-                self,
-                user_id=user_id,
-                proposal_id=proposal_id,
+            dispatched_to_guests = sent_updates == "all"
+            affordances, dispatch_state = calendar_undo.settled_execution_affordances(
                 action=action,
                 plan=plan,
                 before=before,
                 after=response,
+                dispatched_to_guests=dispatched_to_guests,
             )
+            undo = (
+                await calendar_undo.prepare_undo(
+                    self,
+                    user_id=user_id,
+                    proposal_id=proposal_id,
+                    action=action,
+                    plan=plan,
+                    before=before,
+                    after=response,
+                    dispatched_to_guests=dispatched_to_guests,
+                )
+                if affordances.allow_undo
+                else None
+            )
+            if affordances.allow_undo and undo is None:
+                affordances, dispatch_state = calendar_undo.settled_execution_affordances(
+                    action=action,
+                    plan={**plan, "offer_undo": False},
+                    before=before,
+                    after=response,
+                    dispatched_to_guests=dispatched_to_guests,
+                )
             execution_result: dict[str, Any] = {
                 "status": "confirmed",
                 "action": action,
                 "account_id": plan["account_id"],
                 "calendar_id": plan["calendar_id"],
                 "event": self._event_summary(response, provider_only=True),
+                "dispatch_state": dispatch_state.value,
+                "affordances": affordances.to_dict(),
                 **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
                 **({"undo": undo} if undo is not None else {}),
             }

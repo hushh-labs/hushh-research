@@ -11,7 +11,6 @@ import {
   canReviewInvitation,
   labels,
   submitInvitations,
-  type Choice,
   type Decision,
   type ReviewSession,
   type Result,
@@ -100,7 +99,8 @@ function SignedReview({
     if ((Object.hasOwn(past, receipt.status) || receipt.status === "needsAction") &&
         receipt.attempt >= (known?.attempt ?? 0)) results[receipt.ref] = receipt;
   }
-  const [edits, setEdits] = useState<Record<string, Choice>>({});
+  type RowDraft = { response?: Decision; scope?: Scope; note?: string };
+  const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
   const [focus, setFocus] = useState(review.focus);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -119,7 +119,8 @@ function SignedReview({
   }, []);
   useBackLayer(normalizeStaticExportPathname(usePathname() ?? "/"), focus ? 1 : 0, close);
   const [initial] = useState(() => new Map(events.map((event) => [event.review_ref, event])));
-  const asked = review.asked?.length ? review.rows.filter((row) => review.asked!.includes(row.ref)) : undefined;
+  const askedSet = new Set(review.asked ?? []);
+  const asked = review.asked?.length ? review.rows.filter((row) => askedSet.has(row.ref)) : undefined;
   const listed = asked ?? review.rows;
   const rows = listed.flatMap((row) => {
     const resolved = results[row.ref];
@@ -133,16 +134,31 @@ function SignedReview({
     const result = resolved;
     // Nothing was saved for all events, so the dates that are still open come next.
     const refusal = result?.status === "failed" ? seriesRefusal(result.dates) : null;
-    const picked: Choice = edits[row.ref] ?? {
-      response: row.decision ?? "tentative",
-      scope: event.series_available && row.scope !== "instance" ? "series" : "instance",
-      note: row.note ?? "",
-    };
-    const choice: Choice = refusal && picked.scope === "series"
-      ? { ...picked, scope: event.following_available && refusal.includes("following") ? "following" : "instance" } : picked;
+    const isAskedRow = askedSet.has(row.ref) && Boolean(row.decision);
+    const draft = drafts[row.ref];
+    const selectedResponse: Decision | undefined =
+      draft?.response ?? (isAskedRow ? row.decision : undefined);
+    // Never default a recurring invitation to whole-series: default to "instance" unless
+    // explicitly bound in `asked` or explicitly tapped by the owner.
+    const requestedScope: Scope | undefined = draft?.scope ?? (isAskedRow ? row.scope : undefined);
+    const baseScope: Scope =
+      requestedScope === "series" && event.series_available
+        ? "series"
+        : requestedScope === "following" && event.following_available
+          ? "following"
+          : "instance";
+    const scope: Scope =
+      refusal && baseScope === "series"
+        ? event.following_available && refusal.includes("following")
+          ? "following"
+          : "instance"
+        : baseScope;
+    const note = draft?.note ?? (isAskedRow ? (row.note ?? "") : "");
     if (!settled && event.review_revision !== row.revision && result?.status !== "unknown") return [];
     const canAct = !settled && canReviewInvitation(event, row) && (!result || result.status === "failed");
-    const chosen = Boolean(row.decision || edits[row.ref]) && canReplyToInvitation(event.response_status, choice.response);
+    const chosen = Boolean(
+      selectedResponse && canReplyToInvitation(event.response_status, selectedResponse),
+    );
     const status = answer ?? "needsAction";
     const shown: CalendarInvitation = settled
       ? {
@@ -151,20 +167,47 @@ function SignedReview({
           attendees: event.attendees?.map((g) => (g.self ? { ...g, response_status: status } : g)),
         }
       : event;
+    const advisoryDecision = row.suggested_decision ?? (!isAskedRow ? row.decision : undefined);
+    const advisoryScope = row.suggested_scope ?? (!isAskedRow ? row.scope : undefined);
     return [
-      { ...row, event, choice, refusal, chosen, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
+      {
+        ...row,
+        event,
+        selectedResponse,
+        scope,
+        note,
+        advisoryDecision,
+        advisoryScope,
+        refusal,
+        chosen,
+        result,
+        shown,
+        settled,
+        answer,
+        canAct,
+        attempt: result ? result.attempt + 1 : 0,
+      },
     ];
   });
   const selected = rows.find((row) => row.ref === focus);
   const hintId = useId();
-  const hint = selected?.event.recurring_event_id ? SCOPE_HINTS[selected.choice.scope] : "";
+  const hint = selected?.event.recurring_event_id ? SCOPE_HINTS[selected.scope] : "";
   const pending = rows.filter((row) => !row.settled);
+  const confirmedSubset = pending.filter(
+    (r) =>
+      r.canAct &&
+      !r.result &&
+      r.chosen &&
+      r.selectedResponse !== undefined &&
+      (complete || r.selectedResponse !== "accepted"),
+  );
   const batch =
-    complete &&
-    pending.length > 1 &&
-    rows.length === (asked?.length ?? review.total) &&
-    pending.every((r) => r.canAct && !r.result && r.chosen);
-  const revise = (ref: string, choice: Choice) => setEdits((prev) => ({ ...prev, [ref]: choice }));
+    confirmedSubset.length > 1 ||
+    (Boolean(asked?.length) &&
+      confirmedSubset.length === asked!.length &&
+      confirmedSubset.length > 0);
+  const updateDraft = (ref: string, patch: Partial<RowDraft>) =>
+    setDrafts((prev) => ({ ...prev, [ref]: { ...prev[ref], ...patch } }));
   function remember(updates: Result[]) {
     setResults((prev) => ({ ...prev, ...Object.fromEntries(updates.map((r) => [r.ref, r])) }));
     setFocus(undefined);
@@ -202,7 +245,7 @@ function SignedReview({
     }
   }
   const apply = (r: (typeof rows)[number], response: Decision) =>
-    void act([{ ...r, choice: { ...r.choice, response } }]);
+    void act([{ event: r.event, choice: { response, scope: r.scope, note: r.note }, attempt: r.attempt }]);
   const buttons = (r: (typeof rows)[number]) => (
     <div className={styles.pair}>
       {(["accepted", "declined"] as const).map((d) => (
@@ -276,11 +319,16 @@ function SignedReview({
               r.canAct && (
                 <>
                   <span className={styles.advice}>
-                    {r.chosen ? labels[r.choice.response] + " · " : ""}
-                    {scopes[r.choice.scope]}
+                    {r.chosen && r.selectedResponse
+                      ? `${labels[r.selectedResponse]} · ${scopes[r.scope]}`
+                      : r.advisoryDecision
+                        ? `Suggested: ${labels[r.advisoryDecision]}${r.advisoryScope ? ` · ${scopes[r.advisoryScope]}` : ""}`
+                        : scopes[r.scope]}
                   </span>
-                  {r.chosen && r.reason && r.choice.response === r.decision && <span>{r.reason}</span>}
-                  {r.choice.note && <span>Note included</span>}
+                  {r.reason && (!r.chosen || r.selectedResponse === (r.advisoryDecision ?? r.decision)) && (
+                    <span>{r.reason}</span>
+                  )}
+                  {r.note && <span>Note included</span>}
                 </>
               )
             )}
@@ -297,7 +345,11 @@ function SignedReview({
               variant="outline"
               onClick={() =>
                 void act([
-                  { ...r, choice: { ...r.choice, scope: r.result!.scope, response: r.result!.response as Decision } },
+                  {
+                    event: r.event,
+                    choice: { scope: r.result!.scope, response: r.result!.response as Decision, note: r.note },
+                    attempt: r.attempt,
+                  },
                 ])
               }
             >
@@ -315,20 +367,31 @@ function SignedReview({
       {batch && (
         <div data-latest-response-controls="true" className={styles.batch}>
           <p>
-            {pending
+            {confirmedSubset
               .map(
                 (r) =>
-                  labels[r.choice.response] +
+                  labels[r.selectedResponse!] +
                   " " +
                   r.event.title +
                   " (" +
-                  scopes[r.choice.scope].toLowerCase() +
+                  scopes[r.scope].toLowerCase() +
                   ")",
               )
               .join(" · ")}
           </p>
-          <Button disabled={busy} onClick={() => void act(pending)}>
-            Apply {pending.length} replies
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void act(
+                confirmedSubset.map((r) => ({
+                  event: r.event,
+                  choice: { response: r.selectedResponse!, scope: r.scope, note: r.note },
+                  attempt: r.attempt,
+                })),
+              )
+            }
+          >
+            Apply {confirmedSubset.length} {confirmedSubset.length === 1 ? "reply" : "replies"}
           </Button>
         </div>
       )}
@@ -363,8 +426,8 @@ function SignedReview({
                           disabled={busy || (scope === "series" && (!selected.event.series_available || Boolean(selected.refusal)))}
                           key={scope}
                           variant="outline"
-                          aria-pressed={selected.choice.scope === scope}
-                          onClick={() => revise(selected.ref, { ...selected.choice, scope })}
+                          aria-pressed={selected.scope === scope}
+                          onClick={() => updateDraft(selected.ref, { scope })}
                         >
                           {scopes[scope]}
                         </Button>
@@ -378,8 +441,8 @@ function SignedReview({
                       className={styles.input}
                       disabled={busy}
                       maxLength={500}
-                      value={selected.choice.note}
-                      onChange={(e) => revise(selected.ref, { ...selected.choice, note: e.target.value })}
+                      value={selected.note}
+                      onChange={(e) => updateDraft(selected.ref, { note: e.target.value })}
                     />
                   </label>
                   {pending.length > 1 && (
@@ -392,8 +455,12 @@ function SignedReview({
                             disabled={busy}
                             key={response}
                             variant="outline"
-                            aria-pressed={selected.choice.response === response}
-                            onClick={() => revise(selected.ref, { ...selected.choice, response })}
+                            aria-pressed={selected.selectedResponse === response}
+                            onClick={() =>
+                              updateDraft(selected.ref, {
+                                response: selected.selectedResponse === response ? undefined : response,
+                              })
+                            }
                           >
                             {labels[response]}
                           </Button>
@@ -401,7 +468,7 @@ function SignedReview({
                     </fieldset>
                   )}
                   <p className={styles.info}>
-                    Reply now · {scopes[selected.choice.scope]} · The organiser receives your reply and any note.
+                    Reply now · {scopes[selected.scope]} · The organiser receives your reply and any note.
                   </p>
                   {buttons(selected)}
                   {selected.event.response_status === "needsAction" && (
@@ -423,7 +490,7 @@ function SignedReview({
                           isEffectCurrent: current,
                         }}
                         disabled={busy}
-                        note={selected.choice.note}
+                        note={selected.note}
                         onBusy={(v) => {
                           locked.current = v;
                           setBusy(v);

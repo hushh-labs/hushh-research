@@ -224,16 +224,18 @@ async def test_an_event_changed_since_is_not_overwritten(calendar):
 
 async def test_an_undo_says_when_it_will_email_guests(calendar):
     gym(calendar, attendees=[ME, ARI])
-    _, done = await change(calendar, "reschedule", event_id="gym", time_zone="Asia/Kolkata", **FIVE)
-    assert done["undo"]["tells_guests"] is True
-    quiet, done = await change(calendar, "cancel", event_id="gym", send_updates=False)
-    assert done["undo"]["tells_guests"] is False
-    calendar.google.mailed.clear()
-    booked = (await run(calendar, done["undo"]["proposal_id"]))["event"]
-    assert [a["email"] for a in calendar.google.events[booked["id"]]["attendees"]] == [
-        "ari@example.com"
-    ]
-    assert calendar.google.mailed == []
+    review, done = await change(
+        calendar, "reschedule", event_id="gym", time_zone="Asia/Kolkata", **FIVE
+    )
+    assert "undoable" not in review
+    assert "undo" not in done
+    assert done["dispatch_state"] == "sent"
+    assert done["affordances"]["allow_undo"] is False
+
+    quiet_review, quiet_done = await change(calendar, "cancel", event_id="gym", send_updates=False)
+    assert "undoable" not in quiet_review
+    assert "undo" not in quiet_done
+    assert quiet_done["affordances"]["allow_undo"] is False
 
 
 @pytest.mark.parametrize(

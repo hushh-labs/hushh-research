@@ -139,7 +139,6 @@ describe("LocationChatActionPanel unified tier-2 primary CTA grouping", () => {
       expect(labels).toEqual([
         "Send connection request to Girisangar J",
         "Pick from my connections",
-        "Create temporary public link",
         "Cancel",
       ]);
 
