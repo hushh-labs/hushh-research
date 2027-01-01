@@ -4629,7 +4629,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     {!messageSearchOpen ? (
                       <button
                         type="button"
-                        className={cn(styles.headerAction, styles.headerActionDesktopOnly)}
+                        className={styles.headerAction}
                         aria-label="Search messages"
                         title="Search messages"
                         disabled={pendingSelection}
@@ -4676,6 +4676,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           <Info className="h-4 w-4" aria-hidden="true" />
                           <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
                         </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            setMediaGalleryDirectItem(null);
+                            setMediaGalleryTab("media");
+                            setMediaGalleryOpen(true);
+                          }}
+                        >
+                          <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                          <span>Media, links, and docs</span>
+                        </DropdownMenuItem>
                         {activeThreadConversation ? (
                           <>
                             <DropdownMenuItem onSelect={() => void updateChatPreference(activeThreadConversation, { pinned: !activeThreadConversation.pinnedAt })}>
@@ -4705,7 +4715,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         ) : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
-                    {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
               </header>
