@@ -19949,6 +19949,19 @@ export function AgentChatWorkspace({
     specialistDirectiveAnchorId && visibleMessageIdSet.has(specialistDirectiveAnchorId),
   );
 
+  const reviewPayload = pendingSpecialistDirective?.directive.payload;
+  const showSpecialistReview = !calendarConnectDirective &&
+    (pendingReview === "specialist" ||
+      (pendingReview === "email" && pendingSpecialistDirective?.delegateAgentId === "agent_calendar"));
+  const moveReviewTitle = showSpecialistReview && specialistDirectiveIsAnchored && !!specialistAnchorHost
+    && !calendarSlot && pendingSpecialistDirective && isCalendarReview(pendingSpecialistDirective)
+    && !getConsentRequiredPayload(pendingSpecialistDirective)
+    && reviewPayload?.action === "reschedule" && typeof reviewPayload.title === "string"
+    && !calendarProposalReviewError(reviewPayload) && Date.parse(String(reviewPayload.expiresAt)) > serverNow()
+    && !pendingSpecialistDirective?.queue && !reviewPayload.gmailReply
+    && Array.isArray(reviewPayload.conflicts) && !reviewPayload.conflicts.length
+    ? reviewPayload.title : undefined;
+
   const enqueuePromptRef = useRef(enqueuePrompt);
   const continueWithConsentOutcomeRef = useRef(continueWithConsentOutcome);
   useLayoutEffect(() => {
@@ -20761,6 +20774,18 @@ export function AgentChatWorkspace({
                       }
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
+                      visibleActions={message.id === nextStepsMessageId ? visibleNextStepsFor(message) : undefined}
+                      moveReviewTitle={message.id === specialistDirectiveAnchorId ? moveReviewTitle : undefined}
+                      moveLocalStartAt={message.id === specialistDirectiveAnchorId && moveReviewTitle &&
+                        !reviewPayload?.metadataOnly && !reviewPayload?.allDay &&
+                        typeof reviewPayload?.localStartAt === "string" && typeof reviewPayload.startAt === "string" &&
+                        Date.parse(reviewPayload.localStartAt) === Date.parse(reviewPayload.startAt)
+                        ? reviewPayload.localStartAt : undefined}
+                      moveConfirmLabel={message.id === specialistDirectiveAnchorId && moveReviewTitle &&
+                        typeof reviewPayload?.confirmLabel === "string" ? reviewPayload.confirmLabel : undefined}
+                      activeGoalTitle={message === activeGoalCard && pendingReview === "goal" &&
+                        !actionCardOf(message, "saved_goals") && !openedGoalIsCurrent
+                        ? actionCardOf(message, "goal")?.proposal.title : undefined}
                       followUpsSection={
                         !cardsInRow(message) && visibleNextStepsFor(message).length > 0
                           ? nextStepsFor(message)
@@ -21419,11 +21444,7 @@ export function AgentChatWorkspace({
               {shownAppCards.filter(({ anchorMessageId }) =>
                 !anchorMessageId || !visibleMessageIdSet.has(anchorMessageId)).map(renderAppCard)}
 
-              {(pendingReview === "specialist" ||
-                (pendingReview === "email" &&
-                  pendingSpecialistDirective?.delegateAgentId === "agent_calendar")) &&
-              pendingSpecialistDirective &&
-              !calendarConnectDirective ? (
+              {showSpecialistReview && pendingSpecialistDirective ? (
                 portalIfAnchored(
                   specialistDirectiveIsAnchored,
                   specialistAnchorHost,
