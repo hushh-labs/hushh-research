@@ -39,6 +39,8 @@ const config = {
     target: ["dmg"],
     identity: "-",
     category: "public.app-category.productivity",
+    entitlements: "mac-entitlements.plist",
+    entitlementsInherit: "mac-entitlements.plist",
     extendInfo: {
       NSLocationWhenInUseUsageDescription:
         "One uses where you are to show your map and to share it with people you choose.",
