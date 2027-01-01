@@ -4,7 +4,11 @@ import {
   CALENDAR_WRITE_FAILURE_BY_REASON,
   GoogleCalendarError,
 } from './google-calendar-transport';
-import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from '@/lib/auth/session-owner';
+import { pendingGoogleDisconnect } from '@/lib/connections/google-access-receipt';
+import {
+  getAuthSessionGeneration, subscribeAuthSessionGeneration,
+  snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent,
+} from '@/lib/auth/session-owner';
 import { isFilesWakingError } from '@/lib/files/local-error';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from '@/lib/vault/session-epoch';
@@ -338,11 +342,14 @@ export async function disconnectPrivateGoogleAccount(
 ): Promise<{ disconnected: boolean; providerRevoked: boolean | null }> {
   if (!/^[a-f0-9]{32}$/.test(accountId)) throw new Error('Unsupported account.');
   if (typeof credentialId !== 'string' || !POD_CREDENTIAL.test(credentialId)) throw new Error('Unsupported account connection.');
+  const session = snapshotValidatedAuthSessionOwner();
+  const release = session && pendingGoogleDisconnect(session.userId, connector, accountId);
   const response = await ApiService.ownerPodRequest(`connectors/${connector}/accounts/${accountId}?credential_id=${credentialId}`, { method: 'DELETE' });
   if (!response.ok) throw new Error('Your private agent could not disconnect this account.');
   const value = await response.json() as { accountId?: string; status?: string; providerRevoked?: unknown };
   if (value.accountId !== accountId || !['absent', 'connected', 'needs_reauth'].includes(value.status ?? '') ||
       ![true, false, null].includes(value.providerRevoked as boolean | null)) throw new Error('Your private agent could not confirm the disconnect. Refresh and try again.');
+  if (value.status === 'absent' && session && isValidatedAuthSessionOwnerCurrent(session)) release?.();
   if (value.status === 'absent' || value.status === 'needs_reauth') {
     notifyPrivateGoogleConnectorChanged(connector);
   }

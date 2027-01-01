@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 "use client";
 
-import { connectorNeedsReauthentication, googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, recordGoogleReceipt } from "@/lib/connections/google-access-receipt";
+import { connectorNeedsReauthentication, googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, googleVerificationTarget, recordGoogleReceipt } from "@/lib/connections/google-access-receipt";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import type { A2uiProgressiveEditorRequest } from "@/components/a2ui/a2ui-progressive-editor-sheet";
 import {
@@ -1092,7 +1092,24 @@ export async function dispatchA2uiSurfaceIntent(
         );
         const googleProvider = provider as GoogleConnector;
         if (retired()) return handled;
+        const owner = ctx.vaultAccess.userId;
+        const retryId = action === "reconnect" ? googleVerificationTarget(owner, googleProvider) : undefined;
+        let retry;
+        if (retryId) {
+          const { privateGoogleAccounts } = await import("@/lib/services/private-google-connections");
+          if (retired()) return handled;
+          const accounts = await privateGoogleAccounts(googleProvider, undefined, { force: true, isCurrent: () => !retired() });
+          if (retired() || googleVerificationTarget(owner, googleProvider) !== retryId) return handled;
+          const [account] = accounts;
+          if (accounts.length !== 1 || !account || account.custody === "hub" ||
+              account.accountId !== retryId || !account.credentialId) {
+            openConnectorHub(provider, ctx);
+            return handled;
+          }
+          retry = { mode: "reconnect" as const, accountId: retryId, credentialId: account.credentialId };
+        }
         const outcome = await connectGoogleConnector(googleProvider, {
+          ...(retry ? { mailAccount: retry } : {}),
           isCurrent: ctx.isCurrent,
           ...(action === "reconnect" ? { requireSignIn: true } : {}),
           ...(action === "add_account" ? { mailAccount: { mode: "add" } } : {}),
@@ -1100,8 +1117,12 @@ export async function dispatchA2uiSurfaceIntent(
           vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,
         });
         if (retired()) return handled;
-        recordGoogleReceipt(ctx.vaultAccess.userId, googleProvider, outcome);
-        if (googleAccessNeedsRecheck(outcome)) {
+        if (retry && outcome.ok && outcome.accountId !== retry.accountId) {
+          (ctx.notifyInfo ?? ctx.notifyError)?.(googleAccessRecheckMessage(label));
+          return handled;
+        }
+        recordGoogleReceipt(owner, googleProvider, outcome);
+        if (googleAccessNeedsRecheck(outcome) || (outcome.ok && googleVerificationPending(owner, googleProvider))) {
           (ctx.notifyInfo ?? ctx.notifyError)?.(googleAccessRecheckMessage(label));
           return handled;
         }

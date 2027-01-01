@@ -74,6 +74,39 @@ describe("owner Google account inventory", () => {
     expect(request).toHaveBeenCalledTimes(mounted ? 2 : 1);
   });
 
+  it.each(["absent", "connected", "needs_reauth", "new save", "new owner"] as const)(
+    "retires only the pending verification for a confirmed disconnect (%s)", async scenario => {
+      const { publishValidatedAuthSessionOwner } = await import("@/lib/auth/session-owner");
+      const { recordGoogleReceipt, googleVerificationTarget, googleVerificationPending } =
+        await import("@/lib/connections/google-access-receipt");
+      const owner = "test-owner";
+      const second = "b".repeat(32);
+      const ok = { ok: true, status: "connected" } as const;
+      const pending = { ...ok, legacyCleanup: "unconfirmed" } as const;
+      publishValidatedAuthSessionOwner(owner);
+      try {
+        recordGoogleReceipt(owner, "gmail", { ...pending, accountId: local.accountId });
+        recordGoogleReceipt(owner, "gmail", { ...pending, accountId: second });
+        let finish!: (response: Response) => void;
+        vi.mocked(ApiService.ownerPodRequest).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+        const deletion = disconnectPrivateGoogleAccount("gmail", local.accountId, local.credentialId);
+        if (scenario === "new owner") publishValidatedAuthSessionOwner("different-owner");
+        if (scenario === "new save") recordGoogleReceipt(owner, "gmail", { ...pending, accountId: local.accountId });
+        const status = scenario.startsWith("new ") ? "absent" : scenario;
+        finish(Response.json({ accountId: local.accountId, providerRevoked: null, status }));
+        await deletion;
+        expect(googleVerificationPending(owner, "gmail")).toBe(true);
+        recordGoogleReceipt(owner, "gmail", { ...ok, accountId: second });
+        expect(googleVerificationTarget(owner, "gmail")).toBe(scenario === "absent" ? undefined : local.accountId);
+        expect(googleVerificationPending(owner, "gmail")).toBe(scenario !== "absent");
+      } finally {
+        recordGoogleReceipt(owner, "gmail", { ...ok, accountId: local.accountId });
+        recordGoogleReceipt(owner, "gmail", { ...ok, accountId: second });
+        publishValidatedAuthSessionOwner(null);
+      }
+    },
+  );
+
   it("keeps a revoked Calendar grant out of both caches when earlier reads settle last", async () => {
     const request = vi.mocked(ApiService.ownerPodRequest);
     let finishAccounts!: (response: Response) => void;

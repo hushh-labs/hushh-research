@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button } from '@/components/ui/button';
 import { SettingsGroup, SettingsRow } from '@/components/app-ui/settings-ui';
 import { ConnectorVectorGlyph } from '@/components/agent/connector-brand-mark';
+import { googleVerificationAccounts } from '@/lib/connections/google-access-receipt';
 import { useAuth } from '@/hooks/use-auth';
 import { useVault } from '@/lib/vault/vault-context';
 import { ConnectorConfirm } from '@/components/agent/connector-confirm';
@@ -102,6 +103,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const [busy, setBusy] = useState<GoogleConnector | null>(null);
   const [accountChecks, setAccountChecks] = useState<Partial<Record<GoogleConnector, {
     accounts: PrivateGoogleAccount[];
+    verification: string[];
     checkedAt: string;
   } | null>>>({});
   const accountsByConnector = useMemo(() => {
@@ -167,7 +169,8 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       const accounts = await loadConnectorAccounts(connector, current);
       if (!current()) return;
       const checkedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      setAccountChecks(prev => ({ ...prev, [connector]: accounts ? { accounts, checkedAt } : null }));
+      const verification = accounts ? googleVerificationAccounts(userId, connector, accounts) : [];
+      setAccountChecks(prev => ({ ...prev, [connector]: accounts ? { accounts, checkedAt, verification } : null }));
       if (accounts && connector === 'gmail') announceMailAccounts(accounts);
     };
     // Start every row, but release the detail's refresh control as soon as its own check finishes.
@@ -429,6 +432,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         ? { ...account, capabilities: { ...account.capabilities, ...calendarAccess } }
         : account) : providerAccounts,
       accountsCheckedAt: check?.checkedAt,
+      verification: check?.verification,
       canConnect: enabled && checkingDetail !== connector && (statuses[connector] === 'absent' || statuses[connector] === 'needs_reauth' || (isCalendar && primaryConnected && !connected)),
       canUpgrade: primaryConnected && hosted && enabled && checkingDetail !== connector,
       canDisconnect: primaryConnected && !hosted && providerAccounts.length === 1 && primary?.status === 'connected',

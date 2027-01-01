@@ -1,6 +1,6 @@
 "use client";
 
-import { connectorNeedsReauthentication } from "@/lib/connections/google-access-receipt";
+import { connectorNeedsReauthentication, googleVerificationAccounts } from "@/lib/connections/google-access-receipt";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
@@ -167,13 +167,13 @@ function extractSurfaceActions(surface: A2uiSurface): A2uiActionItem[] {
   return actions;
 }
 
-function mapLiveGoogleAccounts(accounts: PrivateGoogleAccount[]): AccountRow[] {
+function mapLiveGoogleAccounts(accounts: PrivateGoogleAccount[], pending: string[]): AccountRow[] {
   return accounts.map((acct, idx) => {
     return {
       key: acct.accountId,
       identifier: acct.email ?? `Account ${idx + 1}`,
       detail: googleAccountAccessLabel(acct),
-      status: acct.status === "needs_reauth" ? "needs_reauth"
+      status: acct.status === "needs_reauth" || pending.includes(acct.accountId) ? "needs_reauth"
         : acct.status === "connected" && acct.capabilities.read ? "connected" : "other",
       canManage: acct.capabilities.manage === true,
       hosted: acct.custody === "hub",
@@ -209,9 +209,12 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
       await Promise.resolve();
       if (signal.aborted) return;
       try {
-        const accounts = await privateGoogleAccounts(provider, signal);
+        const accounts = await privateGoogleAccounts(provider, signal, { isCurrent: () => !signal.aborted });
         if (signal.aborted) return;
-        const rows = mapLiveGoogleAccounts(accounts);
+        const principal = snapshotValidatedAuthSessionPrincipal();
+        if (principal && principal.generation !== scope.generation) return;
+        if (snapshotVaultSessionEpoch() !== scope.epoch) return;
+        const rows = mapLiveGoogleAccounts(accounts, googleVerificationAccounts(principal?.ownerId, provider, accounts));
         setResult({ scope, accounts: rows, checkedAt: new Date(), grantChanged });
         // A delivery snapshot can contain only the previously connected
         // primary. Only an owner-bound completion can request the extra read.

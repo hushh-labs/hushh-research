@@ -151,6 +151,31 @@ describe("hub-bridged Google connector upgrade path", () => {
     );
   });
 
+  it("keeps both a targeted retry and Disconnect for a saved private login", async () => {
+    const { recordGoogleReceipt } = await import("@/lib/connections/google-access-receipt");
+    const saved = { ...hubGmailAccount, custody: "pod", credentialId: "11111111-1111-4111-8111-111111111111" };
+    mocks.accounts.mockImplementation(async (connector: string) => connector === "gmail" ? [saved] : []);
+    recordGoogleReceipt("owner-1", "gmail", { ok: true, status: "connected", legacyCleanup: "unconfirmed" });
+    try {
+      let presentation: ConnectorsPanelPresentation | undefined;
+      render(<PrivateOwnerConnectorsPanel open surface="profile" activeConnector="gmail" onBack={vi.fn()}
+        render={model => { presentation = model; return model.webBody; }} />);
+      const retry = await screen.findByRole("button", { name: "Reconnect" });
+      expect(screen.getByRole("button", { name: "Disconnect legacy@example.test" })).toBeEnabled();
+      expect(presentation?.detail?.kind).toBe("private-google");
+      if (presentation?.detail?.kind === "private-google") {
+        expect(presentation.detail.accounts[0]?.primaryAction?.label).toBe("Disconnect");
+        expect(presentation.detail.actions.some(item => item.label === "Reconnect")).toBe(true);
+      }
+      await act(async () => { fireEvent.click(retry); });
+      expect(mocks.connect).toHaveBeenCalledExactlyOnceWith("gmail", expect.objectContaining({
+        mailAccount: { mode: "reconnect", accountId: saved.accountId, credentialId: saved.credentialId },
+      }));
+    } finally {
+      recordGoogleReceipt("owner-1", "gmail", { ok: true, status: "connected", accountId: saved.accountId });
+    }
+  });
+
   it("recovers a cold Gmail detail read retired by a late chat save without publishing sign-in", async () => {
     const cache = await vi.importActual<typeof import("@/lib/cache/connector-status-cache")>(
       "@/lib/cache/connector-status-cache",

@@ -218,9 +218,11 @@ describe("google native connect", () => {
         .mockResolvedValueOnce(Response.json(connected))
         .mockResolvedValueOnce(Response.json({ code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) }, { status: 409 }))
         .mockResolvedValueOnce(Response.json(connected))
-        .mockResolvedValueOnce(Response.json({ ...connected, legacyCleanup: "unconfirmed" }))
+        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "a".repeat(32), legacyCleanup: "unconfirmed" }))
         .mockResolvedValueOnce(Response.json(connected))
-        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "b".repeat(32) }));
+        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "b".repeat(32) }))
+        .mockResolvedValueOnce(Response.json(connected))
+        .mockResolvedValueOnce(Response.json({ ...connected, accountId: "a".repeat(32) }));
       const add = () => connectGoogleConnector("calendar", {
         platform: "ios", vaultOwnerCapability: CAPABILITY, mailAccount: { mode: "add" },
         openAuthSession: async (url, redirect) => `${redirect}?code=synthetic&state=${new URL(url).searchParams.get("state")}`,
@@ -231,8 +233,11 @@ describe("google native connect", () => {
       expect(addAccountResult(pending, "Calendar")).toEqual({
         status: "not_added", message: "Sign in to Calendar again to verify your Google access.",
       });
-      await expect(add()).resolves.toMatchObject({ ok: true });
+      await expect(add()).resolves.toMatchObject({ ok: true, accountId: "b".repeat(32) });
+      expect(changed.mock.calls.at(-1)?.[0].detail).toEqual({ connector: "calendar", reason: "recheck" });
+      await expect(add()).resolves.toMatchObject({ ok: true, accountId: "a".repeat(32) });
       expect(changed.mock.calls.map(([event]) => event.detail)).toEqual([
+        { connector: "calendar", reason: "recheck" },
         { connector: "calendar", reason: "recheck" },
         { connector: "calendar", reason: "recheck" },
         { connector: "calendar", reason: "changed", signedIn: true },

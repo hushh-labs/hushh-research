@@ -408,7 +408,8 @@ export async function connectGoogleConnector(
       return { ok: false, code: changedCode() };
     }
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
-      const confirmed = delivered.ok && !googleAccessNeedsRecheck(delivered);
+      const confirmed = delivered.ok && !googleAccessNeedsRecheck(delivered) &&
+        !googleVerificationPending(owner, connector);
       notifyPrivateGoogleConnectorChanged(connector, confirmed ? 'signed_in' : 'recheck');
     }
     return delivered;
