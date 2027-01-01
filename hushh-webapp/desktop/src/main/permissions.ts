@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import { app, dialog } from "electron";
-import type { Session } from "electron";
+import { app, dialog, systemPreferences } from "electron";
+import type { MediaAccessPermissionRequest, Session } from "electron";
 import path from "node:path";
 
 import { Consent } from "./consent";
@@ -12,10 +12,27 @@ import { isAllowedWindowNavigation } from "./security-policy.mjs";
 
 const ALWAYS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
-/** What a page has to ask for: the words of the question, and what the system itself must allow. */
-const ASKED: Record<string, { to: string; system?: () => Promise<boolean> }> = {
+interface Asked {
+  /** The words of the question. */
+  to: string;
+  /** What the system itself must allow. */
+  system?: () => Promise<boolean>;
+  /** Asked again after a no, because only a button for it gets here. */
+  again?: boolean;
+}
+
+const macMedia = (kind: "microphone" | "camera") => async () =>
+  process.platform !== "darwin" || systemPreferences.askForMediaAccess(kind);
+
+/** What a page has to ask for. */
+const ASKED: Record<string, Asked> = {
+  microphone: { to: "use the microphone", system: macMedia("microphone"), again: true },
+  camera: { to: "use the camera", system: macMedia("camera"), again: true },
   geolocation: { to: "see where you are", system: allowedByMac },
 };
+
+/** Chromium has one name for the microphone and the camera. */
+const MEDIA = { audio: "microphone", video: "camera" } as const;
 
 export type Permissions = Pick<Consent, "answer" | "askAgain">;
 
@@ -28,20 +45,25 @@ export function limitPermissions(desktop: Desktop, session: Session): Permission
   // True means the page may ask, so the question itself comes from the request below.
   session.setPermissionCheckHandler((_contents, permission, origin, { isMainFrame }) => {
     if (ALWAYS.has(permission)) return true;
-    return (
-      Object.hasOwn(ASKED, permission) &&
-      isMainFrame !== false &&
-      isAllowedWindowNavigation(origin) &&
-      consent.answer(permission) !== false
-    );
+    if (isMainFrame === false || !isAllowedWindowNavigation(origin)) return false;
+    if (permission === "media") return true;
+    return Object.hasOwn(ASKED, permission) && consent.answer(permission) !== false;
   });
   session.setPermissionRequestHandler(async (_contents, permission, answer, details) => {
     if (ALWAYS.has(permission)) return answer(true);
-    if (!Object.hasOwn(ASKED, permission)) return answer(false);
     if (!details.isMainFrame || !isAllowedWindowNavigation(details.requestingUrl))
       return answer(false);
-    const { system } = ASKED[permission]!;
-    answer((await consent.allows(permission)) && (!system || (await system())));
+    const { mediaTypes = [] } = details as MediaAccessPermissionRequest;
+    const wanted = permission === "media" ? mediaTypes.map((type) => MEDIA[type]) : [permission];
+    if (!wanted.length) return answer(false);
+    for (const what of wanted) {
+      if (!Object.hasOwn(ASKED, what)) return answer(false);
+      const { system, again } = ASKED[what]!;
+      const refused = again && consent.answer(what) === false;
+      if (!(await (refused ? consent.askAgain(what) : consent.allows(what)))) return answer(false);
+      if (system && !(await system())) return answer(false);
+    }
+    answer(true);
   });
   return consent;
 }

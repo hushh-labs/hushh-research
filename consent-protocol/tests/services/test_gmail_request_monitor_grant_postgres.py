@@ -302,7 +302,7 @@ async def test_dark_preparation_requires_applied_source_and_actual_erasure_repai
                 "UPDATE schema_migrations SET deploy_sha=$1 WHERE migration_id='504'", push
             )
             await verify(conn, db, target)
-            # 505 through 508 must still be attested to this exact application.
+            # 505 through 509 must still be attested to this exact application.
             with pytest.raises(ValueError, match="ledger"):
                 await verify(conn, db, "b" * 40)
             await conn.execute(earlier.format(push))
@@ -340,6 +340,9 @@ async def test_dark_preparation_requires_applied_source_and_actual_erasure_repai
                 "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='508'",
                 "UPDATE schema_migrations SET checksum_sha256=repeat('0',64) WHERE migration_id='508'",
                 "DELETE FROM schema_migrations WHERE migration_id='508'",
+                "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='509'",
+                "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='509'",
+                "DELETE FROM schema_migrations WHERE migration_id='509'",
                 "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='504'",
                 "UPDATE schema_migrations SET deploy_sha=repeat('c',40) WHERE migration_id='504'",
                 "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='504'",

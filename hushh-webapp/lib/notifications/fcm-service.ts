@@ -36,6 +36,7 @@ import {
   isOneLocationSmsEmergencyAlert,
   resolveOneLocationNotificationHref,
 } from "@/lib/one-location/notifications";
+import { desktopNotifications } from "@/lib/desktop/notifications";
 import { smsAlarmAcknowledgements } from "@/lib/notifications/sms-alarm-acknowledgements";
 
 // The app bridge resolves only after native Firebase has removed its cached
@@ -354,7 +355,7 @@ function reportNotificationClickedBestEffort(data: Record<string, unknown> | und
     dedup_key: typeof data.dedup_key === "string" ? data.dedup_key : undefined,
     notification_type: notificationType,
     subagent_key: typeof data.subagent_key === "string" ? data.subagent_key : undefined,
-    platform: Capacitor.isNativePlatform() ? Capacitor.getPlatform() : "web",
+    platform: desktopNotifications() ? "desktop" : Capacitor.isNativePlatform() ? Capacitor.getPlatform() : "web",
   };
   void ApiService.apiFetch("/api/notifications/clicked", {
     method: "POST",
@@ -471,6 +472,7 @@ let nativeListenersConfigured = false;
 let nativeListenersPromise: Promise<void> | null = null;
 let webListenerConfigured = false;
 let webServiceWorkerBridgeConfigured = false;
+let desktopListener: (() => void) | null = null;
 let lastKnownSession: { userId: string; firebaseUid: string; idToken: string; getIdToken?: () => Promise<string> } | null = null;
 let notificationSessionGeneration = 0;
 const pushCleanupControllers = new Set<AbortController>();
@@ -845,6 +847,9 @@ export async function initializeFCM(
   if (isNative) {
     return initializeNativeFCM(userId, idToken, options);
   }
+  if (desktopNotifications()) {
+    return initializeDesktopPush(userId, idToken);
+  }
   return initializeWebFCM(userId, idToken, options);
 }
 
@@ -852,6 +857,11 @@ export async function prepareFCMListeners(): Promise<void> {
   if (typeof window === "undefined") return;
   if (Capacitor.isNativePlatform()) {
     await setupNativeListeners();
+    return;
+  }
+  const desktop = desktopNotifications();
+  if (desktop) {
+    desktopListener ??= desktop.onPush(receiveWorkerMessage);
     return;
   }
   setupWebServiceWorkerBridge();
@@ -867,89 +877,17 @@ function setupWebServiceWorkerBridge(): void {
   }
 
   navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
-    const message = event.data as
-      | {
-          type?: string;
-          title?: string;
-          body?: string;
-          delivery_id?: string;
-          click_id?: string;
-          url?: string;
-          data?: Record<string, string>;
-        }
-      | undefined;
-    if (message?.type === "hushh:fcm_feed_changed") {
-      // Hidden peer tabs defer work. Their shared Feed hook refreshes the
-      // moment they become visible, avoiding one push fan-out becoming a
-      // separate Feed/count/actionables request burst in every open tab.
-      if (document.visibilityState === "visible") {
-        dispatchFeedStateChanged("action");
-      }
-      return;
-    }
-    if (message?.type === "hushh:fcm_notification_clicked") {
-      smsAlarmAcknowledgements.acknowledge(message.data, lastKnownSession?.userId);
-      reportNotificationClickedBestEffort(message.data);
-      dispatchFeedStateChanged("action");
-      requestInternalAppNavigation({
-        href: resolveNotificationClickTarget(message.url, message.data),
-        scroll: false,
+    const message = event.data as WorkerMessage | undefined;
+    if (!receiveWorkerMessage(message)) return;
+    const source = event.source as {
+      postMessage?: (value: unknown) => void;
+    } | null;
+    if (message?.click_id) {
+      source?.postMessage?.({
+        type: "hushh:fcm_notification_click_ack",
+        click_id: message.click_id,
       });
-      if (message.click_id) {
-        const source = event.source as {
-          postMessage?: (value: unknown) => void;
-        } | null;
-        source?.postMessage?.({
-          type: "hushh:fcm_notification_click_ack",
-          click_id: message.click_id,
-        });
-      }
-      return;
-    }
-    if (message?.type !== "hushh:fcm_push_received") return;
-
-    // Visibility can change after the service worker chooses an owner. A tab
-    // that became hidden must not consume the acknowledgement and suppress the
-    // system notification that now owns presentation.
-    const isEmergencySms = message.data?.type === "location_share_created" &&
-      isOneLocationSmsEmergencyAlert({
-        shareKind: message.data.share_kind,
-        notificationProfile: message.data.notification_profile,
-      });
-    if (document.visibilityState !== "visible" || (isEmergencySms && !document.hasFocus())) {
-      dispatchFeedStateChanged("action");
-      return;
-    }
-    const safeDocumentData = sanitizeDocumentShareNotificationData(
-      message.data,
-    );
-    const data = safeDocumentData ?? message.data ?? {};
-    const detail = {
-      data,
-      notification: {
-        title: safeDocumentData
-          ? documentShareNotificationCopy(safeDocumentData).title
-          : message.title || "Notification",
-        body: safeDocumentData
-          ? documentShareNotificationCopy(safeDocumentData).body
-          : message.body || "",
-      },
-      source: "service_worker",
-      // The authenticated notification consumer flips this synchronously only
-      // after it accepts the payload for the active identity. Merely having a
-      // visible tab is not enough to suppress the worker's system fallback.
-      accepted: false,
-    };
-    window.dispatchEvent(new CustomEvent(FCM_MESSAGE_EVENT, { detail }));
-    // A push IS the server telling us there is new activity. Until this line
-    // the Feed learned about it only from its own 45s timer, so an event that
-    // had already lit up the phone's notification tray could still be missing
-    // from the list the person opened to look at it.
-    dispatchFeedStateChanged("arrived");
-    if (message.delivery_id && detail.accepted) {
-      const source = event.source as {
-        postMessage?: (value: unknown) => void;
-      } | null;
+    } else if (message?.delivery_id) {
       source?.postMessage?.({
         type: "hushh:fcm_push_ack",
         delivery_id: message.delivery_id,
@@ -957,6 +895,83 @@ function setupWebServiceWorkerBridge(): void {
     }
   });
   webServiceWorkerBridgeConfigured = true;
+}
+
+type WorkerMessage = {
+  type?: string;
+  title?: string;
+  body?: string;
+  delivery_id?: string;
+  click_id?: string;
+  url?: string;
+  data?: Record<string, string>;
+};
+
+/** Returns true once this page has shown the push or taken the tap. */
+function receiveWorkerMessage(message: WorkerMessage | undefined): boolean {
+  if (message?.type === "hushh:fcm_feed_changed") {
+    // Hidden peer tabs defer work. Their shared Feed hook refreshes the
+    // moment they become visible, avoiding one push fan-out becoming a
+    // separate Feed/count/actionables request burst in every open tab.
+    if (document.visibilityState === "visible") {
+      dispatchFeedStateChanged("action");
+    }
+    return false;
+  }
+  if (message?.type === "hushh:fcm_notification_clicked") {
+    smsAlarmAcknowledgements.acknowledge(message.data, lastKnownSession?.userId);
+    reportNotificationClickedBestEffort(message.data);
+    dispatchFeedStateChanged("action");
+    requestInternalAppNavigation({
+      href: resolveNotificationClickTarget(
+        message.url ?? buildNotificationTapTarget(message.data),
+        message.data,
+      ),
+      scroll: false,
+    });
+    return true;
+  }
+  if (message?.type !== "hushh:fcm_push_received") return false;
+
+  // Visibility can change after the service worker chooses an owner. A tab
+  // that became hidden must not consume the acknowledgement and suppress the
+  // system notification that now owns presentation.
+  const isEmergencySms = message.data?.type === "location_share_created" &&
+    isOneLocationSmsEmergencyAlert({
+      shareKind: message.data.share_kind,
+      notificationProfile: message.data.notification_profile,
+    });
+  if (document.visibilityState !== "visible" || (isEmergencySms && !document.hasFocus())) {
+    dispatchFeedStateChanged("action");
+    return false;
+  }
+  const safeDocumentData = sanitizeDocumentShareNotificationData(
+    message.data,
+  );
+  const data = safeDocumentData ?? message.data ?? {};
+  const detail = {
+    data,
+    notification: {
+      title: safeDocumentData
+        ? documentShareNotificationCopy(safeDocumentData).title
+        : message.title || "Notification",
+      body: safeDocumentData
+        ? documentShareNotificationCopy(safeDocumentData).body
+        : message.body || "",
+    },
+    source: "service_worker",
+    // The authenticated notification consumer flips this synchronously only
+    // after it accepts the payload for the active identity. Merely having a
+    // visible tab is not enough to suppress the worker's system fallback.
+    accepted: false,
+  };
+  window.dispatchEvent(new CustomEvent(FCM_MESSAGE_EVENT, { detail }));
+  // A push IS the server telling us there is new activity. Until this line
+  // the Feed learned about it only from its own 45s timer, so an event that
+  // had already lit up the phone's notification tray could still be missing
+  // from the list the person opened to look at it.
+  dispatchFeedStateChanged("arrived");
+  return detail.accepted;
 }
 
 /**
@@ -1099,6 +1114,29 @@ async function initializeNativeFCM(
       status: "push_failed",
       detail: error instanceof Error ? error.message : "native_init_failed",
     };
+  }
+}
+
+/** Register the desktop app, which reads its notifications from One itself. */
+async function initializeDesktopPush(userId: string, idToken: string): Promise<FCMInitResult> {
+  const generation = notificationSessionGeneration;
+  const isCurrent = () => generation === notificationSessionGeneration && lastKnownSession?.userId === userId;
+  try {
+    const desktop = desktopNotifications()!;
+    const { token } = await desktop.prepare({ userId, deviceId: await notificationDeviceId() });
+    const response = await ApiService.registerPushToken(userId, token, "desktop", idToken, isCurrent);
+    if (!isCurrent()) return { status: "unsupported", detail: "notification_session_changed" };
+    if (!await registrationIsAccepted(response)) {
+      return {
+        status: "push_failed",
+        detail: response.ok ? "backend_register_degraded" : `backend_register_${response.status}`,
+      };
+    }
+    await desktop.start({ userId });
+    return { status: "push_active" };
+  } catch (error) {
+    console.warn("[FCM] Desktop notification setup failed:", error);
+    return { status: "push_failed", detail: "desktop_init_failed" };
   }
 }
 

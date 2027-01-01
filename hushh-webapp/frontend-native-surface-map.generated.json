@@ -287,6 +287,10 @@
       "file": "app/api/notifications/clicked/route.ts"
     },
     {
+      "template": "/api/notifications/desktop/inbox",
+      "file": "app/api/notifications/desktop/inbox/route.ts"
+    },
+    {
       "template": "/api/notifications/register",
       "file": "app/api/notifications/register/route.ts"
     },
@@ -12774,5 +12778,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "74582e7724f14154c1ce7885e99caded3c59caaefc51254659068673b7c9bed8"
+  "content_sha256": "16f15ac80e21249b83a50c3b86f2a61f34ad566f16cbe901d46749ebc93e595c"
 }

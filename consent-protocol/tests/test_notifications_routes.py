@@ -218,13 +218,13 @@ def test_register_push_token_rejects_invalid_platform(monkeypatch):
         json={
             "user_id": "user_123",
             "token": "fcm_token_123",
-            "platform": "desktop",
+            "platform": "watch",
         },
         headers={"Authorization": "Bearer firebase-token"},
     )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "platform must be one of: web, ios, android"
+    assert response.json()["detail"] == "platform must be one of: web, ios, android, desktop"
 
 
 def test_register_push_token_defaults_platform_to_web(monkeypatch):

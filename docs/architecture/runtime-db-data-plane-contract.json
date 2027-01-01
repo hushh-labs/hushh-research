@@ -2040,6 +2040,22 @@
       "trust_boundary": "Verified recipient, active connection/current Circle membership, block/mute/read/deletion checks, installation owner/key lifecycle fences. No plaintext message or avatar persists in these tables."
     },
     {
+      "id": "desktop_push_inbox",
+      "owner": "iam-consent-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "desktop_push_inbox"
+      ],
+      "primary_access_path": "Existing notification senders write here instead of FCM for a desktop installation. The app reads and acknowledges its own rows with its installation credential.",
+      "retention_policy": "Rows go once the app confirms them, or after their expiry of at most 28 days. Expired rows are purged on later writes. At most 100 rows wait per installation.",
+      "deletion_behavior": "A trigger deletes the rows with their desktop installation, so sign-out, account change and account erasure all clear them.",
+      "utilization_policy": "Used only to show alerts and ring calls on the installation they are addressed to.",
+      "plaintext_posture": "same_alert_text_and_routing_metadata_as_fcm_until_read_or_expired",
+      "expected_row_growth": "bounded_at_100_per_desktop_installation",
+      "trust_boundary": "Service role only, RLS without policies. Only a hash of the installation credential is stored. The wake-up signal carries a random value and no content."
+    },
+    {
       "id": "finance_connection_sharing",
       "owner": "iam-consent-governance",
       "data_class": "personal_encrypted",

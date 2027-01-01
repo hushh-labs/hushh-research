@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from api.utils.fcm_messages import build_push_message
 from db.db_client import get_db
+from hushh_mcp.services.desktop_push import send_push
 from hushh_mcp.services.push_tokens_service import (
     LEGACY_REGISTRY_OWNER_FILTER,
     PUSH_TOKEN_REGISTRY_SQL,
@@ -574,7 +575,7 @@ def _deliver(db, event: dict) -> str:
         # Network I/O executes strictly outside any open DB transaction.
         delivered_ok = False
         try:
-            messaging.send(message)
+            send_push(messaging, message)
             delivered_ok = True
         except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
             stale = token
