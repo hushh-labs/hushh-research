@@ -583,6 +583,27 @@ async def test_pod_mail_accounts_inventory_keeps_hub_grants_read_only(
 
 
 @pytest.mark.asyncio
+async def test_legacy_inventory_cannot_restore_a_disconnected_calendar_default(monkeypatch):
+    from hushh_mcp.services import pod_hub_client
+
+    extra = {"account_id": "d" * 32, "connected": True}
+    primary = {"account_id": "default", "connected": True}
+    hub = SimpleNamespace(
+        broker_google_connector_token=lambda **_: {"accounts": [primary, extra], "accountLimit": 2}
+    )
+    monkeypatch.setattr(pod_hub_client, "get_pod_hub_client", lambda: hub)
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
+    conns = pod_google_connections.PodGoogleConnections(owner_user_id="owner-1")
+    monkeypatch.setattr(conns, "_hosted_ace_brokered", lambda: True)
+    creds.set_active_connector_credentials({})
+    original = await conns.calendar_accounts_status(user_id="owner-1")
+    assert original["accounts"] == [primary, extra] and original["connected"]
+    creds.set_active_connector_credentials({}, known_connector_ids={"calendar"})
+    after = await conns.calendar_accounts_status(user_id="owner-1")
+    assert after["accounts"] == [extra] and not after["connected"]
+
+
+@pytest.mark.asyncio
 async def test_orphaned_calendar_client_cannot_claim_access_or_bind_a_read() -> None:
     held = _cred("calendar", scopes=_CALENDAR_READ, client_profile="owner_client")
     creds.set_active_connector_credentials({"calendar": held})
