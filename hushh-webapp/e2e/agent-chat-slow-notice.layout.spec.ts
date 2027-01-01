@@ -102,7 +102,7 @@ type Geometry = {
   closeGlyph: Box;
   title: Box & { lines: number; clipped: boolean };
   liveRegion: string | null;
-  headerBottom: number;
+  safeTop: number;
 };
 
 async function measure(page: Page): Promise<Geometry> {
@@ -120,6 +120,11 @@ async function measure(page: Page): Promise<Geometry> {
       };
     };
     const toast = document.querySelector("[data-testid='agent-chat-slow-notice']")!;
+    const marker = document.createElement("div");
+    marker.style.cssText = "position:fixed;top:var(--top-inset,0px)";
+    document.body.append(marker);
+    const safeTop = marker.getBoundingClientRect().top;
+    marker.remove();
     return {
       viewport: { width: window.innerWidth, height: window.innerHeight },
       scrollWidth: document.documentElement.scrollWidth,
@@ -131,7 +136,7 @@ async function measure(page: Page): Promise<Geometry> {
       closeGlyph: box(toast.querySelector("[data-close-button] svg")!),
       title: text(toast.querySelector("[data-title]") as HTMLElement),
       liveRegion: document.querySelector("section[aria-live]")?.getAttribute("aria-live") ?? null,
-      headerBottom: box(document.querySelector("[data-app-top-bar]")!).bottom,
+      safeTop,
     };
   });
 }
@@ -144,9 +149,11 @@ function assertGrid(g: Geometry, label: string) {
   expect.soft(g.liveRegion, `${label}: announced politely`).toBe("polite");
   expect.soft(g.scrollWidth, `${label}: horizontal scroll`).toBeLessThanOrEqual(g.viewport.width + 1);
 
-  // Placement: below the top bar, equal side insets, and well
-  // clear of the composer (the keyboard-up viewport included).
-  expect.soft(g.toast.top - g.headerBottom, `${label}: safe-area gap`).toBeCloseTo(12, 0);
+  // Placement: true top-center (safe-area + 8px mobile matching native iOS,
+  // safe-area + 12px desktop), equal side insets, and well clear of the
+  // composer (the keyboard-up viewport included).
+  const expectedTopGap = g.viewport.width <= 600 ? 8 : 12;
+  expect.soft(g.toast.top - g.safeTop, `${label}: safe-area gap`).toBeCloseTo(expectedTopGap, 0);
   expect.soft(Math.abs(g.toast.left - (g.viewport.width - g.toast.right)), `${label}: side insets`).toBeLessThanOrEqual(HALF_PX);
   if (g.viewport.width < 600) expect.soft(g.toast.left, `${label}: 16 pt gutter`).toBeCloseTo(16, 0);
   expect.soft(g.composer.top - g.toast.bottom, `${label}: clear of the composer`).toBeGreaterThanOrEqual(8);
@@ -264,7 +271,11 @@ for (const dark of [false, true])
           const svg = button.querySelector("svg")!;
           const frame = row.getBoundingClientRect();
           const target = button.getBoundingClientRect();
-          const bar = document.querySelector("[data-app-top-bar]")!.getBoundingClientRect();
+          const marker = document.createElement("div");
+          marker.style.cssText = "position:fixed;top:var(--top-inset,0px)";
+          document.body.append(marker);
+          const safeTop = marker.getBoundingClientRect().top;
+          marker.remove();
           const dock = document.querySelector("[data-testid=fixture-composer-shell]")!.getBoundingClientRect();
           const glyph = svg.getBoundingClientRect();
           const x = target.left + target.width / 2;
@@ -285,7 +296,7 @@ for (const dark of [false, true])
           const bg = luminance(getComputedStyle(button).backgroundColor);
           const fg = luminance(getComputedStyle(svg).stroke);
           return {
-            topGap: frame.top - bar.bottom,
+            topGap: frame.top - safeTop,
             bottomGap: dock.top - frame.bottom,
             overflow: Math.max(0, -frame.left, frame.right - innerWidth, frame.top - target.top,
               target.bottom - frame.bottom, frame.left - target.left, target.right - frame.right),
@@ -307,7 +318,8 @@ for (const dark of [false, true])
           fs.writeFileSync(`${name}.json`, JSON.stringify(metrics, null, 2));
           if (variant === "action") await page.screenshot({ path: `${name}.png` });
         }
-        expect.soft(metrics.topGap, variant).toBeCloseTo(12, 0);
+        const expectedTopGap = width <= 600 ? 8 : 12;
+        expect.soft(metrics.topGap, variant).toBeCloseTo(expectedTopGap, 0);
         expect(metrics.bottomGap, variant).toBeGreaterThanOrEqual(8);
         expect(metrics.overflow, variant).toBe(0);
         expect(metrics.target, variant).toEqual([44, 44]);
@@ -344,7 +356,7 @@ for (const dark of [false, true])
         marker.remove();
         return top;
       });
-      expect((await toast.boundingBox())!.y - safeTop).toBeCloseTo(12, 0);
+      expect((await toast.boundingBox())!.y - safeTop).toBeCloseTo(width <= 600 ? 8 : 12, 0);
       await close.click();
       await expect(toast).toHaveCount(0);
       await page.evaluate(() => window.slowNotice.showToast("bottom"));
