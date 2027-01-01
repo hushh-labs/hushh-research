@@ -14,6 +14,34 @@ from hushh_mcp.services.document_delivery.contracts import (
     key_fingerprint,
 )
 
+DRIVE_DELIVERY_UNAVAILABLE_CODE = "drive_delivery_unavailable"
+DRIVE_DELIVERY_UNAVAILABLE_MESSAGE = (
+    "Google Drive delivery is currently unavailable. Choose One in-app delivery instead."
+)
+_DRIVE_DELIVERY_CHANNELS = frozenset({"both", "drive"})
+
+
+class DriveDeliveryUnavailableError(DeliveryError):
+    def __init__(self) -> None:
+        super().__init__(DRIVE_DELIVERY_UNAVAILABLE_CODE, 409)
+        self.message = DRIVE_DELIVERY_UNAVAILABLE_MESSAGE
+
+
+def require_drive_delivery_available(
+    *, owner: str, recipient: str, receive_through: object
+) -> None:
+    if (
+        not isinstance(receive_through, str)
+        or receive_through.strip().lower() not in _DRIVE_DELIVERY_CHANNELS
+    ):
+        return
+    from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
+
+    if not connector_feature_enabled(
+        "drive_document_sharing", owner
+    ) or not connector_feature_enabled("drive_document_sharing", recipient):
+        raise DriveDeliveryUnavailableError()
+
 
 def _pin_recipient(self, connection, requester, body):
     key = self._row(
@@ -129,6 +157,11 @@ async def create(self, *, requester: str, owner: str, body: dict, google_recipie
             raise DeliveryError("delivery_unavailable", 503)
         if not self.schema_ready(connection):
             raise DeliveryError("delivery_schema_unavailable", 503)
+        require_drive_delivery_available(
+            owner=owner,
+            recipient=requester,
+            receive_through=body.get("receiveThrough"),
+        )
         fingerprint = _pin_recipient(self, connection, requester, body)
         request_digest = digest({"owner": owner, "requester": requester, "body": body})
         existing = self._row(

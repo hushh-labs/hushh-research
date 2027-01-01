@@ -17,6 +17,7 @@ from hushh_mcp.services.document_delivery.contracts import (
     preparation_commitment,
 )
 
+from .intake import require_drive_delivery_available
 from .state import deadline
 
 
@@ -157,6 +158,11 @@ async def approve(self, *, request_id: str, actor: str, body: Prepare | FinalApp
         self._current(request, contract)
         self._revision(contract, body.expectedRevision)
         self._no_payment_attempt(connection, request_id)
+        require_drive_delivery_available(
+            owner=contract["owner_user_id"],
+            recipient=contract["recipient_user_id"],
+            receive_through=contract["receive_through"],
+        )
         if isinstance(body, Prepare):
             _prepare(
                 self,
