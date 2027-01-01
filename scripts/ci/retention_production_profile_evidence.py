@@ -41,6 +41,10 @@ STATIC_GUARD_SOURCES = (
     # (4e204c312d) still admits publication before restore_state or any provider
     # mutation; qualify only this immutable four-blob source tuple.
     "4e204c312db4615e2dfce2e4c1c6e7417f4acf5b",
+    # The current pass diagnostics reader still admits publication before
+    # restore_state or any provider mutation; qualify only this immutable
+    # four-blob source tuple.
+    "311040c110ff0c07261f0d9e1e1efb08199015a0",
 )
 STATIC_GUARD_PATHS = (*production.SOURCE_PATHS, records.PASS_DIAGNOSTICS)
 _RESTORE_TEMPLATE_PREPARE_COMMAND = production.RESTORE_TEMPLATE_PREPARE_COMMAND
@@ -49,6 +53,7 @@ STATIC_GUARD_PREPARE_COMMANDS = {
     "1c5e37c2b0f649e9858b4b59479b274090bcfd33": _RESTORE_TEMPLATE_PREPARE_COMMAND,
     "9194104246e90869623d85041a932c64aa55b575": _RESTORE_TEMPLATE_PREPARE_COMMAND,
     "4e204c312db4615e2dfce2e4c1c6e7417f4acf5b": _RESTORE_TEMPLATE_PREPARE_COMMAND,
+    "311040c110ff0c07261f0d9e1e1efb08199015a0": _RESTORE_TEMPLATE_PREPARE_COMMAND,
 }
 # Reviewed queued repository_dispatch ticks that waited behind a production
 # deployment lock and checked out a forward Main descendant once the lock
