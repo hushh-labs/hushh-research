@@ -159,3 +159,44 @@ cannot provide fresh dispatch evidence. Do not use an ordinary active
 release to repair a missing service or wake a retired lane. If protected
 document maintenance is configured, the existing UAT pause gate refuses
 the transition. Resolve responsibility for those obligations first.
+
+## Isolated Drive removals stage (off by default)
+
+When Drive sharing is paused in production, running `{"stage":"sharing"}` is
+unsafe because it also drains grant permissions, `bulk_shares` (which can skip
+queued grants and trigger refunds), checkouts, payouts, and notifications.
+
+`POST /api/internal/drive-work/drain` supports an isolated `{"stage":"removals"}`
+stage that defaults off and requires zero Stripe credentials:
+
+- Runs `bulk_removals` first (expiring overdue `drive_share_requests` via
+  `_expire_due` and draining `drive_request_bulk_removals`) and then
+  `permissions` with `revocations_only=True` (`materialize_late_legacy` plus a
+  SQL `WHERE ... AND kind = 'revoke'` filter so grant rows are never selected,
+  locked, or mutated).
+- Never instantiates or invokes `bulk_shares`, `checkouts`, `refunds`,
+  `owner_payouts`, `packet_orders`, `document_deliveries`, or `notifications`,
+  and skips `ConnectorAttemptRetention` and `purge_expired`.
+
+Two explicit off-by-default runtime roles admit `{"stage":"removals"}`:
+
+1. **Dedicated removals-only worker (zero Stripe secrets):** deploy
+   `consent-protocol-drive-removals-worker` via
+   `ENABLE_PRODUCTION_DRIVE_REMOVALS_WORKER=true GCP_PROJECT_ID=hushh-pda bash deploy/drive/deploy_removals_worker_prod.sh`.
+   It binds `DRIVE_WORKER_MODE=true`, `DRIVE_WORK_DRAIN_ENABLED=true`,
+   `DRIVE_WORKER_REMOVALS_ONLY=true`, `DRIVE_WORKER_V1_ONLY=false`, and zero
+   Stripe secrets, and verifies revision provenance through
+   `deploy/drive/removals_worker_contract.py verify-revision`.
+2. **API maintenance mode (`consent-protocol`):** set
+   `DRIVE_REMOVALS_MAINTENANCE_ENABLED=true` alongside
+   `DRIVE_WORK_DRAIN_ENABLED=false`, `DRIVE_WORKER_MODE=false`, and
+   `DRIVE_WORKER_V1_ONLY=false`. This composes cleanly with
+   `DRIVE_ISSUED_MAINTENANCE_ENABLED=true` when both are enabled on
+   `consent-protocol`.
+
+Configure the independent `drive-removals-prod` Cloud Scheduler job (never under
+the legacy `drive-work-*` prefix) with
+`deploy/drive/setup_removals_scheduler_prod.sh`. The helper creates or updates
+the job in `PAUSED` state by default until `ENABLE_REMOVALS_SCHEDULER=true` is
+explicitly passed, and verifies the target through
+`deploy/drive/removals_worker_contract.py verify-job`.
