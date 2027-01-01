@@ -16,7 +16,7 @@ import { voiceFolder } from "../voice";
 import { addBackup } from "./backup";
 import type { AgentCall, FromAgent } from "./process";
 
-const CALLS: Exclude<AgentCall, "engine:stop" | "listening:stop" | "vault:back-up" | "vault:restore">[] = [
+const CALLS: Exclude<AgentCall, "listening:stop" | "vault:back-up" | "vault:restore">[] = [
   "vault:status",
   "vault:create",
   "vault:unlock",

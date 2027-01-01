@@ -33,7 +33,7 @@ import { Planner } from "./planner";
 
 type PageCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}` | `library:${string}`>;
 /** The main process chooses the backup file, and puts it in front of the page's own arguments. */
-export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "engine:stop" | "listening:stop";
+export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "listening:stop";
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
@@ -240,7 +240,6 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     vault.close();
     await listener.stop();
   },
-  "engine:stop": () => Promise.resolve(),
   "listening:stop": () => listener.stop(),
   "agent:list-chats": () => agent.listChats(),
   "agent:open-chat": (chatId) => agent.openChat(text(chatId)),
