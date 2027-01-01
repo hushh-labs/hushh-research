@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
@@ -54,6 +53,7 @@ CONNECTIONS = "connections"
 DIRECTORY = "people_on_hussh"
 THIS_CHAT = "this_chat"
 SearchScope = Literal["anywhere", "connections", "mutuals", "no_directory"]
+PeopleScope = Literal[SearchScope, "inherit"]
 # Reads the owner's own accounts for the names nobody else settled.
 History = Callable[[list[str]], Awaitable[dict[str, list[dict[str, str]]]]]
 
@@ -391,8 +391,11 @@ async def lookup_people(
     if not wanted:
         return []
     held = {name: (settled or {}).get(normalize_spoken_name(name)) for name in wanted}
-    if rows is _UNREAD and not all(one and not one["connection"] for one in held.values()):
-        rows = await active_connections(owner)
+    if rows is _UNREAD:
+        # Owner-supplied task recipients need no roster. A previously connected
+        # person, on the other hand, must still be an active connection.
+        needs_roster = any(not one or one["connection"] for one in held.values())
+        rows = await active_connections(owner) if needs_roster else []
     connected = {str(row.get("email") or "").casefold() for row in rows or () if row}
     kept = {
         name: PersonLookup(
@@ -401,6 +404,7 @@ async def lookup_people(
             matched_name=one["name"],
             address=one["email"],
             origin="" if one["connection"] else THIS_CHAT,
+            searched=(CONNECTIONS,) if one["connection"] else (THIS_CHAT,),
         )
         for name, one in held.items()
         if one and (not one["connection"] or one["email"].casefold() in connected)
@@ -454,84 +458,84 @@ async def lookup_people(
     return results
 
 
-# An owner's limit is honoured in code, like an explicit "do not book", and every surface
-# asks ``connections_only`` for it. Each clause that mentions anywhere past the owner's own
-# people counts as a limit unless it plainly asks to look there with no negation before it.
-_OWN_PEOPLE = r"(?:connections?|connected|mutuals?|my network)"
-_CLAUSE = re.compile(r"[.,;!?\n]+|\bbut\b", re.IGNORECASE)
-_PAST_THEM = rf"(?:outside|beyond|other than)\b.{{0,12}}\b{_OWN_PEOPLE}\b"
-_ELSEWHERE = re.compile(
-    rf"\b(?:directory|{_PAST_THEM}|outside|beyond|(?:all of|everyone on|(?:on|in|across) all) hussh\b)",
-    re.IGNORECASE,
-)
-_NEGATED = re.compile(
-    r"\b(?:no|not|none|nobody|never|neither|nor|without|skip\w*|avoid\w*|exclud\w+|ignor\w+|leave"
-    r"|except|stop|cannot|dont|\w+n['’]t|mat|nahi|bina)\b",
-    re.IGNORECASE,
-)
-_LOOK_THERE = re.compile(
-    rf"\b(?:search|check|look|try|use|find|include|ask|see|in|from|through|via|also)\b"
-    rf".{{0,40}}\b(?:directory|hussh)\b|\bdirectory (?:too|also|as well|please|is fine|is ok)\b"
-    rf"|\b{_PAST_THEM}",
-    re.IGNORECASE,
-)
-_NOT_ONLY = re.compile(rf"\bnot (?:just|only)\b.{{0,24}}\b{_OWN_PEOPLE}\b", re.IGNORECASE)
-_ONLY_THERE = re.compile(
-    rf"\b(?:only|just|sirf|bas)\b.{{0,40}}\b{_OWN_PEOPLE}\b"
-    rf"|\b{_OWN_PEOPLE}\b.{{0,12}}\b(?:only|alone|hi)\b",
-    re.IGNORECASE,
-)
-_ON_HUSSH = re.compile(
-    r"\b(?:search|check|look|try|find|include)\b.{0,40}\b(?:on|in|all of|across) hussh\b",
-    re.IGNORECASE,
-)
+# One reads the owner's request in context. Only the typed decision crosses this boundary.
+_SCOPE = "people_search_scope"
 
 
-_MUTUAL = re.compile(r"\bmutuals?\b", re.IGNORECASE)
-# The strictest limit in one message wins.
-_STRICTEST: tuple[SearchScope, ...] = ("connections", "mutuals", "no_directory", "anywhere")
+def _scope_binding(context: Any) -> list[str]:
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+
+    return [str(context.state.get(key) or "") for key in (STATE_USER_ID, "hussh:conversation_id")]
 
 
-def _clause_scope(clause: str) -> SearchScope | None:
-    """What one clause says about looking past the owner's connections, if anything."""
-    rest = _NOT_ONLY.sub(" ", clause)
-    if elsewhere := _ELSEWHERE.search(rest):
-        ruled_out = _NEGATED.search(rest[: elsewhere.start()])
-        if _LOOK_THERE.search(rest) and not ruled_out:
-            return "anywhere"
-        # "No directory" rules out other people on Hussh, not the owner's own past meetings.
-        directory_only = elsewhere.group().casefold() == "directory"
-        return "no_directory" if directory_only and not _ONLY_THERE.search(rest) else "connections"
-    if _ONLY_THERE.search(rest):
-        return "mutuals" if _MUTUAL.search(rest) else "connections"
-    asked = rest != clause or _ON_HUSSH.search(rest)
-    return "anywhere" if asked and not _NEGATED.search(rest) else None
+def _held_scope(context: Any) -> dict[str, Any]:
+    from hushh_mcp.one_adk.private_chat_state import read_private
 
-
-def _owner_messages(context: Any) -> list[str]:
-    from hushh_mcp.agents.calendar.request_scope import (
-        _extract_user_content_text,
-        current_user_messages,
-    )
-
-    invocation = getattr(context, "invocation_id", None)
-    earlier = [
-        _extract_user_content_text(getattr(event, "content", None))
-        for event in getattr(getattr(context, "session", None), "events", None) or []
-        if getattr(event, "author", None) == "user"
-        and getattr(event, "invocation_id", None) != invocation
-    ]
-    return [*(text for text in earlier if text), *current_user_messages(context)]
+    if context is None:
+        return {}
+    held = read_private(context.state.get, _SCOPE)
+    return held if isinstance(held, dict) and held.get("binding") == _scope_binding(context) else {}
 
 
 def search_scope(context: Any) -> SearchScope:
-    """The owner's latest word on where to look for people."""
-    for text in reversed(_owner_messages(context)):
-        scopes = {_clause_scope(clause) for clause in _CLAUSE.split(text)}
-        for scope in _STRICTEST:
-            if scope in scopes:
-                return scope
-    return "anywhere"
+    """The owner's search limit for this conversation, independent of the active tool."""
+    held = _held_scope(context)
+    if not held:
+        return "anywhere"
+    scope = held.get("scope")
+    if scope == "mutuals":
+        return "mutuals"
+    if scope == "no_directory":
+        return "no_directory"
+    # An unknown stored limit must never expand the owner's search.
+    return "connections"
+
+
+def apply_people_scope(context: Any, people_scope: PeopleScope) -> None:
+    """Narrow before any lookup. Only a later direct owner turn may lift a restriction."""
+    if people_scope == "inherit":
+        return
+    from hushh_mcp.agents.calendar.request_scope import current_user_messages
+    from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
+    from hushh_mcp.one_adk.external_read_boundary import (
+        STATE_EXECUTION_SURFACE,
+        owner_typed_turn_untainted,
+    )
+    from hushh_mcp.one_adk.private_chat_state import write_private
+
+    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return
+    held = _held_scope(context)
+    turn = getattr(context, "invocation_id", None)
+    previous = held.get("scope", "anywhere")
+    if people_scope == "anywhere":
+        if (
+            previous == "anywhere"
+            or held.get("turn") == turn
+            or not owner_typed_turn_untainted(context)
+            or context.state.get(STATE_CONNECTOR_CONTINUATION)
+            or not current_user_messages(context)
+        ):
+            return
+        write_private(context.state, _SCOPE, None)
+        return
+    # Mutuals need the directory, while no_directory allows private history.
+    # The safe intersection of distinct restrictions is the active roster.
+    if people_scope not in ("connections", "mutuals", "no_directory") or previous not in (
+        "anywhere",
+        people_scope,
+    ):
+        people_scope = "connections"
+    if people_scope in ("connections", "mutuals"):
+        # Retire earlier review links before they can trigger another history read.
+        from hushh_mcp.one_adk.address_review import ACTION
+
+        write_private(context.state, ACTION, None)
+    write_private(
+        context.state,
+        _SCOPE,
+        {"binding": _scope_binding(context), "scope": people_scope, "turn": turn},
+    )
 
 
 def connections_only(context: Any) -> bool:
@@ -585,7 +589,9 @@ __all__ = [
     "CONNECTIONS",
     "DIRECTORY",
     "THIS_CHAT",
+    "PeopleScope",
     "SearchScope",
+    "apply_people_scope",
     "PersonLookup",
     "PersonStatus",
     "active_connections",

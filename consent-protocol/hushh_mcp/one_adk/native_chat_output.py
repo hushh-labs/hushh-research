@@ -779,6 +779,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name in _CONNECTOR_STATUS_TOOLS:
+            if tool_name == "manage_connector" and payload.get("card_already_shown") is True:
+                return []
             if tool_name == "inspect_private_connectors" and status == "curated_setup":
                 return []  # Curated OAuth lives in Connectors, never on a custom MCP card.
             if status in {"not_supported", "blocked"}:
