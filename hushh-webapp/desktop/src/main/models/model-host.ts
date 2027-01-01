@@ -56,6 +56,9 @@ interface PendingStream {
 export class ModelHost {
   private running: ModelChildProcess | null = null;
   private stopping: Promise<void> | null = null;
+  private resetting: Promise<void> | null = null;
+  private agentRanSinceLock = false;
+  private pendingContextReset = false;
   private lastId = 0;
   private lastStreamId = 0;
   private readonly pendingRpcs = new Map<number, PendingRpc>();
@@ -104,8 +107,36 @@ export class ModelHost {
   /** Called after the vault locks; keeps the model alive only if relay needs it. */
   async releaseForVaultLock(): Promise<void> {
     this.cancelOwner("agent");
-    if (this.keepAliveCheck()) return;
-    await this.stop();
+    if (!this.keepAliveCheck()) {
+      this.agentRanSinceLock = false;
+      this.pendingContextReset = false;
+      await this.stop();
+      return;
+    }
+    if (this.agentRanSinceLock) {
+      this.agentRanSinceLock = false;
+      if (this.running) {
+        if (this.pendingStreams.size > 0) {
+          this.pendingContextReset = true;
+        } else {
+          await this.resetContext();
+        }
+      }
+    }
+  }
+
+  /** Clears residual KV context by recycling llama-server while keeping the host process alive. */
+  resetContext(): Promise<void> {
+    const proc = this.running;
+    if (!proc) return this.resetting ?? Promise.resolve();
+    this.pendingContextReset = false;
+    this.resetting ??= this.sendRpc(proc, "model:reset", [])
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        this.resetting = null;
+      });
+    return this.resetting;
   }
 
   /** Stops llama-server and terminates the model process cleanly. */
@@ -167,9 +198,11 @@ export class ModelHost {
       } else if ("done" in message) {
         this.pendingStreams.delete(message.streamId);
         stream.finish();
+        this.maybeRunPendingReset();
       } else {
         this.pendingStreams.delete(message.streamId);
         stream.fail(deserializeEngineError(message.error));
+        this.maybeRunPendingReset();
       }
       return;
     }
@@ -183,8 +216,16 @@ export class ModelHost {
     }
   }
 
+  private maybeRunPendingReset() {
+    if (this.pendingContextReset && this.pendingStreams.size === 0 && this.running) {
+      void this.resetContext();
+    }
+  }
+
   private handleExit() {
     this.running = null;
+    this.agentRanSinceLock = false;
+    this.pendingContextReset = false;
     const stopped = new LocalInferenceError("engine_stopped");
     for (const call of this.pendingRpcs.values()) call.reject(stopped);
     this.pendingRpcs.clear();
@@ -196,6 +237,7 @@ export class ModelHost {
 
   private async rpc<Result>(method: ModelRpcMethod, args: unknown[]): Promise<Result> {
     if (this.stopping) await this.stopping;
+    if (this.resetting) await this.resetting;
     const proc = this.ensureRunning();
     return (await this.sendRpc(proc, method, args)) as Result;
   }
@@ -214,7 +256,12 @@ export class ModelHost {
   ): AsyncGenerator<LocalChatStreamChunk> {
     signal?.throwIfAborted();
     if (this.stopping) await this.stopping;
+    if (this.resetting) await this.resetting;
     signal?.throwIfAborted();
+
+    if (owner === "agent") {
+      this.agentRanSinceLock = true;
+    }
 
     const proc = this.ensureRunning();
     const streamId = (this.lastStreamId += 1);
@@ -250,6 +297,7 @@ export class ModelHost {
       if (this.pendingStreams.has(streamId)) {
         this.pendingStreams.delete(streamId);
         this.running?.postMessage({ streamId, op: "cancel" });
+        this.maybeRunPendingReset();
       }
       failure = signal?.reason ?? new Error("CANCELLED");
       ended = true;
@@ -277,6 +325,7 @@ export class ModelHost {
       if (this.pendingStreams.has(streamId)) {
         this.pendingStreams.delete(streamId);
         this.running?.postMessage({ streamId, op: "cancel" });
+        this.maybeRunPendingReset();
       }
     }
   }

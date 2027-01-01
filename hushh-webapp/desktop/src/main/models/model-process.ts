@@ -42,6 +42,9 @@ const handlers: Record<ModelRpcMethod, (...args: unknown[]) => unknown> = {
   "model:list": () => engine.listModels(),
   "model:load": (id) => engine.loadModel(text(id)),
   "model:unload": () => engine.unloadModel(),
+  "model:reset": async () => {
+    await engine.stop();
+  },
   "model:stop": async () => {
     abortAllStreams();
     await engine.stop();

@@ -13,7 +13,12 @@ import { Desktop } from "./desktop";
 import { addModelHost, addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
 import { addProfile } from "./profile/profile";
-import { addRelay, detectTrayAvailability, shouldHideOnClose } from "./relay";
+import {
+  addRelay,
+  detectTrayAvailability,
+  probeLinuxStatusNotifierWatcher,
+  shouldHideOnClose,
+} from "./relay";
 import type { RelayController } from "./relay";
 import { RELAY_SETTING_LABEL, type RelayConnectionState, type RelayTrayAvailability } from "../../../lib/desktop/relay";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
@@ -79,6 +84,7 @@ function addParts() {
   const vault = addAgent(desktop, modelHost);
   relay = addRelay({
     desktop,
+    account,
     models,
     modelHost,
     vault,
@@ -94,6 +100,7 @@ const RELAY_LABELS: Record<RelayConnectionState, string> = {
   connecting: "Phone AI: Connecting",
   connected: "Phone AI: Ready",
   busy: "Phone AI: Answering",
+  standby: "Phone AI: Standby",
   offline: "Phone AI: Offline",
   revoked: "Phone AI: Removed",
   error: "Phone AI: Unavailable",
@@ -103,16 +110,26 @@ function updateTrayMenu() {
   if (!tray) return;
   const status = relay?.status();
   const stateLabel = status ? RELAY_LABELS[status.state] : "Phone AI: Off";
+  const isUnpaired = !status?.paired;
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open One", click: () => desktop.show() },
       { type: "separator" },
       { label: stateLabel, enabled: false },
       {
-        label: RELAY_SETTING_LABEL,
-        type: "checkbox",
-        checked: status?.enabled ?? false,
+        label: isUnpaired
+          ? account.userId
+            ? "Pair this computer for phone AI"
+            : "Sign in to enable phone AI"
+          : RELAY_SETTING_LABEL,
+        type: isUnpaired ? "normal" : "checkbox",
+        ...(isUnpaired ? {} : { checked: status?.enabled ?? false }),
         click: (item) => {
+          if (isUnpaired) {
+            desktop.show();
+            desktop.tell("relay:pair-requested", true);
+            return;
+          }
           void relay?.setEnabled(item.checked);
         },
       },
@@ -163,8 +180,22 @@ function addMenus() {
   } catch {
     tray = null;
   }
-  trayAvailability = detectTrayAvailability({ platform: process.platform, trayCreated: created });
+  trayAvailability = detectTrayAvailability({
+    platform: process.platform,
+    trayCreated: created,
+    hasStatusNotifierWatcher: process.platform !== "linux",
+  });
   updateTrayMenu();
+  if (process.platform === "linux" && created) {
+    void probeLinuxStatusNotifierWatcher().then((hasWatcher) => {
+      trayAvailability = detectTrayAvailability({
+        platform: process.platform,
+        trayCreated: created,
+        hasStatusNotifierWatcher: hasWatcher,
+      });
+      updateTrayMenu();
+    });
+  }
 
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([

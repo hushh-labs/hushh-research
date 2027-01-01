@@ -20,6 +20,7 @@ export type ModelRpcMethod =
   | "model:list"
   | "model:load"
   | "model:unload"
+  | "model:reset"
   | "model:stop"
   | "model:capacity"
   | "model:health";
@@ -38,7 +39,7 @@ export type FromModelProcess =
   | { streamId: number; error: SerializedEngineError };
 
 export type EngineBridgeToMain =
-  | { engineRpc: { id: number; method: Exclude<ModelRpcMethod, "model:stop">; args: unknown[] } }
+  | { engineRpc: { id: number; method: Exclude<ModelRpcMethod, "model:stop" | "model:reset">; args: unknown[] } }
   | { engineStream: { streamId: number; op: "start"; request: SerializableChatRequest } }
   | { engineStream: { streamId: number; op: "cancel" } };
 

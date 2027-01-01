@@ -6,7 +6,11 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Duplex } from "node:stream";
 
-const WS_GUID = "258EAFA5-E914-47DA-95CC-C5AB0DC85B11";
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+export function computeWebSocketAcceptKey(key: string): string {
+  return createHash("sha1").update(key + WS_GUID).digest("base64");
+}
 
 export interface WsClientHandlers {
   onOpen?(): void;
@@ -22,7 +26,7 @@ export interface WsClientOptions {
   connectTimeoutMs?: number;
 }
 
-function encodeClientFrame(opcode: number, payload: Buffer): Buffer {
+export function encodeClientFrame(opcode: number, payload: Buffer): Buffer {
   const mask = randomBytes(4);
   const len = payload.length;
   let header: Buffer;
@@ -126,7 +130,7 @@ export class WsClient {
     }
     const isSecure = parsed.protocol === "wss:";
     const key = randomBytes(16).toString("base64");
-    const expectedAccept = createHash("sha1").update(key + WS_GUID).digest("base64");
+    const expectedAccept = computeWebSocketAcceptKey(key);
     const requestFn = isSecure ? httpsRequest : httpRequest;
 
     const req = requestFn({
@@ -141,7 +145,7 @@ export class WsClient {
         "Sec-WebSocket-Version": "13",
         ...this.options.headers,
       },
-      timeout: this.options.connectTimeoutMs ?? 15_000,
+      timeout: this.options.connectTimeoutMs ?? 30_000,
     });
 
     req.on("upgrade", (res, socket, head) => {

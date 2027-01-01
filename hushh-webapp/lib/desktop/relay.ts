@@ -21,6 +21,7 @@ export type RelayConnectionState =
   | "connecting"
   | "connected"
   | "busy"
+  | "standby"
   | "offline"
   | "revoked"
   | "error";
@@ -72,14 +73,31 @@ export interface RelayPairInput {
   sessionId: string;
   sessionToken: string;
   epoch: number;
+  sessionExpiresAtMs?: number;
+  bindingExpiresAtMs?: number;
+  bindingVersion?: number;
+  devicePrivateKeyPkcs8B64?: string;
+  devicePublicKeySpkiB64?: string;
+}
+
+export interface RelayEnrollInput {
+  idToken: string;
+  deviceId: string;
+  vaultOwnerToken?: string;
+  deviceName?: string;
+  platform?: "macos" | "windows" | "linux";
 }
 
 export interface DesktopRelayBridge {
   getStatus(): Promise<RelayStatus>;
   onStatus(listener: (status: RelayStatus) => void): () => void;
+  onPairRequested?(listener: () => void): () => void;
   setEnabled(enabled: boolean): Promise<RelayStatus>;
   setOpenAtLogin(enabled: boolean): Promise<RelayStatus>;
   markOpenAtLoginOffered(): Promise<RelayStatus>;
+  setAuthToken?(token: string | null): Promise<void>;
+  enroll?(input: RelayEnrollInput): Promise<RelayStatus>;
+  reconnect?(): Promise<RelayStatus>;
   pair(input: RelayPairInput): Promise<RelayStatus>;
   unpair(): Promise<RelayStatus>;
 }

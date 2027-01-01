@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createPublicKey, createVerify, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -541,4 +541,488 @@ test("relay controller keeps model alive only while enabled and stops it when to
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("ws-client matches RFC 6455 Section 1.3 accept key and encodes masked client frames", async () => {
+  const { computeWebSocketAcceptKey, encodeClientFrame } = await load("relay/ws-client.ts");
+  assert.equal(
+    computeWebSocketAcceptKey("dGhlIHNhbXBsZSBub25jZQ=="),
+    "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+  );
+
+  function decodeClientFrame(frame) {
+    assert.equal(frame[0] & 0x80, 0x80);
+    const opcode = frame[0] & 0x0f;
+    assert.equal(frame[1] & 0x80, 0x80);
+    let len = frame[1] & 0x7f;
+    let offset = 2;
+    if (len === 126) {
+      len = frame.readUInt16BE(2);
+      offset = 4;
+    } else if (len === 127) {
+      len = Number(frame.readBigUInt64BE(2));
+      offset = 10;
+    }
+    const mask = frame.subarray(offset, offset + 4);
+    const out = Buffer.alloc(len);
+    for (let i = 0; i < len; i += 1) {
+      out[i] = frame[offset + 4 + i] ^ mask[i & 3];
+    }
+    return { opcode, payload: out };
+  }
+
+  for (const size of [5, 200, 70_000]) {
+    const payload = Buffer.alloc(size, 0x42);
+    const decoded = decodeClientFrame(encodeClientFrame(0x1, payload));
+    assert.equal(decoded.opcode, 0x1);
+    assert.deepEqual(decoded.payload, payload);
+  }
+});
+
+test("linux tray detection checks StatusNotifierWatcher and autostart prefers APPIMAGE", async () => {
+  const {
+    applyOpenAtLogin,
+    detectTrayAvailability,
+    linuxAutostartPath,
+    probeLinuxStatusNotifierWatcher,
+  } = await load("relay/settings.ts");
+
+  assert.equal(
+    await probeLinuxStatusNotifierWatcher({
+      platform: "linux",
+      env: { DISPLAY: ":0" },
+      run: async () => "   boolean true\n",
+    }),
+    true,
+  );
+  assert.equal(
+    await probeLinuxStatusNotifierWatcher({
+      platform: "linux",
+      env: { DISPLAY: ":0" },
+      run: async () => "   boolean false\n",
+    }),
+    false,
+  );
+  assert.equal(
+    await probeLinuxStatusNotifierWatcher({
+      platform: "linux",
+      env: { DISPLAY: ":0" },
+      run: async () => {
+        throw new Error("timeout");
+      },
+    }),
+    false,
+  );
+  assert.equal(
+    detectTrayAvailability({
+      platform: "linux",
+      trayCreated: true,
+      env: { DISPLAY: ":0" },
+      hasStatusNotifierWatcher: false,
+    }).supported,
+    false,
+  );
+  assert.equal(
+    detectTrayAvailability({
+      platform: "linux",
+      trayCreated: true,
+      env: { DISPLAY: ":0" },
+      hasStatusNotifierWatcher: true,
+    }).supported,
+    true,
+  );
+
+  const dir = mkdtempSync(path.join(tmpdir(), "one-relay-appimage-"));
+  try {
+    applyOpenAtLogin(true, {
+      platform: "linux",
+      executablePath: "/tmp/.mount_One123/one-desktop",
+      env: { APPIMAGE: "/home/user/Apps/One.AppImage" },
+      configHomeDir: dir,
+    });
+    const content = readFileSync(linuxAutostartPath(dir), "utf8");
+    assert.match(content, /Exec="\/home\/user\/Apps\/One\.AppImage"/);
+    assert.equal(content.includes("/tmp/.mount_"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("enrollment signs P-256 challenge, exchanges binding for device session, and refuses unenabled platforms", async () => {
+  const {
+    canonicalJson,
+    enrollAndPairDevice,
+    generateDeviceP256KeyPair,
+    RelayEnrollmentError,
+  } = await load("relay/enrollment.ts");
+
+  const podKey = makeX25519Pair();
+  const deviceKeys = generateDeviceP256KeyPair();
+  const calls = [];
+  const binding = {
+    kind: "pod_binding_v1",
+    hushh_id: "hushh_1",
+    user_id: "uid_1",
+    environment: "dev",
+    pod_key_id: "pk_1",
+    pod_public_key: podKey.publicKeyB64,
+    url: "https://pod.example.hussh.ai",
+    subject_id: "tdv_mac_1",
+    subject_kind: "device",
+    subject_public_key: deviceKeys.publicKeySpkiB64,
+    platform: "macos",
+    role: "device",
+    scopes: ["puppy.inference"],
+    version: 2,
+    issued_at_ms: Date.now() - 1000,
+    expires_at_ms: Date.now() + 86_400_000,
+  };
+
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method ?? "GET" });
+    if (String(url).endsWith("/puppy-access")) {
+      return new Response(JSON.stringify({ enabled: true }), { status: 200 });
+    }
+    if (String(url).endsWith("/pod-binding") && init.method === "GET") {
+      return new Response(JSON.stringify({ detail: { code: "POD_BINDING_NOT_ISSUED" } }), { status: 404 });
+    }
+    if (String(url).endsWith("/pod-binding") && init.method === "POST") {
+      return new Response(
+        JSON.stringify({
+          binding,
+          signature: "hub-sig",
+          version: 2,
+          role: "device",
+          scopes: ["puppy.inference"],
+        }),
+        { status: 200 },
+      );
+    }
+    if (String(url).endsWith("/api/one/pod/session/challenge")) {
+      const signingPayload = canonicalJson({
+        challenge_id: "psc_123",
+        epoch: 4,
+        hushh_id: "hushh_1",
+        nonce: "nonce_abc",
+        pod_key_id: "pk_1",
+        purpose: "pod-session-admission",
+        subject_id: "tdv_mac_1",
+      });
+      return new Response(
+        JSON.stringify({
+          challengeId: "psc_123",
+          nonce: "nonce_abc",
+          epoch: 4,
+          podKeyId: "pk_1",
+          expiresAt: Date.now() + 60_000,
+          signingPayload,
+        }),
+        { status: 200 },
+      );
+    }
+    if (String(url).endsWith("/api/one/pod/session/admit")) {
+      const body = JSON.parse(String(init.body));
+      const pub = createPublicKey({
+        key: Buffer.from(deviceKeys.publicKeySpkiB64, "base64"),
+        format: "der",
+        type: "spki",
+      });
+      const expectedPayload = canonicalJson({
+        challenge_id: "psc_123",
+        epoch: 4,
+        hushh_id: "hushh_1",
+        nonce: "nonce_abc",
+        pod_key_id: "pk_1",
+        purpose: "pod-session-admission",
+        subject_id: "tdv_mac_1",
+      });
+      const verifier = createVerify("SHA256");
+      verifier.update(expectedPayload, "utf8");
+      verifier.end();
+      assert.equal(verifier.verify(pub, Buffer.from(body.proof, "base64")), true);
+      return new Response(
+        JSON.stringify({
+          session: "pst1.fresh.session",
+          sid: "sid_99",
+          role: "device",
+          scopes: ["puppy.inference"],
+          epoch: 4,
+          expiresAt: Date.now() + 12 * 3600_000,
+          version: 2,
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  const paired = await enrollAndPairDevice(
+    { hubOrigin: "https://one.example", fetchFn: fakeFetch },
+    {
+      idToken: "firebase-id-token",
+      vaultOwnerToken: "vault-owner-token",
+      deviceId: "tdv_mac_1",
+      platform: "macos",
+      existingKeyPair: deviceKeys,
+    },
+  );
+  assert.equal(paired.podUrl, "wss://pod.example.hussh.ai");
+  assert.equal(paired.sessionToken, "pst1.fresh.session");
+  assert.equal(paired.sessionId, "sid_99");
+  assert.equal(paired.epoch, 4);
+  assert.equal(paired.devicePrivateKeyPkcs8B64, deviceKeys.privateKeyPkcs8B64);
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${new URL(c.url).pathname}`),
+    [
+      "PUT /api/account/trusted-devices/tdv_mac_1/puppy-access",
+      "GET /api/account/trusted-devices/tdv_mac_1/pod-binding",
+      "POST /api/account/trusted-devices/tdv_mac_1/pod-binding",
+      "POST /api/one/pod/session/challenge",
+      "POST /api/one/pod/session/admit",
+    ],
+  );
+
+  await assert.rejects(
+    enrollAndPairDevice(
+      { hubOrigin: "https://one.example", fetchFn: fakeFetch },
+      { idToken: "id", deviceId: "tdv_lin_1", platform: "linux" },
+    ),
+    (err) => err instanceof RelayEnrollmentError && err.code === "PLATFORM_NOT_ENABLED_ON_HUB",
+  );
+});
+
+test("relay clears busy immediately, renews expired session without wiping pairing, enters standby on idle close, updates model catalog live, and backs off on transient 1008", async () => {
+  const { RelayClient } = await load("relay/relay-client.ts");
+  const env = await load("../../../lib/desktop/puppy-envelope.ts");
+  const podKey = makeX25519Pair();
+  const deviceKey = makeX25519Pair();
+  const mockPod = createInMemoryPod();
+
+  const pairing = {
+    podUrl: "wss://pod.example.hussh.ai",
+    podPublicKey: podKey.publicKeyB64,
+    podKeyId: "pk_test",
+    hushhId: "hushh_owner",
+    deviceId: "tdv_mac_2",
+    sessionId: "sid_1",
+    sessionToken: "pst1.old.token",
+    epoch: 1,
+    deviceKeySeedB64: deviceKey.publicKeyB64,
+    pairedAtMs: Date.now(),
+  };
+
+  async function accept(socket, sessionExpiresAt = Date.now() + 3600_000) {
+    const hello = await socket.nextJson();
+    const frameKey = env.deriveFrameKeyPodSide(podKey.privateKey, hello.deviceEphemeralPublicKey);
+    const envelope = new env.PuppyEnvelope(frameKey, {
+      hushhId: pairing.hushhId,
+      deviceId: pairing.deviceId,
+      sessionId: pairing.sessionId,
+      epoch: pairing.epoch,
+    });
+    socket.sendJson({
+      type: "relay.ready",
+      role: "device",
+      epoch: pairing.epoch,
+      podKeyId: pairing.podKeyId,
+      sessionExpiresAt,
+      sealed: true,
+      idleGraceSeconds: 60,
+    });
+    let inSeq = 1;
+    let outSeq = 0;
+    const readSealed = async () => {
+      const raw = await socket.nextJson();
+      const inner = envelope.open(raw, env.DIR_DEVICE_TO_POD, inSeq);
+      inSeq += 1;
+      return inner;
+    };
+    const sendSealed = (frame) => {
+      outSeq += 1;
+      socket.sendJson(envelope.seal(frame, env.DIR_POD_TO_DEVICE, outSeq));
+    };
+    const initialCatalog = await readSealed();
+    return { initialCatalog, readSealed, sendSealed };
+  }
+
+  let currentModel = "model-a";
+  let renewCount = 0;
+  let revokeCount = 0;
+  const states = [];
+  const pollCalls = [];
+  let wakeResolve;
+  const wakeGate = new Promise((r) => {
+    wakeResolve = r;
+  });
+
+  const engine = {
+    kind: "llama_server",
+    async *streamChat() {
+      yield { text: "Quick reply." };
+    },
+  };
+
+  let nextSock = mockPod.nextClient();
+  const client = new RelayClient({
+    pairing,
+    engine,
+    getModelId: () => currentModel,
+    onState: (s) => states.push(s),
+    onRevoked: () => {
+      revokeCount += 1;
+    },
+    renewSession: async (cur) => {
+      renewCount += 1;
+      return { ...cur, sessionToken: `pst1.renewed.${renewCount}` };
+    },
+    checkDeviceStatus: async (afterActivationId) => {
+      pollCalls.push(afterActivationId);
+      if (pollCalls.length === 1) {
+        return {
+          deviceId: pairing.deviceId,
+          status: "active",
+          puppyActivation: null,
+          puppyModelSelection: null,
+          serverTimeMs: Date.now(),
+        };
+      }
+      await wakeGate;
+      return {
+        deviceId: pairing.deviceId,
+        status: "active",
+        puppyActivation: { id: "act_2", expiresAt: Date.now() + 60_000 },
+        puppyModelSelection: null,
+        serverTimeMs: Date.now(),
+      };
+    },
+    heartbeatIntervalMs: 60_000,
+    reconnectBaseMs: 25,
+    createSocket: mockPod.createSocket,
+  });
+
+  client.start();
+  const s1 = await nextSock;
+  const ch1 = await accept(s1);
+  assert.equal(ch1.initialCatalog.defaultModel, "model-a");
+
+  // Bug 4: immediate ready heartbeat right after answer finishes (60s timer won't fire).
+  ch1.sendSealed({
+    type: "inference.request",
+    requestId: "r_quick",
+    deviceId: pairing.deviceId,
+    messages: [{ role: "user", text: "hi" }],
+  });
+  const f1 = await ch1.readSealed();
+  const f2 = await ch1.readSealed();
+  const f3 = await ch1.readSealed();
+  assert.deepEqual(
+    [f1.type, f2.type, f3.type, f3.status],
+    ["inference.delta", "inference.done", "relay.heartbeat", "ready"],
+  );
+
+  // Bug 6: live model switch pushes updated catalog frame without reconnecting.
+  currentModel = "model-b";
+  client.updateModelCatalog();
+  const updatedCatalog = await ch1.readSealed();
+  assert.equal(updatedCatalog.type, "model.catalog");
+  assert.equal(updatedCatalog.defaultModel, "model-b");
+
+  // Bug 3: "Puppy relay session ended" renews session and reconnects instead of revoking.
+  nextSock = mockPod.nextClient();
+  s1.close(1008, "Puppy relay session ended");
+  const s2 = await nextSock;
+  assert.equal(revokeCount, 0);
+  assert.equal(renewCount, 1);
+  assert.equal(s2.authorization, "Bearer pst1.renewed.1");
+  await accept(s2);
+
+  // Bug 5: clean idle close enters standby and does NOT tight-loop reconnect.
+  const socketsBeforeIdle = mockPod.clients.length;
+  nextSock = mockPod.nextClient();
+  s2.close(1000, "Puppy relay idle");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(states.includes("standby"), true);
+  assert.equal(mockPod.clients.length, socketsBeforeIdle);
+  wakeResolve();
+  const s3 = await nextSock;
+  await accept(s3);
+
+  // Bug 7: transient 1008 refusal recovers via backoff reconnect instead of stopping.
+  nextSock = mockPod.nextClient();
+  s3.close(1008, "Puppy relay unavailable");
+  const s4 = await nextSock;
+  assert.equal(revokeCount, 0);
+  await accept(s4);
+
+  // Bug 3: admission refused while Hub reports active renews instead of wiping pairing.
+  nextSock = mockPod.nextClient();
+  s4.close(1008, "Puppy relay admission refused");
+  const s5 = await nextSock;
+  assert.equal(revokeCount, 0);
+  assert.equal(renewCount, 2);
+  assert.equal(s5.authorization, "Bearer pst1.renewed.2");
+
+  client.stop();
+});
+
+test("relay enters proactive renewal before sessionExpiresAt", async () => {
+  const { RelayClient } = await load("relay/relay-client.ts");
+  const env = await load("../../../lib/desktop/puppy-envelope.ts");
+  const podKey = makeX25519Pair();
+  const deviceKey = makeX25519Pair();
+  const mockPod = createInMemoryPod();
+
+  const pairing = {
+    podUrl: "wss://pod.example.hussh.ai",
+    podPublicKey: podKey.publicKeyB64,
+    podKeyId: "pk_test",
+    hushhId: "hushh_owner",
+    deviceId: "tdv_mac_3",
+    sessionId: "sid_1",
+    sessionToken: "pst1.initial",
+    epoch: 1,
+    deviceKeySeedB64: deviceKey.publicKeyB64,
+    pairedAtMs: Date.now(),
+  };
+
+  let renewed = 0;
+  let nextSock = mockPod.nextClient();
+  const client = new RelayClient({
+    pairing,
+    engine: { kind: "llama_server", async *streamChat() {} },
+    getModelId: () => "model-a",
+    onState: () => {},
+    onRevoked: () => {
+      throw new Error("Should not revoke");
+    },
+    renewSession: async (cur) => {
+      renewed += 1;
+      return { ...cur, sessionToken: "pst1.proactive" };
+    },
+    heartbeatIntervalMs: 60_000,
+    createSocket: mockPod.createSocket,
+  });
+
+  client.start();
+  const s1 = await nextSock;
+  const hello = await s1.nextJson();
+  assert.equal(hello.type, "relay.hello");
+  const frameKey = env.deriveFrameKeyPodSide(podKey.privateKey, hello.deviceEphemeralPublicKey);
+  assert.ok(frameKey.length === 32);
+
+  nextSock = mockPod.nextClient();
+  s1.sendJson({
+    type: "relay.ready",
+    role: "device",
+    epoch: 1,
+    podKeyId: pairing.podKeyId,
+    sessionExpiresAt: Date.now() + 200,
+    sealed: true,
+    idleGraceSeconds: null,
+  });
+
+  const s2 = await nextSock;
+  assert.equal(renewed, 1);
+  assert.equal(s2.authorization, "Bearer pst1.proactive");
+  client.stop();
 });

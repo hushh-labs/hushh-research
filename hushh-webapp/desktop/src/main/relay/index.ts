@@ -1,10 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import { app, safeStorage } from "electron";
+import { app, net, safeStorage } from "electron";
 
 import type { LocalModelsStatus } from "../../../../lib/desktop/models";
-import type { RelayPairInput, RelayStatus, RelayTrayAvailability } from "../../../../lib/desktop/relay";
+import type {
+  RelayEnrollInput,
+  RelayPairInput,
+  RelayStatus,
+  RelayTrayAvailability,
+} from "../../../../lib/desktop/relay";
+import type { Account } from "../account/account";
 import type { Desktop } from "../desktop";
 import type { LocalModels } from "../models/local-models";
 import type { ModelHost } from "../models/model-host";
@@ -15,6 +21,7 @@ import { applyOpenAtLogin, RelaySettingsStore } from "./settings";
 
 export interface AddRelayOptions {
   desktop: Desktop;
+  account: Account;
   models: LocalModels;
   modelHost: ModelHost;
   vault: { unlocked: boolean };
@@ -23,7 +30,7 @@ export interface AddRelayOptions {
 }
 
 export function addRelay(options: AddRelayOptions): RelayController {
-  const { desktop, models, modelHost, vault } = options;
+  const { desktop, account, models, modelHost, vault } = options;
   const userDataDir = app.getPath("userData");
   let cachedModels: LocalModelsStatus | null = null;
 
@@ -37,6 +44,9 @@ export function addRelay(options: AddRelayOptions): RelayController {
     settings,
     pairing,
     engine: modelHost.engineFor("relay"),
+    hubOrigin: ONE_SITE,
+    fetchFn: net.fetch as typeof fetch,
+    platform: process.platform,
     getModelsStatus: async () => {
       cachedModels = await models.look();
       return cachedModels;
@@ -49,6 +59,7 @@ export function addRelay(options: AddRelayOptions): RelayController {
       applyOpenAtLogin(enabled, {
         platform: process.platform,
         executablePath: app.getPath("exe"),
+        env: process.env,
         setLoginItemSettings: (value) => app.setLoginItemSettings(value),
       }),
     getTrayAvailability: options.getTrayAvailability,
@@ -56,6 +67,10 @@ export function addRelay(options: AddRelayOptions): RelayController {
       desktop.tell("relay:status", status);
       options.onStatus?.(status);
     },
+  });
+
+  account.onChange((userId) => {
+    if (!userId) controller.setAuthToken(null);
   });
 
   modelHost.setKeepAlive(() => controller.keepsModelAlive);
@@ -73,6 +88,18 @@ export function addRelay(options: AddRelayOptions): RelayController {
   desktop.answer("relay:set-enabled", (enabled) => controller.setEnabled(enabled === true));
   desktop.answer("relay:set-open-at-login", (enabled) => controller.setOpenAtLogin(enabled === true));
   desktop.answer("relay:mark-open-at-login-offered", () => controller.markOpenAtLoginOffered());
+  desktop.answer("relay:set-auth-token", async (token) => {
+    controller.setAuthToken(typeof token === "string" ? token : null);
+  });
+  desktop.answer("relay:enroll", (input) => {
+    if (!input || typeof input !== "object") throw new Error("ARGUMENT_INVALID");
+    const rec = input as Record<string, unknown>;
+    if (typeof rec.idToken !== "string" || typeof rec.deviceId !== "string") {
+      throw new Error("ARGUMENT_INVALID");
+    }
+    return controller.enroll(rec as unknown as RelayEnrollInput);
+  });
+  desktop.answer("relay:reconnect", () => controller.reconnect());
   desktop.answer("relay:pair", (input) => {
     if (!input || typeof input !== "object") throw new Error("ARGUMENT_INVALID");
     return controller.pair(input as RelayPairInput);
@@ -84,5 +111,9 @@ export function addRelay(options: AddRelayOptions): RelayController {
   return controller;
 }
 
-export { shouldHideOnClose, detectTrayAvailability } from "./settings";
+export {
+  shouldHideOnClose,
+  detectTrayAvailability,
+  probeLinuxStatusNotifierWatcher,
+} from "./settings";
 export type { RelayController } from "./relay-controller";

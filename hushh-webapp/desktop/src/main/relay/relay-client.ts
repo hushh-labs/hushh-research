@@ -21,6 +21,7 @@ import {
   type RelayConnectionState,
 } from "../../../../lib/desktop/relay";
 import type { StoredRelayPairing } from "./pairing";
+import { DeviceRevokedError, type TrustedDeviceStatusResult } from "./enrollment";
 import { WsClient, type WsClientHandlers, type WsClientOptions } from "./ws-client";
 
 export interface RelaySocket {
@@ -31,13 +32,18 @@ export interface RelaySocket {
 
 export type RelaySocketFactory = (options: WsClientOptions, handlers: WsClientHandlers) => RelaySocket;
 
-const HANDSHAKE_TIMEOUT_MS = 10_000;
+const HANDSHAKE_TIMEOUT_MS = 30_000;
 const CONTEXT_TOKENS = 32_768;
 const MAX_REQUEST_ID_LENGTH = 128;
 const BASE_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
+const SESSION_RENEW_SKEW_MS = 5 * 60_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
-const REVOKED_CLOSE_RE = /revoked|session ended|admission refused|binding refused/i;
+const SESSION_ENDED_CLOSE_RE = /session ended/i;
+const REVOKED_CLOSE_RE = /revoked|admission refused|binding refused/i;
+const IDLE_CLOSE_RE = /idle/i;
+const AUTH_REFUSED_CLOSE_RE = /^HTTP (401|403)$/;
 
 export interface RelayClientOptions {
   pairing: StoredRelayPairing;
@@ -45,8 +51,12 @@ export interface RelayClientOptions {
   getModelId(): string | null;
   onState(state: RelayConnectionState, error?: string | null): void;
   onRevoked(reason: string): void;
+  onPairingUpdated?(pairing: StoredRelayPairing): void;
+  renewSession?(current: StoredRelayPairing): Promise<StoredRelayPairing>;
+  checkDeviceStatus?(afterActivationId?: string | null, signal?: AbortSignal): Promise<TrustedDeviceStatusResult>;
   /** Default 60 s; strictly capped below 120 s to beat the pod's 180 s reaper. */
   heartbeatIntervalMs?: number;
+  handshakeTimeoutMs?: number;
   firstOutputTimeoutMs?: number;
   totalTimeoutMs?: number;
   reconnectBaseMs?: number;
@@ -184,30 +194,41 @@ function translateRequest(frame: Record<string, unknown>, modelId: string | null
  * and stops permanently if the pod revokes the device.
  */
 export class RelayClient {
+  private pairing: StoredRelayPairing;
   private ws: RelaySocket | null = null;
   private envelope: PuppyEnvelope | null = null;
   private ready = false;
   private stopped = false;
   private revoked = false;
+  private standby = false;
+  private renewing = false;
+  private pendingRenewAfterTurn = false;
   private outboundSeq = 0;
   private inboundExpected = 1;
+  private lastAdvertisedModelId: string | null = null;
+  private lastActivationId = "";
   private active: ActiveInference | null = null;
   private handshakeTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private sessionRenewTimer: NodeJS.Timeout | null = null;
+  private standbyAbort: AbortController | null = null;
   private reconnectAttempt = 0;
   private ephemeral: ReturnType<typeof ephemeralX25519> | null = null;
   private readonly heartbeatIntervalMs: number;
+  private readonly handshakeTimeoutMs: number;
   private readonly firstOutputTimeoutMs: number;
   private readonly totalTimeoutMs: number;
   private readonly reconnectBaseMs: number;
 
   constructor(private readonly options: RelayClientOptions) {
+    this.pairing = options.pairing;
     const requestedHeartbeat = options.heartbeatIntervalMs ?? RELAY_HEARTBEAT_INTERVAL_MS;
     this.heartbeatIntervalMs = Math.min(
       Math.max(50, requestedHeartbeat),
       RELAY_MAX_HEARTBEAT_INTERVAL_MS - 1,
     );
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS;
     this.firstOutputTimeoutMs = options.firstOutputTimeoutMs ?? RELAY_FIRST_OUTPUT_TIMEOUT_MS;
     this.totalTimeoutMs = options.totalTimeoutMs ?? RELAY_TOTAL_TIMEOUT_MS;
     this.reconnectBaseMs = options.reconnectBaseMs ?? BASE_RECONNECT_MS;
@@ -215,11 +236,43 @@ export class RelayClient {
 
   start(): void {
     if (this.stopped || this.revoked || this.ws) return;
+    this.standby = false;
     this.dial();
+  }
+
+  wake(): void {
+    if (this.stopped || this.revoked) return;
+    this.cancelStandby();
+    this.reconnectAttempt = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (!this.ws) {
+      this.dial();
+    }
+  }
+
+  updateModelCatalog(): void {
+    const modelId = this.options.getModelId() ?? null;
+    if (this.stopped || this.revoked) return;
+    if (this.standby) {
+      if (modelId !== this.lastAdvertisedModelId) {
+        this.wake();
+      }
+      return;
+    }
+    const ws = this.ws;
+    if (!ws || !this.ready || !ws.isOpen) return;
+    if (modelId === this.lastAdvertisedModelId) return;
+    this.lastAdvertisedModelId = modelId;
+    this.sendSealed(ws, buildModelCatalogFrame(modelId));
   }
 
   stop(): void {
     this.stopped = true;
+    this.standby = false;
+    this.cancelStandby();
     this.clearTimers();
     this.cancelActive();
     const ws = this.ws;
@@ -230,7 +283,7 @@ export class RelayClient {
   }
 
   private dial(): void {
-    if (this.stopped || this.revoked) return;
+    if (this.stopped || this.revoked || this.standby) return;
     this.options.onState("connecting", null);
     this.ready = false;
     this.envelope = null;
@@ -238,7 +291,7 @@ export class RelayClient {
     this.inboundExpected = 1;
     this.ephemeral = ephemeralX25519();
 
-    const { pairing } = this.options;
+    const { pairing } = this;
     const wsUrl = `${pairing.podUrl}/api/one/puppy/relay`;
     let socketError: string | null = null;
 
@@ -248,6 +301,7 @@ export class RelayClient {
         url: wsUrl,
         headers: { Authorization: `Bearer ${pairing.sessionToken}` },
         maxFrameBytes: RELAY_MAX_FRAME_BYTES,
+        connectTimeoutMs: this.handshakeTimeoutMs,
       },
       {
         onOpen: () => {
@@ -258,7 +312,7 @@ export class RelayClient {
               socketError = "Relay handshake timed out.";
               ws.close(1008, "handshake timeout");
             }
-          }, HANDSHAKE_TIMEOUT_MS);
+          }, this.handshakeTimeoutMs);
         },
         onMessage: (text) => {
           if (this.ws !== ws) return;
@@ -274,18 +328,25 @@ export class RelayClient {
           this.envelope = null;
           this.clearConnectionTimers();
           this.cancelActive();
-          if (this.stopped) return;
+          if (this.stopped || this.revoked) return;
+
+          if (code === 1000 && IDLE_CLOSE_RE.test(reason)) {
+            this.enterStandby();
+            return;
+          }
+
+          if (SESSION_ENDED_CLOSE_RE.test(reason) || (code === 1008 && AUTH_REFUSED_CLOSE_RE.test(reason))) {
+            this.options.onState("offline", "Renewing private agent session.");
+            void this.renewAndReconnect(reason || socketError || "Session ended.");
+            return;
+          }
+
           if (code === 1008 && REVOKED_CLOSE_RE.test(reason)) {
-            this.revoked = true;
-            this.options.onState("revoked", reason || "Device pairing was revoked.");
-            this.options.onRevoked(reason || "Device pairing was revoked.");
+            void this.handlePossibleRevocation(reason || socketError || "Device pairing was refused.");
             return;
           }
-          if (code === 1008) {
-            this.stopped = true;
-            this.options.onState("error", reason || socketError || "Relay refused connection.");
-            return;
-          }
+
+          // Transient server refusals (including cold-start 1008) back off instead of stopping forever.
           this.options.onState("offline", socketError || reason || "Disconnected from private agent.");
           this.scheduleReconnect();
         },
@@ -295,7 +356,7 @@ export class RelayClient {
   }
 
   private sendHello(ws: RelaySocket): void {
-    const { pairing } = this.options;
+    const { pairing } = this;
     const modelId = this.options.getModelId() ?? "";
     ws.sendText(
       JSON.stringify({
@@ -366,7 +427,7 @@ export class RelayClient {
       ws.close(1008, "invalid ready frame");
       return;
     }
-    const { pairing } = this.options;
+    const { pairing } = this;
     try {
       const key = deriveFrameKeyDeviceSide(this.ephemeral!.privateKey, pairing.podPublicKey);
       this.envelope = new PuppyEnvelope(key, {
@@ -380,8 +441,18 @@ export class RelayClient {
       return;
     }
     this.ready = true;
+    this.standby = false;
     this.reconnectAttempt = 0;
-    this.sendSealed(ws, buildModelCatalogFrame(this.options.getModelId()));
+    const modelId = this.options.getModelId() ?? null;
+    this.lastAdvertisedModelId = modelId;
+    this.sendSealed(ws, buildModelCatalogFrame(modelId));
+    const expiresAt =
+      typeof frame.sessionExpiresAt === "number" && Number.isFinite(frame.sessionExpiresAt)
+        ? frame.sessionExpiresAt
+        : pairing.sessionExpiresAtMs;
+    if (expiresAt) {
+      this.scheduleSessionRenewal(expiresAt);
+    }
     this.heartbeatTimer = setInterval(() => {
       if (this.ws === ws && this.ready && ws.isOpen) {
         this.sendSealed(ws, {
@@ -400,6 +471,10 @@ export class RelayClient {
       const requestId = typeof inner.requestId === "string" ? inner.requestId : "";
       if (requestId && this.active?.requestId === requestId) {
         this.cancelActive();
+        if (this.ready && this.ws === ws && ws.isOpen && !this.stopped && !this.revoked) {
+          this.sendSealed(ws, { type: "relay.heartbeat", status: "ready" });
+          this.options.onState("connected", null);
+        }
       }
       return;
     }
@@ -413,7 +488,7 @@ export class RelayClient {
     if (
       !requestId ||
       requestId.length > MAX_REQUEST_ID_LENGTH ||
-      inner.deviceId !== this.options.pairing.deviceId
+      inner.deviceId !== this.pairing.deviceId
     ) {
       ws.close(1008, "request binding mismatch");
       return;
@@ -536,7 +611,15 @@ export class RelayClient {
       if (this.active === active) {
         this.active = null;
         if (this.ready && this.ws === ws && !this.stopped && !this.revoked) {
-          this.options.onState("connected", null);
+          if (ws.isOpen) {
+            this.sendSealed(ws, { type: "relay.heartbeat", status: "ready" });
+          }
+          if (this.pendingRenewAfterTurn) {
+            this.pendingRenewAfterTurn = false;
+            void this.proactiveRenew();
+          } else {
+            this.options.onState("connected", null);
+          }
         }
       }
     }
@@ -559,6 +642,200 @@ export class RelayClient {
     current.controller.abort(new Error("CANCELLED"));
   }
 
+  private scheduleSessionRenewal(expiresAtMs: number): void {
+    if (this.sessionRenewTimer) {
+      clearTimeout(this.sessionRenewTimer);
+      this.sessionRenewTimer = null;
+    }
+    if (!this.options.renewSession) return;
+    const remainingMs = expiresAtMs - Date.now();
+    if (remainingMs <= 0) {
+      this.sessionRenewTimer = setTimeout(() => {
+        this.sessionRenewTimer = null;
+        void this.proactiveRenew();
+      }, 0);
+      this.sessionRenewTimer.unref?.();
+      return;
+    }
+    const leadMs = Math.min(SESSION_RENEW_SKEW_MS, Math.floor(remainingMs * 0.2));
+    const delayMs = Math.min(Math.max(100, remainingMs - leadMs), MAX_TIMEOUT_MS);
+    this.sessionRenewTimer = setTimeout(() => {
+      this.sessionRenewTimer = null;
+      void this.proactiveRenew();
+    }, delayMs);
+    this.sessionRenewTimer.unref?.();
+  }
+
+  private async proactiveRenew(): Promise<void> {
+    if (this.stopped || this.revoked || this.renewing || !this.options.renewSession) return;
+    if (this.active) {
+      this.pendingRenewAfterTurn = true;
+      return;
+    }
+    this.renewing = true;
+    try {
+      const updated = await this.options.renewSession(this.pairing);
+      if (this.stopped || this.revoked) return;
+      this.pairing = updated;
+      this.options.onPairingUpdated?.(updated);
+      // Re-dial cleanly with the renewed session token so the pod link stays valid.
+      const prev = this.ws;
+      this.ws = null;
+      this.ready = false;
+      this.envelope = null;
+      this.clearConnectionTimers();
+      prev?.close(1000, "session renewed");
+      if (!this.standby) {
+        this.dial();
+      }
+    } catch (error) {
+      if (this.stopped || this.revoked) return;
+      if (error instanceof DeviceRevokedError) {
+        await this.handlePossibleRevocation(error.message);
+      } else {
+        // Keep the existing session and retry later instead of wiping pairing.
+        this.scheduleReconnect();
+      }
+    } finally {
+      this.renewing = false;
+    }
+  }
+
+  private async renewAndReconnect(fallbackReason: string): Promise<void> {
+    if (this.stopped || this.revoked || this.renewing) return;
+    if (!this.options.renewSession) {
+      this.options.onState("offline", fallbackReason);
+      this.scheduleReconnect();
+      return;
+    }
+    this.renewing = true;
+    try {
+      const updated = await this.options.renewSession(this.pairing);
+      if (this.stopped || this.revoked) return;
+      this.pairing = updated;
+      this.options.onPairingUpdated?.(updated);
+      this.reconnectAttempt = 0;
+      this.dial();
+    } catch (error) {
+      if (this.stopped || this.revoked) return;
+      if (error instanceof DeviceRevokedError) {
+        await this.handlePossibleRevocation(error.message);
+      } else {
+        this.options.onState("offline", fallbackReason);
+        this.scheduleReconnect();
+      }
+    } finally {
+      this.renewing = false;
+    }
+  }
+
+  private async handlePossibleRevocation(reason: string): Promise<void> {
+    if (this.stopped || this.revoked) return;
+    if (this.options.checkDeviceStatus) {
+      try {
+        const status = await this.options.checkDeviceStatus(null);
+        if (this.stopped || this.revoked) return;
+        if (status.status !== "active") {
+          this.confirmRevoked(reason);
+          return;
+        }
+        // Hub says the device is still active; renew/reconnect instead of wiping pairing.
+        void this.renewAndReconnect(reason);
+        return;
+      } catch {
+        // Failed lookup is never proof of revocation; retry with backoff.
+        this.options.onState("offline", reason);
+        this.scheduleReconnect();
+        return;
+      }
+    }
+    if (/revoked/i.test(reason)) {
+      this.confirmRevoked(reason);
+      return;
+    }
+    this.options.onState("offline", reason);
+    this.scheduleReconnect();
+  }
+
+  private confirmRevoked(reason: string): void {
+    if (this.revoked) return;
+    this.revoked = true;
+    this.standby = false;
+    this.cancelStandby();
+    this.clearTimers();
+    this.options.onState("revoked", reason || "Device pairing was revoked.");
+    this.options.onRevoked(reason || "Device pairing was revoked.");
+  }
+
+  private enterStandby(): void {
+    if (this.stopped || this.revoked) return;
+    this.standby = true;
+    this.clearTimers();
+    this.options.onState("standby", null);
+    if (!this.options.checkDeviceStatus) return;
+    this.cancelStandby();
+    const controller = new AbortController();
+    this.standbyAbort = controller;
+    void this.runStandbyPoll(controller);
+  }
+
+  private async runStandbyPoll(controller: AbortController): Promise<void> {
+    let errorAttempt = 0;
+    while (!this.stopped && !this.revoked && this.standby && !controller.signal.aborted) {
+      try {
+        const status = await this.options.checkDeviceStatus!(
+          this.lastActivationId,
+          controller.signal,
+        );
+        if (this.stopped || this.revoked || !this.standby || controller.signal.aborted) return;
+        errorAttempt = 0;
+        if (status.status !== "active") {
+          this.confirmRevoked("Device pairing was revoked.");
+          return;
+        }
+        const hint = status.puppyActivation;
+        if (hint && hint.id && hint.id !== this.lastActivationId) {
+          this.lastActivationId = hint.id;
+          this.standby = false;
+          this.standbyAbort = null;
+          this.reconnectAttempt = 0;
+          this.dial();
+          return;
+        }
+        if (status.puppyModelSelection) {
+          this.standby = false;
+          this.standbyAbort = null;
+          this.reconnectAttempt = 0;
+          this.dial();
+          return;
+        }
+      } catch {
+        if (this.stopped || this.revoked || !this.standby || controller.signal.aborted) return;
+        const exp = Math.min(errorAttempt, 5);
+        const delay = Math.min(this.reconnectBaseMs * 2 ** exp, MAX_RECONNECT_MS);
+        errorAttempt += 1;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, delay);
+          timer.unref?.();
+          controller.signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      }
+    }
+  }
+
+  private cancelStandby(): void {
+    const current = this.standbyAbort;
+    this.standbyAbort = null;
+    current?.abort();
+  }
+
   private clearConnectionTimers(): void {
     if (this.handshakeTimer) {
       clearTimeout(this.handshakeTimer);
@@ -567,6 +844,10 @@ export class RelayClient {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.sessionRenewTimer) {
+      clearTimeout(this.sessionRenewTimer);
+      this.sessionRenewTimer = null;
     }
   }
 
@@ -579,7 +860,7 @@ export class RelayClient {
   }
 
   private scheduleReconnect(): void {
-    if (this.stopped || this.revoked || this.reconnectTimer) return;
+    if (this.stopped || this.revoked || this.standby || this.reconnectTimer) return;
     const exp = Math.min(this.reconnectAttempt, 5);
     const delay = Math.min(this.reconnectBaseMs * 2 ** exp, MAX_RECONNECT_MS);
     this.reconnectAttempt += 1;

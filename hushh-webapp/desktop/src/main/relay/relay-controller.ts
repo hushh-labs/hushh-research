@@ -5,12 +5,21 @@ import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inferen
 import type { LocalModelsStatus } from "../../../../lib/desktop/models";
 import type {
   RelayConnectionState,
+  RelayEnrollInput,
   RelayPairInput,
   RelayStatus,
   RelayTrayAvailability,
 } from "../../../../lib/desktop/relay";
 import { evaluateRelayEligibility } from "./eligibility";
-import type { RelayPairingStore } from "./pairing";
+import {
+  deleteTrustedDevice,
+  enrollAndPairDevice,
+  fetchTrustedDeviceStatus,
+  renewOrReAdmitSession,
+  type EnrollmentDeps,
+  type TrustedDeviceStatusResult,
+} from "./enrollment";
+import type { RelayPairingStore, StoredRelayPairing } from "./pairing";
 import { RelayClient } from "./relay-client";
 import type { RelaySettingsStore } from "./settings";
 
@@ -26,7 +35,11 @@ export interface RelayControllerOptions {
   applyOpenAtLogin(enabled: boolean): void;
   getTrayAvailability(): RelayTrayAvailability;
   onStatus(status: RelayStatus): void;
+  hubOrigin?: string;
+  fetchFn?: typeof fetch;
+  platform?: NodeJS.Platform;
   heartbeatIntervalMs?: number;
+  handshakeTimeoutMs?: number;
   firstOutputTimeoutMs?: number;
   totalTimeoutMs?: number;
 }
@@ -40,6 +53,8 @@ export class RelayController {
   private connectionState: RelayConnectionState = "disabled";
   private lastError: string | null = null;
   private modelsStatus: LocalModelsStatus | null;
+  /** Held strictly in memory; never persisted to disk. */
+  private authToken: string | null = null;
 
   constructor(private readonly options: RelayControllerOptions) {
     this.modelsStatus = options.getCachedModelsStatus();
@@ -92,9 +107,59 @@ export class RelayController {
         this.lastError = eligibility.reason;
       } else if (eligibility.eligible && !this.client && this.options.pairing.load()) {
         this.connectClient();
+      } else if (eligibility.eligible && this.client) {
+        this.client.updateModelCatalog();
       }
     }
     this.emit();
+  }
+
+  setAuthToken(token: string | null): void {
+    this.authToken = typeof token === "string" && token.trim() ? token.trim() : null;
+  }
+
+  async enroll(input: RelayEnrollInput): Promise<RelayStatus> {
+    this.options.pairing.assertSecureKeyring();
+    const deps = this.enrollmentDeps();
+    if (!deps) {
+      throw new Error("Hub origin is not configured for phone relay pairing.");
+    }
+    this.setAuthToken(input.idToken);
+    const existing = this.options.pairing.load();
+    const existingKeyPair =
+      existing?.devicePrivateKeyPkcs8B64 && existing.devicePublicKeySpkiB64
+        ? {
+            privateKeyPkcs8B64: existing.devicePrivateKeyPkcs8B64,
+            publicKeySpkiB64: existing.devicePublicKeySpkiB64,
+          }
+        : undefined;
+    const nodePlatform = input.platform ?? this.options.platform ?? process.platform;
+    const platform =
+      nodePlatform === "darwin" || nodePlatform === "macos"
+        ? "macos"
+        : nodePlatform === "win32" || nodePlatform === "windows"
+          ? "windows"
+          : "linux";
+    const pairInput = await enrollAndPairDevice(deps, {
+      idToken: input.idToken,
+      deviceId: input.deviceId,
+      vaultOwnerToken: input.vaultOwnerToken,
+      platform,
+      existingKeyPair,
+    });
+    this.options.settings.update({ enabled: true });
+    return this.pair(pairInput);
+  }
+
+  async reconnect(): Promise<RelayStatus> {
+    if (!this.enabled) return this.status();
+    if (this.client) {
+      this.client.wake();
+      return this.status();
+    }
+    this.modelsStatus = await this.options.getModelsStatus().catch(() => this.modelsStatus);
+    this.connectIfReady();
+    return this.emit();
   }
 
   async start(): Promise<void> {
@@ -147,6 +212,11 @@ export class RelayController {
 
   async unpair(): Promise<RelayStatus> {
     this.disconnectClient();
+    const existing = this.options.pairing.load();
+    const deps = this.enrollmentDeps();
+    if (existing && deps && this.authToken) {
+      await deleteTrustedDevice(deps, { deviceId: existing.deviceId, idToken: this.authToken });
+    }
     this.options.pairing.clear();
     this.lastError = null;
     this.connectionState = this.enabled ? "unpaired" : "disabled";
@@ -197,17 +267,51 @@ export class RelayController {
     this.connectClient();
   }
 
+  private enrollmentDeps(): EnrollmentDeps | null {
+    if (!this.options.hubOrigin) return null;
+    return {
+      hubOrigin: this.options.hubOrigin,
+      fetchFn: this.options.fetchFn,
+    };
+  }
+
   private connectClient(): void {
     if (this.client) return;
     const pairing = this.options.pairing.load();
     if (!pairing) return;
+    const deps = this.enrollmentDeps();
     const client = new RelayClient({
       pairing,
       engine: this.options.engine,
       getModelId: () => this.modelsStatus?.selectedId ?? null,
       heartbeatIntervalMs: this.options.heartbeatIntervalMs,
+      handshakeTimeoutMs: this.options.handshakeTimeoutMs,
       firstOutputTimeoutMs: this.options.firstOutputTimeoutMs,
       totalTimeoutMs: this.options.totalTimeoutMs,
+      onPairingUpdated: (updated) => {
+        if (this.client !== client) return;
+        this.options.pairing.save(updated);
+      },
+      renewSession: deps
+        ? async (current: StoredRelayPairing) => {
+            const updated = await renewOrReAdmitSession(deps, current, this.authToken);
+            this.options.pairing.save(updated);
+            return this.options.pairing.load() ?? { ...current, ...updated };
+          }
+        : undefined,
+      checkDeviceStatus: deps
+        ? async (afterActivationId?: string | null, signal?: AbortSignal): Promise<TrustedDeviceStatusResult> => {
+            if (!this.authToken) {
+              throw new Error("No active sign-in token.");
+            }
+            return fetchTrustedDeviceStatus(deps, {
+              deviceId: pairing.deviceId,
+              idToken: this.authToken,
+              afterActivationId,
+              signal,
+            });
+          }
+        : undefined,
       onState: (state, error) => {
         if (this.client !== client) return;
         this.connectionState = state;

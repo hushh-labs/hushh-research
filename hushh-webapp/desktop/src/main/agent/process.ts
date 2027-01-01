@@ -78,7 +78,7 @@ class RemoteEngine implements LocalInferenceEngine {
     stream?.fail(deserializeEngineError(message.engineError.error));
   }
 
-  private rpc<Result>(method: Exclude<ModelRpcMethod, "model:stop">, args: unknown[]) {
+  private rpc<Result>(method: Exclude<ModelRpcMethod, "model:stop" | "model:reset">, args: unknown[]) {
     const id = (this.lastId += 1);
     return new Promise<Result>((resolve, reject) => {
       this.waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });

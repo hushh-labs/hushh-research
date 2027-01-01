@@ -160,7 +160,27 @@ export class RelayPairingStore {
       sessionToken: requireText(input.sessionToken, "sessionToken", MAX_TOKEN_LEN),
       epoch,
       deviceKeySeedB64: existing?.deviceKeySeedB64 || generateDeviceKeySeedB64(),
-      pairedAtMs: Date.now(),
+      sessionExpiresAtMs:
+        typeof input.sessionExpiresAtMs === "number" && Number.isFinite(input.sessionExpiresAtMs)
+          ? input.sessionExpiresAtMs
+          : existing?.sessionExpiresAtMs,
+      bindingExpiresAtMs:
+        typeof input.bindingExpiresAtMs === "number" && Number.isFinite(input.bindingExpiresAtMs)
+          ? input.bindingExpiresAtMs
+          : existing?.bindingExpiresAtMs,
+      bindingVersion:
+        typeof input.bindingVersion === "number" && Number.isSafeInteger(input.bindingVersion)
+          ? input.bindingVersion
+          : existing?.bindingVersion,
+      devicePrivateKeyPkcs8B64:
+        typeof input.devicePrivateKeyPkcs8B64 === "string" && input.devicePrivateKeyPkcs8B64.trim()
+          ? input.devicePrivateKeyPkcs8B64.trim()
+          : existing?.devicePrivateKeyPkcs8B64,
+      devicePublicKeySpkiB64:
+        typeof input.devicePublicKeySpkiB64 === "string" && input.devicePublicKeySpkiB64.trim()
+          ? input.devicePublicKeySpkiB64.trim()
+          : existing?.devicePublicKeySpkiB64,
+      pairedAtMs: existing?.deviceId === input.deviceId ? existing.pairedAtMs : Date.now(),
     };
     const encrypted = this.vault.encryptString(JSON.stringify(stored));
     mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });

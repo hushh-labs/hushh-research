@@ -186,3 +186,89 @@ test("serialized engine errors keep their LocalInferenceError code", async () =>
   assert.equal(restored.code, "out_of_memory");
   assert.equal(restored.message, "not enough VRAM");
 });
+
+test("vault lock resets local-chat KV context when relay keeps model alive", async () => {
+  const { ModelHost } = await load("models/model-host.ts");
+  let proc;
+  const host = new ModelHost({
+    fork: () => {
+      proc = makeFakeProcess((p, msg) => {
+        if ("id" in msg && (msg.method === "model:reset" || msg.method === "model:stop")) {
+          p.emit("message", { id: msg.id, value: undefined });
+        }
+      });
+      return proc;
+    },
+    keepAlive: () => true,
+  });
+
+  // Agent runs a stream, then finishes before vault lock.
+  const agentTurn = (async () => {
+    for await (const _chunk of host.engineFor("agent").streamChat({
+      messages: [{ role: "user", content: "private local text" }],
+    })) {
+      // ignore
+    }
+  })();
+  await new Promise((r) => setImmediate(r));
+  const agentStreamId = proc.sent[0].streamId;
+  proc.emit("message", { streamId: agentStreamId, chunk: { text: "secret" } });
+  proc.emit("message", { streamId: agentStreamId, done: true });
+  await agentTurn;
+
+  await host.releaseForVaultLock();
+  assert.equal(proc.sent.filter((m) => "method" in m && m.method === "model:reset").length, 1);
+  assert.equal(proc.isKilled(), false);
+  assert.equal(host.isRunning, true);
+
+  // Locking again without new agent activity does not reset unnecessarily.
+  await host.releaseForVaultLock();
+  assert.equal(proc.sent.filter((m) => "method" in m && m.method === "model:reset").length, 1);
+
+  await host.shutdown();
+});
+
+test("vault lock defers KV context reset until an in-flight relay stream finishes", async () => {
+  const { ModelHost } = await load("models/model-host.ts");
+  let proc;
+  const host = new ModelHost({
+    fork: () => {
+      proc = makeFakeProcess((p, msg) => {
+        if ("id" in msg && (msg.method === "model:reset" || msg.method === "model:stop")) {
+          p.emit("message", { id: msg.id, value: undefined });
+        }
+      });
+      return proc;
+    },
+    keepAlive: () => true,
+  });
+
+  const agentTurn = (async () => {
+    for await (const _chunk of host.engineFor("agent").streamChat({
+      messages: [{ role: "user", content: "local secret" }],
+    })) {
+      // ignore
+    }
+  })();
+  const relayTurn = (async () => {
+    for await (const _chunk of host.engineFor("relay").streamChat({
+      messages: [{ role: "user", content: "phone question" }],
+    })) {
+      // ignore
+    }
+  })();
+  await new Promise((r) => setImmediate(r));
+  const relayStreamId = proc.sent[1].streamId;
+
+  await host.releaseForVaultLock();
+  await assert.rejects(agentTurn, { code: "engine_stopped", message: "CANCELLED" });
+  assert.equal(proc.sent.filter((m) => "method" in m && m.method === "model:reset").length, 0);
+
+  proc.emit("message", { streamId: relayStreamId, chunk: { text: "answer" } });
+  proc.emit("message", { streamId: relayStreamId, done: true });
+  await relayTurn;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(proc.sent.filter((m) => "method" in m && m.method === "model:reset").length, 1);
+
+  await host.shutdown();
+});
