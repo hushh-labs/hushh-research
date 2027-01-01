@@ -669,6 +669,7 @@ import {
   attachPodChatLiveStream,
   busyRetryDelayMs,
   findRemoteQuestion,
+  holdMirrorUpdates,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
@@ -2021,6 +2022,9 @@ function isMissingChat(error: unknown): boolean {
 }
 
 const REMOTE_QUESTION_WAIT_MS = [0, 500, 500, 1_000, 2_000, 4_000, 8_000] as const;
+const ANSWERED_QUESTION_WAIT_MS = [0, 250, 500, 1_000, 2_000, 4_000, 8_000] as const;
+/** How long an answer from another device waits for its question, for example while the agent is busy. */
+const REMOTE_QUESTION_HOLD_MS = 5_000;
 const CHAT_RELOAD_ATTEMPTS = 20;
 
 export function AgentChatWorkspace({
@@ -17848,7 +17852,7 @@ export function AgentChatWorkspace({
   }, [getVaultOwnerToken, restoreConversationMessages]);
 
   const attachRemoteLiveTurn = useCallback(
-    (targetConversationId: string) => {
+    (targetConversationId: string, questionIsNew = false) => {
       if (
         !hasChatAccess ||
         isPuppySurface ||
@@ -17877,11 +17881,19 @@ export function AgentChatWorkspace({
         activeMirrorRef.current?.controller === controller;
 
       let bubbleMounted = false;
-      // Looks from the start of the run, because the agent saves the question while it answers.
-      const showRemoteQuestion = async () => {
-        for (const waitMs of REMOTE_QUESTION_WAIT_MS) {
+      let answerStarted = false;
+      let questionFound = false;
+      let releaseAnswer = () => {};
+      // A turn sent from here in the meantime wins, and this one is loaded after it.
+      const answerReleased = new Promise<void>((resolve) => { releaseAnswer = resolve; })
+        .then(() => !isLocalTurnBusyRef.current);
+      if (!questionIsNew) releaseAnswer();
+      // Looks from the start of the run, and sooner once the answer starts, because the agent
+      // saves the question while it answers.
+      const showRemoteQuestion = async (waits: readonly number[], whileAnswering: boolean) => {
+        for (const waitMs of waits) {
           await new Promise((resolve) => window.setTimeout(resolve, waitMs));
-          if (!isStillMirroring()) return;
+          if (!isStillMirroring() || questionFound || answerStarted !== whileAnswering) return;
           const history = await loadAgentChatConversationHistory({
             userId: ownerId,
             conversationId: targetConversationId,
@@ -17899,6 +17911,8 @@ export function AgentChatWorkspace({
               const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
               return current.toSpliced(answerAt < 0 ? current.length : answerAt, 0, question);
             });
+            questionFound = true;
+            releaseAnswer();
             return;
           }
         }
@@ -17949,7 +17963,7 @@ export function AgentChatWorkspace({
         stopActiveTurnRef.current = stopMirror;
       };
 
-      void showRemoteQuestion();
+      void showRemoteQuestion(REMOTE_QUESTION_WAIT_MS, false);
       void (async () => {
         let mirrorHasRenderedAnswer = false;
         const mirrorFinalizationWatchdog = createChatFinalizationWatchdog({
@@ -17984,7 +17998,7 @@ export function AgentChatWorkspace({
             isCurrent: () => isStillMirroring() && (bubbleMounted || !isLocalTurnBusyRef.current),
             signal: controller.signal,
             locationChatReview: locationChatReviewEnabled,
-            handlers: {
+            handlers: holdMirrorUpdates({
               onStart: () => {
                 ensureBubble();
               },
@@ -18140,8 +18154,14 @@ export function AgentChatWorkspace({
                   streamEvents: settleVisibleStreamEvents(message.streamEvents, "error"),
                 }));
               },
-            },
+            }, answerReleased, () => {
+              answerStarted = true;
+              void showRemoteQuestion(ANSWERED_QUESTION_WAIT_MS, true);
+              window.setTimeout(releaseAnswer, REMOTE_QUESTION_HOLD_MS);
+            }),
           });
+          if (!answerStarted) releaseAnswer();
+          await answerReleased;
           if (!isStillMirroring()) return;
           if (bubbleMounted) {
             if (!outcome.completed && !mirrorHasRenderedAnswer) resetResponseOutput();
@@ -18216,7 +18236,7 @@ export function AgentChatWorkspace({
       activeRemoteRunsRef.current.set(event.conversationId, event.transport);
       if (event.conversationId === conversationIdRef.current) {
         if (isLocalTurnBusyRef.current) runsDuringLocalTurnRef.current += 1;
-        attachRemoteLiveTurn(event.conversationId);
+        attachRemoteLiveTurn(event.conversationId, true);
       } else {
         void loadConversationList(true).catch(() => undefined);
         // A new chat is saved a moment after its first run starts.
