@@ -1016,16 +1016,31 @@ async def review_address(
     from types import SimpleNamespace
 
     from hushh_mcp.one_adk.address_review import reveal
+    from hushh_mcp.one_adk.pending_chat_reviews import address_snapshot
+
+    def busy() -> bool:
+        return conversation_id in _ACTIVE_THREADS or turn_is_preparing(owner.owner, conversation_id)
+
+    async def current_review(*, final: bool = False) -> tuple[Any, tuple[str, str]] | None:
+        if busy():
+            return None
+        session = await owner.sessions.get_session(
+            app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+        )
+        if session is None:
+            return None
+        session, _, _ = await _without_deleted_messages(
+            owner, conversation_id, session, settled=False
+        )
+        if final:
+            await owner.require_access()
+        snapshot = address_snapshot(session, owner.owner, conversation_id, body.handle)
+        return (session, snapshot) if snapshot and not busy() else None
 
     try:
         async with asyncio.timeout(6):
-            session = await owner.sessions.get_session(
-                app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
-            )
-            if session is not None:
-                session, _, _ = await _without_deleted_messages(
-                    owner, conversation_id, session, settled=False
-                )
+            if first := await current_review():
+                session, snapshot = first
                 turn = SimpleNamespace(
                     user_id=owner.owner,
                     state={
@@ -1043,13 +1058,16 @@ async def review_address(
                     owner.owner,
                     conversation_id,
                     body.handle,
-                    live_turns={e.invocation_id for e in session.events if e.invocation_id},
+                    live_turns={snapshot[0]},
                 )
                 if address:
-                    await owner.require_access()
-                    return JSONResponse(
-                        {"address": address}, headers={"Cache-Control": "private, no-store"}
-                    )
+                    # The owner can delete the exchange or narrow its scope while the
+                    # provider is reading. The first session may be a detached snapshot.
+                    latest = await current_review(final=True)
+                    if latest and latest[1] == snapshot:
+                        return JSONResponse(
+                            {"address": address}, headers={"Cache-Control": "private, no-store"}
+                        )
     except HTTPException:
         raise
     except Exception:  # noqa: BLE001 - connector failures must not surface private data
@@ -1064,6 +1082,7 @@ async def history(
     before: str | None = Query(default=None, max_length=160),
     owner: PodChatContext = Depends(context),
     transport: Literal["native-adk-v1"] | None = None,
+    restore_reviews: bool = False,
 ):
     pending_before_read = conversation_id in _ACTIVE_THREADS or turn_is_preparing(
         owner.owner, conversation_id
@@ -1152,6 +1171,17 @@ async def history(
         for value in native_reviews
         if value["reference"]["pendingHandle"] not in legacy_handles
     ]
+    if restore_reviews and not before and not result["turn"]["pending"]:
+        from hushh_mcp.one_adk.pending_chat_reviews import active_reviews
+
+        reviews = await active_reviews(session, owner.owner, conversation_id)
+        await owner.require_access()
+        if (
+            reviews
+            and conversation_id not in _ACTIVE_THREADS
+            and not turn_is_preparing(owner.owner, conversation_id)
+        ):
+            result["activeReviews"] = reviews
     return result
 
 
