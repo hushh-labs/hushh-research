@@ -93,6 +93,7 @@ import {
   describeFeedDrivePayment,
   projectFeedDrivePayments,
 } from "@/lib/feed/drive-request-payment";
+import { leaveForProvider } from "@/lib/desktop/provider-return";
 import { useFeedPaymentClock } from "@/lib/feed/use-feed-payment-clock";
 import { useFeedPaymentContext } from "@/lib/feed/use-feed-payment-context";
 import { DriveRequestPaymentService, drivePaymentErrorMessage } from "@/lib/services/drive-request-payment-service";
@@ -1711,7 +1712,7 @@ export function useFeedActionables({
                   );
                   if (!current()) return "navigated";
                   if (typeof checkoutUrl === "string") {
-                    window.location.assign(checkoutUrl);
+                    await leaveForProvider(checkoutUrl, `/one/feed?paymentRequestId=${payment.requestId}`);
                     return "navigated";
                   }
                   markConsentSettled(`drive-payment:${payment.requestId}`);
@@ -1881,7 +1882,7 @@ export function useFeedActionables({
                         if (!token) throw new OwnerFacingConsentError("Sign in to continue");
                         const checkoutUrl = await AnswerRequestService.checkout(token, requestId);
                         if (!current()) return "navigated";
-                        window.location.assign(checkoutUrl);
+                        await leaveForProvider(checkoutUrl, `/one/feed?answerPaymentRequestId=${requestId}`);
                         return "navigated";
                       } catch {
                         if (!current()) return "navigated";

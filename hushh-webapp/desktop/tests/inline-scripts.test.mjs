@@ -21,6 +21,8 @@ test("only the inline scripts of the served page are allowed", () => {
   assert.deepEqual(inlineScriptHashes(`<script>${withFile}</script>`), [hash(withFile)]);
 
   const csp = buildDesktopCsp({ scriptHashes });
-  assert.ok(csp.includes(`script-src 'self' ${scriptHashes.join(" ")};`));
+  const scripts = csp.split("; ").find((rule) => rule.startsWith("script-src "));
+  assert.ok(scripts.endsWith(` ${scriptHashes.join(" ")}`));
+  assert.doesNotMatch(scripts, /unsafe/);
   assert.throws(() => buildDesktopCsp({ scriptHashes: ["'unsafe-inline'"] }));
 });

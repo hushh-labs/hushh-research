@@ -2,6 +2,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { useAuth } from "@/hooks/use-auth";
+import { leaveForProvider } from "@/lib/desktop/provider-return";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 import { Button } from "@hushh/morphy/ui/button";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
@@ -266,7 +267,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
         const url = await DriveRequestPaymentService.checkout(idToken, requestId, { acceptedTermsRevision: terms.terms!.revision,
           acceptedTermsDigest: terms.termsDigest!, acceptedPackageDigest: terms.packageDigest! });
         if (typeof url !== "string") throw new Error("document_checkout_unavailable");
-        if (session.isCurrent() && !signal.aborted) window.location.assign(url);
+        if (session.isCurrent() && !signal.aborted && await leaveForProvider(url, `/one/feed?paymentRequestId=${requestId}`)) setCheckoutPending(false);
         });
       }}>{checkoutPending ? "Opening Checkout" : `Accept and pay $${(terms.amountCents! / 100).toFixed(2)}`}</Button>
     </> : null}
