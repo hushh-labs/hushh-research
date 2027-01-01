@@ -541,7 +541,15 @@ def test_chat_keeps_unavailable_privacy_terms_until_explicitly_replaced():
         blocked = propose(people=["Riley"], duration_hours=1, terms_check=restriction)
         assert blocked["status"] == "unsupported_terms" and "id" not in blocked
         assert propose("share_private", people=["Riley"], terms_check="as_requested") == blocked
-        assert propose("share_public", duration_hours=1, terms_check="as_requested") == blocked
+        assert (
+            propose(
+                "share_public",
+                duration_hours=1,
+                explicit_public_link_requested=True,
+                terms_check="as_requested",
+            )
+            == blocked
+        )
         assert (
             propose("ask", people=["Ankit"], terms_check="as_requested")["status"]
             == "proposal_ready"
@@ -939,6 +947,7 @@ def test_share_private_and_public_accept_redundant_timed_duration_mode():
         "share_public",
         duration_hours=1.0,
         duration_mode="timed",
+        explicit_public_link_requested=True,
     )
     assert public["status"] == "proposal_ready"
     assert public["action"] == "share_public"

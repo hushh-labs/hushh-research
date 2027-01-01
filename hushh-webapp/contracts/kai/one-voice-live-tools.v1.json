@@ -2437,6 +2437,18 @@
             "default": null,
             "title": "Endsat"
           },
+          "explicitPublicLinkRequested": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Explicitpubliclinkrequested"
+          },
           "geofencePlace": {
             "anyOf": [
               {

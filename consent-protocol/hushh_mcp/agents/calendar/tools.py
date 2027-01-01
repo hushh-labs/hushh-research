@@ -5155,7 +5155,18 @@ def _sealed_review(
             rev,
             binding,
         )
-        rows.append({"ref": ref, "revision": rev, "proof": proof, **said})
+        # Keep advice strictly advisory: never pre-populate an owner decision or series scope.
+        advisory: dict[str, Any] = {}
+        if isinstance(said, dict):
+            if isinstance(said.get("reason"), str) and said["reason"]:
+                advisory["reason"] = said["reason"]
+            suggested_decision = said.get("advisory_decision") or said.get("decision")
+            if suggested_decision in _REPLIES:
+                advisory["suggested_decision"] = suggested_decision
+            suggested_scope = said.get("advisory_scope") or said.get("scope")
+            if suggested_scope in ("series", "instance"):
+                advisory["suggested_scope"] = suggested_scope
+        rows.append({"ref": ref, "revision": rev, "proof": proof, **advisory})
     return {"card": card, "chat": chat, "rows": rows, "total": len(events)}
 
 
@@ -5263,7 +5274,7 @@ async def calendar_invitations(
         from hushh_mcp.agents.calendar.invitation_advice import recommend
         from hushh_mcp.services.calendar_invitation_review import display, people
 
-        asked: set[int] = set()
+        asked: dict[int, tuple[str, Literal["series", "instance"]]] = {}
         projected = [_listed_invitation(e, i) for i, e in enumerate(offered, 1)]
         if chosen:
             for row, e in zip(projected, offered, strict=True):
@@ -5280,15 +5291,56 @@ async def calendar_invitations(
             and chat
             and all(e.get("review_revision") for e in offered)
         ):
+            from hushh_mcp.one_adk.capability_contract import (
+                DispatchState,
+                SettledExecutionState,
+                resolve_card_affordances,
+                resolve_tool_capability,
+            )
+
             facts = [
                 {k: v for k, v in row.items() if k not in ("id", "calendar_id", "calendar_name")}
                 for row in projected
             ]
-            advice = await recommend(tool_context, facts) if len(events) == len(offered) else {}
-            asked = {i for i, one in advice.items() if one.pop("asked", False)}
+            raw_advice = await recommend(tool_context, facts) if len(events) == len(offered) else {}
+            advisory_by_index: dict[int, dict[str, Any]] = {}
+            for i, one in raw_advice.items():
+                if not isinstance(one, dict):
+                    continue
+                is_asked = bool(one.get("asked", False))
+                advisory_decision = one.get("advisory_decision") or one.get("decision")
+                advisory_scope = one.get("advisory_scope") or one.get("scope")
+                reason = one.get("reason")
+                advisory_entry: dict[str, Any] = {}
+                if advisory_decision in _REPLIES:
+                    advisory_entry["advisory_decision"] = advisory_decision
+                if advisory_scope in ("series", "instance"):
+                    advisory_entry["advisory_scope"] = advisory_scope
+                if isinstance(reason, str) and reason:
+                    advisory_entry["reason"] = reason
+                advisory_by_index[i] = advisory_entry
+                if is_asked:
+                    chosen_decision = one.get("asked_decision") or advisory_decision
+                    chosen_scope: Literal["series", "instance"] = (
+                        "series"
+                        if one.get("asked_scope") == "series"
+                        and offered[i - 1].get("series_available")
+                        else "instance"
+                    )
+                    if chosen_decision in _REPLIES:
+                        asked[i] = (str(chosen_decision), chosen_scope)
             for i, row in enumerate(projected, 1):
-                if i in advice:
-                    row["recommendation"] = advice[i]
+                if i in advisory_by_index:
+                    entry = advisory_by_index[i]
+                    row["recommendation"] = {
+                        **(
+                            {"decision": entry["advisory_decision"]}
+                            if "advisory_decision" in entry
+                            else {}
+                        ),
+                        **({"scope": entry["advisory_scope"]} if "advisory_scope" in entry else {}),
+                        **({"reason": entry["reason"]} if "reason" in entry else {}),
+                    }
             review = _sealed_review(
                 user_id,
                 chat,
@@ -5297,16 +5349,33 @@ async def calendar_invitations(
                 result,
                 offered,
                 binding,
-                advice=[advice.get(i, {}) for i in range(1, len(offered) + 1)],
+                advice=[advisory_by_index.get(i, {}) for i in range(1, len(offered) + 1)],
             )
             rows = review["rows"]
             directive["payload"]["review"] = {**review, "total": len(events)}
-            # Replies the owner already gave in words need no second step to reach the card.
-            for i in sorted(asked):
-                review = directive["payload"]["review"]
-                directive["payload"]["review"] = _replies_card(
-                    tool_context, review, rows[i - 1]["ref"], advice[i]["decision"], ""
-                )
+            affordances = resolve_card_affordances(
+                resolve_tool_capability("open_calendar_invitation"),
+                SettledExecutionState(
+                    dispatch_state=getattr(DispatchState, "NOT_ATTEMPTED", DispatchState.HELD),
+                    resolved_clarifications=(
+                        frozenset({"target_event", "response_status"}) if asked else frozenset()
+                    ),
+                    executed=False,
+                ),
+            )
+            # Only replies the owner explicitly asked for in words reach the card pre-chosen.
+            if asked and affordances.allow_send:
+                for i in sorted(asked):
+                    chosen_decision, chosen_scope = asked[i]
+                    review = directive["payload"]["review"]
+                    directive["payload"]["review"] = _replies_card(
+                        tool_context,
+                        review,
+                        rows[i - 1]["ref"],
+                        chosen_decision,
+                        "",
+                        scope=chosen_scope,
+                    )
         tool_context.state["hussh:pending_directive:calendar_invitations"] = directive
         return {
             "status": "completed",
@@ -5356,31 +5425,42 @@ _STATE_REPLIES_CARD = "temp:hussh:calendar_replies_card"
 
 
 def _replies_card(
-    tool_context: ToolContext, review: dict[str, Any], ref: str, decision: str, note: str
+    tool_context: ToolContext,
+    review: dict[str, Any],
+    ref: str,
+    decision: str,
+    note: str,
+    *,
+    scope: Literal["series", "instance"] = "instance",
 ) -> dict[str, Any]:
-    """The one card for every reply asked for in this message, each already chosen.
+    """The one card for every reply asked for in this message, each explicitly chosen.
 
     Every call in the turn gets the same object. Calls made side by side each write the card
-    and the runtime keeps one of them, so whichever it keeps has every reply.
+    and the runtime keeps one of them, so whichever it keeps has every reply. Rows that the
+    owner did not ask for never receive a pre-selected ``decision`` or ``scope``.
     """
     turn = getattr(tool_context, "invocation_id", None)
     held = tool_context.state.get(_STATE_REPLIES_CARD)
     if not turn or not held or held["turn"] != turn:
         held = {"turn": turn, "asked": {}, "card": {}}
         tool_context.state[_STATE_REPLIES_CARD] = held
-    asked: dict[str, tuple[str, str]] = held["asked"]
-    asked[ref] = (decision, note.strip()[:500])
+    asked: dict[str, tuple[str, str, Literal["series", "instance"]]] = held["asked"]
+    asked[ref] = (decision, note.strip()[:500], scope)
     rows = []
     for row in review["rows"]:
-        row = {key: value for key, value in row.items() if key != "note"}
-        if row["ref"] in asked:
-            chosen, words = asked[row["ref"]]
-            # A reason One gave belongs to the reply it suggested, not to this one.
-            row["reason"] = row.get("reason", "") if row.get("decision") == chosen else ""
-            row["decision"] = chosen
+        cleaned = {
+            key: value for key, value in row.items() if key not in ("note", "decision", "scope")
+        }
+        if cleaned["ref"] in asked:
+            chosen, words, chosen_scope = asked[cleaned["ref"]]
+            # A reason One gave belongs to the reply it suggested, not to an opposite choice.
+            advisory = cleaned.get("suggested_decision")
+            cleaned["reason"] = cleaned.get("reason", "") if advisory == chosen else ""
+            cleaned["decision"] = chosen
+            cleaned["scope"] = chosen_scope
             if words:
-                row["note"] = words
-        rows.append(row)
+                cleaned["note"] = words
+        rows.append(cleaned)
     shown = [row["ref"] for row in rows if row["ref"] in asked]
     filled = {**review, "rows": rows, "asked": shown}
     filled.pop("focus", None)
@@ -5499,7 +5579,9 @@ async def open_calendar_invitation(
             ref = review["rows"][ordinal - 1]["ref"]
             directive["payload"]["timeZone"] = prior["timeZone"]
             if decision in _REPLIES:
-                replies = _replies_card(tool_context, review, ref, decision, organizer_message)
+                replies = _replies_card(
+                    tool_context, review, ref, decision, organizer_message, scope="instance"
+                )
                 on_card = len(replies["asked"])
                 directive["payload"]["review"] = replies
                 if on_card > 1:

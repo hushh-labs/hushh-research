@@ -128,7 +128,8 @@ describe("Wave 1-3: fuzzy Location entity matching, Hinglish replies & unified S
     expect(parseShareAudienceModeReply("mere connections se")).toBe("connections");
     expect(parseShareAudienceModeReply("mere circle ke saath")).toBe("circles");
     expect(parseShareAudienceModeReply("circl")).toBe("circles");
-    expect(parseShareAudienceModeReply("public link banao")).toBe("public");
+    // P0 #9: private audience mode chooser never authorizes public link creation.
+    expect(parseShareAudienceModeReply("public link banao")).toBeNull();
     expect(parseShareAudienceModeReply("wapas")).toBe("mode");
   });
 

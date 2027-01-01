@@ -23,10 +23,16 @@ class Suggestion(BaseModel):
     scope: Literal["series", "instance"]
     # The owner's own words that ask for this reply to this invitation, or empty.
     asked_quote: str = Field(max_length=300)
+    # Explicit scope only when the owner asked for the whole series; omitted defaults to instance.
+    asked_scope: Literal["series", "instance"] | None = None
 
 
 class Advice(BaseModel):
     suggestions: list[Suggestion]
+
+
+def _normalized_quote(text: str) -> str:
+    return " ".join(text.casefold().split())
 
 
 async def recommend(context, facts):
@@ -55,16 +61,39 @@ async def recommend(context, facts):
             or "\n" in i.reason
             or not i.reason.strip()
             or (i.scope == "series" and not facts[i.ordinal - 1].get("series_available"))
+            or (i.asked_scope == "series" and not facts[i.ordinal - 1].get("series_available"))
             for i in items
         ):
             return {}
-        return {
-            i.ordinal: {
-                **i.model_dump(exclude={"ordinal", "asked_quote"}),
-                "asked": bool(i.asked_quote) and _quote_matches(i.asked_quote, request),
+        matched_quotes: dict[int, str] = {}
+        quote_counts: dict[str, int] = {}
+        for item in items:
+            if item.asked_quote and _quote_matches(item.asked_quote, request):
+                norm = _normalized_quote(item.asked_quote)
+                if norm:
+                    matched_quotes[item.ordinal] = norm
+                    quote_counts[norm] = quote_counts.get(norm, 0) + 1
+        result: dict[int, dict[str, object]] = {}
+        for item in items:
+            norm = matched_quotes.get(item.ordinal)
+            # Only a quote uniquely bound to one invitation ordinal can pre-select a reply.
+            is_asked = bool(norm and quote_counts.get(norm) == 1)
+            explicit_scope: Literal["series", "instance"] = (
+                "series"
+                if item.asked_scope == "series" and facts[item.ordinal - 1].get("series_available")
+                else "instance"
+            )
+            entry: dict[str, object] = {
+                "advisory_decision": item.decision,
+                "advisory_scope": item.scope,
+                "reason": item.reason,
+                "asked": is_asked,
             }
-            for i in items
-        }
+            if is_asked:
+                entry["asked_decision"] = item.decision
+                entry["asked_scope"] = explicit_scope
+            result[item.ordinal] = entry
+        return result
     except Exception as exc:
         logging.getLogger(__name__).warning("calendar.advice unavailable=%s", type(exc).__name__)
         return {}

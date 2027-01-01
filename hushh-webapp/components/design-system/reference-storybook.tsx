@@ -4,6 +4,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { A2uiCatalogMatrixSpecimen } from "./a2ui-catalog-matrix-specimen";
 import { CoreLabSpecimens } from "./core-lab-specimens";
 import { HoldingsSurfaceSpecimen } from "./holdings-surface-specimen";
+import { SubAgentMuseSpecimens } from "./sub-agent-muse-specimens";
 import {
   ArrowUpRight,
   Cloud,
@@ -992,6 +993,9 @@ export function ReferenceStorybook() {
                 </div>
               </div>
             </SpecimenSection>
+
+            {/* Specimen 5b: Situational & Financial Sub-Agent Muse Message Blocks */}
+            <SubAgentMuseSpecimens onAction={(label) => setLastAction(label)} />
 
             {/* Core Component & Performance Lab Specimens (06 - 11) */}
             <CoreLabSpecimens onAction={(label) => setLastAction(label)} />

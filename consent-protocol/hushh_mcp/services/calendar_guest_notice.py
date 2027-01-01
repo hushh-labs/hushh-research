@@ -8,7 +8,7 @@ change a guest can see, on an event that has guests, asks Google to tell them.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 _TEXT = ("summary", "description", "location")
@@ -60,7 +60,43 @@ def only_changes(patch: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]
     return {key: value for key, value in patch.items() if key not in same}
 
 
+def event_guest_status(event: Any) -> Literal["guestless", "has_guests", "unknown"]:
+    """Classify the Google-returned event's guest presence without trusting a proposal.
+
+    Returns:
+    - ``"guestless"`` ONLY when the returned event proves ``organizer.self is True``,
+      ``attendeesOmitted`` is not set, and zero non-self attendees are present.
+    - ``"has_guests"`` when another organizer or any non-self attendee is present.
+    - ``"unknown"`` when the event, organizer, or attendee list is missing, malformed,
+      null, or truncated (``attendeesOmitted=True``).
+    """
+    if not isinstance(event, dict) or not event:
+        return "unknown"
+    if event.get("attendeesOmitted"):
+        return "unknown"
+    organizer = event.get("organizer")
+    if not isinstance(organizer, dict):
+        return "unknown"
+    if organizer.get("self") is not True:
+        if organizer.get("email"):
+            return "has_guests"
+        return "unknown"
+    if "attendees" not in event:
+        return "guestless"
+    attendees = event["attendees"]
+    if not isinstance(attendees, list):
+        return "unknown"
+    for item in attendees:
+        if not isinstance(item, dict):
+            return "unknown"
+        if item.get("self") is not True:
+            return "has_guests"
+    return "guestless"
+
+
 def _has_guests(event: dict[str, Any]) -> bool:
+    if event.get("attendeesOmitted"):
+        return True
     organizer = event.get("organizer") or {}
     if organizer.get("email") and organizer.get("self") is not True:
         return True  # Someone else's meeting: they are waiting to hear, even with guests hidden.
@@ -79,4 +115,4 @@ def send_updates(
     return "all" if allowed and seen and reached else "none"
 
 
-__all__ = ["event_time", "only_changes", "send_updates"]
+__all__ = ["event_guest_status", "event_time", "only_changes", "send_updates"]
