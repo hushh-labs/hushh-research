@@ -26,7 +26,7 @@ import { MessagesBackButton } from "@/components/direct-messages/messages-back-b
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, Search, Trash2, UsersRound, X } from "@/components/icons";
+import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, Search, Star, Trash2, UsersRound, X } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
@@ -170,6 +170,7 @@ const CircleInboxRow = memo(function CircleInboxRow({
         ) : null}
         {!archived ? (
           <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onToggleFavorite}>
+            <Star className="size-4" aria-hidden="true" />
             {favorited ? "Remove from favorites" : "Add to favorites"}
           </DropdownMenuItem>
         ) : null}
