@@ -1,9 +1,12 @@
-import { Activity } from "react";
+import { Activity, StrictMode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as editor from "@/components/a2ui/a2ui-progressive-editor-sheet";
+import { A2uiFollowUpsRetiredContext } from "@/components/a2ui/a2ui-input-primitives";
 import * as preview from "@/components/files/files-media-preview-sheet";
 import * as attachments from "@/lib/agent/chat-attachments";
+import * as intentRegistry from "@/lib/a2ui/intent-registry";
+import * as privateGoogle from "@/lib/services/private-google-connections";
 import { applyA2uiMessage } from "@/lib/a2ui/surface-store";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
@@ -263,6 +266,194 @@ it("opens the menu by right click on a computer, and leaves selected text to the
   expect(fireEvent.contextMenu(text)).toBe(true);
   expect(screen.queryByRole("dialog")).toBeNull();
   selection.mockReturnValue({ toString: () => "" } as Selection);
-  expect(fireEvent.contextMenu(text)).toBe(false);
-  expect(screen.getByRole("dialog", { name: "Message actions" })).toBeVisible();
+  expect(fireEvent.contextMenu(text, { clientX: 120, clientY: 160 })).toBe(false);
+  const layer = screen.getByTestId("one-message-long-press-sheet");
+  expect(layer).toHaveAttribute("data-message-menu-mode", "popover");
+  const dialog = screen.getByRole("dialog", { name: "Message actions" });
+  expect(dialog).toBeVisible();
+  expect(dialog.className).toContain("outline-none");
+});
+
+it("keeps the ... popover alive under StrictMode and tears down its portal when Activity hides", () => {
+  const chat = (mode: "visible" | "hidden") => (
+    <StrictMode>
+      <Activity mode={mode}>
+        <AgentBubble message={answer} onDeleteMessage={vi.fn()} />
+      </Activity>
+    </StrictMode>
+  );
+  const { rerender } = render(chat("visible"));
+  const more = screen.getByRole("button", { name: "More actions for section 1" });
+  fireEvent.click(more);
+  expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
+  expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(1);
+
+  rerender(chat("hidden"));
+  expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(0);
+
+  rerender(chat("visible"));
+  expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(0);
+  expect(unwindBackLayer(window.location.pathname)).toBe(false);
+});
+
+function buildSealedMailDraftSurfaces(proposalId: string, surfaceId = "mail_draft_older_1") {
+  return applyA2uiMessage(new Map(), {
+    version: "1.0",
+    createSurface: {
+      surfaceId,
+      catalogId: "hussh.ai:morphy-one/v1",
+      components: [
+        {
+          id: "root",
+          component: "SurfaceCard",
+          title: "Review email draft",
+          subtitle: "Staged for your review. Nothing is sent until you confirm.",
+          capabilityAccent: "mail",
+          children: ["draft_meta", "draft_body", "chips", "actions"],
+        },
+        {
+          id: "draft_meta",
+          component: "KeyValueList",
+          rows: [
+            { label: "From", value: "owner@hussh.si" },
+            { label: "To", value: "priya@example.com" },
+            { label: "Subject", value: "Design Review" },
+          ],
+        },
+        {
+          id: "draft_body",
+          component: "TextBlock",
+          text: "Looking forward to syncing tomorrow at 10 AM.",
+          emphasis: "body",
+        },
+        {
+          id: "chips",
+          component: "FollowUpChips",
+          chips: [{ label: "Shorten note", prompt: "Make this email shorter." }],
+        },
+        {
+          id: "actions",
+          component: "ActionRow",
+          align: "end",
+          actions: [
+            {
+              label: "Open composer",
+              intent: `mail.open_draft:${proposalId}`,
+              variant: "outline",
+              density: "default",
+            },
+            {
+              label: "Review and send",
+              intent: `mail.review_send:${proposalId}`,
+              variant: "primary",
+              semanticRole: "action",
+              density: "default",
+            },
+          ],
+        },
+      ],
+      dataModel: {
+        surfaceKind: "mail_draft",
+        proposalId,
+      },
+    },
+  });
+}
+
+it("keeps mail.open_draft and mail.review_send clickable on older retired draft cards while FollowUpChips stay hidden", async () => {
+  intentRegistry.resetSettledMailProposalsForTests();
+  publishValidatedAuthSessionOwner("owner-older-card");
+  const proposalId = "gmod_OlderCardSendAction_1234567890";
+  const confirmSpy = vi
+    .spyOn(privateGoogle, "confirmPrivateGoogleAction")
+    .mockResolvedValue({
+      status: "sent",
+      action: "send_email",
+      to: "priya@example.com",
+      subject: "Design Review",
+      sent_at: "Today, 10:15 AM IST",
+    });
+  const onReplyMessage = vi.fn();
+
+  try {
+    const surfaces = buildSealedMailDraftSurfaces(proposalId);
+    render(
+      <A2uiFollowUpsRetiredContext.Provider value={true}>
+        <AgentBubble
+          message={answer}
+          nativeSurfaces={surfaces}
+          vaultOwnerToken="cap_older_card"
+          onReplyMessage={onReplyMessage}
+        />
+      </A2uiFollowUpsRetiredContext.Provider>,
+    );
+
+    // Follow-up chips are retired on older turns, while draft review buttons stay live and clickable.
+    expect(screen.queryByRole("button", { name: "Shorten note" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open composer" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Review and send" })).toBeEnabled();
+
+    // Clicking Open composer on an older card opens the progressive editor prefilled from KeyValueList/TextBlock.
+    fireEvent.click(screen.getByRole("button", { name: "Open composer" }));
+    expect(await screen.findByDisplayValue("priya@example.com")).toBeVisible();
+    const subjectInput = screen.getByDisplayValue("Design Review");
+    fireEvent.change(subjectInput, { target: { value: "Design Review (Updated)" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & send" }));
+
+    // Edited submission on an older card without onMailQuickAction hands off cleanly instead of silently dropping.
+    expect(onReplyMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageId: answer.id,
+        text: expect.stringContaining("Design Review (Updated)"),
+      }),
+    );
+
+    // Clicking Review and send directly on the older unsent card executes and flips in place to Sent.
+    fireEvent.click(screen.getByRole("button", { name: "Review and send" }));
+    const receiptText = 'Sent "Design Review" to priya@example.com at Today, 10:15 AM IST.';
+    expect(await screen.findByText(receiptText)).toBeVisible();
+    expect(confirmSpy).toHaveBeenCalledExactlyOnceWith(proposalId, "gmail_mailbox");
+    expect(screen.queryByText("Review email draft")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sent" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Open composer" })).toBeNull();
+  } finally {
+    confirmSpy.mockRestore();
+    publishValidatedAuthSessionOwner(null);
+    intentRegistry.resetSettledMailProposalsForTests();
+  }
+});
+
+it("flips an older Review email draft card ABOVE in place to Sent when a later typed send settles the proposal", async () => {
+  intentRegistry.resetSettledMailProposalsForTests();
+  const proposalId = "gmod_TypedSendAboveSync_1234567890";
+  const surfaces = buildSealedMailDraftSurfaces(proposalId, "mail_draft_above_1");
+
+  try {
+    render(
+      <A2uiFollowUpsRetiredContext.Provider value={true}>
+        <AgentBubble message={answer} nativeSurfaces={surfaces} />
+      </A2uiFollowUpsRetiredContext.Provider>,
+    );
+
+    expect(screen.getByText("Review email draft")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Review and send" })).toBeEnabled();
+
+    // Later turn runs send_prepared and emits the proposal-keyed settlement signal without knowing surfaceId or recipient.
+    act(() => {
+      intentRegistry.dispatchTypedMailSendSettlement({
+        proposalId,
+        status: "sent",
+        sentAt: "Today, 11:05 AM IST",
+      });
+    });
+
+    const expectedReceipt = 'Sent "Design Review" to priya@example.com at Today, 11:05 AM IST.';
+    expect(await screen.findByText(expectedReceipt)).toBeVisible();
+    expect(screen.queryByText("Review email draft")).toBeNull();
+    expect(screen.queryByText("Staged for your review. Nothing is sent until you confirm.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sent" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Open composer" })).toBeNull();
+  } finally {
+    intentRegistry.resetSettledMailProposalsForTests();
+  }
 });

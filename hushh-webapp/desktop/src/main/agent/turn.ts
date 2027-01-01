@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inference-engine";
+import type { LocalReplyTiming } from "../../../../lib/desktop/agent";
+import type {
+  LocalEngineTiming,
+  LocalInferenceEngine,
+} from "../../../../lib/desktop/local-inference-engine";
 import type { Change, OpenVault } from "../vault/store";
 import { INSTRUCTIONS, turnContext } from "./instructions";
 import { nextSteps, withoutNextSteps } from "./next-steps";
@@ -48,6 +52,8 @@ interface Turn {
 
 /** Answers one message. Fills `reply` as it goes, so whatever exists survives a stop or a crash. */
 export async function runTurn({ engine, vault, question, reply, signal, alive, show, save, history }: Turn) {
+  const started = performance.now();
+  let firstTokenMs = 0;
   let thoughtMs = 0;
   let thinkingFrom: number | null = null;
   const model = await modelInUse(engine);
@@ -72,6 +78,8 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
     for await (const chunk of engine.streamChat(request)) {
       signal.throwIfAborted();
       alive();
+      firstTokenMs ||= performance.now() - started;
+      if (chunk.timing) reply.timing = addTiming(reply.timing, chunk.timing, firstTokenMs);
       if (chunk.finishReason === "length") throw new TurnError("too_long");
       if (chunk.reportedModel) reply.model = chunk.reportedModel;
       if (chunk.toolCalls) toolCalls.push(...chunk.toolCalls);
@@ -130,6 +138,23 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
     reply.activity = undefined;
   }
   throw new TurnError("too_many_steps");
+}
+
+function addTiming(
+  before: LocalReplyTiming | undefined,
+  step: LocalEngineTiming,
+  firstTokenMs: number,
+): LocalReplyTiming {
+  const sum = (name: keyof LocalEngineTiming) => (before?.[name] ?? 0) + step[name];
+  return {
+    firstTokenMs,
+    steps: (before?.steps ?? 0) + 1,
+    readTokens: sum("readTokens"),
+    readMs: sum("readMs"),
+    cachedTokens: sum("cachedTokens"),
+    writtenTokens: sum("writtenTokens"),
+    writeMs: sum("writeMs"),
+  };
 }
 
 /** A model on the processor needs many seconds for this part, and keeps it afterwards. */

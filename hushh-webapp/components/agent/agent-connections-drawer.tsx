@@ -17,28 +17,26 @@ import {
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
-import { cn } from "@/lib/utils";
 import { useNativeNavigationBlockedUntilSettled } from "@/lib/capacitor/native-navigation";
 import { useNativeFullWindowOverlayReady } from "@/lib/capacitor/native-presentation-regions";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { AppChatHistoryEdgeGesture } from "@/components/app-ui/app-chat-history-edge-gesture";
-import {
-  SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME,
-  SIDE_PANE_SCRIM_MOTION_CLASSNAME,
-  isDuplicateSidePaneClick,
-  isOpeningScrimGhostClick,
-  isOpeningScrimSameGesture,
-  isPrimarySidePanePointerDown,
-  nowSidePaneTimestamp,
-  recordSidePanePointerToggle,
-  sidePaneRetainedClassName,
-} from "@/components/app-ui/side-pane-surface";
+import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-presentation";
 
 const selector =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function isNestedSheetContent(
+  element: Element | null,
+  drawerNode: HTMLDivElement | null,
+): boolean {
+  if (!element) return false;
+  const sheet = element.closest('[data-slot="sheet-content"]');
+  return Boolean(sheet && sheet !== drawerNode);
+}
 
 function isEditableFocusTarget(element: Element | null): boolean {
   if (!(element instanceof HTMLElement)) return false;
@@ -168,16 +166,6 @@ export function AgentConnectionsDrawer({
   // Read at open time only: switching views while open must not move focus.
   const modeAtOpen = useRef(mode);
   const wasHistoryOpen = useRef(false);
-  const historyScrimPointerActivationRef = useRef(0);
-  const historyOpenedAtRef = useRef(0);
-  const previousHistoryDisplayedRef = useRef(false);
-  useLayoutEffect(() => {
-    if (historyDisplayed && !previousHistoryDisplayedRef.current) {
-      historyOpenedAtRef.current = nowSidePaneTimestamp();
-      historyScrimPointerActivationRef.current = 0;
-    }
-    previousHistoryDisplayedRef.current = historyDisplayed;
-  }, [historyDisplayed]);
   useLayoutEffect(() => {
     modeAtOpen.current = mode;
   }, [mode]);
@@ -246,8 +234,9 @@ export function AgentConnectionsDrawer({
         if (
           target instanceof Element &&
           (target.closest(
-            '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="alert-dialog-content"], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
+            '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
           ) ||
+            isNestedSheetContent(target, drawer.current) ||
             drawer.current?.contains(target))
         ) {
           return;
@@ -276,7 +265,13 @@ export function AgentConnectionsDrawer({
     if (event.key === "Escape") {
       // A dialog opened from the drawer is a separate top layer. React portal
       // events still bubble through this tree; leave its Escape to Radix.
-      if (event.target instanceof Element && event.target.closest('[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="alert-dialog-content"]')) return;
+      if (
+        event.target instanceof Element &&
+        (event.target.closest('[data-slot="dialog-content"], [data-slot="alert-dialog-content"]') ||
+          isNestedSheetContent(event.target, drawer.current))
+      ) {
+        return;
+      }
       event.stopPropagation();
       onOpenChange(false);
       return;
@@ -311,7 +306,12 @@ export function AgentConnectionsDrawer({
         const active = document.activeElement;
         // A bottom sheet's grabber may retain focus through exit. Complete the
         // handoff after Radix releases its trap, preserving newer History input.
-        if (active === document.body || active instanceof HTMLElement && active.closest('[data-connector-host], [data-slot="sheet-content"], [data-slot="dialog-content"]')) {
+        if (
+          active === document.body ||
+          (active instanceof HTMLElement &&
+            (active.closest('[data-connector-host], [data-slot="dialog-content"]') ||
+              isNestedSheetContent(active, drawer.current)))
+        ) {
           focusHistoryControl(drawer.current);
         }
         return;
@@ -354,97 +354,34 @@ export function AgentConnectionsDrawer({
           </DialogContent>
         </Dialog>
       ))}
-      {presentationReady && createPortal(
-        <>
+      {presentationReady ? (
+        <RetainedSidePane
+          open={historyDisplayed}
+          onOpenChange={onOpenChange}
+          side="left"
+          keepMounted
+          externalModalOpen={externalModalOpen}
+          explicitAriaHidden
+          manageFocus={false}
+          manageKeyboard={false}
+          nativeOverlayEnabled={false}
+          ariaLabel="Agent chat history"
+          panelGroup="history"
+          contentRef={attachNativePanel}
+          overlayRef={scrim}
+          onKeyDown={keyDown}
+          scrimAttributes={{ "data-agent-history-scrim": "" }}
+          panelAttributes={{ "data-agent-history-drawer": "" }}
+        >
           <div
-            aria-hidden="true"
-            data-agent-history-scrim
-            ref={scrim}
-            className={cn(
-              // A modal side drawer (founder direction, 2026-09-28): the scrim covers
-              // the whole viewport, the chat header and the bottom bar included, so
-              // everything behind recedes uniformly. It is portalled to <body> with
-              // the panel below: inside the workspace it shared that subtree's
-              // stacking context, and the fixed bottom bar (a separate one) could
-              // never be out-z'd from there. At the body it takes the same sheet
-              // tier as SheetOverlay, above chrome and the header.
-              "fixed inset-0",
-              // The shared modal scrim, token for token with SheetOverlay, so the chat
-              // recedes exactly as it does behind a sheet or dialog (the coarse-pointer
-              // and native Android downgrades in globals.css apply here too). Only
-              // opacity animates; the blur radius is fixed. Closed, it is invisible, so
-              // no backdrop filter stays composited while the drawer is shut.
-              "z-(--z-sheet-overlay) touch-none bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)] [-webkit-backdrop-filter:var(--app-scrim-filter)]",
-              "transition-[opacity,visibility] motion-reduce:transition-none",
-              historyDisplayed
-                ? cn("pointer-events-auto visible opacity-100", SIDE_PANE_SCRIM_MOTION_CLASSNAME)
-                : cn("pointer-events-none invisible opacity-0", SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME),
-            )}
-            onPointerDown={(event) => {
-              if (
-                !historyDisplayed ||
-                externalModalOpen ||
-                !isPrimarySidePanePointerDown(event) ||
-                isOpeningScrimSameGesture(historyOpenedAtRef.current)
-              ) {
-                return;
-              }
-              event.preventDefault();
-              event.stopPropagation();
-              historyScrimPointerActivationRef.current = recordSidePanePointerToggle("left");
-              onOpenChange(false);
-            }}
-            onClick={(event) => {
-              if (!historyDisplayed || externalModalOpen) return;
-              if (
-                isDuplicateSidePaneClick(
-                  event,
-                  historyScrimPointerActivationRef.current,
-                ) ||
-                isOpeningScrimGhostClick(
-                  event,
-                  historyOpenedAtRef.current,
-                  historyScrimPointerActivationRef.current,
-                )
-              ) {
-                event.preventDefault();
-                return;
-              }
-              onOpenChange(false);
-            }}
-          />
-          <div
-            ref={attachNativePanel}
-            role="dialog"
-            tabIndex={-1}
-            data-agent-history-drawer
-            data-native-panel-group="history"
-            data-state={historyDisplayed ? "open" : "closed"}
-            data-app-side-pane
-            data-side-pane-side="left"
-            aria-modal={externalModalOpen ? undefined : true}
-            aria-label="Agent chat history"
-            aria-hidden={!historyDisplayed || externalModalOpen}
-            inert={!historyDisplayed || externalModalOpen}
-            onKeyDown={keyDown}
-            className={cn(
-              // Shares the exact mirrored Left/Right side-pane geometry and GPU
-              // compositor curve with ProfilePane via side-pane-surface.ts.
-              "fixed z-(--z-sheet) focus:outline-none",
-              sidePaneRetainedClassName("left", historyDisplayed),
-            )}
+            hidden={mode !== "chats"}
+            inert={mode !== "chats"}
+            className="pointer-events-auto flex h-full min-h-0 flex-col overflow-hidden"
           >
-            <div
-              hidden={mode !== "chats"}
-              inert={mode !== "chats"}
-              className="pointer-events-auto flex h-full min-h-0 flex-col overflow-hidden"
-            >
-              {historyRenderer === "web" ? chats : null}
-            </div>
+            {historyRenderer === "web" ? chats : null}
           </div>
-        </>,
-        document.body,
-      )}
+        </RetainedSidePane>
+      ) : null}
     </>
   );
 }

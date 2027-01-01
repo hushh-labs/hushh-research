@@ -3,6 +3,12 @@
 # SPDX-FileCopyrightText: 2026 Hushh
 # One production profile for the existing config owner and staged worker.
 set -euo pipefail
+if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
+  gcloud secrets versions describe latest \
+    --secret="${DRIVE_CANDIDATE_RUNTIME_SECRET:?candidate secret required}" \
+    --project="${GCP_PROJECT_ID:?project required}" >/dev/null
+  exit 0
+fi
 candidate_flags=()
 case "${PRODUCTION_DRIVE_CANDIDATE_ONLY:-false}" in
   false) ;;

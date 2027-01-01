@@ -114,6 +114,7 @@ describe("PeopleHub requests sent manage surface", () => {
     onStartAsk = vi.fn(),
     onOpenSharedWithMe = vi.fn(),
     onOpenActiveShares = vi.fn(),
+    onOpenNeedsReview = vi.fn(),
     onAddConnections = vi.fn(),
     onInvite = vi.fn(),
   }: {
@@ -122,6 +123,7 @@ describe("PeopleHub requests sent manage surface", () => {
     onStartAsk?: ReturnType<typeof vi.fn>;
     onOpenSharedWithMe?: ReturnType<typeof vi.fn>;
     onOpenActiveShares?: ReturnType<typeof vi.fn>;
+    onOpenNeedsReview?: ReturnType<typeof vi.fn>;
     onAddConnections?: ReturnType<typeof vi.fn>;
     onInvite?: ReturnType<typeof vi.fn>;
   } = {}) {
@@ -137,6 +139,7 @@ describe("PeopleHub requests sent manage surface", () => {
         onStartAsk={onStartAsk}
         onOpenActiveShares={onOpenActiveShares}
         onOpenSharedWithMe={onOpenSharedWithMe}
+        onOpenNeedsReview={onOpenNeedsReview}
       />,
     );
     return {
@@ -144,6 +147,7 @@ describe("PeopleHub requests sent manage surface", () => {
       onStartAsk,
       onOpenSharedWithMe,
       onOpenActiveShares,
+      onOpenNeedsReview,
       onAddConnections,
       onInvite,
     };
@@ -298,7 +302,7 @@ describe("PeopleHub requests sent manage surface", () => {
     { canReceiveLocation: false, keyId: "recipient-key", publicKeyJwk: { kty: "EC" } },
     { canReceiveLocation: true, keyId: null, publicKeyJwk: { kty: "EC" } },
     { canReceiveLocation: true, keyId: "recipient-key", publicKeyJwk: null },
-  ])("explains blocked sharing and offers recovery without opening Share: %j", (readiness) => {
+  ])("hides unavailable Share action, explains readiness cleanly, and keeps Ask active: %j", (readiness) => {
     const blockedRecipient = { ...recipient, ...readiness };
     const { onStartShare, onStartAsk, onInvite } = renderPeopleHub({
       viewModel: vm({
@@ -311,15 +315,24 @@ describe("PeopleHub requests sent manage surface", () => {
       }),
     });
 
-    const share = within(screen.getByTestId("one-location-people-list"))
-      .getByRole("button", { name: "Share your location with Roopmann V" });
-    expect(share).toBeEnabled();
-    expect(share).toHaveAttribute("aria-haspopup", "dialog");
-    fireEvent.click(share);
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Needs to open One")).toBeInTheDocument();
+    expect(
+      within(peopleList).queryByRole("button", { name: "Share your location with Roopmann V" }),
+    ).toBeNull();
+    expect(
+      within(peopleList).getByRole("button", { name: "Ask Roopmann V for their location" }),
+    ).toBeEnabled();
+
+    fireEvent.click(
+      within(peopleList).getByRole("button", {
+        name: /Open Location actions for Roopmann V/i,
+      }),
+    );
 
     const dialog = screen.getByRole("dialog", { name: "Roopmann V" });
     expect(within(dialog).getByText(
-      "Roopmann V is connected on One. Location receiving is unavailable.",
+      "Roopmann V is connected on One, but needs to open One before you can share your location privately. You can still ask for their location.",
     )).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Share my location" })).toBeNull();
     expect(onStartShare).not.toHaveBeenCalled();
@@ -331,7 +344,42 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(onStartShare).not.toHaveBeenCalled();
   });
 
-  it("keeps the Circles summary free of stacked system identity icons and shows clear people counts per circle", () => {
+  it("renders unnamed masked-phone contacts with clean One member label, last-four hint, and no asterisk initials", () => {
+    const unnamedUnready: OneLocationRecipient = {
+      userId: "owner_phone_only",
+      displayName: "********4854",
+      maskedPhone: "********4854",
+      phoneVerified: true,
+      canReceiveLocation: false,
+      keyId: null,
+      publicKeyJwk: null,
+    };
+    renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        editingGrantId: null,
+        recipients: [unnamedUnready],
+        visibleRecipients: [unnamedUnready],
+        recipientLabel: () => "One member",
+        isRecipientShareReady: isShareReadyRecipient,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("One member")).toBeInTheDocument();
+    expect(within(peopleList).getByText("Ending in 4854 · Needs to open One")).toBeInTheDocument();
+    expect(peopleList.textContent).not.toContain("********4854");
+    expect(peopleList.textContent).not.toContain("**");
+    expect(
+      within(peopleList).queryByRole("button", { name: /Share your location/i }),
+    ).toBeNull();
+    expect(
+      within(peopleList).getByRole("button", { name: "Ask One member for their location" }),
+    ).toBeEnabled();
+  });
+
+  it("renders up to three stacked circle initial avatars and an overflow pill inline before Manage", () => {
     renderPeopleHub({
       viewModel: vm({
         circles: [
@@ -344,24 +392,20 @@ describe("PeopleHub requests sent manage surface", () => {
     });
 
     const summary = screen.getByTestId("one-location-circles-summary");
-    expect(summary.querySelector("[data-circle-identity-stack]")).toBeNull();
-    expect(summary.querySelector("[data-circle-overflow-count]")).toBeNull();
+    expect(summary.querySelector("[data-circle-identity-stack]")).toBeTruthy();
     expect(within(summary).getByText("Circles")).toBeTruthy();
     expect(within(summary).getByTestId("one-location-circles-total-count")).toHaveTextContent("4");
     expect(within(summary).getByText("3 created · 1 joined")).toBeTruthy();
     expect(within(summary).getByText("Manage")).toBeTruthy();
-
-    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
-    expect(chips).toHaveTextContent("Family");
-    expect(chips).toHaveTextContent("3 people");
-    expect(chips).toHaveTextContent("Friends");
-    expect(chips).toHaveTextContent("5 people");
-    expect(chips).toHaveTextContent("Neighbors");
-    expect(chips).toHaveTextContent("Only you");
-    expect(within(summary).getByTestId("one-location-circles-extra-count")).toHaveTextContent("+1 more");
+    expect(summary.querySelectorAll("[data-circle-avatar]")).toHaveLength(3);
+    expect(summary.querySelector('[data-circle-avatar="a"]')).toHaveTextContent("F");
+    expect(summary.querySelector('[data-circle-avatar="b"]')).toHaveTextContent("F");
+    expect(summary.querySelector('[data-circle-avatar="c"]')).toHaveTextContent("N");
+    expect(within(summary).getByTestId("one-location-circles-extra-count")).toHaveTextContent("+1");
+    expect(summary.querySelector("[data-circle-overflow-count]")).toHaveTextContent("+1");
   });
 
-  it("shows contact counts for SMS Circle instead of misleading member counts", () => {
+  it("shows stacked initial avatars for SMS circles without a bottom chip strip", () => {
     renderPeopleHub({
       viewModel: vm({
         circles: [
@@ -386,13 +430,15 @@ describe("PeopleHub requests sent manage surface", () => {
     });
 
     const summary = screen.getByTestId("one-location-circles-summary");
-    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
-    expect(chips).toHaveTextContent("No contacts yet");
-    expect(chips).toHaveTextContent("1 contact");
-    expect(chips).not.toHaveTextContent("1 member");
+    expect(summary.querySelector("[data-circle-identity-stack]")).toBeTruthy();
+    expect(summary.querySelectorAll("[data-circle-avatar]")).toHaveLength(2);
+    expect(summary.querySelector('[data-circle-avatar="sms_empty"]')).toHaveTextContent("S");
+    expect(summary.querySelector('[data-circle-avatar="sms_one"]')).toHaveTextContent("B");
+    expect(within(summary).queryByTestId("one-location-circles-extra-count")).toBeNull();
+    expect(within(summary).queryByTestId("one-location-circles-preview-chips")).toBeNull();
   });
 
-  it("omits the circle count pill and chip strip when no circles exist", () => {
+  it("omits the circle count pill and avatar stack when no circles exist", () => {
     renderPeopleHub({
       viewModel: vm({ circles: [] }),
     });
@@ -401,22 +447,24 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(within(emptySummary).getByText("Create or join a Circle")).toBeTruthy();
     expect(within(emptySummary).getByText("Open")).toBeTruthy();
     expect(within(emptySummary).queryByTestId("one-location-circles-total-count")).toBeNull();
+    expect(emptySummary.querySelector("[data-circle-identity-stack]")).toBeNull();
     expect(within(emptySummary).queryByTestId("one-location-circles-preview-chips")).toBeNull();
   });
 
-  it("wires the add-people plus button directly to Invite to One and separates secondary actions", () => {
+  it("omits the inline Invite pill beside Search people and separates secondary actions", () => {
     const onInvite = vi.fn();
     renderPeopleHub({ onInvite });
-    const inviteButton = screen.getByRole("button", { name: "Invite to One" });
-    fireEvent.click(inviteButton);
-    expect(onInvite).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Invite to One" })).toBeNull();
+    expect(screen.queryByTestId("one-location-add-people")).toBeNull();
 
     const secondaryActions = screen.getByTestId(
       "one-location-people-secondary-actions",
     );
-    expect(
-      within(secondaryActions).getByRole("button", { name: "Find contacts" }),
-    ).toBeTruthy();
+    const syncContactsButton = within(secondaryActions).getByRole("button", {
+      name: "Sync contacts",
+    });
+    expect(syncContactsButton).toBeTruthy();
+    expect(syncContactsButton.querySelector('svg[viewBox="0 0 16 16"]')).toBeTruthy();
     expect(
       within(secondaryActions).getByRole("button", {
         name: "Manage connections",
@@ -509,5 +557,153 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(within(dialog).getByText("Stop sharing with Roopmann V?")).toBeTruthy();
     expect(dialog.textContent).not.toContain("will immediately stop seeing your live location");
     expect(dialog.textContent).not.toContain("Scheduled to end");
+  });
+
+  it("surfaces incoming pending location requests in People with Review inline and dialog actions", () => {
+    const incomingRequest: OneLocationAccessRequest = {
+      id: "request_incoming_1",
+      ownerUserId: "viewer_jhumma",
+      requesterUserId: "owner_roopmann",
+      requesterDisplayName: "Roopmann V",
+      status: "pending",
+      requestedAt: "2026-08-25T00:10:00.000Z",
+      requestedDurationHours: 1,
+      requestedDurationMode: "timed",
+    };
+    const { onOpenNeedsReview, onStartShare, onStartAsk } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        activeOwnerGrants: [],
+        pendingOwnerRequests: [incomingRequest],
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Asked for your location")).toBeInTheDocument();
+    expect(
+      within(peopleList).queryByRole("button", { name: "Share your location with Roopmann V" }),
+    ).toBeNull();
+    const reviewButton = within(peopleList).getByRole("button", {
+      name: "Review Roopmann V's location request",
+    });
+    fireEvent.click(reviewButton);
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(1);
+    expect(onStartShare).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(peopleList).getByRole("button", {
+        name: /Open Location actions for Roopmann V/i,
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Roopmann V" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Review request" }));
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(2);
+    expect(onStartAsk).not.toHaveBeenCalled();
+  });
+
+  it("surfaces incoming extension requests alongside Stop when already sharing", () => {
+    const extensionRequest: OneLocationAccessRequest = {
+      id: "request_ext_1",
+      ownerUserId: "viewer_jhumma",
+      requesterUserId: "owner_roopmann",
+      requesterDisplayName: "Roopmann V",
+      status: "pending",
+      requestedAt: "2026-08-25T00:30:00.000Z",
+      extendsGrantId: "grant_outgoing_live",
+      isExtension: true,
+    };
+    const { onOpenNeedsReview } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        activeOwnerGrants: [
+          {
+            ...activeGrant,
+            id: "grant_outgoing_live",
+            ownerUserId: "viewer_jhumma",
+            recipientUserId: "owner_roopmann",
+          },
+        ],
+        pendingOwnerRequests: [extensionRequest],
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText(/Asked for more time/)).toBeInTheDocument();
+    expect(
+      within(peopleList).getByRole("button", { name: "Stop sharing your location with Roopmann V" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(peopleList).getByRole("button", { name: "Review Roopmann V's location request" }),
+    );
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces an off-page incoming requester in People when not searching", () => {
+    const offPageRequest: OneLocationAccessRequest = {
+      id: "request_offpage_1",
+      ownerUserId: "viewer_jhumma",
+      requesterUserId: "user_offpage_priya",
+      requesterDisplayName: "Priya Sharma",
+      status: "pending",
+      requestedAt: "2026-08-25T00:15:00.000Z",
+    };
+    const { onOpenNeedsReview } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        receivedGrants: [],
+        activeOwnerGrants: [],
+        pendingOwnerRequests: [offPageRequest],
+        requesterLabel: (req: OneLocationAccessRequest) =>
+          req.requesterDisplayName ?? "One member",
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Priya Sharma")).toBeInTheDocument();
+    expect(within(peopleList).getByText("Asked for your location")).toBeInTheDocument();
+    fireEvent.click(
+      within(peopleList).getByRole("button", { name: "Review Priya Sharma's location request" }),
+    );
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces an off-page incoming sharer in People and opens Shared with me without false readiness warnings", () => {
+    const offPageGrant: OneLocationGrant = {
+      ...activeGrant,
+      id: "grant_offpage_zara",
+      ownerUserId: "user_offpage_zara",
+      ownerDisplayName: "Zara Kapoor",
+    };
+    const { onOpenSharedWithMe } = renderPeopleHub({
+      viewModel: vm({
+        requestedByMe: [],
+        activeOwnerGrants: [],
+        pendingOwnerRequests: [],
+        receivedGrants: [offPageGrant],
+        grantOwnerLabel: (grant: OneLocationGrant) =>
+          grant.ownerDisplayName ?? "One member",
+        isRecipientShareReady: isShareReadyRecipient,
+        editingGrantId: null,
+      }),
+    });
+
+    const peopleList = screen.getByTestId("one-location-people-list");
+    expect(within(peopleList).getByText("Zara Kapoor")).toBeInTheDocument();
+    expect(within(peopleList).getByText("Sharing with you · 42 min left")).toBeInTheDocument();
+
+    fireEvent.click(
+      within(peopleList).getByRole("button", {
+        name: /Open Location actions for Zara Kapoor/i,
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Zara Kapoor" });
+    expect(dialog.textContent).not.toContain("needs to open One");
+    fireEvent.click(within(dialog).getByRole("button", { name: "View their location" }));
+    expect(onOpenSharedWithMe).toHaveBeenCalledTimes(1);
   });
 });

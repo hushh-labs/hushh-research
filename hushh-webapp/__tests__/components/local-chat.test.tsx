@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const place = vi.hoisted(() => ({ pathname: "/" }));
+const place = vi.hoisted(() => ({ pathname: "/", search: "" }));
 vi.mock("next/navigation", async (original) => ({
   ...(await original<typeof import("next/navigation")>()),
   usePathname: () => place.pathname,
+  useSearchParams: () => new URLSearchParams(place.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
@@ -28,6 +29,11 @@ const agent = {
   renameChat: vi.fn(async () => {}),
   searchChats: vi.fn(async () => []),
   getFeed: vi.fn(async () => ({ status: "none", generatedAt: null, preparing: false, cards: [] })),
+  listFiles: vi.fn(async () => [{ name: "memory.md", text: "- Likes tea\n- Has a cat" }]),
+  listPlans: vi.fn(async () => ({
+    tasks: [{ id: "t1", title: "Pay rent", dueAt: "2026-12-30T10:00:00.000Z", completed: false }],
+    schedules: [],
+  })),
   onNotice: () => () => {},
   stop: vi.fn(async () => {}),
   onMessage: (listener: (message: LocalChatMessage) => void) => ((hear = listener), () => {}),
@@ -50,6 +56,8 @@ describe("the offline chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     place.pathname = "/";
+    place.search = "";
+    window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     saved = [
       message("q1", "user", "First"), message("a1", "assistant", "Uno"),
@@ -111,18 +119,21 @@ describe("the offline chat", () => {
     const view = await show();
     const field = () => screen.getByRole("textbox", { name: "Message One" }) as HTMLTextAreaElement;
     fireEvent.change(field(), { target: { value: "Half a thought" } });
-    const pages = { Dashboard: "/one", Connect: "/one/connect", Feed: "/one/feed" };
+    const pages = [
+      ["Dashboard", "/one", /^Agents/],
+      ["Connect", "/one/connect", "Connect"],
+      ["Feed", "/one/feed", "Feed"],
+    ] as const;
     const again = () =>
       view.rerender(
         <LocalChat agent={agent as unknown as LocalAgentBridge} onChangeModel={() => {}} onLock={() => {}} />,
       );
-    for (const [label, address] of Object.entries(pages)) {
+    for (const [label, address, heading] of pages) {
       fireEvent.click(screen.getByRole("button", { name: label }));
       expect(pushed).toHaveBeenLastCalledWith(null, "", address);
       place.pathname = address;
       again();
-      expect(screen.getByRole("heading", { name: label })).toBeTruthy();
-      if (label !== "Feed") expect(screen.getByText(/needs an account/)).toBeTruthy();
+      expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
     }
     place.pathname = "/";
     again();
@@ -159,5 +170,35 @@ describe("the offline chat", () => {
     await show();
     fireEvent.click(screen.getByRole("button", { name: "Shorter" }));
     await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Shorter", "chat:1", []));
+  });
+
+  it("counts what is saved here, and says which agents need an account", async () => {
+    const pushed = vi.spyOn(window.history, "pushState");
+    const view = await show();
+    const open = (search: string) => {
+      Object.assign(place, { pathname: "/one", search });
+      view.rerender(
+        <LocalChat agent={agent as unknown as LocalAgentBridge} onChangeModel={() => {}} onLock={() => {}} />,
+      );
+    };
+    open("");
+    expect((await screen.findByText("saved")).parentElement?.textContent).toContain("2");
+    // The app's page-wide link handler would load the web's page, which locks the vault.
+    for (const tile of screen.getAllByRole("link")) expect(tile.dataset.noRouteTransition).toBe("true");
+    fireEvent.click(screen.getByRole("link", { name: "Open Mail" }));
+    expect(pushed).toHaveBeenLastCalledWith(null, "", "/one?open=gmail");
+    open("open=gmail");
+    expect(screen.getByRole("heading", { name: "Mail" })).toBeTruthy();
+    expect(screen.getByText(/needs an account/)).toBeTruthy();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("closes the sidebar, and keeps it closed the next time", async () => {
+    const view = await show();
+    fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
+    view.unmount();
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+    expect(screen.queryByRole("button", { name: "Open sidebar" })).toBeNull();
   });
 });

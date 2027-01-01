@@ -706,7 +706,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       onAddCircleMembers={addCircleMembers} onLoadCircleMembers={loadMembers}
       onRemove={(userId) => changeContact(userId, true)}
       recipientLabel={personName}
-      recipientSubtitle={(person) => person.maskedPhone || (isSosShareReadyRecipient(person) ? "Ready for SMS" : "Location receiving unavailable")}
+      recipientSubtitle={(person) => person.maskedPhone || (isSosShareReadyRecipient(person) ? "Ready for SMS" : "Needs to open One")}
       isRecipientShareReady={isSosShareReadyRecipient}
     /> : null}
     {editing && (!directory || !review) && !error ? <p role="status">Loading emergency contacts</p> : null}
