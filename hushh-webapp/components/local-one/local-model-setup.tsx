@@ -72,6 +72,7 @@ export function LocalModelSetup({
   onServer?: () => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
   return (
     <FullscreenFlowShell width="expanded" style={{ maxWidth: "none" }} data-testid="local-model-setup">
       <div className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]">
@@ -152,9 +153,10 @@ export function LocalModelSetup({
         text: status.stale
           ? "Your saved models still work. Update One to download more."
           : "Your chats stay the same when you change the model.",
+        error: refused ? "Finish or stop the current reply before changing models." : undefined,
         main: {
           label: using ? "Keep using this model" : "Use this model",
-          onClick: () => void bridge.select(chosen.id).then(onDone),
+          onClick: () => void bridge.select(chosen.id).then(onDone, () => setRefused(true)),
         },
         other: using
           ? undefined

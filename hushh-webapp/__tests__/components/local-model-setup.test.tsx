@@ -76,6 +76,13 @@ describe("choosing a model", () => {
     expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
   });
 
+  it("says why the model can't change during a reply", async () => {
+    Object.assign(window, { __HUSHH_DESKTOP__: { models: { select: vi.fn().mockRejectedValue(new Error("AGENT_BUSY")) } } });
+    show([model("Best", { fit: "recommended", state: "ready" })]);
+    fireEvent.click(screen.getByRole("button", { name: "Use this model" }));
+    expect(await screen.findByText("Finish or stop the current reply before changing models.")).toBeTruthy();
+  });
+
   it("keeps a stopped download in sight", () => {
     show([model("Best", { fit: "recommended" }), model("Half", { receivedBytes: 3 * GB })]);
     expect(underMore("Half")).toBe(false);
