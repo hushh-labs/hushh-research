@@ -1,5 +1,6 @@
 // Canvas board: "Splash, phone" (IntroGoldPhone). Drawn at 390 x 844.
-import Logic from './logic.phone';
+import { useSplash } from './useSplash';
+import { phoneScene } from './scenes';
 import { to } from '../../../nav';
 import { src } from '../../../lib/values';
 import splashFlags from '../../../assets/splash-flags.webp';
@@ -14,17 +15,24 @@ import KeyResearchPhone from '../../../art/KeyResearchPhone';
 import KeyboardSplashPhone from '../../../art/KeyboardSplashPhone';
 import './phone.css';
 
-export default class IntroPhone extends Logic {
-  render() {
-    const v = this.renderVals();
-    return (
+const fit = (w, h, set) => {
+  const k = Math.max(w / 455, Math.min(w / 390, (h - 246) / 582));
+  const room = h - 582 * k - 30;
+  const words = Math.max(0.68, Math.min(1, room / 207));
+  set('--k', k.toFixed(4));
+  set('--h', words.toFixed(4));
+  set('--t', Math.max(28, Math.min(64, (room - 207 * words) * 1.5 + 26)).toFixed(1) + 'px');
+};
+
+export default function IntroPhone() {
+  const { screen, canvas, sprite, rider } = useSplash(fit, phoneScene);
+  return (
       <div className="one-ui intro-phone">
         <main
           className="screen"
-          ref={v.screen}
+          ref={screen}
           style={{
-            width: '390px',
-            height: '844px',
+            width: '100%',
             padding: '0',
             display: 'flex',
             flexDirection: 'column',
@@ -259,10 +267,12 @@ export default class IntroPhone extends Logic {
               style={{ position: 'absolute', left: '50%', top: '-222px', width: '0', height: '0', zIndex: '0', pointerEvents: 'none' }}
             >
               <canvas
+                ref={canvas}
                 aria-hidden="true"
                 style={{ position: 'absolute', left: '-300px', top: '0', width: '550px', height: '418px', display: 'block' }}
               />
               <img
+                ref={sprite}
                 src={src(splashFlags)}
                 alt=""
                 style={{ position: 'absolute', left: '0', top: '0', width: '1px', height: '1px', opacity: '0' }}
@@ -304,7 +314,7 @@ export default class IntroPhone extends Logic {
             />
 
             <div style={{ position: 'absolute', left: '50%', top: '-244px', zIndex: '1', width: '0', height: '0', pointerEvents: 'none' }}>
-              <div className="one" style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
+              <div className="one" ref={rider} style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
                 <div style={{ position: 'absolute', left: '0', top: '165.1px', width: '0', height: '0' }}>
                   <div
                     style={{
@@ -802,6 +812,5 @@ export default class IntroPhone extends Logic {
           </section>
         </main>
       </div>
-    );
-  }
+  );
 }

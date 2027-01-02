@@ -6,7 +6,7 @@ import PhoneFit from './PhoneFit';
 
 /** From this width on, a screen shows its desktop design. The chat needs a little more room than the others. */
 export const desktopFrom = (name) => (name.startsWith('Chat') ? 820 : 760);
-const FLUID = /^(Intro|Carousel\d)$/;
+const FLUID = /^Carousel\d$/;
 
 /**
  * Shows one screen: its phone design or its desktop design, by the width of the window.
@@ -30,5 +30,7 @@ export default function ScreenFrame({ name, screen, device, ...data }) {
   const { Phone, Desktop } = screen;
   // the key makes every screen start fresh, so its way in plays each time
   if (kind === 'desktop') return <Desktop key={name + ' desktop'} {...data} />;
+  // The splash fits every width below the desktop breakpoint to the viewport itself.
+  if (name === 'Intro') return <Phone {...data} />;
   return <PhoneFit fluid={FLUID.test(name)}><Phone key={name + ' phone'} {...data} /></PhoneFit>;
 }

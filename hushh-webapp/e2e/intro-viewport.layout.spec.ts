@@ -143,6 +143,7 @@ test("sign-in Terms and Privacy open their full pages, not a popup", async ({ pa
 for (const viewport of [
   { width: 390, height: 844 },
   { width: 360, height: 740 },
+  { width: 600, height: 980 },
   { width: 1440, height: 900 },
 ]) {
   test(`welcome keyboard hit targets stay reachable ${viewport.width}x${viewport.height}`, async ({ page }) => {
