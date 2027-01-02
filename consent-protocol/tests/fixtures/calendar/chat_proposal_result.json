@@ -76,5 +76,5 @@
     }
   },
   "confirm_label": "Add to Calendar",
-  "message": "Draft only. Nothing has changed or been sent. Use two short lines: draft, day and time. Tap \"Add to Calendar\" to confirm. Name the guests. Leave other details on the card. Mention a new Meet link only if asked. It needs confirmation."
+  "message": "Draft only. Nothing has changed or been sent. Give one short summary with the day and time. The card already shows the change and \"Add to Calendar\". Skip comparison tables and tap instructions. Leave the guest list and notification details on the card. Mention a new Meet link only if asked. It needs confirmation."
 }

@@ -4237,7 +4237,7 @@ async def _propose(
             "confirm_label": confirm_label,
             "message": (
                 "The meeting and Gmail reply are drafts. Nothing has been booked or sent. "
-                f'Tap "{confirm_label}" to confirm.'
+                f'The card already shows "{confirm_label}". Skip tap instructions.'
             ),
         }
     public_plan = {
