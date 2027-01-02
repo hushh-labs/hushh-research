@@ -25,7 +25,12 @@ This is a **truly air-gapped** offline development mode for the Hussh platform. 
 
 This will:
 - Initialize SQLite database with offline schema (`consent-protocol/tmp/hushh-offline.db`)
-- Copy `.env.local.offline` template to `.env.local`
+- Create `consent-protocol/.env.offline` (gitignored) from the committed
+  `.env.offline.example` template, generating fresh local values for
+  `APP_SIGNING_KEY`, `VAULT_DATA_KEY` and `REVIEWER_VAULT_PASSPHRASE`
+
+An existing `.env.offline` is kept; delete it and rerun to regenerate. Offline
+mode never edits `.env` or `.env.local`.
 
 ### 2. Start Backend
 
@@ -39,18 +44,20 @@ Or directly:
 ./scripts/runtime/run_backend_offline.sh
 ```
 
+If `.env.offline` or the database is missing, the script runs the bootstrap
+first. It exports `.env.offline` into the backend process, so its values win
+over any `.env` or `.env.local` left by the cloud-backed bootstrap.
+
 The backend will start on `http://127.0.0.1:8000` with:
 - SQLite database (no PostgreSQL needed)
 - Review mode login via `POST /api/app-config/review-mode/session?local=1`
 - Mock AI/email responses
 
-### 3. Start Frontend
+### 3. Frontend
 
-Set `DB_OFFLINE=1` in your frontend env and run:
-
-```bash
-./bin/hushh web --mode offline
-```
+The frontend does not have an offline mode yet: `./bin/hushh web` accepts only
+`local`, `uat`, `dev` and `prod`, and each needs Firebase configuration. Offline
+mode currently covers the backend only (see Future Enhancements).
 
 ## Architecture
 
@@ -90,12 +97,14 @@ up both:
 
 ### Auth Bypass
 
-The reviewer session endpoint (`POST /api/app-config/review-mode/session`) accepts `?local=1` query param:
+The reviewer session endpoint (`POST /api/app-config/review-mode/session`) accepts `?local=1` query param.
+Like every non-production mint, it requires the configured reviewer passphrase
+(`REVIEWER_VAULT_PASSPHRASE` in `.env.offline`); a request without it gets `403`:
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/api/app-config/review-mode/session?local=1" \
   -H "Content-Type: application/json" \
-  -d '{"subject": "reviewer"}'
+  -d '{"smoke_passphrase": "<REVIEWER_VAULT_PASSPHRASE from .env.offline>"}'
 ```
 
 Returns:
@@ -103,20 +112,20 @@ Returns:
 {
   "token": "offline-local-token",
   "offline": true,
-  "reviewer_uid": "UWHGeUyfUAbmEl5xwIPoWJ7Cyft2"
+  "reviewer_uid": "offline-reviewer"
 }
 ```
 
 ### Environment Variables
 
-See `consent-protocol/.env.local.offline` for all offline-compatible env vars.
+See `consent-protocol/.env.offline.example` for all offline-compatible env vars.
 
 Key variables:
 - `DB_OFFLINE=1` — Activates SQLite mode
 - `OFFLINE_DB_PATH` — SQLite database file path
 - `GEMINI_API_KEY=` — Leave empty for mock AI responses
 - `GMAIL_API_KEY=` — Leave empty for mock email responses
-- `APP_REVIEW_MODE=1` — Enable reviewer login
+- `APP_REVIEW_MODE=true` — Enable reviewer login
 - `REVIEWER_UID` — Fixed reviewer UID
 - `REVIEWER_VAULT_PASSPHRASE` — Vault passphrase for reviewer
 
