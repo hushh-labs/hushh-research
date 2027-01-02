@@ -8,33 +8,20 @@ import {
   ShieldCheck,
   Trash2,
 } from "@/components/icons";
+import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
+import { connectAvatarFallbackClassName } from "@/lib/connections/avatar-tone";
 import { cn } from "@/lib/utils";
 import { Button } from "@hushh/morphy/ui/button";
 import styles from "../connect-workspace.module.css";
 
 export type ConnectCircleIconKind = "sms" | "trusted" | "circle";
 
-const CIRCLE_INITIAL_TONES = [
-  "bg-[#EAF2FF] text-[#0B57D0] dark:bg-[#1E2E4A] dark:text-[#8AB4F8]",
-  "bg-[#EBF7EE] text-[#137333] dark:bg-[#1C3324] dark:text-[#81C995]",
-  "bg-[#FEF3E6] text-[#B06000] dark:bg-[#3B2A18] dark:text-[#FDD663]",
-  "bg-[#F3ECFF] text-[#681DA8] dark:bg-[#2F2142] dark:text-[#C58AF9]",
-  "bg-[#FCEBF2] text-[#A50E56] dark:bg-[#3D1F2D] dark:text-[#F48FB1]",
-  "bg-[#E6F7F7] text-[#00796B] dark:bg-[#193534] dark:text-[#80CBC4]",
-] as const;
-
-function circleInitialTone(title: string): string {
-  let hash = 0;
-  for (let i = 0; i < title.length; i++) {
-    hash = (hash * 31 + title.charCodeAt(i)) >>> 0;
-  }
-  return CIRCLE_INITIAL_TONES[hash % CIRCLE_INITIAL_TONES.length] ?? CIRCLE_INITIAL_TONES[0];
-}
-
 /** Gesture presentation only: swiping reveals the confirmed delete/leave action. */
 export function ConnectCircleRow({
+  circleId,
   title,
+  photoUrl,
   description,
   testId,
   action,
@@ -42,7 +29,9 @@ export function ConnectCircleRow({
   onOpen,
   onDestructive,
 }: {
+  circleId?: string;
   title: string;
+  photoUrl?: string | null;
   description: string;
   testId: string;
   action: "delete" | "leave" | null;
@@ -160,27 +149,31 @@ export function ConnectCircleRow({
           aria-label={`Open ${title} circle, ${description}`}
           onClick={open}
         >
-          <div
-            aria-hidden="true"
-            className={cn(
-              styles.circleIcon,
-              iconKind === "sms"
-                ? "!rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)]"
-                : iconKind === "trusted"
-                  ? "bg-[#E8F2FF] text-[#0071E3] dark:bg-[color:var(--app-accent-soft)] dark:text-[color:var(--app-accent)]"
-                  : circleInitialTone(title),
-            )}
-          >
-            {iconKind === "sms" ? (
-              <SmsTextIcon bare className="text-[11px] tracking-[-0.02em]" />
-            ) : iconKind === "trusted" ? (
-              <ShieldCheck className="size-[18px]" />
-            ) : (
-              <span className="text-[15px] font-medium leading-none">
-                {title.trim().charAt(0).toUpperCase() || "C"}
-              </span>
-            )}
-          </div>
+          {iconKind === "circle" ? (
+            <ConnectionPersonAvatar
+              size="compact"
+              className="!size-9 max-[350px]:!size-8 shrink-0"
+              fallbackClassName={connectAvatarFallbackClassName(circleId ?? title)}
+              photoUrl={photoUrl ?? null}
+              label={title}
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className={cn(
+                styles.circleIcon,
+                iconKind === "sms"
+                  ? "!rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)]"
+                  : "bg-[#E8F2FF] text-[#0071E3] dark:bg-[color:var(--app-accent-soft)] dark:text-[color:var(--app-accent)]",
+              )}
+            >
+              {iconKind === "sms" ? (
+                <SmsTextIcon bare className="text-[11px] tracking-[-0.02em]" />
+              ) : (
+                <ShieldCheck className="size-[18px]" />
+              )}
+            </div>
+          )}
           <div className={styles.circleText}>
             <strong data-connect-role="name">{title}</strong>
             <small data-connect-role="description">{description}</small>

@@ -3,7 +3,8 @@
 import { useCallback, useId, useLayoutEffect, useRef } from "react";
 import { ContactsBookIcon } from "@/components/icons";
 import { CardTitle } from "@/components/app-ui/typography";
-import { SurfaceCard, SurfaceCardContent, SurfaceCardHeader } from "@/components/app-ui/surfaces";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { SurfaceCardContent, SurfaceCardHeader } from "@/components/app-ui/surfaces";
 import { ContactDiscoverabilityConsentDialog } from "@/components/connections/contact-discoverability-consent-dialog";
 import { ContactSyncResultsSheet } from "@/components/one-location/contact-sync-results-sheet";
 import { Button } from "@/components/ui/button";
@@ -77,7 +78,7 @@ function ContactDiscovery({ ownerId, onBack, onChanged }: Props) {
   });
 
   return (
-    <SurfaceCard role="region" aria-labelledby={titleId} className="w-full min-w-0">
+    <div role="region" aria-labelledby={titleId} className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <SurfaceCardHeader className="flex items-center justify-between gap-3 space-y-0">
         <CardTitle as="h3" id={titleId}>Sync contacts or invite someone</CardTitle>
         <Button size="sm" variant="outline" onClick={onBack}>Done</Button>
@@ -105,6 +106,6 @@ function ContactDiscovery({ ownerId, onBack, onChanged }: Props) {
         <ContactSyncResultsSheet {...sync.resultsSheetProps} />
         <ContactDiscoverabilityConsentDialog {...sync.discoverabilityConsentDialogProps} />
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }

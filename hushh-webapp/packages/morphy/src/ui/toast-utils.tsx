@@ -209,7 +209,7 @@ export const useMorphyToast = () => {
   const iconWeight = useIconWeight();
 
   const success = (message: string, options: ToastOptions = {}) => {
-    const { variant, duration = 3000, description, className, action } = options;
+    const { variant, duration = 2800, description, className, action } = options;
 
     return toast.success(joinToastText(message, description), {
       duration,
@@ -362,7 +362,7 @@ export const useMorphyToast = () => {
 
 export const morphyToast = {
   success: (message: string, options?: ToastOptions) => {
-    const { variant, duration = 3000, description, className, action } = options || {};
+    const { variant, duration = 2800, description, className, action } = options || {};
 
     return toast.success(joinToastText(message, description), {
       duration,

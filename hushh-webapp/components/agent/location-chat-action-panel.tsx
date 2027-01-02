@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { stripPlusCodeSegment } from "@/lib/one-location/saved-location-address";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { LocationChatActionCard, type LocationChatActionModel } from "@/components/agent/location-chat-action/location-chat-action-card";
 import { LocationChatE2eActions, isE2eLocationAction } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import { LocationChatSharePicker, type PrivateLocationSelection } from "@/components/agent/location-chat-action/location-chat-share-picker";
@@ -288,7 +289,7 @@ function InlineLocationMap({ point, token, ownerId, label }: {
   const [accepting, setAccepting] = useState(false);
   const allowed = preferences?.rendererConsentVersion === GOOGLE_MAPS_RENDERER_CONSENT_VERSION;
   if (allowed) return <LiveMap point={point} displayName={label} className="h-52 overflow-hidden rounded-xl" />;
-  return <div className="space-y-2 rounded-xl bg-muted/50 p-3 text-sm">
+  return <div className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} space-y-2 p-3.5 text-sm`}>
     <p>{point.precision === "approximate" ? "Approximate position" : "Position"} · {point.latitude.toFixed(point.precision === "approximate" ? 2 : 5)}, {point.longitude.toFixed(point.precision === "approximate" ? 2 : 5)}</p>
     {!loading && !accepting ? <MapRendererAccess inline onAccept={() => { void (async () => {
       setAccepting(true);

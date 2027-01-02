@@ -241,7 +241,6 @@ export function LiveShareStatusCard({
   status,
   paused = false,
   pausedUntil = null,
-  precisionLabel = null,
   onResume,
   onManage,
   onStop,
@@ -343,7 +342,6 @@ export function LiveShareStatusCard({
   const allGrantsAreSms = Boolean(
     status.singleGrantIsSms || (smsCount > 0 && locationCount === 0),
   );
-  const hasMixedSmsAndLocation = smsCount > 0 && locationCount > 0;
   /*
    * Only render the channel breakdown when an SMS alert is active alongside or
    * instead of ordinary shares. Showing "3 Location shares" directly under
@@ -357,20 +355,6 @@ export function LiveShareStatusCard({
         ? "Until you stop"
         : endsAtMs !== null ? `Ends ${formatShareEndsAt(endsAtMs, nowMs)}` : null);
   const showClock = singleGrant;
-  const visiblePrecision =
-    status.precisionSummary !== undefined
-      ? (status.precisionSummary ?? undefined)
-      : status.audience === null && !status.singleGrantIsSms
-        ? undefined
-        : allGrantsAreSms
-          ? "Exact spot"
-          : hasMixedSmsAndLocation
-            ? precisionLabel
-              ? precisionLabel === "Exact spot"
-                ? "Exact spot"
-                : `${precisionLabel} (SMS: exact spot)`
-              : undefined
-            : precisionLabel;
 
   const runChildAction =
     (action?: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -529,7 +513,7 @@ export function LiveShareStatusCard({
             </p>
           ) : null}
 
-          {showClock || footer || visiblePrecision ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
+          {showClock || footer ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
             {showClock ? (
               <>
                 <span
@@ -571,24 +555,6 @@ export function LiveShareStatusCard({
                 </span>
               </>
             ) : null}
-            {visiblePrecision ? (
-              <>
-                {showClock || footer ? (
-                  <span
-                    aria-hidden="true"
-                    className="text-[color:var(--app-tertiary-label)]"
-                  >
-                    ·
-                  </span>
-                ) : null}
-                <span
-                  data-testid="one-location-live-share-precision"
-                  className="shrink-0 text-[color:var(--app-secondary-label)]"
-                >
-                  {visiblePrecision}
-                </span>
-              </>
-            ) : null}
             {showClock ? <span className="sr-only">{spoken}</span> : null}
           </p> : null}
           {hasSmsAudience && status.audience ? (
@@ -607,11 +573,6 @@ export function LiveShareStatusCard({
                   </span>
                 ) : null}
               </div>
-              {status.audience.bothCount > 0 ? (
-                <p className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "mt-1 text-[color:var(--app-secondary-label)]")} data-testid="one-location-overlap-count">
-                  {status.audience.bothCount} {status.audience.bothCount === 1 ? "person receives" : "people receive"} both
-                </p>
-              ) : null}
             </div>
           ) : null}
         </div>
@@ -628,8 +589,8 @@ export function LiveShareStatusCard({
       ) : null}
 
       {onShareMore || canChangeDuration || canStopAll ? (
-        // Content-width actions wrap at narrow widths without shrinking targets.
-        <div className={cn(LIVE_SHARE_FOOTER_ROW_CLASSNAME, shareMoreOnly && "items-start justify-start")}>
+        // Equal-width inline-grid tracks size every button to the widest action in the row.
+        <div className={LIVE_SHARE_FOOTER_ROW_CLASSNAME}>
           {onShareMore ? (
             <Button
               type="button"
@@ -637,7 +598,7 @@ export function LiveShareStatusCard({
               onClick={runChildAction(onShareMore)}
               className={cn(
                 LIVE_SHARE_PRIMARY_ACTION_CLASSNAME,
-                shareMoreOnly && "w-auto px-4",
+                shareMoreOnly && "px-4",
                 "inline-flex items-center justify-center font-[family-name:var(--font-app-body)] tracking-normal transition-[background-color,transform]",
               )}
               data-ui-contract="occlusion-sensitive"
@@ -676,7 +637,7 @@ export function LiveShareStatusCard({
               onClick={runChildAction(onStopAll)}
               className={cn(
                 LIVE_SHARE_ACTION_CLASSNAME,
-                "w-full justify-center bg-[color:var(--app-destructive)]/10 text-[color:var(--app-destructive)] hover:bg-[color:var(--app-destructive)]/15 min-[360px]:w-auto max-sm:px-3",
+                "w-full justify-center bg-[color:var(--app-destructive)]/10 text-[color:var(--app-destructive)] hover:bg-[color:var(--app-destructive)]/15 max-sm:px-3",
               )}
               data-ui-contract="occlusion-sensitive"
               data-ui-role="control"

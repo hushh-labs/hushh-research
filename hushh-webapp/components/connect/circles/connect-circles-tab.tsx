@@ -140,6 +140,7 @@ function systemKindOf(circle: OneLocationCircleSummary): string | null {
  */
 export function circleRowDescription(circle: OneLocationCircleSummary): string {
   const count = Math.max(0, Number(circle.memberCount || 0));
+  if (systemKindOf(circle) === "sms" && count <= 1) return "No contacts yet";
   if (count <= 0) return "No members yet";
   if (count === 1) return "Only you";
   return `${count} members`;
@@ -819,7 +820,7 @@ export function ConnectCirclesTab({
       if (peopleStep) people.push(...addPeople.people.map(person => ({ key: person.userId, label: person.displayName, photoUrl: person.photoUrl, verified: person.isRia, group: "Add people", selected: addPeople.selected.includes(person.userId), enabled: !addPeople.saving && (addPeople.selected.includes(person.userId) || addPeople.selected.length < addPeople.limit),
         toggle: () => { if (!addPeople.saving) { if (addPeople.selected.includes(person.userId)) addPeople.remove(person.userId); else if (addPeople.selected.length < addPeople.limit) addPeople.add(person.userId); } }, actions: [] })));
     }
-    if (!creating && !circleQuery.trim() && ideas.expanded) people.push(...ideas.suggestions.map(starter => ({
+    if (!creating && !loading && !circleQuery.trim() && ideas.expanded) people.push(...ideas.suggestions.map(starter => ({
       key: `idea:${starter.id}`, label: starter.label, detail: starter.description, group: "Circle ideas",
       actions: [
         { key: `setup:${starter.id}`, label: `Setup ${starter.label} circle`, enabled: !ideas.snapshot.loading && !ideas.creating && !ideas.unavailable,
@@ -1150,7 +1151,9 @@ export function ConnectCirclesTab({
     return (
       <ConnectCircleRow
         key={`${currentUserId}:${circle.id}`}
+        circleId={circle.id}
         title={title}
+        photoUrl={circle.photoUrl ?? null}
         description={circleRowDescription(circle)}
         testId={testId}
         action={action}
@@ -1204,7 +1207,8 @@ export function ConnectCirclesTab({
               variant="blue"
               size="compact"
               data-connect-role="action"
-              className="h-11 min-h-11 w-full rounded-full text-white"
+              data-circle-pill-action=""
+              className="h-11 min-h-11 w-full rounded-full border border-transparent text-white shadow-none"
               showRipple
               onClick={() => go({ action: "create-circle" })}
               data-testid="connect-circle-create"
@@ -1217,7 +1221,8 @@ export function ConnectCirclesTab({
               variant="none"
               size="compact"
               data-connect-role="action"
-              className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+              data-circle-pill-action=""
+              className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-black shadow-none hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
               showRipple={false}
               onClick={() => go({ action: "join-circle" })}
               data-testid="connect-circle-join"
@@ -1257,11 +1262,16 @@ export function ConnectCirclesTab({
       ) : (
         <>
           {owned.length ? (
-            <section className="mt-6" aria-label="Your circles" data-testid="connect-circle-group-owned">
+            <section className="mt-5" aria-label="Your circles" data-testid="connect-circle-group-owned">
               {systemOwned.length ? (
-                <div className={`${CONNECT_CIRCLE_GRID_CLASSNAME} ${styles.circleGroup}`}>
-                  {systemOwned.map(renderCircleRow)}
-                </div>
+                <section aria-label="Built-in circles">
+                  <div className={styles.circleSectionLabelFirst}>
+                    <h3 data-connect-role="section">Built-in</h3>
+                  </div>
+                  <div className={`${CONNECT_CIRCLE_GRID_CLASSNAME} ${styles.circleGroup}`}>
+                    {systemOwned.map(renderCircleRow)}
+                  </div>
+                </section>
               ) : null}
               {ownedGroups.map(group => (
                 <section key={group.label.toLocaleLowerCase()} aria-label={`${group.label} circles`}>
