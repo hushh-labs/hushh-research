@@ -54,14 +54,10 @@ const stocksLoading = (
     />
     <AppPageContentRegion className="min-w-0 max-w-full">
       <SurfaceStack compact className="min-w-0 max-w-full">
-        <section
-          aria-label="US Stocks"
-          className="pb-[calc(var(--bottom-chrome-stack-height,148px)+40px)]"
-        >
-          <StocksBrowserSkeleton
-            toolbarActions={<Skeleton className="h-11 w-[96px] shrink-0 rounded-full" />}
-          />
-        </section>
+        <StocksBrowserSkeleton
+          reserveBottomChrome
+          toolbarActions={<Skeleton className="h-11 w-[96px] shrink-0 rounded-full" />}
+        />
       </SurfaceStack>
     </AppPageContentRegion>
   </div>
