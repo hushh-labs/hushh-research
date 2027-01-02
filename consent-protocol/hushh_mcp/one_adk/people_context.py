@@ -39,7 +39,14 @@ def _entries(context: Any, owner: str) -> list[dict[str, Any]]:
 
 
 def remember_person(
-    context: Any, owner: str, said: str, address: str, name: str = "", *, connection: bool = False
+    context: Any,
+    owner: str,
+    said: str,
+    address: str,
+    name: str = "",
+    *,
+    connection: bool = False,
+    person_ref: str = "",
 ) -> None:
     """Keep the address the owner gave or took for this name. The newest answer wins.
 
@@ -54,10 +61,47 @@ def remember_person(
         "name": name or said,
         "email": address,
         "connection": connection,
+        **({"person_ref": person_ref} if connection and person_ref else {}),
         "expires_at": time.time() + _TTL_SECONDS,
     }
     held = {"binding": _binding(context, owner), "people": [*kept, entry][-_MAX_PEOPLE:]}
     write_private(context.state, _SETTLED, held)
+
+
+async def message_target(context: Any, owner: str, said: str) -> tuple[str, str] | None:
+    """Bind a known guest to a current connection. A mismatch forbids fuzzy fallback."""
+    from hushh_mcp.one_adk.person_lookup import active_connections
+
+    key = normalize_spoken_name(said)
+    if not key or context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return None
+    people = _entries(context, owner)
+    held = [p for p in people if key == p["key"]] or [
+        p for p in people if key == normalize_spoken_name(p["name"])
+    ]
+    if not held:
+        return None
+    if len({p["email"].casefold() for p in held}) != 1:
+        return ("", "")
+    person = held[-1]
+    if not person["connection"] and search_scope(context) in {"connections", "mutuals"}:
+        return ("", "")
+    rows = await active_connections(owner, fresh=True)
+    if rows is None:
+        raise ValueError("connections unavailable")
+    matches = [
+        row for row in rows if str(row.get("email") or "").casefold() == person["email"].casefold()
+    ]
+    if len(matches) != 1:
+        return ("", "")
+    row = matches[0]
+    ref = str(row.get("publicPersonRef") or "").strip()
+    label = str(row.get("displayName") or "").strip()
+    if not ref or not label or (person.get("person_ref") and ref != person["person_ref"]):
+        return ("", "")
+    if normalize_spoken_name(label) != normalize_spoken_name(person["name"]):
+        return ("", "")
+    return ref, label
 
 
 def settled_people(context: Any, owner: str) -> dict[str, dict[str, Any]]:

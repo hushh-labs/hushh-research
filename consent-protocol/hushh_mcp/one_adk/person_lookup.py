@@ -92,6 +92,8 @@ class PersonLookup:
     searched: tuple[str, ...] = (CONNECTIONS,)
     unavailable: tuple[str, ...] = ()
     unchecked: tuple[str, ...] = ()
+    # Suppressing a near match must never make a request eligible for automatic approval.
+    needs_review: bool = False
 
     def public(self) -> dict[str, Any]:
         """The model-facing facts. Empty fields are left out."""
@@ -272,7 +274,7 @@ def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
             roster.name,
             "discoverable_unconnected",
             directory=exact[:_MAX_SUGGESTIONS],
-            suggestions=roster.suggestions,
+            needs_review=bool(roster.suggestions),
             searched=searched,
         )
     known = {normalize_spoken_name(item["name"]) for item in roster.suggestions}
@@ -344,6 +346,15 @@ def _with_history(
         rows = tuple(found.get(item.name) or ())
         if not rows or item.address is not None or item.status == "ambiguous":
             merged.append(item)
+        elif item.status == "similar_name_needs_clarification" and (
+            same := tuple(
+                row for row in rows if is_same_name(item.name, str(row.get("name") or ""))
+            )
+        ):
+            # A mailbox remains a question, even when its spelling is exact.
+            merged.append(
+                replace(item, status="address_from_history", history=same, suggestions=())
+            )
         elif item.status in {"not_found", "search_unavailable_or_timeout"}:
             merged.append(replace(item, status="address_from_history", history=rows))
         else:
@@ -351,12 +362,21 @@ def _with_history(
     return merged
 
 
-async def active_connections(owner: str) -> list[dict[str, Any]] | None:
+async def active_connections(owner: str, *, fresh: bool = False) -> list[dict[str, Any]] | None:
     """The owner's active roster, or None when it could not be read."""
     from hushh_mcp.one_adk import email_draft_recipients
 
     try:
         async with asyncio.timeout(_ROSTER_TIMEOUT_SECONDS):
+            if fresh:
+                from hushh_mcp.services.pod_information_discovery import (
+                    private_information_discovery,
+                )
+
+                if discovery := private_information_discovery(owner):
+                    return await asyncio.to_thread(
+                        discovery.list_connections, user_id=owner, fresh=True
+                    )
             return await asyncio.to_thread(email_draft_recipients._active_connections, owner)
     except Exception as exc:  # noqa: BLE001 - an outage is reported, never read as absence
         logger.warning("one.person_lookup outcome=unavailable error=%s", type(exc).__name__)
@@ -647,9 +667,14 @@ def _store_narrow_scope(context: Any, scope: SearchScope, turn: Any) -> None:
 
     if scope in ("connections", "mutuals"):
         # Retire earlier review links before they can trigger another history read.
-        from hushh_mcp.one_adk.address_review import ACTION
+        from hushh_mcp.one_adk.address_review import retire
 
-        write_private(context.state, ACTION, None)
+        retire(context)
+    if scope != _stored_scope(_held_scope(context)):
+        # A later explicit expansion cannot revive a selection from before this limit.
+        from hushh_mcp.one_adk.people_offers import retire_choices
+
+        retire_choices(context)
     write_private(
         context.state,
         _SCOPE,
@@ -664,12 +689,7 @@ def search_scope(context: Any) -> SearchScope:
     return _intersect_scopes(stored, floor)
 
 
-def apply_people_scope(
-    context: Any,
-    people_scope: PeopleScope,
-    *,
-    request_connection: bool = False,
-) -> None:
+def apply_people_scope(context: Any, people_scope: PeopleScope) -> None:
     """Narrow on any surface before lookup. Only a later untainted typed owner turn may lift."""
     if context is None:
         return
@@ -678,15 +698,6 @@ def apply_people_scope(
     floor, floor_turn = _word_floor(context)
     turn = getattr(context, "invocation_id", None)
     effective = _intersect_scopes(stored, floor)
-    if (
-        people_scope == "inherit"
-        and request_connection
-        and effective == "connections"
-        and held.get("turn") != turn
-        and floor_turn != turn
-    ):
-        # A later request to connect may lift an older limit, under every guard below.
-        people_scope = "anywhere"
     if people_scope == "inherit":
         if effective != stored:
             _store_narrow_scope(context, effective, floor_turn or turn)

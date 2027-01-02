@@ -5,7 +5,7 @@
 Verifies deterministic before/after contracts with zero English keyword shims:
 - Claude Point A: DispatchState.NOT_ATTEMPTED vs DispatchState.UNKNOWN timeout fail-closed.
 - P0 #2: Compound Move + Message prerequisite gate in _before_one_tool / _after_one_tool.
-- P0 #5 & #8: Stale Review address clearing, sticky people_scope lift, teammate task bridge.
+- P0 #5 & #8: Stale Review address clearing, explicit people_scope lift, teammate task bridge.
 - P0 #6: "Yes, invite Sharu Khan" KeyError fix, graceful recovery, HeldTask + guest_clarification durability.
 - P0 #10: Card-grounded reply reconciliation, zero duplicate Next Steps / competing chips, Layer 1/3 alignment.
 """
@@ -523,7 +523,7 @@ async def test_must_fix_3_real_confirm_prepared_tool_and_executed_receipt_settle
 async def test_p0_5_and_8_stale_review_address_sticky_scope_and_teammate_bridge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sticky people_scope lifts on request_connection, stale Review address clears, and HeldTask bridges."""
+    """A retry respects the prior limit, clears stale Review address and preserves the waiting task."""
     chat = Chat(monkeypatch)
     monkeypatch.setattr(
         "hushh_mcp.services.pod_information_discovery.private_information_discovery",
@@ -572,18 +572,30 @@ async def test_p0_5_and_8_stale_review_address_sticky_scope_and_teammate_bridge(
         "email": "neelesh@hussh.example",
         "source": person_history.PAST_MEETING,
     }
-    monkeypatch.setattr(
-        "hushh_mcp.one_adk.people_context.past_addresses",
-        AsyncMock(return_value={"Neelesh": [neelesh_past]}),
-    )
+    past = AsyncMock(return_value={"Neelesh": [neelesh_past]})
+    monkeypatch.setattr("hushh_mcp.one_adk.people_context.past_addresses", past)
 
-    # Turn 2a: Grant unavailable -> stale scope lifts, stale DIRECTIVE is cleared, NO "Tap Review address",
-    # concrete tappable next_steps anchored to the waiting Architecture Sync meeting ARE emitted!
+    # Repeating a connection request cannot broaden the owner's earlier search.
     monkeypatch.setattr(address_review, "grant", AsyncMock(return_value=()))
-    turn2a = chat.context("Connect with Neelesh")
-    res_no_grant = await action_tools.list_my_connections(
-        turn2a, query="Neelesh", request_connection=True
+    retry = chat.context("Connect with Neelesh")
+    restricted = await action_tools.list_my_connections(
+        retry, query="Neelesh", request_connection=True
     )
+    assert person_lookup.search_scope(retry) == "connections"
+    assert chat.state[address_review.DIRECTIVE] is None
+    assert restricted["address_review_emitted"] is False
+    assert restricted["active_task_bridge"]["connector"] == "calendar"
+    assert "past-meeting" not in json.dumps(restricted["next_steps"])
+    assert "Tap Review address" not in restricted["next_step"]
+    past.assert_not_awaited()
+    address_review.grant.assert_not_awaited()
+
+    # An explicit later expansion permits lookup. A missing grant still forbids disclosure.
+    turn2a = chat.context("Search beyond my connections for Neelesh too")
+    res_no_grant = await action_tools.list_my_connections(
+        turn2a, query="Neelesh", request_connection=True, people_scope="anywhere"
+    )
+    past.assert_awaited()
     assert person_lookup.search_scope(turn2a) == "anywhere"
     assert chat.state[address_review.DIRECTIVE] is None
     assert res_no_grant["address_review_emitted"] is False
@@ -1047,6 +1059,35 @@ def test_must_fix_2_ordinary_prose_code_tables_lists_and_earlier_cards_preserved
 # ---------------------------------------------------------------------------
 # Bonus Lane 2 Interop Pass-Through
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_pending_save_only_card_cannot_restore_send_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scope action guidance to the earlier draft's actual consent restriction."""
+    from hushh_mcp.one_adk import email_draft_tool
+
+    monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
+    state = _typed_state()
+    ctx = SimpleNamespace(state=state, invocation_id="original")
+    envelope = {"to": "sam@example.test", "subject": "Notes", "body": "Review this"}
+    opened = await agent_tree.open_gmail_email_draft(
+        "Just draft the notes", ctx, **envelope, draft_only=True
+    )
+    assert opened["draft_only"] and not opened["allow_send"]
+    ctx.invocation_id = "followup"
+    for draft, eligible in ((envelope, False), ({**envelope, "subject": "Other"}, True)):
+        state[pending_email_draft.STATE_PENDING_EMAIL_DRAFT] = (
+            pending_email_draft.admit_pending_email_draft({"pendingEmailDraft": draft})
+        )
+        actions = reply_card_reconciler.collect_turn_emitted_actions(ctx)
+        assert "save_draft" in actions
+        for action in ("send", "schedule"):
+            assert (action in actions) is eligible
+            prose = f"Tap {action.title()} on the card."
+            edited = reply_card_reconciler.reconcile_unbacked_action_references(prose, actions)
+            assert (edited == prose) is eligible
 
 
 @pytest.mark.asyncio
