@@ -25,10 +25,11 @@
 /* paper */
 .grid { background-image: linear-gradient(rgb(63 38 16/.009) 1px, transparent 1px), linear-gradient(90deg, rgb(63 38 16/.009) 1px, transparent 1px); background-size: 26px 26px }
 .grain { background-image: url(../../../assets/paper-grain.png); background-size: 200px 200px }
-/* two warm lights that breathe, out of step */
+/* On desktop, fading the two lights blends the full paper texture every frame.
+   Keep the warm gradients at their opening brightness on the larger canvas. */
 @keyframes breathe{from{opacity:1}to{opacity:.74}}
-.glowLeft { animation: breathe 8s ease-in-out infinite alternate }
-.glowRight { animation: breathe 10s ease-in-out 2.4s infinite alternate }
+.phone .glowLeft { animation: breathe 8s ease-in-out infinite alternate }
+.phone .glowRight { animation: breathe 10s ease-in-out 2.4s infinite alternate }
 
 /* the headline and the sentence */
 .words { position: absolute; left: 0; right: 0; z-index: 1; text-align: center }
