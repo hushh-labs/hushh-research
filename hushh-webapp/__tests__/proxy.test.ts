@@ -164,7 +164,22 @@ it("attaches baseline OWASP security headers on web responses", () => {
   expect(csp).toContain("https://*.azurecontainerapps.io");
   expect(csp).toContain("wss://*.azurecontainerapps.io");
   expect(csp).toContain("upgrade-insecure-requests");
+  const scriptSrcDirective = csp.split("; ").find((d) => d.startsWith("script-src ")) || "";
+  expect(scriptSrcDirective).toMatch(/'nonce-[A-Za-z0-9+/=]{20,}'/);
+  // CASA AL2 5.1.7 negative controls: script-src must never permit 'unsafe-inline' or 'unsafe-eval' in production.
+  expect(scriptSrcDirective).not.toContain("'unsafe-inline'");
+  expect(scriptSrcDirective).not.toContain("'unsafe-eval'");
   expect(csp).not.toContain("'unsafe-eval'");
+
+  // Each response mints a fresh per-request CSP nonce and forwards it to SSR via x-nonce.
+  const secondResp = proxy(request("/welcome"));
+  const secondCsp = secondResp.headers.get("content-security-policy") || "";
+  const firstNonce = scriptSrcDirective.match(/'nonce-([^']+)'/)?.[1];
+  const secondNonce = secondCsp.match(/'nonce-([^']+)'/)?.[1];
+  expect(firstNonce).toBeTruthy();
+  expect(secondNonce).toBeTruthy();
+  expect(secondNonce).not.toBe(firstNonce);
+  expect(response.headers.get("x-middleware-request-x-nonce")).toBe(firstNonce);
 
   // Regression guard: Firebase custom authDomain iframe handback (id.hussh.ai / id.hussh.si).
   const frameSrcDirective = csp.split("; ").find((d) => d.startsWith("frame-src ")) || "";
@@ -203,6 +218,13 @@ it("mirrors a valid ?att= handle into a shared-domain first-party cookie and ign
   expect(cookie?.value).toMatch(/^att-handle-123\|\d+$/);
   expect(cookie?.sameSite).toBe("lax");
   expect(cookie?.domain).toBe(".hussh.si");
+  expect(cookie?.secure).toBe(true);
+
+  // Behind TLS-terminating Cloud Run proxy, x-forwarded-proto: https must still mark cookie Secure.
+  const proxiedReq = new NextRequest("http://one.hussh.si/login?att=att-handle-456", {
+    headers: { "x-forwarded-proto": "https" },
+  });
+  expect(proxy(proxiedReq).cookies.get("hussh_pending_attribution")?.secure).toBe(true);
 
   // Negative controls: malformed handle and analytics-exempt / API routes must not set the cookie.
   const badResp = proxy(new NextRequest("https://one.hussh.si/login?att=bad%20value!"));

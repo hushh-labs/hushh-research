@@ -5,7 +5,13 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
 import { isOneProductionAlias, ONE_PRODUCTION_ORIGIN } from "./lib/one/app-origin";
-import { applyWebSecurityHeaders } from "./lib/security/headers";
+import {
+  CSP_NONCE_HEADER,
+  applyWebSecurityHeaders,
+  buildWebContentSecurityPolicy,
+  generateCspNonce,
+  isHttpsRequest,
+} from "./lib/security/headers";
 import { ROUTES, buildOneChatEntry, buildKaiMarketRoute, isAnalyticsExemptRoute, isPublicRoute } from "./lib/navigation/routes";
 import {
   DEFAULT_PENDING_ATTRIBUTION_TTL_MS,
@@ -128,7 +134,7 @@ function canonicalEntry(request: NextRequest): NextResponse | null {
   return NextResponse.redirect(target, { status: 301, headers: { "Cache-Control": "private, no-store" } });
 }
 
-function routeRequest(request: NextRequest) {
+function routeRequest(request: NextRequest, requestHeaders?: Headers) {
   const { pathname } = request.nextUrl;
   const host = request.headers.get("host") || "";
 
@@ -234,7 +240,9 @@ function routeRequest(request: NextRequest) {
   ) {
     const rewriteUrl = request.nextUrl.clone();
     rewriteUrl.pathname = `/api${pathname}`;
-    return NextResponse.rewrite(rewriteUrl);
+    return requestHeaders
+      ? NextResponse.rewrite(rewriteUrl, { request: { headers: requestHeaders } })
+      : NextResponse.rewrite(rewriteUrl);
   }
 
   // Allow all API routes (they handle their own auth)
@@ -244,7 +252,9 @@ function routeRequest(request: NextRequest) {
 
   // Allow public routes
   if (PUBLIC_ROUTES.includes(pathname) || isPublicRoute(pathname)) {
-    return NextResponse.next();
+    return requestHeaders
+      ? NextResponse.next({ request: { headers: requestHeaders } })
+      : NextResponse.next();
   }
 
   // Allow static files and Next.js internals
@@ -270,14 +280,28 @@ function routeRequest(request: NextRequest) {
   // Protected pages will redirect to "/login" if not authenticated.
   // =========================================================================
 
-  return NextResponse.next();
+  return requestHeaders
+    ? NextResponse.next({ request: { headers: requestHeaders } })
+    : NextResponse.next();
 }
 
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
-  const response = canonicalEntry(request) ?? routeRequest(request);
   const incomingPath = request.nextUrl.pathname;
-  if (!incomingPath.startsWith(API_PREFIX) && !isAnalyticsExemptRoute(incomingPath)) {
+  const isApiPath = incomingPath.startsWith(API_PREFIX);
+  const nonce = isApiPath ? undefined : generateCspNonce();
+  const requestHeaders = nonce ? new Headers(request.headers) : undefined;
+  if (requestHeaders && nonce) {
+    const csp = buildWebContentSecurityPolicy({
+      isProduction: process.env.NODE_ENV === "production",
+      isHttps: isHttpsRequest(request),
+      nonce,
+    });
+    requestHeaders.set(CSP_NONCE_HEADER, nonce);
+    requestHeaders.set("Content-Security-Policy", csp);
+  }
+  const response = canonicalEntry(request) ?? routeRequest(request, requestHeaders);
+  if (!isApiPath && !isAnalyticsExemptRoute(incomingPath)) {
     const attId = sanitizePendingAttributionId(
       request.nextUrl.searchParams.get(PENDING_ATTRIBUTION_QUERY_PARAM),
     );
@@ -291,14 +315,14 @@ export function proxy(request: NextRequest) {
       response.cookies.set(PENDING_ATTRIBUTION_COOKIE_NAME, `${attId}|${Date.now() + ttlMs}`, {
         httpOnly: false,
         sameSite: "lax",
-        secure: request.nextUrl.protocol === "https:",
+        secure: isHttpsRequest(request),
         maxAge: Math.floor(ttlMs / 1000),
         path: "/",
         ...(domain ? { domain } : {}),
       });
     }
   }
-  applyWebSecurityHeaders(request, response);
+  applyWebSecurityHeaders(request, response, { nonce });
   const deploySha = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
   if (/^[a-f0-9]{40}$/.test(deploySha)) {
     response.headers.set("x-hushh-web-release", deploySha);

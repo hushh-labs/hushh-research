@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   EmailRichTextPreview,
@@ -40,5 +41,18 @@ describe("Email rich text", () => {
     const html = verbatimEmailHtmlFromText("Tomorrow - I'll send <the demo>.\n  Thanks!");
     expect(html).toBe("<p>Tomorrow&nbsp;-&nbsp;I&#39;ll&nbsp;send&nbsp;&lt;the&nbsp;demo&gt;.<br>&nbsp;&nbsp;Thanks!</p>");
     expect(html).not.toContain("<ul>");
+  });
+
+  it("never emits unsanitized HTML during SSR for EmailRichTextPreview", () => {
+    vi.stubGlobal("window", undefined);
+    try {
+      const markup = renderToStaticMarkup(
+        <EmailRichTextPreview value={'<img src="x" onerror="alert(1)"><script>alert(1)</script>'} />,
+      );
+      expect(markup).not.toContain("<script");
+      expect(markup).not.toContain("onerror=");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

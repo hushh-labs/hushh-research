@@ -299,7 +299,7 @@ export function EmailRichTextPreview({
 }) {
   const isHtml = value.trim().startsWith("<") && value.includes(">");
   if (isHtml) {
-    const cleanHtml = typeof window !== "undefined" ? sanitizePastedHtml(value) : value;
+    const cleanHtml = typeof window !== "undefined" ? sanitizePastedHtml(value) : "";
     return (
       <div
         className={cn(
