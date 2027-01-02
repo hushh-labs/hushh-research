@@ -1464,7 +1464,7 @@ async def test_only_plain_words_to_send_lift_the_rule_from_a_card(monkeypatch) -
     ref = (await chat.write(_DINNER, primary_action="save_draft"))["draft"]["card_ref"]
     shown = {**_DINNER, "cardRef": ref}
     chat.next_turn(shown)
-    assert (await chat.write(_DINNER, draft_only=False))["allow_send"] is False
+    assert (await chat.write(_DINNER, draft_only=False, allow_send=True))["allow_send"] is False
     chat.next_turn(shown)
     sent = await chat.write(_DINNER, primary_action="send")
     assert sent["proposal_id"] and sent["draft"]["card_ref"] == ref

@@ -189,3 +189,49 @@ def test_the_models_own_connect_card_is_not_repeated():
         _response(types.Part(text=f"{ANSWER}\n[[connect: gmail]]"), own), missing=("gmail",)
     )
     assert _calls(response) == [("manage_connector", {"provider": "gmail"})]
+
+
+def test_redundant_trailing_prose_next_steps_stripped_when_chips_emitted():
+    prose = (
+        f"{ANSWER}\n\n"
+        "### Next Steps\n"
+        "- [ ] Draft the reply to Asha\n"
+        "- [ ] Show me tomorrow\n\n"
+        f"{LINE}"
+    )
+    response = _after(_response(types.Part(text=prose)))
+    assert _words(response) == ANSWER
+    assert "### Next Steps" not in _words(response)
+    assert "- [ ]" not in _words(response)
+    assert _calls(response) == [("suggest_follow_ups", {"suggestions": CHOICES})]
+
+
+def test_follow_up_chips_suppressed_when_blocking_approval_card_owns_turn():
+    state = {
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        "hussh:pending_directive:calendar": {
+            "kind": "action",
+            "delegateAgentId": "agent_calendar",
+            "payload": {
+                "type": "calendar.execute_proposal",
+                "proposalId": "gcal_1",
+                "needsConfirmation": True,
+            },
+        },
+    }
+    ctx = SimpleNamespace(state=state, invocation_id="inv-card")
+    response = _response(
+        types.Part(text=f"I prepared the move to 4 PM. Tap Confirm.\n{LINE}"),
+        _call("suggest_follow_ups", suggestions=CHOICES),
+    )
+    assert closing_line_after_model(ctx, response) is None
+    assert _calls(response) == []
+    assert "Tap Confirm." in _words(response)
+
+
+def test_unbacked_button_reference_is_stripped_when_card_not_emitted():
+    response = _after(
+        _response(types.Part(text="I found Neelesh in a past meeting. Tap Review address."))
+    )
+    assert _words(response) == "I found Neelesh in a past meeting."
+    assert "Review address" not in _words(response)

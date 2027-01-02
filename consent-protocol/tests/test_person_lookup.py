@@ -355,6 +355,68 @@ async def test_explicit_lift_in_untainted_typed_chat_and_refusal_when_tainted_or
     assert person_lookup.connections_only(renarrowed)
 
 
+async def test_request_connection_lift_obeys_same_turn_repeat_voice_and_taint_guards(world, past):
+    """request_connection=True lifts an older connections limit only on a later untainted typed turn."""
+    from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
+    # 1. Same turn cannot lift via request_connection=True (neither word floor nor stored scope).
+    same_turn = _said("Only search my connections for Dev", scope="connections")
+    person_lookup.apply_people_scope(same_turn, "inherit", request_connection=True)
+    assert person_lookup.search_scope(same_turn) == "connections"
+    assert person_lookup.connections_only(same_turn)
+
+    # 2. Later typed turn that repeats the limit cannot lift via request_connection=True.
+    repeated_limit = _said(
+        "Only search my connections for Sam",
+        "Connect with Dev, only in my connections",
+    )
+    repeated_limit.state = dict(same_turn.state)
+    person_lookup.apply_people_scope(repeated_limit, "inherit", request_connection=True)
+    assert person_lookup.search_scope(repeated_limit) == "connections"
+    assert person_lookup.connections_only(repeated_limit)
+
+    # 3. Voice turn cannot lift via request_connection=True.
+    voice_connect = _said(
+        "Only search my connections for Sam",
+        "Connect with Dev",
+        surface="voice",
+    )
+    voice_connect.state = {**same_turn.state, "temp:one_execution_surface": "voice"}
+    person_lookup.apply_people_scope(voice_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(voice_connect) == "connections"
+    assert person_lookup.connections_only(voice_connect)
+
+    # 4. External-read tainted or connector-continuation turn cannot lift via request_connection=True.
+    tainted_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    tainted_connect.state = {**same_turn.state, STATE_EXTERNAL_READ: tainted_connect.invocation_id}
+    person_lookup.apply_people_scope(tainted_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(tainted_connect) == "connections"
+    await _look(tainted_connect, "Dev")
+    world.assert_not_called()
+    past.assert_not_awaited()
+
+    cont_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    cont_connect.state = {**same_turn.state, STATE_CONNECTOR_CONTINUATION: {"provider": "calendar"}}
+    person_lookup.apply_people_scope(cont_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(cont_connect) == "connections"
+
+    # 5. Later untainted typed owner turn lifts cleanly (both stored scope and pure word floor).
+    word_only_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    assert person_lookup.connections_only(word_only_connect)
+    person_lookup.apply_people_scope(word_only_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(word_only_connect) == "anywhere"
+
+    later_connect = _said("Only search my connections for Sam", "Connect with Dev")
+    later_connect.state = dict(same_turn.state)
+    person_lookup.apply_people_scope(later_connect, "inherit", request_connection=True)
+    assert person_lookup.search_scope(later_connect) == "anywhere"
+    assert not person_lookup.connections_only(later_connect)
+    [dev] = await _look(later_connect, "Dev")
+    assert dev.status == "discoverable_unconnected"
+    assert world.called
+
+
 def test_a_directory_selection_cannot_override_a_later_roster_limit():
     """An older picker handle must match an active connection by identity, not just name."""
     context = _said("find Lani")

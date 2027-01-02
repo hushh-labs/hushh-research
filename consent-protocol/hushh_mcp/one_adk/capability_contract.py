@@ -62,8 +62,19 @@ class ConfirmationPolicy(StrEnum):
 
 
 class DispatchState(StrEnum):
-    """Server-settled dispatch status for a staged or executed action."""
+    """Server-settled dispatch status for a staged or executed action.
 
+    - ``NOT_ATTEMPTED``: Staged or unattempted action (default). No external
+      dispatch has been attempted yet.
+    - ``HELD``: Executed locally or held within a server-verified retraction
+      window prior to external delivery.
+    - ``SENT``: Confirmed dispatched externally; neither Send nor Undo is valid.
+    - ``UNKNOWN``: Dispatch was attempted and timed out or returned no
+      definitive server outcome; fail closed on BOTH Send and Undo while
+      checking status so a timed-out action can never double-send.
+    """
+
+    NOT_ATTEMPTED = "not_attempted"
     HELD = "held"
     SENT = "sent"
     UNKNOWN = "unknown"
@@ -234,12 +245,13 @@ class SettledExecutionState:
     Populated strictly from typed tool arguments, session/proposal state, and
     execution receipts -- never inferred from free-text model prose.
 
-    ``dispatch_state`` defaults to :attr:`DispatchState.UNKNOWN` so external
-    and internal-circle actions fail closed on Undo unless the server settles
-    ``dispatch_state=DispatchState.HELD``.
+    ``dispatch_state`` defaults to :attr:`DispatchState.NOT_ATTEMPTED` for
+    staged cards not yet dispatched (distinct from :attr:`DispatchState.UNKNOWN`,
+    which represents an attempted dispatch with no definitive answer or a timeout
+    and fails closed on BOTH Send and Undo).
     """
 
-    dispatch_state: DispatchState = DispatchState.UNKNOWN
+    dispatch_state: DispatchState = DispatchState.NOT_ATTEMPTED
     draft_only_requested: bool = False
     explicit_public_link_requested: bool = False
     resolved_clarifications: frozenset[str] = field(default_factory=frozenset)
@@ -254,6 +266,7 @@ class SettledExecutionState:
     public_link_label: str = "Create public link"
     undo_label: str = "Undo"
     select_account_label: str = "Choose account"
+    checking_status_label: str = "Checking status"
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -286,6 +299,7 @@ class CardAffordances:
     missing_clarifications: tuple[str, ...]
     primary_action_label: str | None
     rendered_actions: tuple[str, ...]
+    status_message: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize into a clean JSON-safe card affordance payload."""
@@ -299,6 +313,7 @@ class CardAffordances:
             "missing_clarifications": list(self.missing_clarifications),
             "primary_action_label": self.primary_action_label,
             "rendered_actions": list(self.rendered_actions),
+            "status_message": self.status_message,
         }
 
 
@@ -309,24 +324,30 @@ def resolve_card_affordances(
     """Compute card affordances deterministically from tool capability and settled state.
 
     Never reads model prose or conversation text. Guarantees:
+    - When ``dispatch_state == "unknown"`` (attempted dispatch timed out or returned
+      no definitive answer), NEITHER ``allow_send`` NOR ``allow_undo`` may be ``True``
+      (``allow_send=False``, ``allow_undo=False``, ``allow_public_link=False``,
+      ``allow_save_draft=False``, ``rendered_actions=()``, and
+      ``status_message`` / ``primary_action_label`` indicate checking status) so a
+      timed-out action can never offer Send again and go out twice.
+    - When ``dispatch_state == "not_attempted"``, ``allow_undo`` is ALWAYS ``False``
+      and ``allow_send`` follows normal confirmation, clarification, draft-only, and
+      public-link gates.
     - ``allow_undo`` is ALWAYS ``False`` when ``settled_state.executed`` is not
       ``True`` or when ``reversible_until == "not_reversible"``.
-    - For ``external`` or ``internal_circle`` actions, ``allow_undo`` is ``True``
-      ONLY when ``executed is True``, ``reversible_until`` is ``"always"`` or
-      ``"before_dispatch"``, and ``dispatch_state == "held"`` (``"sent"`` and
-      ``"unknown"`` fail closed to ``False``).
-    - For local/private actions (``external_dispatch_class == "none"``),
-      ``allow_undo`` is ``True`` ONLY when ``executed is True``,
-      ``reversible_until`` is ``"always"`` or ``"before_dispatch"``, and
-      ``dispatch_state != "sent"``.
+    - For ``held`` actions, ``allow_undo`` is ``True`` ONLY when ``executed is True``
+      and ``reversible_until`` is ``"always"`` or ``"before_dispatch"``.
+    - For ``sent`` actions, ``allow_undo`` and ``allow_send`` are ALWAYS ``False``.
     - ``allow_send`` is ``False`` when ``settled_state.draft_only_requested is True``,
       when any required or server-flagged clarification is unresolved, when the
       tool has no external/circle dispatch class, when account selection is still
-      required, when already executed/dispatched, or when a ``public_explicit_only``
-      tool lacks ``explicit_public_link_requested=True``.
+      required, when already executed/dispatched, when ``dispatch_state == "unknown"``,
+      or when a ``public_explicit_only`` tool lacks
+      ``explicit_public_link_requested=True``.
     - ``allow_public_link`` is ``False`` whenever
       ``default_privacy_scope != "public_explicit_only"`` or
-      ``settled_state.explicit_public_link_requested is False``.
+      ``settled_state.explicit_public_link_requested is False`` or dispatch is
+      already attempted/dispatched/unknown.
     """
     state = settled_state if settled_state is not None else SettledExecutionState()
 
@@ -348,20 +369,33 @@ def resolve_card_affordances(
         ExternalDispatchClass.EXTERNAL,
     }
     is_dispatched = state.dispatch_state is DispatchState.SENT
+    is_unknown = state.dispatch_state is DispatchState.UNKNOWN
 
-    if state.executed is not True:
+    if is_unknown:
+        checking_label = state.checking_status_label or "Checking status"
+        return CardAffordances(
+            allow_undo=False,
+            allow_send=False,
+            allow_public_link=False,
+            allow_save_draft=False,
+            requires_confirmation=capability.confirmation_policy is not ConfirmationPolicy.AUTO,
+            requires_explicit_tap=(
+                capability.confirmation_policy is ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY
+            ),
+            missing_clarifications=missing_clarifications,
+            primary_action_label=checking_label,
+            rendered_actions=(),
+            status_message=checking_label,
+        )
+
+    if state.executed is not True or state.dispatch_state is DispatchState.NOT_ATTEMPTED:
         allow_undo = False
     elif capability.reversible_until is ReversibleUntil.NOT_REVERSIBLE:
         allow_undo = False
-    elif is_dispatchable:
-        allow_undo = (
-            capability.reversible_until in {ReversibleUntil.ALWAYS, ReversibleUntil.BEFORE_DISPATCH}
-            and state.dispatch_state is DispatchState.HELD
-        )
     else:
         allow_undo = (
             capability.reversible_until in {ReversibleUntil.ALWAYS, ReversibleUntil.BEFORE_DISPATCH}
-            and not is_dispatched
+            and state.dispatch_state is DispatchState.HELD
         )
 
     allow_public_link = (
@@ -443,6 +477,7 @@ def resolve_card_affordances(
         missing_clarifications=missing_clarifications,
         primary_action_label=primary_action_label,
         rendered_actions=tuple(rendered),
+        status_message=None,
     )
 
 
