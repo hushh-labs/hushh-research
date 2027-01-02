@@ -1923,6 +1923,8 @@ async def _specialist_turn(
         payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
+    if getattr(result, "filtered_view", False):
+        payload["filtered_view"] = True
     if getattr(result, "more_mail", False):
         payload |= {"more_mail": True, "list_note": MORE_MAIL_NOTE}
     if getattr(result, "drive_links", None):
@@ -2582,8 +2584,15 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     files = result.pop("drive_links", None) or []
     # Only the person's own full request counts: if One passed on a part of it, One still has
     # the rest to do.
-    mail_only = bool(result.pop("reading_is_all", False)) and _same_words(
-        request, getattr(invocation, "user_content", None)
+    said = getattr(invocation, "user_content", None)
+    # One can append the previous list to the person's question. The specialist
+    # has already filtered that exact list. Preserve its result only if it saw
+    # the whole question and decided there is no other job to do.
+    filtered_view = result.pop("filtered_view", False) is True
+    asked = " ".join(part.text for part in getattr(said, "parts", None) or () if part.text).strip()
+    mail_only = result.pop("reading_is_all", False) is True and (
+        _same_words(request, said)
+        or (filtered_view and bool(asked) and request.startswith((asked + " ", asked + "\n")))
     )
     # A linked file leaves One something to say, so the specialist's words are not the last.
     more_to_say = handoff is None and note_mail_links(
