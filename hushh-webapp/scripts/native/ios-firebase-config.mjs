@@ -60,6 +60,38 @@ export function verifySharedIosFirebasePlist(location) {
   });
 }
 
+// Only the prebuilt UAT verifier calls this. The default plist owns analytics.
+// Use plistlib as in sync-ios-google-signin.py for both XML and binary Info.plist.
+export function verifyPrebuiltIosSignIn(appPath, source) {
+  verifySharedIosFirebasePlist(source);
+  const client = installedIosFirebaseField(source, "CLIENT_ID");
+  const reverse = client.split(".").reverse().join(".");
+  const identity = path.join(appPath, SHARED_IOS_FIREBASE_RESOURCE);
+  if (!/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(client) ||
+      installedIosFirebaseField(source, "REVERSED_CLIENT_ID") !== reverse ||
+      installedIosFirebaseField(identity, "CLIENT_ID") !== client ||
+      installedIosFirebaseField(identity, "REVERSED_CLIENT_ID") !== reverse) {
+    throw new Error("UAT iOS Google identity mismatch.");
+  }
+
+  const [gid, types] = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", `
+import json, plistlib, sys
+with open(sys.argv[1], "rb") as file:
+    info = plistlib.load(file)
+print(json.dumps([info.get("GIDClientID"), info.get("CFBundleURLTypes")]))
+`, path.join(appPath, "Info.plist")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }));
+  if (!Array.isArray(types) || types.some(entry => !Array.isArray(entry?.CFBundleURLSchemes) ||
+      entry.CFBundleURLSchemes.some(scheme => typeof scheme !== "string"))) {
+    throw new Error("Invalid UAT iOS callback declaration.");
+  }
+  const callbacks = types.filter(entry => entry.CFBundleURLName !== "Hussh private Google connector")
+    .flatMap(entry => entry.CFBundleURLSchemes)
+    .filter(scheme => scheme.startsWith("com.googleusercontent.apps."));
+  if (gid !== client || callbacks.length !== 1 || callbacks[0] !== reverse) {
+    throw new Error("UAT iOS Google callback mismatch.");
+  }
+}
+
 async function readFirebaseClientConfig(token) {
   const app = encodeURIComponent(UAT_IOS_ANALYTICS_APP_ID);
   const url = `https://firebase.googleapis.com/v1beta1/projects/hushh-pda-uat/iosApps/${app}/config`;

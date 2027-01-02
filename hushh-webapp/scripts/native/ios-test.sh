@@ -62,11 +62,13 @@ COMMON_FLAGS=(
   -project "$PROJECT"
   -scheme "$SCHEME"
   -sdk "$SDK"
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
   -destination "$DESTINATION"
   -derivedDataPath "$DERIVED_DATA_PATH"
   -parallel-testing-enabled NO
   -maximum-parallel-testing-workers 1
 )
+
 
 cleanup_native_test_app() {
   local test_result=$?
