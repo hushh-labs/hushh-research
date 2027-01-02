@@ -579,6 +579,7 @@ def _mail_sender_context(google):
             "account": grant.account_subject,
             "mailbox": "inbox",
             "message_ids": ["mail-1"],
+            "thread_ids": ["t-mail-1"],
             "pod_credential_id": grant.credential_id,
         },
         owner_id=h.OWNER_UID,
