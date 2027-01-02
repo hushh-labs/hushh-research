@@ -135,7 +135,7 @@ export function DirectMessageSharedContent({
       <SharedCardErrorBoundary key={`answer:${answerRequest}`} fallbackLabel="This request card">
         <div
           data-testid={`dm-answer-request-card-${answerRequest}`}
-          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[#e4e6ec] bg-[#f5f6f9] p-4 text-left text-[color:var(--chat-text,var(--foreground))] dark:border-[color:var(--chat-line,var(--border))] dark:bg-[color:var(--chat-surface,var(--card))]"
         >
           <AnswerRequestCard
             requestId={answerRequest}
@@ -204,7 +204,7 @@ export function DirectMessageSharedContent({
       <SharedCardErrorBoundary key={`card-access:${card}`} fallbackLabel="This wallet card">
         <div
           data-testid={`dm-wallet-access-card-${card}`}
-          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[#e4e6ec] bg-[#f5f6f9] p-4 text-left text-[color:var(--chat-text,var(--foreground))] dark:border-[color:var(--chat-line,var(--border))] dark:bg-[color:var(--chat-surface,var(--card))]"
         >
           <WalletCardAccessMessage grantId={card} senderIsViewer={senderIsViewer} />
         </div>
@@ -231,7 +231,7 @@ export function DirectMessageSharedContent({
       <SharedCardErrorBoundary key={`wallet-share:${content}`} fallbackLabel="This wallet card">
         <div
           data-testid="dm-wallet-shared-card"
-          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[#e4e6ec] bg-[#f5f6f9] p-4 text-left text-[color:var(--chat-text,var(--foreground))] dark:border-[color:var(--chat-line,var(--border))] dark:bg-[color:var(--chat-surface,var(--card))]"
         >
           <WalletSharedCardMessage
             content={content}
