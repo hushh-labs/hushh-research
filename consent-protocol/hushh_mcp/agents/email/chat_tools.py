@@ -3646,11 +3646,7 @@ async def open_gmail_reply_draft(
     if allow_send:
         clear_draft_only_restriction(tool_context, thread_id=source.thread_id)
     else:
-        record_draft_only_restriction(
-            tool_context,
-            thread_id=source.thread_id,
-            draft_revision=draft_rev,
-        )
+        record_draft_only_restriction(tool_context, thread_id=source.thread_id)
     tool_context.state[_STATE_REPLY_DRAFT_BINDING] = {
         "offer_revision": current_offer_rev,
         "draft_revision": draft_rev,

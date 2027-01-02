@@ -1703,3 +1703,62 @@ def test_a_reply_kept_unsent_stays_so_after_many_more() -> None:
     assert not workspace_tools.keep_unsent(chat, "send", card="reply-0")
     assert not workspace_tools.keep_unsent(chat, "", card="reply-0")
     assert workspace_tools.keep_unsent(chat, "", card="reply-1")
+
+
+_KEPT = "hussh:mail_draft_only_restrictions"
+
+
+def _old_record(draft: str, thread: str, envelope: str, *proposals: str) -> dict[str, Any]:
+    """What a chat from before held for one version of one draft: a copy under every name."""
+    held = {"draft_only": True, "draft_id": draft, "thread_id": thread, "envelope_sha256": envelope}
+    names = [f"draft:{draft}", f"thread:{thread}", f"envelope:{envelope}"]
+    return dict.fromkeys([*names, *(f"proposal:{pid}" for pid in proposals)], held)
+
+
+@pytest.mark.parametrize("old_chat", [False, True])
+def test_a_saved_draft_kept_unsent_is_one_record_however_often_it_changes(old_chat) -> None:
+    """Every version left its own copies behind, so one draft could fill a chat's saved state."""
+    chat = SimpleNamespace(state={})
+    if old_chat:
+        for n in range(200):
+            chat.state[_KEPT] = (chat.state.get(_KEPT) or {}) | _old_record("d1", "t1", f"e{n}")
+    for n in range(200):
+        workspace_tools.record_draft_only_restriction(
+            chat, draft_id="d1", thread_id="t1", envelope_digest=f"new{n}"
+        )
+    assert chat.state[_KEPT] == [{"draft": "d1", "thread": "t1", "envelope": "new199"}]
+    kept = workspace_tools._is_target_draft_only_restricted
+    assert kept(chat, draft_id="d1") and kept(chat, thread_id="t1")
+    assert not kept(chat, draft_id="d2") and not kept(chat, thread_id="t2")
+
+
+def test_no_number_of_kept_drafts_gives_send_back_to_an_old_one() -> None:
+    chat = SimpleNamespace(state={_KEPT: _old_record("old", "told", "eold", "gmod_old")})
+    for n in range(500):
+        workspace_tools.record_draft_only_restriction(chat, draft_id=f"d{n}", thread_id="t")
+    kept = workspace_tools._is_target_draft_only_restricted
+    assert all(kept(chat, draft_id=f"d{n}") for n in range(500))
+    assert kept(chat, draft_id="old") and kept(chat, card_id="gmod_old")
+    # Asking to send one lifts that one only.
+    workspace_tools.clear_draft_only_restriction(chat, draft_id="d7")
+    assert not kept(chat, draft_id="d7")
+    assert kept(chat, draft_id="d8") and kept(chat, draft_id="old")
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_draft_is_forgotten_only_once_gmail_deleted_it(monkeypatch) -> None:
+    service = SimpleNamespace(delete_draft=AsyncMock(side_effect=GmailApiError("down")))
+    monkeypatch.setattr(workspace_tools, "_owner_id", AsyncMock(return_value=OWNER))
+    monkeypatch.setattr(
+        workspace_tools, "get_gmail_labels_drafts_settings_service", lambda: service
+    )
+    chat = SimpleNamespace(state={workspace_tools._STATE_DRAFT_OFFER: ["d1"]})
+    for draft in ("d1", "d2"):
+        workspace_tools.record_draft_only_restriction(chat, draft_id=draft, thread_id="t")
+    delete = {"action": "delete", "ordinal": 1, "confirmed": True}
+    await workspace_tools.gmail_manage_drafts(chat, **delete)
+    assert [item["draft"] for item in chat.state[_KEPT]] == ["d1", "d2"]
+    service.delete_draft = AsyncMock(return_value={"status": "draft_deleted"})
+    await workspace_tools.gmail_manage_drafts(chat, **delete)
+    assert [item["draft"] for item in chat.state[_KEPT]] == ["d2"]
+    assert workspace_tools._is_target_draft_only_restricted(chat, thread_id="t")
