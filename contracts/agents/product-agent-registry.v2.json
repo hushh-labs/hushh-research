@@ -5591,6 +5591,52 @@
             ],
             "loopback_only": false
           },
+          "description": "Separates the owner's requests, dependencies and limits before a review.",
+          "id": "one_dispatch_intent",
+          "inputs": [],
+          "model": {
+            "credential_ref": null,
+            "mode": "hushh_managed_vertex",
+            "name": "gemini-default",
+            "provider": "gemini",
+            "thinking_level": "low"
+          },
+          "name": "Requested steps",
+          "outputs": [],
+          "performance": {
+            "latency_p95_ms": 5000,
+            "max_output_tokens": 1024
+          },
+          "privacy": {
+            "context_allowlist": [],
+            "plaintext_telemetry": false
+          },
+          "rollout": {
+            "kill_switch": null,
+            "rollback": "Remove the reader and keep every provider review and confirmation gate.",
+            "strategy": "internal"
+          },
+          "runtime": {
+            "adk_mode": "single_turn",
+            "factory": null,
+            "kind": "adk",
+            "transport": [
+              "in_process"
+            ]
+          },
+          "system_instruction": "Read just the owner's request, in any language and spelling. You have no tools.\nReturn requested outcomes in dependency order. Use one step per distinct outcome.\nFor each mail or calendar read, create and message, copy its distinct exact phrase\ninto owner_quote. Use an empty string otherwise. Never infer extra reads on follow-up.\nCreate includes choosing guests and sending the invitation. Guest confirmation and\nCalendar notices are not messages. Use message only for a separate communication.\nReschedule and cancel are meeting changes. Respond means answering an invitation.\nReply means a reply within a mail thread. Reminder is separate even beside a brief.\nArchive means a requested inbox cleanup. Share means a location share.\nDo not invent implicit searches or preparatory work. In needs give the earlier step\nnumbers (starting at 1) whose success each step requires, empty for independent steps.\nA message announcing a meeting change depends on that change. A mail brief and a\nseparately requested reminder are independent unless the reminder needs the result.\nSet draft_only for a requested draft, save or edit without sending and always for\na prohibition on sending. Mark continues_pending_message when continuing a draft,\nor when a message refers to a prior_calendar_requests change, even if this is the\nfirst request to message someone about it. Never infer that a prior change succeeded.\nLeave unrelated reads and messages independent. Set from_shown_mail for a\nreference to a message the owner saw. Give reply_ordinal only if the owner chose\na specific row by position, otherwise 0.\nCopy the owner's exact phrase asking for a public, anyone-with-link location link\ninto public_link_quote. Otherwise use an empty string. A named person, group or family\ndoes not imply public access. Copy only an explicit archive selection or narrowing\ncondition into archive_scope_quote. A generic cleanup or an unspecified batch has\nno scope. For a selection of shown mail, list exactly the chosen row numbers in\narchive_ordinals. For searches and other requests use an empty list. Return empty\nstrings for missing quotes. Return only the supplied schema.\n",
+          "telemetry_namespace": "agent.one.dispatch_intent"
+        },
+        {
+          "availability": {
+            "enable_flag": null,
+            "environments": [
+              "development",
+              "uat",
+              "production"
+            ],
+            "loopback_only": false
+          },
           "description": "Reads which offered person or address the owner's own message takes, and what it answers.",
           "id": "one_choice_answer",
           "inputs": [],
