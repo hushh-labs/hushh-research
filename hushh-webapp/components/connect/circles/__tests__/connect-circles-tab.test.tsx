@@ -214,7 +214,7 @@ describe("circleRowDescription", () => {
       "Only you",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 1, "sms"))).toBe(
-      "Only you",
+      "No contacts yet",
     );
   });
 
@@ -263,10 +263,16 @@ describe("ConnectCirclesTab", () => {
     const owned = await screen.findByTestId("connect-circle-group-owned");
     const joined = screen.getByTestId("connect-circle-group-joined");
 
+    expect(within(owned).getByText("Built-in")).toBeTruthy();
     expect(within(owned).getByText("Trusted")).toBeTruthy();
     expect(within(owned).getByText("SMS Circle")).toBeTruthy();
     expect(within(owned).getByText("Roommates")).toBeTruthy();
     expect(within(owned).queryByText("Family")).toBeNull();
+    const ownedRow = within(owned).getByTestId("connect-circle-owned");
+    const ownedAvatar = ownedRow.querySelector('[data-slot="avatar"]');
+    expect(ownedAvatar).toBeTruthy();
+    expect(ownedAvatar?.className).toContain("!size-9");
+    expect(ownedRow.querySelector('[data-slot="avatar-fallback"]')?.className).toContain("text-white");
 
     expect(within(joined).getByText("Joined")).toBeTruthy();
     expect(within(joined).getByText("Family")).toBeTruthy();
@@ -365,7 +371,7 @@ describe("ConnectCirclesTab", () => {
     const owned = await screen.findByTestId("connect-circle-group-owned");
     const joined = screen.getByTestId("connect-circle-group-joined");
     expect(within(owned).getAllByRole("heading", { level: 3 }).map(node => node.textContent)).toEqual([
-      "Family", "Friends", "Finance", "Other",
+      "Built-in", "Family", "Friends", "Finance", "Other",
     ]);
     for (const name of ["Trusted", "Weekend family", "Old classmates", "Investments", "Project team"]) {
       expect(within(owned).getByText(name)).toBeInTheDocument();
@@ -686,12 +692,12 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
       view.unmount();
       const list = render(<ConnectCirclesTab currentUserId="owner-user" />);
       const group = await screen.findByRole("region", { name: `${typeLabel} circles`, exact: true });
-      expect(within(group).getByText(name, { exact: true })).toBeInTheDocument();
+      expect(within(group).getByRole("button", { name: new RegExp(`^Open ${name} circle,`) })).toBeInTheDocument();
       expect(screen.getByText("Project team")).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: "Other", level: 3 })).toBeInTheDocument();
       if (name === "india") {
         expect(within(group).getByRole("heading", { name: typeLabel, level: 3 })).toBeInTheDocument();
-        expect(within(group).getByText("US", { exact: true })).toBeInTheDocument();
+        expect(within(group).getByRole("button", { name: /^Open US circle,/ })).toBeInTheDocument();
       }
       list.unmount();
     }

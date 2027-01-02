@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import {
-  SurfaceCard,
   SurfaceCardContent,
   SurfaceCardHeader,
 } from "@/components/app-ui/surfaces";
@@ -255,7 +255,11 @@ function DeclineOrStopButton({ label, busy, onClick }: {
     <Button
       size="compact"
       variant={confirmation.armed ? "destructive" : "plain"}
-      className={BUTTON_CLASS}
+      className={cn(
+        BUTTON_CLASS,
+        !confirmation.armed &&
+          "border border-destructive/30 bg-destructive/10 px-3.5 text-destructive hover:bg-destructive/15 hover:text-destructive",
+      )}
       disabled={busy}
       aria-label={confirmation.ariaLabel(label)}
       onBlur={confirmation.disarm}
@@ -407,13 +411,13 @@ export function LocationChatActionCard({
   const showFacts = !!model.facts?.length || endsAt !== undefined || !!updatedAt;
 
   return (
-    <SurfaceCard
+    <div
       data-testid="location-chat-action-card"
       data-phase={model.phase}
       role="region"
       aria-labelledby={titleId}
       aria-busy={busy || undefined}
-      className="w-full font-[family-name:var(--font-app-body)]"
+      className={cn(ONE_CHAT_MUSE_CARD_CLASSNAME, "font-[family-name:var(--font-app-body)]")}
     >
       <SurfaceCardHeader className="flex items-start gap-3 space-y-0">
         <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", roleClasses(iconRole).tile, roleClasses(iconRole).glyph)}>
@@ -496,6 +500,6 @@ export function LocationChatActionCard({
           </div>
         ) : null}
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }
