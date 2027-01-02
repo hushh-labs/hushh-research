@@ -4112,6 +4112,7 @@ class ProductionVerificationTests(unittest.TestCase):
         include_pdb: bool = False,
         include_discovery_annotation: bool = True,
         standby_pod_digests: tuple[str, ...] | None = None,
+        standby_pod_image_ids: tuple[str, ...] | None = None,
         claimed_pod_digests: tuple[str, ...] = (),
         template_env: list[dict[str, object]] | None = None,
         template_spot: bool = False,
@@ -4195,6 +4196,11 @@ class ProductionVerificationTests(unittest.TestCase):
         pods: list[dict] = []
         for idx, digest in enumerate(standby_pod_digests):
             img = f"{repo}@{digest}"
+            image_id = (
+                standby_pod_image_ids[idx]
+                if standby_pod_image_ids is not None
+                else img
+            )
             pods.append(
                 {
                     "metadata": {
@@ -4210,7 +4216,7 @@ class ProductionVerificationTests(unittest.TestCase):
                         "phase": "Running",
                         "conditions": [{"type": "Ready", "status": "True"}],
                         "containerStatuses": [
-                            {"name": "sandbox", "ready": True, "imageID": img}
+                            {"name": "sandbox", "ready": True, "imageID": image_id}
                         ],
                     },
                 }
@@ -4606,6 +4612,360 @@ class ProductionVerificationTests(unittest.TestCase):
                         verify.verify_sandbox_261219_after(
                             timeout_seconds=0, interval_seconds=1
                         )
+
+    def test_verify_sandbox_261219_after_accepts_equivalent_amd64_child_digest_and_fails_closed(
+        self,
+    ):
+        repo = verify.SANDBOX_RECONCILE_261219_POD_REPO
+        pod_261219 = verify.SANDBOX_RECONCILE_261219_POD_DIGEST
+        amd64_child = verify.SANDBOX_RECONCILE_261219_EDGE_DIGEST
+        cached_dark_index = "sha256:57a313612b34" + "a" * 52
+        mismatched_index = "sha256:999999999999" + "b" * 52
+        other_amd64_child = "sha256:111111111111" + "c" * 52
+        unresolvable_index = "sha256:222222222222" + "d" * 52
+        attestation_only_index = "sha256:333333333333" + "e" * 52
+        ambiguous_amd64_index = "sha256:444444444444" + "f" * 52
+
+        def _oci_index(child_digest: str) -> tuple[dict[str, object], str]:
+            return (
+                {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.oci.image.index.v1+json",
+                    "manifests": [
+                        {
+                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                            "digest": child_digest,
+                            "platform": {"architecture": "amd64", "os": "linux"},
+                        },
+                        {
+                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                            "digest": "sha256:" + "9" * 64,
+                            "platform": {"architecture": "unknown", "os": "unknown"},
+                            "annotations": {
+                                "vnd.docker.reference.type": "attestation-manifest"
+                            },
+                        },
+                    ],
+                },
+                "application/vnd.oci.image.index.v1+json",
+            )
+
+        manifests: dict[str, tuple[dict[str, object], str]] = {
+            pod_261219: _oci_index(amd64_child),
+            cached_dark_index: _oci_index(amd64_child),
+            mismatched_index: _oci_index(other_amd64_child),
+            attestation_only_index: (
+                {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.oci.image.index.v1+json",
+                    "manifests": [
+                        {
+                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                            "digest": amd64_child,
+                            "platform": {"architecture": "amd64", "os": "linux"},
+                            "annotations": {
+                                "vnd.docker.reference.type": "attestation-manifest"
+                            },
+                        }
+                    ],
+                },
+                "application/vnd.oci.image.index.v1+json",
+            ),
+            ambiguous_amd64_index: (
+                {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.oci.image.index.v1+json",
+                    "manifests": [
+                        {
+                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                            "digest": amd64_child,
+                            "platform": {"architecture": "amd64", "os": "linux"},
+                        },
+                        {
+                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                            "digest": other_amd64_child,
+                            "platform": {"architecture": "amd64", "os": "linux"},
+                        },
+                    ],
+                },
+                "application/vnd.oci.image.index.v1+json",
+            ),
+        }
+
+        def fake_fetch(manifest_repo: str, digest: str, *, token: str):
+            self.assertEqual(manifest_repo, repo)
+            self.assertEqual(token, "tok")
+            if digest in manifests:
+                return manifests[digest]
+            raise verify.VerificationError("artifact_manifest_unavailable")
+
+        # (a) Cached node reporting prior dark-stage index 57a313612b34 resolving to the
+        # exact same linux/amd64 child digest 5e822d186950 as target a00e45ef8bd2 passes.
+        k8s_cached, cr_cached = self._sandbox_cluster_fixtures(
+            pod_digest=pod_261219,
+            edge_digest=amd64_child,
+            edge_revision="sandbox-edge-gateway-00050-abc",
+            dynamic_discovery=True,
+            sentinel_replicas=3,
+            standby_pod_digests=(pod_261219, pod_261219),
+            standby_pod_image_ids=(
+                f"{repo}@{pod_261219}",
+                f"docker-pullable://{repo}@{cached_dark_index}",
+            ),
+        )
+        with (
+            mock.patch.object(
+                verify,
+                "_gke_cluster_connection",
+                return_value=("192.0.2.1", "PEM", "tok"),
+            ),
+            mock.patch.object(
+                verify,
+                "_read_k8s_json",
+                side_effect=lambda _c, path, **_kw: k8s_cached[path],
+            ),
+            mock.patch.object(
+                verify,
+                "_read_sandbox_edge_gcloud_json",
+                side_effect=lambda res, name: cr_cached[(res, name)],
+            ),
+            mock.patch.object(
+                verify,
+                "_fetch_artifact_manifest_json",
+                side_effect=fake_fetch,
+            ) as fetch_mock,
+        ):
+            receipt = verify.verify_sandbox_261219_after(
+                timeout_seconds=0, interval_seconds=1
+            )
+        self.assertEqual(receipt["warm_pool"]["ready_standby_pods_on_target_image"], 2)
+        self.assertEqual(fetch_mock.call_count, 2)
+
+        # (b) Direct linux/amd64 child digest 5e822d186950 passes both via
+        # verify_sandbox_261219_after and dynamically without pre-listing it in allowed_edge_digests.
+        k8s_direct, cr_direct = self._sandbox_cluster_fixtures(
+            pod_digest=pod_261219,
+            edge_digest=pod_261219,
+            edge_revision="sandbox-edge-gateway-00050-abc",
+            dynamic_discovery=True,
+            sentinel_replicas=3,
+            standby_pod_digests=(pod_261219, pod_261219),
+            standby_pod_image_ids=(
+                f"docker-pullable://{repo}@{amd64_child}",
+                f"{repo}@{amd64_child}",
+            ),
+        )
+        with (
+            mock.patch.object(
+                verify,
+                "_gke_cluster_connection",
+                return_value=("192.0.2.1", "PEM", "tok"),
+            ),
+            mock.patch.object(
+                verify,
+                "_read_k8s_json",
+                side_effect=lambda _c, path, **_kw: k8s_direct[path],
+            ),
+            mock.patch.object(
+                verify,
+                "_read_sandbox_edge_gcloud_json",
+                side_effect=lambda res, name: cr_direct[(res, name)],
+            ),
+            mock.patch.object(
+                verify,
+                "_fetch_artifact_manifest_json",
+                side_effect=fake_fetch,
+            ) as direct_fetch_mock,
+        ):
+            direct_receipt = verify.verify_sandbox_261219_after(
+                timeout_seconds=0, interval_seconds=1
+            )
+            self.assertEqual(
+                direct_receipt["warm_pool"]["ready_standby_pods_on_target_image"], 2
+            )
+            eval_receipt, eval_failures = verify._evaluate_sandbox_posture(
+                ("192.0.2.1", "PEM", "tok"),
+                operation=verify.SANDBOX_RECONCILE_261219_OPERATION,
+                expected_pod_digest=pod_261219,
+                allowed_edge_digests=frozenset({pod_261219}),
+                expected_edge_revision=None,
+                expected_dynamic_discovery=True,
+                min_sentinel_replicas=3,
+                exact_sentinel_spec_replicas=None,
+                require_no_hpa=False,
+                require_no_discovery_annotation=False,
+                require_no_template_image_tag=False,
+                min_warm_standby_ready=2,
+            )
+        self.assertEqual(eval_failures, [])
+        self.assertEqual(
+            eval_receipt["warm_pool"]["ready_standby_pods_on_target_image"], 2
+        )
+        # Resolved expected_pod_digest once and reused cache across both pods.
+        self.assertEqual(direct_fetch_mock.call_count, 1)
+
+        # (c) Mismatched amd64 child digest, failed resolution, malformed/ambiguous index,
+        # or unapproved imageID repository MUST fail closed.
+        fail_cases = (
+            ("mismatched_amd64_child", f"{repo}@{mismatched_index}", fake_fetch),
+            ("different_direct_child", f"{repo}@{other_amd64_child}", fake_fetch),
+            ("observed_resolution_failed", f"{repo}@{unresolvable_index}", fake_fetch),
+            (
+                "expected_resolution_failed",
+                f"{repo}@{cached_dark_index}",
+                mock.Mock(
+                    side_effect=verify.VerificationError(
+                        "artifact_manifest_unavailable"
+                    )
+                ),
+            ),
+            ("attestation_only_index", f"{repo}@{attestation_only_index}", fake_fetch),
+            ("ambiguous_amd64_index", f"{repo}@{ambiguous_amd64_index}", fake_fetch),
+            (
+                "unapproved_repo_in_image_id",
+                f"us-central1-docker.pkg.dev/other-proj/repo/img@{amd64_child}",
+                fake_fetch,
+            ),
+        )
+        for label, bad_image_id, fetcher in fail_cases:
+            with self.subTest(case=label):
+                bad_k8s, bad_cr = self._sandbox_cluster_fixtures(
+                    pod_digest=pod_261219,
+                    edge_digest=amd64_child,
+                    edge_revision="sandbox-edge-gateway-00050-abc",
+                    dynamic_discovery=True,
+                    sentinel_replicas=3,
+                    standby_pod_digests=(pod_261219, pod_261219),
+                    standby_pod_image_ids=(f"{repo}@{pod_261219}", bad_image_id),
+                )
+                with (
+                    mock.patch.object(
+                        verify,
+                        "_gke_cluster_connection",
+                        return_value=("192.0.2.1", "PEM", "tok"),
+                    ),
+                    mock.patch.object(
+                        verify,
+                        "_read_k8s_json",
+                        side_effect=lambda _c, path, **_kw: bad_k8s[path],
+                    ),
+                    mock.patch.object(
+                        verify,
+                        "_read_sandbox_edge_gcloud_json",
+                        side_effect=lambda res, name: bad_cr[(res, name)],
+                    ),
+                    mock.patch.object(
+                        verify,
+                        "_fetch_artifact_manifest_json",
+                        side_effect=fetcher,
+                    ),
+                ):
+                    with self.assertRaisesRegex(
+                        verify.VerificationError, "warm_pool_standby_pods_not_ready"
+                    ):
+                        verify.verify_sandbox_261219_after(
+                            timeout_seconds=0, interval_seconds=1
+                        )
+
+    def test_fetch_artifact_manifest_json_enforces_allowlist_and_sha256_integrity(self):
+        import hashlib
+        import urllib.error
+
+        repo = verify.SANDBOX_RECONCILE_261219_POD_REPO
+        raw_manifest = json.dumps(
+            {
+                "schemaVersion": 2,
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [
+                    {
+                        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                        "digest": verify.SANDBOX_RECONCILE_261219_EDGE_DIGEST,
+                        "platform": {"architecture": "amd64", "os": "linux"},
+                    }
+                ],
+            }
+        ).encode("utf-8")
+        exact_digest = f"sha256:{hashlib.sha256(raw_manifest).hexdigest()}"
+
+        class _FakeResponse:
+            def __init__(self, body: bytes, content_type: str):
+                self._body = body
+                self.headers = {"Content-Type": content_type}
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(
+            verify.urllib.request,
+            "urlopen",
+            return_value=_FakeResponse(
+                raw_manifest, "application/vnd.oci.image.index.v1+json; charset=utf-8"
+            ),
+        ) as open_mock:
+            payload, content_type = verify._fetch_artifact_manifest_json(
+                repo, exact_digest, token="secret-tok"
+            )
+        self.assertEqual(content_type, "application/vnd.oci.image.index.v1+json")
+        self.assertEqual(
+            verify._extract_amd64_child_manifest_digest(
+                exact_digest, payload, content_type
+            ),
+            verify.SANDBOX_RECONCILE_261219_EDGE_DIGEST,
+        )
+        req = open_mock.call_args.args[0]
+        self.assertEqual(
+            req.full_url,
+            f"https://us-central1-docker.pkg.dev/v2/hushh-pda/one-pod-release/consent-protocol-pod/manifests/{exact_digest}",
+        )
+        self.assertEqual(req.get_header("Authorization"), "Bearer secret-tok")
+
+        # Tampered manifest body must fail closed on SHA256 mismatch.
+        with mock.patch.object(
+            verify.urllib.request,
+            "urlopen",
+            return_value=_FakeResponse(
+                b'{"schemaVersion":2}', "application/vnd.oci.image.index.v1+json"
+            ),
+        ):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "artifact_manifest_digest_mismatch"
+            ):
+                verify._fetch_artifact_manifest_json(
+                    repo, exact_digest, token="secret-tok"
+                )
+
+        # Unapproved repository and invalid digest must fail closed before network I/O.
+        with self.assertRaisesRegex(
+            verify.VerificationError, "unapproved_artifact_image"
+        ):
+            verify._fetch_artifact_manifest_json(
+                "us-central1-docker.pkg.dev/other/repo/img",
+                exact_digest,
+                token="secret-tok",
+            )
+        with self.assertRaisesRegex(
+            verify.VerificationError, "artifact_image_digest_invalid"
+        ):
+            verify._fetch_artifact_manifest_json(repo, "sha256:bad", token="secret-tok")
+
+        # Network/HTTP failure must raise artifact_manifest_unavailable.
+        with mock.patch.object(
+            verify.urllib.request,
+            "urlopen",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "artifact_manifest_unavailable"
+            ):
+                verify._fetch_artifact_manifest_json(
+                    repo, exact_digest, token="secret-tok"
+                )
 
     def test_snapshot_sandbox_261219_allowlist_only_blocks_all_public_repo_leaks(
         self,

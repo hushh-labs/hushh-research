@@ -137,6 +137,26 @@ K8S_ALLOWED_PATHS = frozenset(
     }
 )
 FORBIDDEN_SNAPSHOT_KINDS = frozenset({"Secret", "SandboxClaim"})
+OCI_INDEX_MEDIA_TYPES = frozenset(
+    {
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+    }
+)
+OCI_IMAGE_MANIFEST_MEDIA_TYPES = frozenset(
+    {
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    }
+)
+OCI_MANIFEST_ACCEPT = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    )
+)
 SANDBOX_TEMPLATE_IMAGE_TAG_ENV = "HUSSH_POD_IMAGE_TAG"
 ENV_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 RESOURCE_QUANTITY_PATTERN = re.compile(
@@ -565,6 +585,151 @@ def _read_artifact_image_digest(image_ref: str) -> str:
     if not isinstance(digest, str) or not DIGEST_PATTERN.fullmatch(digest):
         raise VerificationError("artifact_image_digest_invalid")
     return digest
+
+
+def _fetch_artifact_manifest_json(
+    repo: str, digest: str, *, token: str
+) -> tuple[dict[str, Any], str]:
+    if repo != SANDBOX_RECONCILE_261219_POD_REPO:
+        raise VerificationError("unapproved_artifact_image")
+    if not DIGEST_PATTERN.fullmatch(digest):
+        raise VerificationError("artifact_image_digest_invalid")
+    if not token:
+        raise VerificationError("artifact_manifest_unavailable")
+    registry, repository = repo.split("/", 1)
+    request = urllib.request.Request(
+        f"https://{registry}/v2/{repository}/manifests/{digest}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": OCI_MANIFEST_ACCEPT,
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            raw_bytes = response.read()
+            content_type = (
+                (response.headers.get("Content-Type") or "")
+                .split(";", 1)[0]
+                .strip()
+                .lower()
+            )
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ssl.SSLError) as error:
+        raise VerificationError("artifact_manifest_unavailable") from error
+    actual_digest = f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
+    if actual_digest != digest:
+        raise VerificationError("artifact_manifest_digest_mismatch")
+    try:
+        payload = _object(
+            json.loads(raw_bytes.decode("utf-8")), "artifact_manifest_invalid"
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError) as error:
+        raise VerificationError("artifact_manifest_invalid") from error
+    return payload, content_type
+
+
+def _extract_amd64_child_manifest_digest(
+    digest: str, payload: dict[str, Any], content_type: str
+) -> str | None:
+    media_type = (
+        str(payload.get("mediaType") or content_type or "")
+        .split(";", 1)[0]
+        .strip()
+        .lower()
+    )
+    if media_type in OCI_INDEX_MEDIA_TYPES or "manifests" in payload:
+        manifests = payload.get("manifests")
+        if not isinstance(manifests, list) or not manifests:
+            return None
+        amd64_digests: set[str] = set()
+        for entry in manifests:
+            if not isinstance(entry, dict):
+                continue
+            annotations = entry.get("annotations")
+            if (
+                isinstance(annotations, dict)
+                and annotations.get("vnd.docker.reference.type")
+                == "attestation-manifest"
+            ):
+                continue
+            entry_media_type = (
+                str(entry.get("mediaType") or "").split(";", 1)[0].strip().lower()
+            )
+            if entry_media_type and entry_media_type not in OCI_IMAGE_MANIFEST_MEDIA_TYPES:
+                continue
+            platform = entry.get("platform")
+            if not isinstance(platform, dict):
+                continue
+            if (
+                platform.get("os") != "linux"
+                or platform.get("architecture") != "amd64"
+                or platform.get("variant")
+            ):
+                continue
+            child_digest = entry.get("digest")
+            if isinstance(child_digest, str) and DIGEST_PATTERN.fullmatch(child_digest):
+                amd64_digests.add(child_digest)
+        if len(amd64_digests) != 1:
+            return None
+        return next(iter(amd64_digests))
+    if (
+        media_type in OCI_IMAGE_MANIFEST_MEDIA_TYPES
+        and isinstance(payload.get("config"), dict)
+        and isinstance(payload.get("layers"), list)
+        and DIGEST_PATTERN.fullmatch(digest)
+    ):
+        return digest
+    return None
+
+
+def _resolve_artifact_amd64_manifest_digest(
+    repo: str,
+    digest: str,
+    *,
+    token: str,
+    cache: dict[str, str | None],
+) -> str | None:
+    if digest in cache:
+        return cache[digest]
+    try:
+        payload, content_type = _fetch_artifact_manifest_json(
+            repo, digest, token=token
+        )
+    except VerificationError:
+        cache[digest] = None
+        return None
+    resolved = _extract_amd64_child_manifest_digest(digest, payload, content_type)
+    cache[digest] = resolved
+    return resolved
+
+
+def _pod_runtime_digest_matches_target(
+    observed_digest: str,
+    *,
+    expected_pod_digest: str,
+    allowed_runtime_digests: frozenset[str],
+    token: str,
+    amd64_cache: dict[str, str | None],
+) -> bool:
+    if observed_digest in allowed_runtime_digests:
+        return True
+    expected_amd64 = _resolve_artifact_amd64_manifest_digest(
+        SANDBOX_RECONCILE_261219_POD_REPO,
+        expected_pod_digest,
+        token=token,
+        cache=amd64_cache,
+    )
+    if expected_amd64 is None:
+        return False
+    if observed_digest == expected_amd64:
+        return True
+    observed_amd64 = _resolve_artifact_amd64_manifest_digest(
+        SANDBOX_RECONCILE_261219_POD_REPO,
+        observed_digest,
+        token=token,
+        cache=amd64_cache,
+    )
+    return observed_amd64 is not None and observed_amd64 == expected_amd64
 
 
 def _read_sandbox_edge_gcloud_json(resource: str, name: str) -> dict[str, Any]:
@@ -1322,6 +1487,7 @@ def _evaluate_sandbox_posture(
     claimed_on_target = 0
     claimed_on_prior = 0
     allowed_pod_runtime_digests = frozenset({expected_pod_digest, *allowed_edge_digests})
+    amd64_digest_cache: dict[str, str | None] = {}
 
     for pod in pod_items:
         if not isinstance(pod, dict):
@@ -1366,7 +1532,13 @@ def _evaluate_sandbox_posture(
             if (
                 image_id_parsed is not None
                 and image_id_parsed[0] == SANDBOX_RECONCILE_261219_POD_REPO
-                and image_id_parsed[1] in allowed_pod_runtime_digests
+                and _pod_runtime_digest_matches_target(
+                    image_id_parsed[1],
+                    expected_pod_digest=expected_pod_digest,
+                    allowed_runtime_digests=allowed_pod_runtime_digests,
+                    token=connection[2],
+                    amd64_cache=amd64_digest_cache,
+                )
             ):
                 ready_standby_on_target += 1
 
