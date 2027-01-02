@@ -2350,6 +2350,73 @@ async def test_a_finished_mail_answer_is_not_written_twice(
     assert events[-1].content.parts[0].text == shown
 
 
+@pytest.mark.parametrize(
+    ("question", "surface"),
+    [
+        ("What can wait?", "Waiting for the supplier."),
+        ("Which are done or stale?", "No completed request was verified."),
+    ],
+)
+@pytest.mark.parametrize(
+    ("extra", "filtered", "complete", "terminal"),
+    [
+        ("", True, True, True),
+        (" And remind me.", True, True, False),
+        ("", False, True, False),
+        ("", True, False, False),
+    ],
+)
+async def test_a_filtered_view_keeps_its_verified_list_without_swallowing_another_job(
+    monkeypatch, question, surface, extra, filtered, complete, terminal
+):
+    """An anchored Mail filter owns only the complete question, even with zero rows."""
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+    from tests.test_action_card_history import _opened, _saved, _user
+
+    said = question + extra
+    continuation = "There is also an urgent item."
+    monkeypatch.setattr(
+        agent_tree,
+        "_specialist_turn",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "is_complete": True,
+                "text": surface,
+                "reading_is_all": complete,
+                "filtered_view": filtered,
+            }
+        ),
+    )
+    args = {"request": question + "\n\nPrevious items: urgent, supplier"}
+    ask = types.Part(function_call=types.FunctionCall(name="ask_email_agent", args=args))
+    model = _Model([[ask], [types.Part(text=continuation)]])
+    root = agent_tree.build_one_text_agent(model=model)
+    root.tools = [agent_tree.ask_email_agent]
+    runner = InMemoryRunner(agent=root, app_name="one")
+    try:
+        await runner.session_service.create_session(app_name="one", user_id="owner", session_id="s")
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id="owner",
+                session_id="s",
+                new_message=types.Content(role="user", parts=[types.Part(text=said)]),
+                state_delta={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"},
+            )
+        ]
+    finally:
+        await runner.close()
+    assert len(model._advertised) == (1 if terminal else 2)
+    expected = surface if terminal else continuation
+    wire = b"".join(map(encode_native_chat_output, events))
+    assert expected.encode() in wire
+    if terminal:
+        assert continuation.encode() not in wire
+    saved = _saved([_user(events[0].invocation_id, said), *events])
+    assert _opened(saved)[-1]["content"] == expected
+
+
 @pytest.mark.parametrize("read", ["ask_email_agent", "gmail_search_mail"])
 async def test_an_appointment_found_in_mail_can_be_prepared_for_the_calendar(monkeypatch, read):
     """Finding it and adding it is one request: the review opens, nothing is booked."""

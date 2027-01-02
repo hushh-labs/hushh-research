@@ -1352,6 +1352,8 @@ async def _saved_answer(
         )
     return {
         **result,
+        # Private bridge hint, never part of the public connector receipt.
+        "filtered_view": scope in {"can_wait", "done_or_stale"} and anchor is not None,
         "reading_is_all": plan.reading_is_all,
         "rows": rows,
     }
