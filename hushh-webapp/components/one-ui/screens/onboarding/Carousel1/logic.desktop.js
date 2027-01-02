@@ -7,17 +7,16 @@ export default class Carousel1DesktopLogic extends Screen {
     this.calm = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.hush = () =>
       this.root && this.root.querySelectorAll('svg.line').forEach((s) => (this.calm.matches ? s.pauseAnimations?.() : s.unpauseAnimations?.()));
-    this.hush();
+    if (this.calm.matches) this.hush();
     this.calm.addEventListener('change', this.hush);
     // drawn for a window 900 px high; a lower one gets the same picture, smaller, and a very big one the same picture, bigger
-    this.size = () => {
-      if (!this.box) return;
-      const w = this.box.clientWidth,
-        h = this.box.clientHeight;
+    // Use the size already measured for this paint. Reading clientWidth
+    // immediately after mounting the artwork forces a synchronous layout.
+    this.eye = new ResizeObserver(([entry]) => {
+      if (!entry || !this.box) return;
+      const { width: w, height: h } = entry.contentRect;
       this.box.style.setProperty('--k', Math.max(w / 2560, Math.min(1, h / 900), h / 1110).toFixed(4));
-    };
-    this.size();
-    this.eye = new ResizeObserver(this.size);
+    });
     this.eye.observe(this.box);
   }
   componentWillUnmount() {

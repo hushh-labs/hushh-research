@@ -207,11 +207,18 @@ describe("authenticated root entry", () => {
     mocks.user = null;
     mocks.loading = true;
     mocks.search = "";
-    render(<Home />);
+    const { rerender } = render(<Home />);
     expect(screen.getByRole("button", { name: "Welcome" })).toBeInTheDocument();
     expect(screen.queryByText("Preparing welcome")).toBeNull();
-    screen.getByRole("button", { name: "Welcome" }).click();
+    const welcome = screen.getByRole("button", { name: "Welcome" });
+    welcome.click();
     expect(mocks.push).toHaveBeenCalledWith("/login");
+
+    // A tap may already have advanced the preview before the auth check completes.
+    mocks.loading = false;
+    rerender(<Home />);
+    expect(screen.getByRole("button", { name: "Welcome" })).toBe(welcome);
+    expect(welcome.closest("[data-guest-entry-fallback]")).toBeNull();
   });
 
   it("holds the session boot loader with Opening One copy for returning visitors with a prior session hint", () => {

@@ -25,7 +25,7 @@ const fit = (w, h, set) => {
 };
 
 export default function IntroPhone() {
-  const { screen, canvas, sprite, rider } = useSplash(fit, phoneScene);
+  const { screen, canvas, sprite } = useSplash(fit, phoneScene);
   return (
       <div className="one-ui intro-phone">
         <main
@@ -314,7 +314,7 @@ export default function IntroPhone() {
             />
 
             <div style={{ position: 'absolute', left: '50%', top: '-244px', zIndex: '1', width: '0', height: '0', pointerEvents: 'none' }}>
-              <div className="one" ref={rider} style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
+              <div className="one" style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
                 <div style={{ position: 'absolute', left: '0', top: '165.1px', width: '0', height: '0' }}>
                   <div
                     style={{

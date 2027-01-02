@@ -103,7 +103,7 @@
   79%,
   86%,
   100% {
-    top: -88%;
+    translate: 0 0;
   }
   32.4%,
   33.6%,
@@ -111,7 +111,7 @@
   73.2%,
   81.2%,
   82.2% {
-    top: 0;
+    translate: 0 calc(100% * 88 / 82);
   }
 }
 @keyframes lid-low--carousel1-phone {
@@ -123,7 +123,7 @@
   79%,
   86%,
   100% {
-    top: 100%;
+    translate: 0 0;
   }
   32.4%,
   33.6%,
@@ -131,7 +131,7 @@
   73.2%,
   81.2%,
   82.2% {
-    top: 66%;
+    translate: 0 calc(-100% * 34 / 60);
   }
 }
 .one-ui.carousel1-phone .lid-up {

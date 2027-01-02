@@ -10,17 +10,16 @@ export default class Carousel1PhoneLogic extends Screen {
       this.root.parentElement
         .querySelectorAll('svg.line')
         .forEach((s) => (this.calm.matches ? s.pauseAnimations?.() : s.unpauseAnimations?.()));
-    this.hush();
+    if (this.calm.matches) this.hush();
     this.calm.addEventListener('change', this.hush);
     // the keyboard and the ride are drawn for a screen 390 px wide; this fits them to the phone, and leaves the words their room on a short one
-    this.size = () => {
-      if (!this.box) return;
-      const w = this.box.clientWidth,
-        h = this.box.clientHeight;
+    // Use the size already measured for this paint. Reading clientWidth
+    // immediately after mounting the artwork forces a synchronous layout.
+    this.eye = new ResizeObserver(([entry]) => {
+      if (!entry || !this.box) return;
+      const { width: w, height: h } = entry.contentRect;
       this.box.style.setProperty('--k', Math.max(w / 455, Math.min(w / 390, (h - 204) / 505)).toFixed(4));
-    };
-    this.size();
-    this.eye = new ResizeObserver(this.size);
+    });
     this.eye.observe(this.box);
   }
   componentWillUnmount() {

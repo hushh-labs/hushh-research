@@ -9,26 +9,28 @@ export function useSplash(fit: Fit, scene: Scene) {
   const screen = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const sprite = useRef<HTMLImageElement>(null);
-  const rider = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const box = screen.current;
     const image = sprite.current;
     const layer = canvas.current;
-    const board = rider.current;
-    if (!box || !image || !layer || !board) return;
+    if (!box || !image || !layer) return;
 
     const set = (name: string, value: string) => box.style.setProperty(name, value);
-    const size = () => fit(box.clientWidth, box.clientHeight, set);
-    size();
-    const observer = new ResizeObserver(size);
+    fit(box.clientWidth, box.clientHeight, set);
+    const flags = startFlags({ screen: box, canvas: layer, sprite: image }, scene);
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      fit(Math.round(width), Math.round(height), set);
+      flags?.sync();
+    });
     observer.observe(box);
-    const stop = startFlags({ screen: box, canvas: layer, sprite: image, rider: board }, scene);
     return () => {
       observer.disconnect();
-      stop();
+      flags?.stop();
     };
   }, [fit, scene]);
 
-  return { screen, canvas, sprite, rider };
+  return { screen, canvas, sprite };
 }
