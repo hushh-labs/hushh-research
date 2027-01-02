@@ -28,6 +28,7 @@ from tests.agents.test_calendar_guest_clarification import GuestModel, agent, ru
 from tests.agents.test_calendar_guest_review import CARD, PENDING, Chat
 from tests.agents.test_calendar_participants import ROWS, no_card
 from tests.agents.test_calendar_request_scope import call
+from tests.turn_plan_fixture import turn_plan_response
 
 REAL_ASK = participant_intake._ask
 WHEN = {
@@ -52,6 +53,9 @@ class Script(GuestModel):
     _asked: int = PrivateAttr(default=0)
 
     async def generate_content_async(self, llm_request, stream=False):
+        if (plan := turn_plan_response(llm_request)) is not None:
+            yield plan
+            return
         if self._reading is not None and llm_request.config.response_schema:
             self._asked += 1
             content = types.Content(
