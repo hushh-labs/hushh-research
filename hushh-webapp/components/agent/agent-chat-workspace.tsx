@@ -15622,9 +15622,10 @@ export function AgentChatWorkspace({
 
   const undoGmailChange = async (messageId: string, undo: GmailUndo) => {
     const chatEpoch = chatSessionRef.current.value;
-    const token = getVaultOwnerToken();
-    if (!token || !user?.getIdToken) throw Object.assign(new Error("Vault locked"), { reasonCode: "vault_locked" });
-    const text = await runGmailUndo(undo, async () => ({ firebaseIdToken: await user.getIdToken(), vaultOwnerToken: token }));
+    if (!getVaultOwnerToken() || !user?.getIdToken) throw Object.assign(new Error("Vault locked"), { reasonCode: "vault_locked" });
+    const text = await runGmailUndo(undo,
+      async () => ({ firebaseIdToken: await user.getIdToken(), vaultOwnerToken: getVaultOwnerToken() ?? "" }),
+      () => chatSessionRef.current.isCurrent(chatEpoch) && Boolean(getVaultOwnerToken()));
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     updateMessage(messageId, message => ({ ...message, text, gmailUndo: undefined }));
   };

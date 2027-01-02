@@ -891,6 +891,8 @@ export class EmailDeliveryService {
   /** Apply the exact reviewed mailbox change; the server holds its messages and labels. */
   static async executeMailboxProposal(
     input: EmailDeliveryAuth & { proposalId: string },
+    /** Asked in the step that sends. False means Gmail is never asked. */
+    isCurrent?: () => boolean,
   ): Promise<{ action: string; count: number; undo?: unknown }> {
     let payload: Record<string, unknown> | null;
     let sent = false;
@@ -898,9 +900,10 @@ export class EmailDeliveryService {
     try {
       if (await ownerUsesPrivateConnectorCustody()) {
         payload = await confirmPrivateGoogleAction(
-          input.proposalId, 'gmail_mailbox', undefined, undefined, undefined, onDispatch,
+          input.proposalId, 'gmail_mailbox', undefined, undefined, isCurrent, onDispatch,
         );
       } else {
+        if (isCurrent?.() === false) throw mailboxChangeNotSent();
         onDispatch();
         payload = asRecord(await postJson<unknown>("/api/one/email/mailbox/execute", input, {
           proposal_id: input.proposalId,

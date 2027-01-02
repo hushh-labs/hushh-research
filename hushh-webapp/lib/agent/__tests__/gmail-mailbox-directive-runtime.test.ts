@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { gmailUndoFailure, runGmailMailboxDirective, runGmailUndo } from "@/lib/agent/gmail-mailbox-directive-runtime";
+import { gmailMailboxDetails, gmailUndoFailure, runGmailMailboxDirective, runGmailUndo } from "@/lib/agent/gmail-mailbox-directive-runtime";
 import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
 
 vi.mock("@/lib/services/email-delivery-service", async (original) => ({
@@ -50,8 +50,10 @@ describe("runGmailMailboxDirective", () => {
     const { gmailUndo } = await runGmailMailboxDirective({ kind: "action", payload }, auth);
     expect(gmailUndo).toEqual({ proposalId: "gmod_undo", expiresAt: expires_at, title: "Archived 2 emails." });
     execute.mockResolvedValueOnce({ action: "undo", count: 2 });
-    await expect(runGmailUndo(gmailUndo!, async () => auth)).resolves.toBe("Undone. 2 emails are back as they were.");
-    expect(execute).toHaveBeenLastCalledWith({ ...auth, proposalId: "gmod_undo" });
+    const stillAsked = () => true;
+    await expect(runGmailUndo(gmailUndo!, async () => auth, stillAsked)).resolves.toBe("Undone. 2 emails are back as they were.");
+    // Asked once more in the step that sends.
+    expect(execute).toHaveBeenLastCalledWith({ ...auth, proposalId: "gmod_undo" }, stillAsked);
     // An agent from before Undo, or one whose time is up, offers nothing.
     for (const undo of [undefined, { proposal_id: "gmod_undo", expires_at: "2001-01-01T00:00:00Z" }]) {
       execute.mockResolvedValueOnce({ action: "archive", count: 2, undo });
@@ -69,9 +71,21 @@ describe("runGmailMailboxDirective", () => {
   it("keeps Undo when sign-in failed before anything was asked of Gmail", async () => {
     vi.mocked(EmailDeliveryService.executeMailboxProposal).mockClear();
     const undo = { proposalId: "gmod_undo", expiresAt: "2099-01-01T00:00:00Z", title: "Archived" };
-    const failure = await runGmailUndo(undo, () => Promise.reject(new Error("offline"))).catch(gmailUndoFailure);
+    const failure = await runGmailUndo(undo, () => Promise.reject(new Error("offline")), () => true).catch(gmailUndoFailure);
     expect(failure).toEqual({ text: "This didn’t reach Gmail, so nothing changed. Try again.", over: false });
     expect(EmailDeliveryService.executeMailboxProposal).not.toHaveBeenCalled();
+  });
+
+  it("tells two emails with one sender and subject apart by when they came", () => {
+    const invoice = { subject: "Your invoice", sender: "Shop" };
+    const notes = gmailMailboxDetails({ messages: [
+      { ...invoice, receivedAt: "2026-12-01T09:00:00+00:00" }, { ...invoice, receivedAt: "2026-12-01T17:30:00+00:00" },
+      { ...invoice, receivedAt: null }, { ...invoice, receivedAt: "not a date" }, invoice,
+    ] }).map(({ note }) => note);
+    expect(notes[0]).toMatch(/^Shop · .*2026/);
+    expect(notes[1]).toMatch(/^Shop · .*:30/);
+    expect(new Set(notes.slice(0, 2)).size).toBe(2);
+    expect(notes.slice(2)).toEqual(["Shop", "Shop", "Shop"]);
   });
 
   it("never reaches Gmail for a directive that is not a reviewed proposal", async () => {

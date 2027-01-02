@@ -1,4 +1,5 @@
 import { EmailDeliveryError, EmailDeliveryService, mailboxChangeNotSent } from "@/lib/services/email-delivery-service";
+import { formatMailMoment } from "@/lib/mail/mail-overview-copy";
 import type { DelegateResult, SpecialistDirective } from "@/lib/agent/specialist-directive-runtime";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 
@@ -51,10 +52,13 @@ function readGmailUndo(value: unknown, title: string): GmailUndo | null {
 export async function runGmailUndo(
   undo: GmailUndo,
   authorize: () => Promise<{ firebaseIdToken: string; vaultOwnerToken: string }>,
+  stillAsked: () => boolean,
 ): Promise<string> {
   // Signing in again can fail with no connection, before anything is asked of Gmail.
   const auth = await authorize().catch((): never => { throw mailboxChangeNotSent(); });
-  const { count } = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId: undo.proposalId });
+  // It can also take long enough for the owner to leave this chat or lock the app.
+  if (!stillAsked()) throw mailboxChangeNotSent();
+  const { count } = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId: undo.proposalId }, stillAsked);
   return `Undone. ${count === 1 ? "1 email is back as it was" : `${count} emails are back as they were`}.`;
 }
 
@@ -80,7 +84,9 @@ export function gmailMailboxDetails(payload: Record<string, unknown>): { title: 
     const message = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const subject = String(message.subject || "(no subject)");
     const sender = String(message.sender || "Unknown sender");
-    return { title: subject, note: sender };
+    // Two emails can share a sender and a subject. The time says which is which.
+    const when = typeof message.receivedAt === "string" ? formatMailMoment(message.receivedAt) : null;
+    return { title: subject, note: when ? `${sender} · ${when}` : sender };
   });
 }
 

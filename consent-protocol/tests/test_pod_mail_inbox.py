@@ -1130,6 +1130,29 @@ async def test_a_clean_up_leaves_out_the_owners_own_follow_ups(
     assert valid_gmail_review(card)
 
 
+@pytest.mark.parametrize(
+    ("before", "back"),
+    [
+        ([{"INBOX"}, {"TRASH"}, {"SPAM"}, {"TRASH", "UNREAD"}], 2),
+        ([{"INBOX", "UNREAD"}, {"IMPORTANT"}], 2),
+        ([{"TRASH"}, {"TRASH", "UNREAD"}], None),
+    ],
+)
+async def test_undo_leaves_what_was_already_in_trash_there(gmail, client, before, back):
+    """Review of PR 12587: Undo took emails out of Trash that the owner had put there before."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", *({"labelIds": sorted(labels)} for labels in before))
+    done = await _ask_one(client, "trash", query="from:ada", mailbox="anywhere")
+    assert done["status"] == "executed" and all("TRASH" in labels for labels in gmail.labels("t"))
+    if back is None:
+        assert "undo" not in done
+        return
+    path = f"/api/one/pod/actions/{done['undo']['proposal_id']}/confirm"
+    undone = client.post(path, headers=SESSION).json()["result"]
+    assert undone["status"] == "executed" and undone["count"] == back
+    assert gmail.labels("t") == before
+
+
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
     from hushh_mcp.services.email_delegated_read import make_mail_read_offer
 

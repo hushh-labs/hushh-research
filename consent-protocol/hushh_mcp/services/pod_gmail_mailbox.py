@@ -1465,6 +1465,12 @@ class PodGmailMailboxActions(GmailMailboxActions):
     async def _offer_undo(self, proposal: dict[str, Any], message_ids: list[str]) -> dict[str, Any]:
         """The way back from a change that just ran, for the owner's next tap. It works once."""
         action = str(proposal["action"])
+        # An email that was in Trash before this change stays there.
+        message_ids = [
+            i for i in message_ids if action != "trash" or "TRASH" not in proposal["before"][i]
+        ]
+        if not message_ids:
+            return {}
         steps = undo_steps(action, proposal.get("label_id"), message_ids, proposal["before"])
         if not steps and action != "trash":
             return {}

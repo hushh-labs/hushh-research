@@ -118,4 +118,20 @@ describe("a Gmail change in chat", { timeout: 20_000 }, () => {
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
     expect(change).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["the chat is left", "the vault locks"])(
+    "undoes nothing when %s while sign-in is slow", async (what) => {
+      const { change, confirm } = await openCard();
+      await act(async () => { fireEvent.click(confirm()); });
+      const undo = await screen.findByRole("button", { name: /^Undo/ });
+      const auth = slowSignIn();
+      fireEvent.click(undo);
+      if (what === "the chat is left") {
+        fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+        await waitFor(() => expect(undo).not.toBeInTheDocument());
+      } else fixture.tokenAccess.available = false;
+      await act(async () => auth.resolve("late-token"));
+      expect(change).toHaveBeenCalledOnce();
+    });
 });
