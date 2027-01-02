@@ -199,6 +199,8 @@ def _fold_proposals(
                 }
             if payload.get("status") == "executed" and isinstance(payload.get("receipt"), dict):
                 entry["receipt"] = payload["receipt"]
+            if isinstance(payload.get("changed_threads"), list):
+                entry["changed_threads"] = payload["changed_threads"]
             state[proposal_id] = entry
         return state
 
@@ -772,8 +774,14 @@ class PodActionProposalStore:
                 continue
             for item in payload["conversations"]:
                 if payload["action"] != action:
-                    # One that did not go through took nothing back, and may be tried again.
-                    if held["status"] == "executed":
+                    # One that did not go through took nothing back, and may be tried again. A
+                    # change from before each conversation was noted only says how all of it ended.
+                    changed = held.get("changed_threads")
+                    if (
+                        held["status"] == "executed"
+                        if changed is None
+                        else item["thread_id"] in changed
+                    ):
                         latest.pop(item["thread_id"], None)
                 elif item.get("inbox") or item.get("moved") or item["thread_id"] not in latest:
                     latest[item["thread_id"]] = item
@@ -869,6 +877,7 @@ class PodActionProposalStore:
         status: str,
         calendar_event_id: str | None = None,
         receipt: dict[str, Any] | None = None,
+        changed_threads: list[str] | None = None,
     ) -> None:
         """Record how it ended. Best effort: a claimed proposal never reruns."""
         if status not in TERMINAL:
@@ -879,6 +888,8 @@ class PodActionProposalStore:
                 settlement["calendar_event_id"] = calendar_event_id
             if status == "executed" and isinstance(receipt, dict):
                 settlement["receipt"] = copy.deepcopy(receipt)
+            if changed_threads is not None:
+                settlement["changed_threads"] = list(changed_threads)
             await self._log().append(SETTLED_KIND, settlement)
         except Exception as exc:  # noqa: BLE001 - the action's outcome already stands
             logger.warning("pod_action_proposals.settle_failed reason=%s", type(exc).__name__)

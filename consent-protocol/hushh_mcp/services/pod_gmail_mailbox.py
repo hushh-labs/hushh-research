@@ -158,8 +158,10 @@ def _what_it_moves(action: str, labels: Mapping[str, list[str]]) -> dict[str, An
         record["inbox"] = [i for i, held in labels.items() if "INBOX" in held]
     if action in ("trash", "untrash"):
         moved = [i for i, held in labels.items() if ("TRASH" in held) is (action == "untrash")]
-        # Nearly always all of it, which Gmail moves back in one request.
-        record["moved"] = "all" if len(moved) == len(labels) else moved
+        # Nearly always all of it, which Gmail takes back out of Trash in one request. Going back
+        # to Trash needs every id, because mail that came since the restore has to stay.
+        whole = action == "trash" and len(moved) == len(labels)
+        record["moved"] = "all" if whole else moved
     if action == "trash" and (spam := [i for i, held in labels.items() if "SPAM" in held]):
         record["spam"] = spam
     return record
@@ -1122,8 +1124,10 @@ class PodGmailMailboxActions(GmailMailboxActions):
         if not found:
             return {"status": "no_match", "action": action}
         store = self._proposals()
+        now: dict[str, dict[str, list[str]]] = {}
         for item in found.values():
             if (labels := item.pop("labels", None)) is not None:
+                now[item["thread_id"]] = labels
                 item.update(_what_it_moves(action, labels))
         if undoing or action in ("unarchive", "untrash"):
             # Put back only what this app moved.
@@ -1143,6 +1147,10 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 if action == "trash" and (moved := before.get("moved", "all")) != "all":
                     # What stays where it is does not leave the Inbox either.
                     item["inbox"] = [i for i in item.get("inbox") or [] if i in moved]
+                    here = now[item["thread_id"]]
+                    item["moved"] = (
+                        "all" if here.keys() <= set(moved) else [i for i in moved if i in here]
+                    )
         await require_access()
         held_mailbox(box)
         issued = await store.issue(
@@ -1168,7 +1176,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
 
     async def _change_conversations(
         self, proposal: dict[str, Any], require_access: RequireAccess | None
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], list[str]]:
+        """The answer for the app, and the conversations Gmail confirmed."""
         from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
         from hushh_mcp.services.mail_source_identity import seal_source_id
 
@@ -1209,6 +1218,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
             undo=proposal.get("undo") is True,
             transport=self._transport,
         )
+        changed_threads = [
+            item["thread_id"]
+            for item in proposal["conversations"]
+            if outcomes[item["message_id"]] == "done"
+        ]
         outcomes |= dict.fromkeys(proposal["missing"], "failed")
         result: dict[str, Any] = {"action": action, "done": [], "failed": [], "unknown": []}
         for message_id, state in outcomes.items():
@@ -1222,7 +1236,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 )
             )
         result["status"] = "outcome_unknown" if result["unknown"] else "executed"
-        return result
+        return result, changed_threads
 
     def _reviewed_files(self, refs: Sequence[dict[str, Any]]) -> list[StagedAttachment]:
         if not refs:
@@ -1372,7 +1386,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
 
         if "conversations" in proposal:
             try:
-                result = await self._change_conversations(proposal, require_access)
+                result, threads = await self._change_conversations(proposal, require_access)
             except Exception as exc:
                 await self._proposals().settle(proposal_id=proposal_id, status=_settlement(exc))
                 raise
@@ -1383,6 +1397,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 else "executed"
                 if result["done"]
                 else "failed",
+                changed_threads=threads,
             )
             return result
         if "reply_fingerprint" in proposal or "reviewed_message" in proposal:

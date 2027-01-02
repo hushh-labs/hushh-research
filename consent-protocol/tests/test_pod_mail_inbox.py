@@ -1569,6 +1569,50 @@ def test_a_restore_that_did_not_go_through_can_be_tried_again_in_full(gmail, cli
     assert gmail.labels("t") == [{"INBOX"}]
 
 
+@pytest.mark.parametrize("gone", [False, True])
+def test_undo_of_a_restore_leaves_mail_that_came_since(gmail, client, gone):
+    gmail.add("t", {"labelIds": ["INBOX"]}, {"labelIds": ["SENT"]})
+    source = _source("tm1")
+    _change(client, "trash", source)
+    _change(client, "untrash", source)
+    reply = {**gmail.threads["t"][0], "id": "tm3", "labelIds": ["INBOX", "UNREAD"]}
+    gmail.threads["t"].append(reply)
+    if gone:
+        # Deleted for good in Gmail since, so there is nothing of it to move.
+        del gmail.threads["t"][1]
+    assert _undo(client, "trash", source)["done"] == [source]
+    assert gmail.labels("t")[-1] == {"INBOX", "UNREAD"}
+    assert all("TRASH" in labels for labels in gmail.labels("t")[:-1])
+    # Nothing new came to this one, so it still goes back in one request.
+    gmail.add("quiet", {}, {})
+    _change(client, "trash", _source("quietm1"))
+    _change(client, "untrash", _source("quietm1"))
+    _undo(client, "trash", _source("quietm1"))
+    assert gmail.writes()[-1] == "/threads/quiet/trash"
+
+
+@pytest.mark.parametrize(
+    ("fault", "first"), [(404, "failed"), (httpx.ReadTimeout("lost"), "no answer")]
+)
+def test_only_what_was_restored_loses_its_way_back_to_the_inbox(gmail, client, fault, first):
+    gmail.add("a")
+    gmail.add("b")
+    both = [_source("am1"), _source("bm1")]
+    _change(client, "trash", *both)
+    gmail.broken["POST", "/threads/b/untrash"] = fault
+    result = _change(client, "untrash", *both)
+    assert result["done"] == both[:1]
+    assert result["failed" if first == "failed" else "unknown"] == both[1:]
+    assert "changed_threads" not in result
+    gmail.broken.clear()
+    assert _change(client, "untrash", both[1])["done"] == both[1:]
+    assert gmail.labels("a") == gmail.labels("b") == [{"INBOX"}]
+    # The one that did come back is no longer waiting for its old place.
+    gmail.threads["a"][0]["labelIds"] = ["TRASH"]
+    _change(client, "untrash", both[0])
+    assert gmail.labels("a") == [set()]
+
+
 async def test_running_out_of_time_leaves_no_more_half_made_than_are_open_at_once(monkeypatch):
     from hushh_mcp.services import gmail_conversation_changes as changes
 
