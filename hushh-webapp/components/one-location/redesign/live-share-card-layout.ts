@@ -53,16 +53,17 @@ export const LIVE_SHARE_PROGRESS_FILL_CLASSNAME =
 export const LIVE_SHARE_FOOTER_CLASSNAME = "min-w-0 [overflow-wrap:anywhere]";
 
 /**
- * Paired actions center on phones and align to the content edge on desktop.
- * They stack on narrow phones so both keep their full touch target.
+ * Paired actions match the widest button in the row at >=360px via equal-width
+ * inline-grid columns, and stack full-width on narrower phones so every button
+ * keeps its full touch target without overflowing.
  */
 export const LIVE_SHARE_FOOTER_ROW_CLASSNAME =
-  "mt-4 flex flex-col flex-wrap items-stretch justify-center gap-2.5 min-[360px]:flex-row min-[360px]:items-center sm:gap-3 lg:justify-start";
+  "mt-4 grid w-full grid-cols-1 gap-2.5 min-[360px]:inline-grid min-[360px]:w-auto min-[360px]:max-w-full min-[360px]:grid-flow-col min-[360px]:auto-cols-fr sm:gap-3";
 
-/** Primary CTA: full width only when the 320px layout needs to stack. */
+/** Primary CTA fills its grid track so sibling buttons match the widest width. */
 export const LIVE_SHARE_PRIMARY_ACTION_CLASSNAME =
-  "w-full rounded-full bg-[color:var(--app-accent)] px-4 font-[family-name:var(--font-app-body)] text-[14px] font-semibold leading-5 tracking-[-0.01em] text-[color:var(--app-accent-fg)] transition-[background-color,transform] hover:bg-[color:var(--app-accent)]/90 min-[360px]:w-auto sm:px-5";
+  "w-full rounded-full bg-[color:var(--app-accent)] px-4 font-[family-name:var(--font-app-body)] text-[14px] font-semibold leading-5 tracking-[-0.01em] text-[color:var(--app-accent-fg)] transition-[background-color,transform] hover:bg-[color:var(--app-accent)]/90 sm:px-5";
 
-/** Secondary CTA follows the same responsive width without competing visually. */
+/** Secondary CTA fills its matched grid track without competing visually. */
 export const LIVE_SHARE_SECONDARY_ACTION_CLASSNAME =
-  "w-full justify-center bg-[color:var(--app-neutral-fill)] hover:bg-[color:var(--app-neutral-fill-strong)] min-[360px]:w-auto max-sm:px-2.5";
+  "w-full justify-center bg-[color:var(--app-neutral-fill)] hover:bg-[color:var(--app-neutral-fill-strong)] max-sm:px-2.5";

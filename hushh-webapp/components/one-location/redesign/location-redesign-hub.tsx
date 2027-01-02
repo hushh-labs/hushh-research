@@ -50,7 +50,6 @@ import {
   Copy,
   Link2,
   Pencil,
-  Plus,
   RefreshCw,
   Share2,
   Check,
@@ -179,6 +178,7 @@ import { MUTED_TEXT, SUBCARD_SURFACE } from "./tokens";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
+import { connectAvatarFallbackClassName } from "@/lib/connections/avatar-tone";
 import { RequestCard, SharedWithMeCard, type GrantViewStatus } from "./cards";
 
 export type { GrantViewStatus } from "./cards";
@@ -6000,20 +6000,6 @@ export function PeopleHub({
       Find or invite someone
     </Button>
   );
-  const invitePeopleButton = (
-    <button
-      type="button"
-      aria-label="Invite to One"
-      title="Invite to One"
-      onClick={onInvite}
-      data-testid="one-location-add-people"
-      data-voice-control-id="one-location-action-invite"
-      className="inline-flex h-[46px] min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3.5 text-[14px] font-medium text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-    >
-      <Plus className="size-4 shrink-0" aria-hidden="true" />
-      <span>Invite</span>
-    </button>
-  );
   const separatedPeopleActions = (
     <div
       className="flex flex-wrap items-center justify-center gap-2 pt-2"
@@ -6171,7 +6157,6 @@ export function PeopleHub({
                 placeholder="Search people"
               />
             </div>
-            {!hasSearch ? invitePeopleButton : null}
           </div>
 
           {filtered.length ? (
@@ -7086,6 +7071,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
               <button
                 type="button"
                 onClick={onInvite}
+                data-voice-control-id="one-location-action-invite"
                 data-ui-action-size="action"
                 data-location-type-role="compact-action"
                 className={LOCATION_TEXT_CTA_CLASSNAME}
@@ -7591,8 +7577,9 @@ function ShareFlow({
         }
         leading={
           <ConnectionPersonAvatar userId={r.userId}
-            size="list"
-            className="!size-9"
+            size="compact"
+            className="!size-9 max-[350px]:!size-8"
+            fallbackClassName={connectAvatarFallbackClassName(r.userId)}
             label={label}
             photoUrl={r.photoUrl}
             verified={Boolean(r.isRia)}
@@ -7766,6 +7753,7 @@ function ShareFlow({
   }, [filteredShareableCircles]);
   const nativeEnabled = useNativeLocationEnabled();
   const [customDuration, setCustomDuration] = useState(false);
+  const [showAlreadySharing, setShowAlreadySharing] = useState(false);
   const [expandedCircleGroups, setExpandedCircleGroups] = useState<
     Record<string, boolean>
   >({});
@@ -7822,6 +7810,13 @@ function ShareFlow({
       : shareEndsHint
         ? `${shareEndsHint}. You can stop anytime.`
         : "You can stop anytime.";
+  const shareActionDisabled =
+    !selectedReady.length ||
+    Boolean(vm.pendingShareCircleIds.length) ||
+    vm.shareDeliveryPending ||
+    !vm.canShare ||
+    shareNoteLimitExceeded ||
+    vm.busy === "share";
   return (
     renderNative(<>
       <header className="sr-only">
@@ -7885,7 +7880,50 @@ function ShareFlow({
        * every Circle. */}
       {filtered.length ? (
         <div className="space-y-3">
-          {alreadySharing.length ? (
+          {alreadySharing.length > 1 ? (
+            <div
+              data-testid="one-location-share-already-sharing"
+              className="space-y-2"
+            >
+              <div className="flex min-h-11 items-center justify-between gap-2 rounded-[14px] border border-[color:var(--app-success)]/25 bg-[color:var(--app-success)]/[0.08] px-3.5 py-2">
+                <span className="flex min-w-0 items-center gap-2 text-[13px] font-medium leading-[18px] text-[color:var(--app-label)]">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full bg-[color:var(--app-success)]"
+                  />
+                  <span className="min-w-0 break-words">
+                    Already sharing with {alreadySharing.length} people
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  aria-expanded={showAlreadySharing}
+                  onClick={() => setShowAlreadySharing((current) => !current)}
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-full px-2.5 text-[13px] font-semibold text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+                >
+                  {showAlreadySharing ? "Hide" : "Show"}
+                </button>
+              </div>
+              {showAlreadySharing ? (
+                <SettingsGroup
+                  separatorInset
+                  className="[&>div:first-child]:mt-0"
+                  contentClassName={
+                    alreadySharing.length > 6
+                      ? "max-h-[280px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
+                      : undefined
+                  }
+                >
+                  {alreadySharing.map((r) =>
+                    renderShareRecipientRow(
+                      r,
+                      activeOrdinaryGrantByRecipientId.get(r.userId),
+                    ),
+                  )}
+                </SettingsGroup>
+              ) : null}
+            </div>
+          ) : alreadySharing.length === 1 ? (
             <SettingsGroup
               title="Already sharing"
               titleAction={
@@ -7897,7 +7935,6 @@ function ShareFlow({
               testId="one-location-share-already-sharing"
               separatorInset
               className="[&>div:first-child]:mt-0"
-              contentClassName="max-h-[240px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
             >
               {alreadySharing.map((r) =>
                 renderShareRecipientRow(
@@ -7909,11 +7946,15 @@ function ShareFlow({
           ) : null}
           {readyToShare.length ? (
             <SettingsGroup
-              title={alreadySharing.length ? "Other people" : undefined}
+              title={alreadySharing.length ? "Choose people" : undefined}
               testId="one-location-share-people"
               separatorInset
               className="[&>div:first-child]:mt-0"
-              contentClassName="max-h-[240px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
+              contentClassName={
+                notSharing.length > 6
+                  ? "max-h-[280px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
+                  : undefined
+              }
             >
               {readyToShare.map((r) => renderShareRecipientRow(r, undefined))}
             </SettingsGroup>
@@ -8116,8 +8157,9 @@ function ShareFlow({
           {vm.shareCircleNotice}
         </p>
       ) : null}
-      <SectionCard className="p-4 sm:p-5">
-        <div className="flex min-w-0 flex-col gap-4">
+      <div className="space-y-3">
+      <SectionCard className="p-3.5 sm:p-4">
+        <div className="flex min-w-0 flex-col gap-3.5">
           <DurationSelector
             value={vm.shareDurationHours}
             onChange={vm.setShareDurationHours}
@@ -8131,7 +8173,7 @@ function ShareFlow({
           />
           {vm.onLocationPrecisionChange ? (
             <div
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--app-separator)] pt-4"
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--app-separator)] pt-3.5"
               data-testid="one-location-share-precision-picker"
             >
               <FormLabel as="p" className="shrink-0">
@@ -8166,7 +8208,7 @@ function ShareFlow({
               </div>
             </div>
           ) : null}
-          <div className="min-w-0 space-y-2 border-t border-[color:var(--app-separator)] pt-4">
+          <div className="min-w-0 space-y-1.5 border-t border-[color:var(--app-separator)] pt-3.5">
             <div className="flex items-baseline justify-between gap-2">
               <FormLabel as="label" htmlFor="one-location-share-note">
                 Optional note
@@ -8215,58 +8257,60 @@ function ShareFlow({
           </div>
         </div>
       </SectionCard>
-      <div className={cn(STICKY_FLOW_ACTION_CLASSNAME, "flex flex-col items-center gap-2")}>
+      <div
+        data-testid="one-location-share-send-bar"
+        className="pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)]"
+      >
         {!selectedReady.length &&
         !vm.pendingShareCircleIds.length &&
         !vm.shareDeliveryPending ? (
           <p
             data-testid="one-location-share-continue-hint"
-            className="text-center text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+            className="sr-only"
           >
             Choose at least one person or circle.
           </p>
         ) : null}
-        <Button
-          type="button"
-          size="standard"
-          onClick={() => {
-            if (shareReplacementRows.length) {
-              setShareReplacementConfirmOpen(true);
-              return;
-            }
-            vm.onConfirmShare();
-          }}
-          disabled={
-            !selectedReady.length ||
-            Boolean(vm.pendingShareCircleIds.length) ||
-            vm.shareDeliveryPending ||
-            !vm.canShare ||
-            shareNoteLimitExceeded ||
-            vm.busy === "share"
+        <FlowActionGroup
+          stacked
+          separateSecondary={false}
+          className="mx-auto max-w-[244px] [&>div]:gap-2"
+          primary={
+            <Button
+              type="button"
+              size="prominent"
+              onClick={() => {
+                if (shareReplacementRows.length) {
+                  setShareReplacementConfirmOpen(true);
+                  return;
+                }
+                vm.onConfirmShare();
+              }}
+              disabled={shareActionDisabled}
+              aria-disabled={shareActionDisabled}
+              isLoading={vm.busy === "share"}
+              data-voice-control-id="one-location-confirm-share"
+              className="text-[color:var(--app-accent-fg)] disabled:pointer-events-none disabled:bg-black/10 disabled:text-black/35 disabled:opacity-100 dark:disabled:bg-white/10 dark:disabled:text-white/35"
+            >
+              {vm.shareDeliveryPending
+                ? "Sharing"
+                : vm.pendingShareCircleIds.length
+                  ? "Adding Circle"
+                  : "Start sharing"}
+            </Button>
           }
-          data-voice-control-id="one-location-confirm-share"
-          className="w-auto px-6 text-[color:var(--app-accent-fg)] disabled:bg-black/10 disabled:text-black/35 disabled:opacity-100 dark:disabled:bg-white/10 dark:disabled:text-white/35"
-        >
-          {vm.busy === "share" ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-              Starting sharing
-            </>
-          ) : vm.shareDeliveryPending ? (
-            "Sharing"
-          ) : vm.pendingShareCircleIds.length ? (
-            "Adding Circle"
-          ) : (
-            "Start sharing"
-          )}
-        </Button>
-        <button
-          type="button"
-          onClick={() => onClose()}
-          className="inline-flex min-h-9 items-center justify-center px-4 text-[14px] font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-        >
-          Cancel
-        </button>
+          secondary={
+            <Button
+              variant="text"
+              size="standard"
+              onClick={() => onClose()}
+              className="h-9 min-h-9 w-full justify-center bg-transparent px-4 text-center text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
+            >
+              Cancel
+            </Button>
+          }
+        />
+      </div>
       </div>
       <ShareReplacementConfirmDialog
         open={shareReplacementConfirmOpen && !nativeEnabled}

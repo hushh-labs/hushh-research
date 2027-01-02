@@ -971,6 +971,7 @@ async function skipLocationEntryFlow(options: { expectMain?: boolean } = {}) {
     const later = await screen.findByRole("button", { name: "Set up later" });
     await waitFor(() => expect(later).toBeEnabled());
     fireEvent.click(later);
+    mockCaptureCurrentPosition.mockClear();
   }
 
   // Completion settles asynchronously now that it is driven by a press rather
@@ -5444,7 +5445,9 @@ describe("OneLocationAgentPage", () => {
       mockGetState.mockResolvedValue({ ...locationState(), ownerGrants: [], receivedGrants: [] });
       const expectNoEffects = () => {
         for (const effect of [
-          mockRequestLocationPermission, mockCaptureCurrentPosition, mockBusEnsure,
+          mockRequestLocationPermission,
+          ...(action === "complete" ? [mockCaptureCurrentPosition] : []),
+          mockBusEnsure,
           mockSyncCurrentUser, mockBootstrapKey, mockEnsureKey, mockRegisterKey, mockEnsureSmsSystemCircle,
           OneLocationService.createNamedCircle, OneLocationService.createNamedCircleInviteCode,
           mockCreateCircleInvite, mockCreateGrant, mockUpdateLocationAccountSettings,
@@ -5493,7 +5496,9 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(screen.getByTestId("one-location-onboarding-features")).toBeTruthy();
     expect(onNavigationRequest).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    const backButton = screen.getByRole("button", { name: "Go back" });
+    await waitFor(() => expect(backButton).toBeEnabled());
+    fireEvent.click(backButton);
     expect(mockRouterBack).not.toHaveBeenCalled();
     expect(onNavigationRequest).toHaveBeenCalledTimes(1);
     expect(
@@ -5660,10 +5665,11 @@ describe("OneLocationAgentPage", () => {
     const onSetupComplete = vi.fn();
     render(<OneLocationAgentPage mode="setup" onSetupSkip={onSetupSkip} onSetupComplete={onSetupComplete} />);
     await openLocationFeatureStep();
-    fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
+    const later = screen.getByRole("button", { name: "Set up later" });
+    await waitFor(() => expect(later).toBeEnabled());
+    fireEvent.click(later);
     await waitFor(() => expect(onSetupSkip).toHaveBeenCalledOnce());
     expect(onSetupComplete).not.toHaveBeenCalled();
-    expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
     expect(OneLocationService.createNamedCircle).not.toHaveBeenCalled();
     expect(OneLocationService.createNamedCircleInviteCode).not.toHaveBeenCalled();
     expect(mockStageSavedLocation).not.toHaveBeenCalled();
@@ -5717,12 +5723,10 @@ describe("OneLocationAgentPage", () => {
     expect(mockStageSavedLocation).not.toHaveBeenCalled();
   });
 
-  it("captures a point only after Use my location before vault setup without staging a saved place", async () => {
+  it("auto-captures a point on entering onboarding before vault setup without staging a saved place", async () => {
     mockUseVault.mockReturnValue({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null });
     render(<OneLocationAgentPage mode="setup" />);
     await openLocationFeatureStep();
-    expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Use my location" }));
     await screen.findByLabelText("Mock location picker");
     await waitFor(() => expect(screen.getByRole("button", { name: "Set up later" })).toBeEnabled());
     expect(screen.getByLabelText("Mock location picker")).toHaveAttribute("data-initial-point", "28.6139,77.209");
@@ -6912,7 +6916,7 @@ describe("OneLocationAgentPage", () => {
     expect(mockCopyToClipboard).not.toHaveBeenCalled();
     expect(liveUrlLink).toHaveAttribute("href", longPublicUrl);
     expect(liveUrlLink).toHaveTextContent(
-      "Live location · uat.one.hushh.ai",
+      "https://uat.one.hushh.ai/one/location/view/...",
     );
     // The result replaces the form in place, on the same tab -- no third
     // screen, and no "Done" to dismiss back to where you already are.
@@ -8415,8 +8419,8 @@ describe("OneLocationAgentPage", () => {
     // mock state.
     mockListRecipientsPage.mockClear();
     expect(
-      await screen.findByRole("button", { name: /^Invite to One$/i }),
-    ).toBeTruthy();
+      screen.queryByRole("button", { name: /^Invite to One$/i }),
+    ).toBeNull();
     fireEvent.click(
       await screen.findByRole("button", { name: /^Sync contacts$/i }),
     );
@@ -8963,15 +8967,14 @@ describe("OneLocationAgentPage", () => {
     expect(
       search.compareDocumentPosition(peopleList) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    const invitePeople = screen.getByRole("button", {
-      name: /^Invite to One$/i,
-    });
+    expect(
+      screen.queryByRole("button", { name: /^Invite to One$/i }),
+    ).toBeNull();
     const between = Array.from(
       document.querySelectorAll("button, a[href], input, textarea, select"),
     ).filter(
       (el) =>
         el !== search &&
-        el !== invitePeople &&
           !peopleList.contains(el) &&
         search.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
           peopleList.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING,
@@ -8983,11 +8986,6 @@ describe("OneLocationAgentPage", () => {
     expect(
       screen.queryByRole("button", { name: /Share to contacts/i }),
     ).toBeNull();
-    expect(invitePeople).toBeTruthy();
-    expect(
-      search.compareDocumentPosition(invitePeople) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /^Sync contacts$/i }),
     ).toBeTruthy();
@@ -9023,14 +9021,10 @@ describe("OneLocationAgentPage", () => {
       await switchLocationTab("People", "People");
 
       const search = await screen.findByPlaceholderText(/Search people/i);
-      const invitePeople = screen.getByRole("button", {
-        name: /^Invite to One$/i,
-      });
-
+      expect(search).toBeTruthy();
       expect(
-        search.compareDocumentPosition(invitePeople) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
+        screen.queryByRole("button", { name: /^Invite to One$/i }),
+      ).toBeNull();
       expect(
         screen.getByRole("button", { name: /^Sync contacts$/i }),
       ).toBeTruthy();
@@ -9164,11 +9158,10 @@ describe("OneLocationAgentPage", () => {
 
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     await switchLocationTab("People", "People");
-    // Empty state keeps a direct recovery CTA, the plus button invites
-    // directly, and secondary actions live separately below the list.
-    const invitePeople = screen.getByRole("button", {
-      name: /^Invite to One$/i,
-    });
+    // Empty state keeps a direct recovery CTA and secondary actions below.
+    expect(
+      screen.queryByRole("button", { name: /^Invite to One$/i }),
+    ).toBeNull();
     const addPeopleCta = screen.getByRole("button", {
       name: /Find or invite someone/i,
     });
@@ -9176,7 +9169,6 @@ describe("OneLocationAgentPage", () => {
       addPeopleCta.textContent?.includes("Find or invite someone"),
     ).toBe(true);
     expect(addPeopleCta).toBeTruthy();
-    expect(invitePeople).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /^Sync contacts$/i }),
     ).toBeTruthy();
@@ -9692,9 +9684,10 @@ describe("OneLocationAgentPage", () => {
       unmount = view.unmount;
       const { rerender } = view;
       await skipLocationEntryFlow();
-      await screen.findByTestId("one-location-overlap-count");
+      await screen.findByTestId("one-location-location-count");
       expect(screen.getByTestId("one-location-location-count")).toHaveTextContent("1 Location share");
       expect(screen.getByTestId("one-location-sms-count")).toHaveTextContent("1 Save My Soul alert");
+      expect(screen.queryByTestId("one-location-overlap-count")).toBeNull();
       await act(async () => { vi.advanceTimersByTime(31_000); });
       expect(screen.queryByTestId("one-location-location-count")).toBeNull();
       expect(screen.queryByTestId("one-location-overlap-count")).toBeNull();

@@ -15,10 +15,14 @@ import {
   Loader2,
   LogOut,
   MessageCircle,
+  MoreHorizontal,
+  Pencil,
   Plus,
+  RefreshCw,
   Search,
   Share2,
   Trash2,
+  UserPlus,
   UsersRound,
 } from "@/components/icons";
 import { AddPeopleAction } from "@/components/app-ui/add-people-action";
@@ -119,12 +123,13 @@ import {
 import { BLOCKED_CTA } from "@/components/one-location/redesign/circles/blocked-cta";
 import { CirclePersonSelectionRow } from "./circle-person-selection-row";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
+import { connectAvatarFallbackClassName } from "@/lib/connections/avatar-tone";
 import connectStyles from "@/components/connect/connect-workspace.module.css";
 import { LivingCirclePanel } from "@/components/connect/circles/living-circle-panel";
 import { CirclePhotoEditor } from "@/components/connect/circles/circle-photo-editor";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { relationshipCta } from "@/lib/connections/relationship-label";
-import { ActionMenu } from "@/components/app-ui/action-menu";
+import { ActionMenu, type ActionMenuItem } from "@/components/app-ui/action-menu";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { cn } from "@/lib/utils";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -1532,9 +1537,10 @@ function CircleMemberRow({
         label={memberName}
         photoUrl={member.photoUrl}
         fromContacts={member.connectedFromContacts}
-        size="list"
+        size="compact"
         verified={Boolean(member.isRia)}
-        className={CIRCLE_MEMBER_AVATAR_CLASSNAME}
+        className={cn(CIRCLE_MEMBER_AVATAR_CLASSNAME, "!size-9 max-[350px]:!size-8")}
+        fallbackClassName={connectAvatarFallbackClassName(member.userId)}
       />
       <div
         className={cn(
@@ -1895,6 +1901,7 @@ export function CircleDetailFlow({
   const [generatingInviteCode, setGeneratingInviteCode] = useState(false);
   const [replaceCodeConfirmOpen, setReplaceCodeConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [deletingCircle, setDeletingCircle] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
   const [eligibleConnections, setEligibleConnections] = useState<
@@ -2876,6 +2883,61 @@ export function CircleDetailFlow({
     textEditor={canRenameCircle && renameSheetOpen ? { key: `rename:${circleId}`, label: "Circle name", placeholder: "Name", maximum: 80, value: circleName, change: value => { renameDraftRef.current.dirty = true; setCircleName(value); }, enabled: canSaveCircleName, busy: savingName, submitLabel: "Save", submit: renameCircle, cancel: closeNativeChild } : undefined}
     confirmation={nativeConfirm}>{children}</NativeLocationLayer>;
 
+  const connectHeaderMenuItems: ActionMenuItem[] =
+    livingCircleExperience && circle
+      ? [
+          ...(canInviteMembers
+            ? [
+                {
+                  id: "add-people",
+                  label: "Add people",
+                  icon: UserPlus,
+                  disabled: busy,
+                  onSelect: openPeopleSheet,
+                },
+              ]
+            : []),
+          ...(canRenameCircle
+            ? [
+                {
+                  id: "rename",
+                  label: "Rename circle",
+                  icon: Pencil,
+                  disabled: busy,
+                  onSelect: () => {
+                    setCircleName(circle.name);
+                    setRenameSheetOpen(true);
+                    window.setTimeout(() => nameInputRef.current?.focus(), 80);
+                  },
+                },
+              ]
+            : []),
+          ...(canDeleteCircle
+            ? [
+                {
+                  id: "delete",
+                  label: "Delete circle",
+                  icon: Trash2,
+                  destructive: true,
+                  disabled: busy || deletingCircle,
+                  onSelect: () => setDeleteConfirmOpen(true),
+                },
+              ]
+            : canLeaveCircle
+              ? [
+                  {
+                    id: "leave",
+                    label: "Leave circle",
+                    icon: LogOut,
+                    destructive: true,
+                    disabled: busy,
+                    onSelect: () => setLeaveConfirmOpen(true),
+                  },
+                ]
+              : []),
+        ]
+      : [];
+
   return renderNative(
     // `space-y-5`, and every section below owns its own internal rhythm. The
     // screen used to pair a 24px stack gap with `SettingsGroup`'s own 28px
@@ -2920,20 +2982,27 @@ export function CircleDetailFlow({
 
       {circle ? (
         <>
-          <div className={cn(CIRCLE_DETAIL_HEADER_CLASSNAME, showGroupHeader && "items-center gap-3")}>
-            {showGroupHeader ? <CirclePhotoEditor key={`${currentUserId}:${circle.id}`} circleId={circle.id} photoUrl={circle.photoUrl ?? null}
+          <div className={cn(CIRCLE_DETAIL_HEADER_CLASSNAME, (showGroupHeader || livingCircleExperience) && "items-center gap-3")}>
+            {showGroupHeader || livingCircleExperience ? <CirclePhotoEditor key={`${currentUserId}:${circle.id}`} circleId={circle.id} photoUrl={circle.photoUrl ?? null}
               onOpenChange={setPhotoSheetOpen}
               canEdit={Boolean(isOwner && onPhotoUpdate)} onUpdate={onPhotoUpdate ? async (photoUrl) => {
                 const updated = await onPhotoUpdate(circle.id, photoUrl);
                 setCircle((current) => current?.id === updated.id ? { ...current, photoUrl: updated.photoUrl } : current);
               } : undefined} /> : null}
-            <div className={cn(CIRCLE_DETAIL_HEADER_COPY_CLASSNAME, showGroupHeader && "[&_h1]:text-[16px] [&_h1]:leading-6 [&_p]:text-[12px]")}>
+            <div
+              className={cn(
+                CIRCLE_DETAIL_HEADER_COPY_CLASSNAME,
+                livingCircleExperience
+                  ? "[&_h1]:text-[20px] [&_h1]:font-semibold [&_h1]:leading-[1.25] [&_h1]:tracking-[-0.015em] sm:[&_h1]:text-[22px] [&_p]:mt-0.5 [&_p]:text-[13px] [&_p]:leading-5"
+                  : showGroupHeader && "[&_h1]:text-[16px] [&_h1]:leading-6 [&_p]:text-[12px]",
+              )}
+            >
               <TaskFlowHeader
                 title={isSmsCircle ? "Save My Soul Circle" : circle.name}
                 description={
                   isSmsCircle
                     ? undefined
-                    : showGroupHeader
+                    : showGroupHeader || livingCircleExperience
                       ? `${visibleMemberCount} ${visibleMemberCount === 1 ? "member" : "members"}`
                       : visibleMemberSummary && visibleMemberSummary !== "Only you"
                         ? visibleMemberSummary
@@ -2941,7 +3010,27 @@ export function CircleDetailFlow({
                 }
               />
             </div>
-            {canRenameCircle ? (
+            {livingCircleExperience ? (
+              connectHeaderMenuItems.length > 0 ? (
+                <ActionMenu
+                  label="Circle options"
+                  title={circle.name}
+                  items={connectHeaderMenuItems}
+                  testId="one-location-circle-more-actions"
+                  profileTypeScale="circles"
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label="Circle options"
+                      data-testid="one-location-circle-more-actions"
+                      className="grid size-10 shrink-0 cursor-pointer touch-manipulation place-items-center rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-secondary-label)] shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-[color,background-color,opacity] motion-reduce:transition-none hover:bg-foreground/[0.04] hover:text-foreground active:duration-0 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+                    >
+                      <MoreHorizontal className="size-5" aria-hidden="true" />
+                    </button>
+                  }
+                />
+              ) : null
+            ) : canRenameCircle ? (
               <Button
                 type="button"
                 variant="text"
@@ -3129,6 +3218,126 @@ export function CircleDetailFlow({
           ) : null}
 
           {canViewInviteCode ? (
+            livingCircleExperience ? (
+              <section
+                className="space-y-2"
+                data-testid="one-location-circle-invite-card"
+              >
+                <div className="px-1">
+                  <SectionLabel as="div" compact className="min-w-0 break-words">
+                    {`Invite to ${circle.name}`}
+                  </SectionLabel>
+                </div>
+                <div
+                  className="rounded-[20px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)] dark:shadow-none"
+                  data-testid="one-location-circle-invite-code-panel"
+                >
+                  {inviteCode ? (
+                    <div className="flex min-h-[52px] items-center justify-between gap-2 rounded-[14px] bg-[color:var(--app-neutral-fill)] py-1.5 pl-4 pr-2">
+                      <p className="min-w-0 break-all font-mono text-[14px] font-semibold leading-5 tracking-[0.1em] text-foreground sm:text-[15px]">
+                        {inviteCode.code.split("-").map((segment, index) => (
+                          <Fragment key={`${segment}-${index}`}>
+                            {index > 0 ? (
+                              <span className="mx-1.5 text-[color:var(--app-secondary-label)]">-</span>
+                            ) : null}
+                            {segment}
+                          </Fragment>
+                        ))}
+                      </p>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={codeCopied ? "Copied" : "Copy code"}
+                          title={codeCopied ? "Copied" : "Copy code"}
+                          onClick={() => void copyInviteCode(inviteCode.code)}
+                          className="grid size-9 cursor-pointer touch-manipulation place-items-center rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-[color,background-color,opacity] motion-reduce:transition-none hover:bg-foreground/[0.04] active:duration-0 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:pointer-events-none disabled:opacity-45 sm:size-10"
+                        >
+                          {codeCopied ? (
+                            <Check className="size-4 text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]" aria-hidden="true" />
+                          ) : (
+                            <Copy className="size-4" aria-hidden="true" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label="Share invite"
+                          title="Share invite"
+                          onClick={() => void onShareCode(circle, inviteCode.code)}
+                          className="grid size-9 cursor-pointer touch-manipulation place-items-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)] transition-[color,background-color,opacity] motion-reduce:transition-none hover:bg-[color:color-mix(in_oklab,var(--app-accent)_16%,transparent)] active:duration-0 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:pointer-events-none disabled:opacity-45 sm:size-10"
+                        >
+                          <Share2 inheritColor className="size-4" aria-hidden="true" />
+                        </button>
+                        {canRotateInviteCode ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-label="Replace code"
+                            title="Replace code"
+                            onClick={() => setReplaceCodeConfirmOpen(true)}
+                            className="grid size-9 cursor-pointer touch-manipulation place-items-center rounded-full text-[color:var(--app-secondary-label)] transition-[color,background-color,opacity] motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground active:duration-0 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:pointer-events-none disabled:opacity-45 sm:size-10"
+                          >
+                            <RefreshCw className="size-4" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : inviteCodeNeedsOwnerRotation && !canRotateInviteCode ? (
+                    <div className="px-3 py-3 text-center">
+                      <p
+                        data-profile-role="name"
+                        className="text-[14px] font-semibold leading-[21px] text-foreground"
+                      >
+                        Invite code unavailable
+                      </p>
+                      <p
+                        data-profile-role="description"
+                        className={cn(MUTED_TEXT, "mt-1")}
+                      >
+                        Ask the Circle owner for a new code.
+                      </p>
+                    </div>
+                  ) : inviteCodeNeedsOwnerRotation && canRotateInviteCode ? (
+                    <div className="flex justify-center py-2">
+                      <Button
+                        type="button"
+                        size="compact"
+                        disabled={busy}
+                        isLoading={generatingInviteCode || busy}
+                        onClick={() => setReplaceCodeConfirmOpen(true)}
+                      >
+                        Replace code
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      role="status"
+                      className="flex min-h-[52px] items-center justify-center gap-2 rounded-[14px] bg-[color:var(--app-neutral-fill)] px-4 text-[13px] text-[color:var(--app-secondary-label)]"
+                    >
+                      {generatingInviteCode || busy ? (
+                        <>
+                          <Loader2
+                            className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                            aria-hidden="true"
+                          />
+                          Creating invite code
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="compact"
+                          disabled={busy}
+                          onClick={() => void generateCode(false)}
+                        >
+                          Try again
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+            ) : (
             <SettingsGroup
               title={`Invite to ${circle.name}`}
               headingClassName="min-w-0 break-words"
@@ -3147,21 +3356,26 @@ export function CircleDetailFlow({
                         {inviteCode.code}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <div className="grid w-full grid-cols-2 gap-2.5">
                       <Button
                         type="button"
                         variant="outline"
-                        size="action"
-                        className="border border-[#D1D1D6] bg-white text-foreground dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)]"
+                        size="compact"
+                        data-connect-role="action"
+                        data-circle-pill-action=""
+                        className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-foreground shadow-none hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
                         disabled={busy}
                         onClick={() => void copyInviteCode(inviteCode.code)}
                       >
-                        <Copy className="h-4 w-4" />
+                        <Copy className="size-4 shrink-0" />
                         {codeCopied ? "Copied" : "Copy code"}
                       </Button>
                       <Button
                         type="button"
-                        size="action"
+                        size="compact"
+                        data-connect-role="action"
+                        data-circle-pill-action=""
+                        className="h-11 min-h-11 w-full rounded-full border border-transparent text-white shadow-none"
                         disabled={busy}
                         onClick={() =>
                           void onShareCode(circle, inviteCode.code)
@@ -3169,22 +3383,26 @@ export function CircleDetailFlow({
                       >
                         <Share2
                           inheritColor
-                          className="h-4 w-4 text-white"
+                          className="size-4 shrink-0 text-white"
                         />
                         Share invite
                       </Button>
-                      {canRotateInviteCode ? (
+                    </div>
+                    {canRotateInviteCode ? (
+                      <div className="flex justify-center">
                         <Button
                           type="button"
                           variant="text"
-                          size="action"
+                          size="compact"
+                          data-connect-role="action"
+                          className="h-9 min-h-9 rounded-full px-3"
                           disabled={busy}
                           onClick={() => setReplaceCodeConfirmOpen(true)}
                         >
                           Replace code
                         </Button>
-                      ) : null}
-                    </div>
+                      </div>
+                    ) : null}
                   </>
                 ) : inviteCodeNeedsOwnerRotation && !canRotateInviteCode ? (
                   <div className="py-2 text-center">
@@ -3240,22 +3458,28 @@ export function CircleDetailFlow({
                 )}
               </div>
             </SettingsGroup>
+            )
           ) : null}
 
-          {canStartChat || canInviteMembers ? (
+          {!livingCircleExperience && (canStartChat || canInviteMembers) ? (
             <div
-              className="flex flex-wrap items-center justify-center gap-3"
+              className={cn(
+                "grid w-full gap-3",
+                canStartChat && canInviteMembers ? "grid-cols-2" : "grid-cols-1",
+              )}
               data-testid="one-location-circle-top-actions"
             >
               {canStartChat ? (
                 <Button
                   type="button"
-                  size="prominent"
-                  className="h-11 min-h-11 min-w-[160px] rounded-full px-6 text-[14px] font-semibold"
+                  size="compact"
+                  data-connect-role="action"
+                  data-circle-pill-action=""
+                  className="h-11 min-h-11 w-full rounded-full border border-transparent text-white shadow-none"
                   onClick={() => onStartChat?.(circle)}
                   data-testid="one-location-circle-start-chat"
                 >
-                  <MessageCircle className="h-4 w-4 text-white" />
+                  <MessageCircle className="size-4 shrink-0 text-white" />
                   Start Chat
                 </Button>
               ) : null}
@@ -3263,7 +3487,10 @@ export function CircleDetailFlow({
                 <AddPeopleAction
                   onClick={openPeopleSheet}
                   disabled={busy}
-                  className="h-11 min-h-11 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-foreground hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+                  iconSize={16}
+                  data-connect-role="action"
+                  data-circle-pill-action=""
+                  className="ui-text-compact-button-label h-11 min-h-11 w-full justify-center gap-2 rounded-full border border-[#D1D1D6] bg-white px-4 text-foreground shadow-none hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
                   data-testid="one-location-circle-add-people-row"
                 />
               ) : null}
@@ -3487,7 +3714,9 @@ export function CircleDetailFlow({
                                     connectPersonName({ displayName: invite.inviteeDisplayName }, "One connection")
                                   }
                                   photoUrl={invite.inviteePhotoUrl}
-                                  size="list"
+                                  size="compact"
+                                  className="!size-9 max-[350px]:!size-8"
+                                  fallbackClassName={connectAvatarFallbackClassName(invite.inviteeUserId)}
                                 />
                               }
                               title={
@@ -3555,22 +3784,6 @@ export function CircleDetailFlow({
             className="space-y-2.5"
             aria-labelledby={CIRCLE_MEMBERS_HEADING_ID}
           >
-            {showMemberSearch ? (
-              <label className="relative block">
-                <span className="sr-only">Search members</span>
-                <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                {/* The app's own field, so this search box and Connect's are
-                    one control rather than two that resemble each other. */}
-                <input
-                  value={memberSearch}
-                  onChange={(event) => setMemberSearch(event.target.value)}
-                  placeholder="Search members"
-                  autoComplete="off"
-                  className={cn(INPUT_CLASSNAME, "pl-11 pr-3.5")}
-                  data-testid="one-location-circle-member-search"
-                />
-              </label>
-            ) : null}
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-1.5">
               <SectionLabel
                 as="div"
@@ -3587,11 +3800,35 @@ export function CircleDetailFlow({
                 </div>
               ) : null}
             </div>
+            {showMemberSearch ? (
+              <label className="relative block">
+                <span className="sr-only">Search members</span>
+                <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                {/* The app's own field, so this search box and Connect's are
+                    one control rather than two that resemble each other. */}
+                <input
+                  value={memberSearch}
+                  onChange={(event) => setMemberSearch(event.target.value)}
+                  placeholder="Search members"
+                  autoComplete="off"
+                  className={cn(
+                    INPUT_CLASSNAME,
+                    "pl-11 pr-3.5",
+                    livingCircleExperience &&
+                      "h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none",
+                  )}
+                  data-testid="one-location-circle-member-search"
+                />
+              </label>
+            ) : null}
 
             {!membersLoaded && loadError ? null : membersLoading && !members.length ? <CircleMembersLoading /> : displayedMembers.length ? (
               <SettingsGroup
                 testId="one-location-circle-members"
-                shellClassName={CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME}
+                shellClassName={cn(
+                  CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME,
+                  livingCircleExperience && "!rounded-[20px] shadow-[0_1px_3px_rgba(15,23,42,0.04)] dark:shadow-none",
+                )}
                 contentClassName={CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME}
               >
                 {displayedMembers.slice(0, visibleMemberRowCount).map((member) => (
@@ -3671,7 +3908,19 @@ export function CircleDetailFlow({
               rename, invite, remove. The API and a database trigger refuse the
               delete too; this only keeps the person from being offered
               something that cannot happen. */}
-          <div className="flex flex-col items-center gap-3" data-circle-member-actions>
+          <div className="flex flex-col items-center gap-3 pt-1" data-circle-member-actions>
+          {livingCircleExperience && canStartChat ? (
+            <Button
+              type="button"
+              size="prominent"
+              className="h-12 min-h-12 w-full rounded-full bg-[color:var(--app-accent)] px-8 text-[15px] font-semibold text-[color:var(--app-accent-fg)] shadow-[0_10px_24px_-8px_color-mix(in_oklab,var(--app-accent)_55%,transparent)] hover:bg-[color:var(--app-accent-hover)] sm:w-auto sm:min-w-[208px]"
+              onClick={() => onStartChat?.(circle)}
+              data-testid="one-location-circle-start-chat"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Start Chat
+            </Button>
+          ) : null}
           {canDeleteCircle ? (
             <AlertDialog
               open={deleteConfirmOpen}
@@ -3679,18 +3928,20 @@ export function CircleDetailFlow({
                 if (!deletingCircle) setDeleteConfirmOpen(open);
               }}
             >
-              <AlertDialogTrigger asChild>
-                <Button
-                  type="button"
-                  variant="bare"
-                  disableHoverRipple
-                  data-connect-role="action"
-                  className={cn(CARD_SURFACE, CIRCLE_DESTRUCTIVE_ACTION)}
-                >
-                  <Trash2 inheritColor className="h-4 w-4" />
-                  Delete circle
-                </Button>
-              </AlertDialogTrigger>
+              {!livingCircleExperience ? (
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="bare"
+                    disableHoverRipple
+                    data-connect-role="action"
+                    className={cn(CARD_SURFACE, CIRCLE_DESTRUCTIVE_ACTION)}
+                  >
+                    <Trash2 inheritColor className="size-4 shrink-0" />
+                    Delete circle
+                  </Button>
+                </AlertDialogTrigger>
+              ) : null}
               <TaskAlertDialogContent taskSize="confirm">
                 <AlertDialogHeader>
                   <AlertDialogTitle>Delete “{circle.name}”?</AlertDialogTitle>
@@ -3726,23 +3977,25 @@ export function CircleDetailFlow({
               className="flex justify-center"
               data-testid="one-location-leave-circle-row"
             >
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="bare"
-                    disableHoverRipple
-                    disabled={busy}
-                    className={cn(CARD_SURFACE, CIRCLE_LEAVE_ACTION_CLASSNAME)}
-                  >
-                    <LogOut
-                      className="h-4 w-4"
-                      weight="regular"
-                      data-testid="one-location-leave-circle-icon"
-                    />
-                    Leave circle
-                  </Button>
-                </AlertDialogTrigger>
+              <AlertDialog open={leaveConfirmOpen} onOpenChange={setLeaveConfirmOpen}>
+                {!livingCircleExperience ? (
+                  <AlertDialogTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="bare"
+                      disableHoverRipple
+                      disabled={busy}
+                      className={cn(CARD_SURFACE, CIRCLE_LEAVE_ACTION_CLASSNAME)}
+                    >
+                      <LogOut
+                        className="h-4 w-4"
+                        weight="regular"
+                        data-testid="one-location-leave-circle-icon"
+                      />
+                      Leave circle
+                    </Button>
+                  </AlertDialogTrigger>
+                ) : null}
                 <TaskAlertDialogContent taskSize="confirm">
                   <AlertDialogHeader>
                     <AlertDialogTitle>Leave “{circle.name}”?</AlertDialogTitle>

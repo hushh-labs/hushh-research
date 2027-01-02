@@ -115,16 +115,20 @@ afterEach(() => {
 });
 
 describe("circle discovery actions", () => {
-  it("keeps ideas optional and hiding a template never changes membership", () => {
+  it("opens top 3 suggested circles by default when sparse, collapses via Hide, and hiding a template never changes membership", () => {
     render(ui());
-    expect(screen.queryByRole("button", { name: "Setup Finance circle" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
+    expect(screen.getAllByRole("button", { name: /^Setup .* circle$/ })).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: /Show 3 more ideas/ }));
     expect(screen.getAllByRole("button", { name: /^Setup .* circle$/ })).toHaveLength(6);
     fireEvent.click(screen.getByRole("button", { name: "Hide Finance suggestion" }));
     expect(screen.queryByRole("button", { name: "Setup Finance circle" })).toBeNull();
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.publish).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Restore hidden" }));
+    expect(screen.getByRole("button", { name: "Setup Finance circle" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Hide Circle ideas" }));
+    expect(screen.queryByRole("button", { name: "Setup Finance circle" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show Circle ideas" }));
     expect(screen.getByRole("button", { name: "Setup Finance circle" })).toBeEnabled();
   });
 
@@ -136,7 +140,6 @@ describe("circle discovery actions", () => {
       }),
     );
     render(ui());
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     const create = screen.getByRole("button", { name: "Setup Finance circle" });
     fireEvent.click(create);
     fireEvent.click(create);
@@ -162,7 +165,7 @@ describe("circle discovery actions", () => {
 
   it("uses the SMS system roster rather than a similarly named custom circle", async () => {
     render(ui({ ...ready, circles: [circle({ name: "SMS Circle" })] }));
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Show 3 more ideas/ }));
     fireEvent.click(screen.getByRole("button", { name: "Setup SMS circle" }));
     await waitFor(() =>
       expect(mocks.sms).toHaveBeenCalledExactlyOnceWith({
@@ -179,7 +182,6 @@ describe("circle discovery actions", () => {
 
   it("keeps saved circles out of optional ideas and restores their template after removal", () => {
     const view = render(ui({ ...ready, circles: [circle()] }));
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     expect(screen.queryByRole("button", { name: "Setup Finance circle" })).toBeNull();
     expect(mocks.create).not.toHaveBeenCalled();
     view.rerender(ui());
@@ -189,7 +191,6 @@ describe("circle discovery actions", () => {
   it("keeps a failed creation retryable", async () => {
     mocks.create.mockRejectedValueOnce(new Error("offline"));
     render(ui());
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     fireEvent.click(
       screen.getByRole("button", { name: "Setup Family circle" }),
     );
@@ -207,7 +208,6 @@ describe("circle discovery actions", () => {
 
   it("does not turn a loading or failed list into an empty list that allows duplicate creation", () => {
     const view = render(ui({ ...ready, loading: true }));
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     expect(
       screen.getByRole("button", { name: "Setup Family circle" }),
     ).toBeDisabled();
@@ -225,7 +225,6 @@ describe("circle discovery actions", () => {
       }),
     );
     const view = render(ui());
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     fireEvent.click(
       screen.getByRole("button", { name: "Setup Family circle" }),
     );
@@ -239,14 +238,12 @@ describe("circle discovery actions", () => {
 
   it("does not show summaries from another owner", () => {
     render(ui({ ...ready, ownerId: "someone-else", circles: [circle()] }));
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     expect(screen.getByRole("button", { name: "Setup Finance circle" })).toBeDisabled();
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it("routes missing vault access to setup rather than an ineffective list retry", () => {
     render(ui(ready, null));
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     expect(screen.queryByRole("button", { name: "Retry circles" })).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Finish setting up One" }),
@@ -259,7 +256,6 @@ describe("circle discovery actions", () => {
       throw new Error("BroadcastChannel unavailable");
     });
     render(ui());
-    fireEvent.click(screen.getByRole("button", { name: /Circle ideas/ }));
     fireEvent.click(
       screen.getByRole("button", { name: "Setup Family circle" }),
     );

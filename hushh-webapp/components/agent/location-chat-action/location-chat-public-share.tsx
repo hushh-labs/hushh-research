@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { LocationChatActionCard } from "./location-chat-action-card";
 import { LocationChatSend } from "./location-chat-send";
 import { DualModeDurationPills } from "./location-chat-dual-mode-controls";
@@ -252,7 +253,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
     const url = active && invite?.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
     const displayUrl = url ? formatPublicInviteDisplayUrl(url) : "";
     const urlBar = url ? (
-      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
+      <div className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} mt-2 flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-xs`}>
         <a
           aria-label="Open your location link"
           className="min-w-0 flex-1 break-words font-mono text-primary underline"
@@ -268,7 +269,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
         ) : null}
         <button
           type="button"
-          className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+          className="shrink-0 rounded-full border border-border/70 bg-background/80 px-3 py-1 text-xs font-medium text-foreground hover:bg-background"
           onClick={() => {
             setCopyError(undefined);
             if (!navigator.clipboard?.writeText) {
