@@ -9,6 +9,10 @@ vi.mock("next/font/google", () => ({
   Inter: () => ({ variable: "inter" }),
 }));
 
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-nonce": "test-csp-nonce" }),
+}));
+
 import { metadata } from "@/app/layout";
 import { metadata as inviteMetadata } from "@/app/r/[slug]/page";
 
@@ -79,8 +83,10 @@ describe("root layout metadata", () => {
     vi.stubEnv("NEXT_PUBLIC_GTM_ID", "GTM-ABC1234");
     vi.resetModules();
     const { default: RootLayout } = await import("@/app/layout");
-    const tree = RootLayout({ children: null });
+    const tree = await RootLayout({ children: null });
     const base = scriptIn(tree, "ga-base");
+    expect(scriptIn(tree, "page-marks")?.nonce).toBe("test-csp-nonce");
+    expect(base?.nonce).toBe("test-csp-nonce");
     expect(base?.strategy).toBe("beforeInteractive");
     expect(scriptIn(tree, measurementId ? "ga-loader" : "gtm-base")?.strategy).toBe("afterInteractive");
     const gtag = vi.fn();
