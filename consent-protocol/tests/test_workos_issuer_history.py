@@ -1566,3 +1566,81 @@ def test_live_maintenance_notice_must_show_its_env_and_stay_in_production(closed
     del notice["spec"]["containers"][0]["env"]
     with pytest.raises(ValueError, match="workos_history_source_unknown"):
         closed_workos.revision_inventory([notice], check=_known_source, project="hushh-pda")
+
+
+def test_repeated_service_completion_counts_once_and_only_when_identical():
+    """Cloud Logging recorded Production generation 513 twice, 160 ms apart."""
+    import workos_history as history
+    from workos_rollout import _instant
+
+    def row(insert_id="first", at="18:56:05.640Z", **changes):
+        item = {
+            "insertId": insert_id,
+            "timestamp": f"2027-01-01T{at}",
+            "logName": "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Fsystem_event",
+            "resource": {
+                "labels": {
+                    "project_id": "hushh-pda",
+                    "location": "us-central1",
+                    "service_name": "consent-protocol",
+                }
+            },
+            "protoPayload": {
+                "serviceName": "run.googleapis.com",
+                "methodName": "/Services.ReplaceService",
+                "resourceName": "namespaces/hushh-pda/services/consent-protocol",
+                "status": {"message": "Ready"},
+                "response": {
+                    "kind": "Service",
+                    "metadata": {"name": "consent-protocol", "uid": "uid", "generation": 513},
+                    "spec": {
+                        "template": {
+                            "metadata": {"labels": {"deploy-sha": changes.get("sha", "a" * 40)}},
+                            "spec": {
+                                "containers": [
+                                    {
+                                        "env": [
+                                            {
+                                                "name": "WORKOS_SSO_ENABLED",
+                                                "value": changes.get("flag", "false"),
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    },
+                    "status": {
+                        "latestCreatedRevisionName": changes.get("name", "consent-protocol-one")
+                    },
+                },
+            },
+        }
+        return item
+
+    def validate(*rows):
+        return history.validate_service_completions(
+            list(rows),
+            project="hushh-pda",
+            region="us-central1",
+            service="consent-protocol",
+            start="2026-12-01T00:00:00Z",
+            until="2027-01-02T00:00:00Z",
+            instant=_instant,
+            limit=500,
+        )
+
+    first = row()
+    accepted, stamps = validate(first, row("second", "18:56:05.801Z"))
+    assert accepted == [first]
+    assert stamps == {"consent-protocol-one": _instant(first["timestamp"])}
+
+    for bad in (
+        row("first", "18:56:05.801Z"),
+        row("second", "18:56:05.801Z", name="consent-protocol-two"),
+        row("second", "18:56:05.801Z", sha="b" * 40),
+        row("second", "18:56:05.801Z", flag="true"),
+        row("second", "18:56:20.000Z"),
+    ):
+        with pytest.raises(ValueError, match="workos_service_completion_unqualified"):
+            validate(first, bad)
