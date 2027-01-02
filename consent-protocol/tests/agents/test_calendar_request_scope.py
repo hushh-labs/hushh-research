@@ -20,6 +20,7 @@ from hushh_mcp.agents.calendar import request_scope, tools
 from hushh_mcp.agents.calendar.read_projection import local_read_result, turn_clock
 from hushh_mcp.one_adk import agent_tree
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
+from tests.turn_plan_fixture import turn_plan_response
 
 pytestmark = pytest.mark.usefixtures("calendar_participants")
 
@@ -55,6 +56,9 @@ class CalendarModel(BaseLlm):
         self._steps, self._actions, self._text = steps, list(actions), text
 
     async def generate_content_async(self, llm_request, stream=False):
+        if (plan := turn_plan_response(llm_request)) is not None:
+            yield plan
+            return
         if llm_request.config.response_schema:
             self._assessments += 1
             assert not llm_request.tools_dict
