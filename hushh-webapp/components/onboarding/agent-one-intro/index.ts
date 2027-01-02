@@ -1,3 +1,2 @@
-export { AgentOneOnboardingFlow, type AgentOneOnboardingFlowProps, type Handover } from './OnboardingFlow';
+export { AgentOneOnboardingFlow, storyHash, storyStep, type AgentOneOnboardingFlowProps } from './OnboardingFlow';
 export { IntroScreen } from './features/intro/IntroScreen';
-export { CarouselScreen } from './features/carousel/CarouselScreen';

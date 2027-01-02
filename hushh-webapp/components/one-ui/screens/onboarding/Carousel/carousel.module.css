@@ -1,0 +1,135 @@
+/* The carousel, phone and desktop. Every value is copied from the design. The ride has its own files: art/phone/track.module.css and art/desktop/track.module.css. */
+
+/* ---------- both screens ---------- */
+
+.blank { min-height: 100vh; min-height: 100svh; background: #faf6f0 }
+.screen {
+  --k: 1; /* the scale of the picture, set by useFit.ts */
+  color-scheme: light;
+  -webkit-font-smoothing: auto;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: #faf6f0;
+  color: #1d1d1f;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: auto;
+}
+.screen, .screen * { box-sizing: border-box }
+
+/* paper */
+.grid { background-image: linear-gradient(rgb(63 38 16/.009) 1px, transparent 1px), linear-gradient(90deg, rgb(63 38 16/.009) 1px, transparent 1px); background-size: 26px 26px }
+.grain { background-image: url(../../../assets/paper-grain.png); background-size: 200px 200px }
+/* two warm lights that breathe, out of step */
+@keyframes breathe{from{opacity:1}to{opacity:.74}}
+.glowLeft { animation: breathe 8s ease-in-out infinite alternate }
+.glowRight { animation: breathe 10s ease-in-out 2.4s infinite alternate }
+
+/* the headline and the sentence */
+.words { position: absolute; left: 0; right: 0; z-index: 1; text-align: center }
+.words h1 { font-family: inherit; position: relative; z-index: 1; margin: 0; font-weight: 700; color: #1d1d1f }
+.words .copy { position: relative; z-index: 1; margin: 0 auto; font-weight: 400; letter-spacing: -.01em; color: #5b554d; text-wrap: balance }
+.draft { -webkit-background-clip: text; background-clip: text; color: transparent }
+.stamp { position: relative; display: inline-block; background-color: #353432; background-image: repeating-linear-gradient(-45deg, #353432 0 2.4px, #353432 2.4px 3.6px); color: #fff8ee }
+.stamp i { font-style: normal; position: absolute; background: #fff8ee; border: solid #353432 }
+
+/* the pencil lines draw themselves, once */
+.pencil { position: absolute; left: 50%; translate: -50% 0; z-index: -1; display: block; max-width: none; overflow: visible }
+@keyframes pen{from{stroke-dasharray:1 1;stroke-dashoffset:1}to{stroke-dasharray:1 1;stroke-dashoffset:0}}
+@keyframes ink{from{opacity:0}}
+.pen { animation: pen .9s cubic-bezier(.4, 0, .2, 1) backwards }
+.p2 { animation-delay: .15s }
+.p3 { animation-delay: .35s }
+.hatch { animation: ink .6s ease-out 1.3s backwards }
+
+/* keys: 4 px down under the pointer, 10 px down when pressed. The four small ones 1.5 px and 4 px */
+.screen .key { font-family: inherit; position: absolute; display: block; color: #1d1d1f; text-decoration: none; font-weight: 600; white-space: nowrap }
+.screen .main { z-index: 2; color: #fff8ee; font-weight: 700 }
+.key > svg, .cap, .cap > svg, .label { position: absolute; inset: 0; display: block; width: 100%; height: 100%; max-width: none; overflow: visible }
+.label b, .label svg { position: absolute; display: block; font-weight: inherit; translate: -50% -50% }
+.cap { transition: translate .16s cubic-bezier(.3, .7, .3, 1) }
+.key:hover .cap { translate: 0 4px }
+.main:hover .capface { filter: brightness(.88) }
+.key:active .cap { translate: 0 10px; transition-duration: .05s }
+.step:hover .cap { translate: 0 1.5px }
+.step:active .cap { translate: 0 4px }
+.key:focus-visible { outline: 3px solid #353432; outline-offset: -2px; border-radius: 14px }
+
+/* the ride. A point has no size: everything hangs from it */
+.ride { position: absolute; left: 50%; width: 0; height: 0; pointer-events: none }
+.point { position: absolute; left: 0; top: 0; width: 0; height: 0 }
+.line { position: absolute; display: block; max-width: none; overflow: visible }
+
+/* One blinks and breathes */
+@keyframes lidUp{0%,30%,37%,70%,76%,79%,86%,100%{translate:0 0}32.4%,33.6%,72.2%,73.2%,81.2%,82.2%{translate:0 107.317073%}}
+@keyframes lidLow{0%,30%,37%,70%,76%,79%,86%,100%{translate:0 0}32.4%,33.6%,72.2%,73.2%,81.2%,82.2%{translate:0 -56.666667%}}
+@keyframes puff{to{scale:1.007 .988}}
+.lidUp { animation: lidUp 5.4s ease-in-out infinite }
+.lidLow { animation: lidLow 5.4s ease-in-out infinite }
+.puff { animation: puff 1.3s ease-in-out infinite alternate }
+
+/* ---------- phone, below 760 px ---------- */
+
+.phone { min-height: max(100vh, calc(190px + 443px * var(--k))) }
+@supports (height: 100svh) { .phone { min-height: max(100svh, calc(190px + 443px * var(--k))) } }
+.phone .grid { background-position: -1px 0 }
+/* the keyboard and the ride grow and shrink with the width; the words keep their size and move up on a short screen */
+.phone .fit { position: absolute; left: 50%; bottom: 0; width: 390px; height: 376px; margin-left: -195px; text-align: center; transform: scale(var(--k)); transform-origin: 50% 100% }
+.phone .ride { top: -232px; z-index: 1 }
+.phone .key { font-size: 14px; line-height: 20px }
+.phone .label { scale: calc(1 / min(var(--k), 1)); transform-origin: 50% 43% }
+.phone .words { top: clamp(52px, calc(100% - 340px - 332px * var(--k)), 172px) }
+.phone .words h1 { padding: 1.42px 0 4.27px; font-size: 24px; line-height: 34.15px; letter-spacing: -.37px }
+.phone .words .copy { width: min(318px, 100%); padding: 13px 0 0; font-size: 16px; line-height: 22px }
+.phone .pencil { top: -25.35px; width: 360px; height: 84.92px }
+.phone .draft { background-image: repeating-linear-gradient(-45deg, transparent 0 1.7px, #4e4b47 1.7px 2.25px), linear-gradient(#1d1d1f, #1d1d1f); -webkit-text-stroke: .8px #1d1d1f }
+.phone .stamp { margin: 0 .92px 0 3.69px; padding: 0 6.46px 2.77px; box-shadow: 0 0 0 1.5px #353432; border-radius: 1px; line-height: 27.69px }
+.phone .stampFirst { margin: 0 3.69px 0 .92px }
+.phone .stamp i { width: 8px; height: 8px; border-width: 1.5px; border-radius: 1px }
+.phone .stamp i:nth-of-type(odd) { left: -5px }
+.phone .stamp i:nth-of-type(even) { right: -5px }
+.phone .stamp i:nth-of-type(-n+2) { top: -5px }
+.phone .stamp i:nth-of-type(n+3) { bottom: -5px }
+
+/* ---------- desktop, 760 px and up ---------- */
+
+.desktop { min-width: 760px; min-height: max(540px, 100vh) }
+.desktop .grid { background-position: 50% 0 }
+/* a low window: the picture shrinks as one, so that the keys stay in sight */
+.desktop .fit { position: absolute; left: 50%; top: 0; width: calc(100% / var(--k)); height: calc(100% / var(--k)); padding: 26px 0 0; display: flex; flex-direction: column; align-items: center; transform-origin: 0 0; transform: scale(var(--k)) translateX(-50%) }
+.sky { position: relative; flex: none; width: 100%; height: 532px }
+.keys { position: relative; flex: 1 0 auto; width: 100%; text-align: center }
+.desktop .ride { top: -914px; z-index: 2 }
+.desktop .key { font-size: 18px; line-height: 25.7px }
+.desktop .words { top: 68px; transform-origin: 50% 0; scale: calc(max(var(--k), .84) / var(--k)); translate: 0 calc((max(var(--k), .84) - var(--k)) * -150px / var(--k)) }
+.desktop .words h1 { padding: 10px 0 0; font-size: 36px; line-height: 51.23px; letter-spacing: -.55px }
+.desktop .words .copy { width: 100%; padding: 9px 0 0; font-size: 20px; line-height: 28px }
+.desktop .pencil { top: -32.92px; width: 1052.31px; height: 74.77px }
+.desktop .draft { background-image: repeating-linear-gradient(-45deg, transparent 0 2.2px, #4e4b47 2.2px 2.9px), linear-gradient(#1d1d1f, #1d1d1f); -webkit-text-stroke: 1.1px #1d1d1f }
+.desktop .stamp { margin: 0 1.38px 0 5.54px; padding: 0 9.69px 4.15px; box-shadow: 0 0 0 2.08px #353432; border-radius: 1.38px; line-height: 41.54px }
+.desktop .stampFirst { margin: 0 5.54px 0 6.92px }
+.desktop .stamp i { width: 11.08px; height: 11.08px; border-width: 2.08px; border-radius: 1.38px }
+.desktop .stamp i:nth-of-type(odd) { left: -6.92px }
+.desktop .stamp i:nth-of-type(even) { right: -6.92px }
+.desktop .stamp i:nth-of-type(-n+2) { top: -6.92px }
+.desktop .stamp i:nth-of-type(n+3) { bottom: -6.92px }
+
+/* ---------- less motion: everything stands still, nothing is lost ---------- */
+
+/* Override the app's base heading lock inside this artwork only. */
+@layer base {
+  .words h1 { font-family: inherit !important; font-weight: 700 !important }
+  .phone .words h1 { font-size: 24px !important; line-height: 34.15px !important }
+  .desktop .words h1 { font-size: 36px !important; line-height: 51.23px !important }
+}
+
+[data-motion-paused="true"] .screen * { animation-play-state: paused !important }
+@media (prefers-reduced-motion: reduce) {
+  .screen * { animation: none !important }
+  .key .cap { transition: none; translate: none !important }
+}

@@ -7,8 +7,7 @@ import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { to } from "@/components/one-ui/nav";
-import { AgentOneOnboardingFlow, type Handover } from "./agent-one-intro";
+import { AgentOneOnboardingFlow, storyHash, storyStep } from "./agent-one-intro";
 import { IntroV2Carousel } from "./IntroV2Carousel";
 import { OneWelcomeStory } from "./OneWelcomeStory";
 import introStyles from "./IntroV2Carousel.module.css";
@@ -64,18 +63,19 @@ export function GuestPreview({
 }) {
   // Step zero is the public welcome screen. Steps one to four are the carousel.
   const [step, setStep] = useState(0);
-  const [handover, setHandover] = useState<Handover | undefined>(undefined);
   const useAgentOneIntro = Boolean(publicLinks && !referral && !invitation);
   const headingRef = useRef<HTMLDivElement>(null);
-  const introHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepRef = useRef(step);
   const { reducedMotion, visible } = usePreviewMotionPreference();
   const motionEnabled = !reducedMotion && visible;
 
-  // A modified click opens the real first-story link in another tab.
-  // Normal taps and Back continue through the preview's local step owner.
+  // Public stories use the existing fragments. Invites and referrals own their own preview.
   useLayoutEffect(() => {
-    if (useAgentOneIntro && window.location.hash === to("Carousel1")) setStep(1);
+    if (!useAgentOneIntro) return;
+    const readStory = () => setStep(storyStep(window.location.hash));
+    readStory();
+    window.addEventListener("hashchange", readStory);
+    return () => window.removeEventListener("hashchange", readStory);
   }, [useAgentOneIntro]);
 
   useEffect(() => {
@@ -85,8 +85,9 @@ export function GuestPreview({
   useEffect(() => {
     if (previousStepRef.current === step) return;
     previousStepRef.current = step;
+    if (useAgentOneIntro) return; // The carousel keeps key focus and announces the new heading.
     const heading = step === 0
-      ? useAgentOneIntro ? introHeadingRef.current : headingRef.current
+      ? headingRef.current
       : document.querySelector<HTMLElement>('[data-intro-v2-active-heading="true"]');
     const scrollRoot =
       heading?.closest('[data-app-scroll-root="true"]') ??
@@ -95,15 +96,25 @@ export function GuestPreview({
     heading?.focus({ preventScroll: true });
   }, [step, useAgentOneIntro]);
 
-  function moveTo(next: number, nextHandover?: Handover) {
-    if (next < 0 || next > 4) return;
-    setHandover(next === 0 ? undefined : nextHandover);
+  function moveTo(next: number) {
+    if (next < 0 || next > 4 || next === step) return;
+    if (useAgentOneIntro) {
+      const href = window.location.pathname + window.location.search + storyHash(next);
+      window.history.pushState(null, "", href);
+    }
     setStep(next);
   }
 
   useBackLayer(referral?.path ?? ROUTES.HOME, invitation ? 0 : step, () => {
     if (step < 1) return false;
-    moveTo(step - 1);
+    // The app's Back layer consumes the browser gesture before traversal.
+    if (useAgentOneIntro) {
+      const parent = window.location.pathname + window.location.search + storyHash(step - 1);
+      window.history.replaceState(null, "", parent);
+      setStep(step - 1);
+    } else {
+      moveTo(step - 1);
+    }
     return true;
   });
 
@@ -156,8 +167,6 @@ export function GuestPreview({
       {useAgentOneIntro ? (
         <AgentOneOnboardingFlow
           step={step}
-          handover={handover}
-          headingRef={introHeadingRef}
           motionEnabled={!reducedMotion}
           motionPaused={!visible}
           onStep={moveTo}
