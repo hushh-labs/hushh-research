@@ -520,7 +520,7 @@ def saved_brief(
     start = since or (window_start(now) if scope != "followups" else date.min)
     end = window_start(now) if scope == "older" else today + timedelta(days=1)
     # Dates the owner named are kept as named. The rows of an earlier list were already chosen.
-    usual = scope not in {"older", "followups"} and start == window_start(now)
+    usual = scope not in {"older", "followups"} and since is None
     listed = [
         row
         for row in rows

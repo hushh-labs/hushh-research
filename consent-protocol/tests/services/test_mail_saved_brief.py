@@ -756,6 +756,10 @@ def test_an_older_request_due_today_is_in_both_briefs():
     assert [item["subject"] for item in items] == ["Sign today"] and count == 1
     # Dates the owner names are kept as they were named.
     assert brief([mine], since=date(2026, 12, 22)).message_ids == []
+    # Also when they name the very week that is used when they name none.
+    named = brief([mine], since=date(2026, 12, 18))
+    assert named.message_ids == [] and "2 other things still need you" in named.text
+    assert named.text.count("Dec 18 to Dec 24.") == 1 and "Last 7 days" not in named.text
     assert brief([mine], since=date(2026, 12, 10)).message_ids == ["m1", "m2"]
     assert brief([mine], scope="older", since=date(2026, 12, 10)).message_ids == ["m1", "m2"]
 
