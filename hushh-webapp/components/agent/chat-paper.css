@@ -451,11 +451,8 @@
   padding: 5px;
   box-shadow: inset 0 0 0 2px #ffefd3, inset 0 -4px 5px #bf8e4b, 0 4px 10px -4px #8c6a2b;
 }
-/* Running turns keep the live presence animation. */
-.one-chat-resting-mark {
-  width: var(--one-header-artwork-size);
-  height: var(--one-header-artwork-size);
-  display: block;
+/* While the live identity artwork loads, the supplied still fills its seat. */
+[data-chat-paper] [data-one-brand="default"] [data-one-presence-state="connected"] {
   background: url("/chat-paper/one-standing.png") center top / 128% auto no-repeat;
 }
 [data-chat-paper] .agent-chat-header[data-one-centered-header] [data-agent-chat-brand-tile] { width: var(--one-header-artwork-size); height: var(--one-header-artwork-size); }
@@ -568,10 +565,6 @@
 }
 
 [data-chat-paper] .agent-chat-header[data-one-centered-header] [data-agent-chat-header-region="identity"] { overflow: visible; }
-[data-chat-paper] [data-one-brand="default"] .one-chat-resting-mark {
-  translate: 0 -3px;
-  background-position-y: 0;
-}
 [data-chat-paper] .agent-chat-header[data-one-centered-header] [data-agent-chat-brand-tile] {
   flex: none;
   pointer-events: auto;

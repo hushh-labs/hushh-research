@@ -20199,11 +20199,7 @@ export function AgentChatWorkspace({
                   onClick={() => setIsOneProfileOpen(true)}
                   className="!size-[var(--one-header-artwork-size,44px)] !rounded-none !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
                 >
-                  {showPaperMark && (displayedPresence === "connected" || displayedPresence === "connecting") ? (
-                    <span aria-hidden="true" data-one-presence-state={displayedPresence} className="one-chat-resting-mark" />
-                  ) : (
-                    <OnePresenceAvatar state={displayedPresence} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
-                  )}
+                  <OnePresenceAvatar state={displayedPresence} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
                 </ShellActionSurface>
               </div>
               {/* The name in the header is the reader's only guarantee about
