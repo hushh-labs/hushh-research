@@ -5,19 +5,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
-import { clearActiveAgentTurnSession } from "@/lib/agent/active-agent-turn-session";
+import { clearActiveAgentTurnSession, setActiveAgentTurnSession } from "@/lib/agent/active-agent-turn-session";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 import { ConnectionsService } from "@/lib/services/connections-service";
 import * as history from "@/lib/agent/agent-chat-history-cache";
 import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
 import * as drive from "@/lib/agent/drive-oauth-chat-recovery";
-import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
+import {
+  clearInAppChatSelection,
+  isInAppNewChatSelected,
+  rememberInAppChat,
+  rememberInAppNewChat,
+  selectedInAppChat,
+} from "@/lib/agent/in-app-chat-selection";
 import { hasRetainedNewChat, useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import * as keptDraft from "@/lib/chat/kept-email-draft";
 import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
-import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import * as navigation from "next/navigation";
 
 const main = { id: "main", is_main_chat: true, title: "One", status: "active", message_count: 1 };
@@ -156,19 +162,52 @@ it("opens the Mail review over Main and leaves no explicit New chat on return", 
   await screen.findByText("Saved answer from main");
 });
 
-it("honors New in the current view and restores Main after a retained tab round trip", async () => {
+it("keeps an explicit New chat across retained tab round trips, subagent remounts, and reload until switching back to One", async () => {
   const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
-  const view = render(workspace());
+  const retainedTree = (active: boolean) => (
+    <Activity mode={active ? "visible" : "hidden"}>{workspace()}</Activity>
+  );
+  const view = render(retainedTree(true));
   await screen.findByText("Saved answer from main");
   fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
   fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
   await waitFor(() => expect(hasRetainedNewChat("owner")).toBe(true));
+  expect(isInAppNewChatSelected("owner")).toBe(true);
   expect(screen.queryByText("Saved answer from main")).toBeNull();
+
+  // Retained tab round trip (/ -> /one/feed -> /) must stay on New chat.
   path.mockReturnValue("/one/feed");
-  view.rerender(workspace());
+  view.rerender(retainedTree(false));
   path.mockReturnValue("/");
-  view.rerender(workspace());
+  view.rerender(retainedTree(true));
+  expect(isInAppNewChatSelected("owner")).toBe(true);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+
+  // Full subagent unmount/remount (/ -> /one/location -> /) must stay on New chat.
+  view.unmount();
+  const remounted = render(workspace());
+  await waitFor(() => expect(ApiService.listAgentChatConversations).toHaveBeenCalled());
+  expect(isInAppNewChatSelected("owner")).toBe(true);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+
+  // Full page refresh (RAM cache + in-memory session wiped, sessionStorage kept) stays on New chat.
+  remounted.unmount();
+  const storedKey = Object.keys(window.sessionStorage).find((key) => window.sessionStorage.getItem(key) === "__new__")!;
+  expect(storedKey).toBeTruthy();
+  clearInAppChatSelection();
+  window.sessionStorage.setItem(storedKey, "__new__");
+  history.evictInMemoryAgentChatHistoryForTests("owner");
+  useOneConversationSession.getState().clearPrivatePayloads();
+
+  render(workspace());
+  await waitFor(() => expect(isInAppNewChatSelected("owner")).toBe(true));
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+
+  // Explicitly choosing pinned Main ("One") exits New chat and opens Main.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^One\b/ }));
   await screen.findByText("Saved answer from main");
+  expect(isInAppNewChatSelected("owner")).toBe(false);
   expect(hasRetainedNewChat("owner")).toBe(false);
 });
 
@@ -205,17 +244,319 @@ it("routes a Feed update to Main once, without replacing the existing transcript
   expect(hasRetainedNewChat("owner")).toBe(false);
 });
 
-it("returns to Main after leaving a manually selected secondary thread", async () => {
+it("keeps the active latest or old chat across retained tab switches, subagent remounts, and full reload", async () => {
+  const mainId = "11111111-1111-4111-8111-111111111111";
+  const oldChat1 = "22222222-2222-4222-8222-222222222222";
+  const oldChat2 = "33333333-3333-4333-8333-333333333333";
+  const latestNewChat = "44444444-4444-4444-8444-444444444444";
+  const rows = [
+    { ...main, id: latestNewChat, is_main_chat: false, title: "Latest new chat" },
+    { ...main, id: oldChat2, is_main_chat: false, title: "Older chat two" },
+    { ...main, id: oldChat1, is_main_chat: false, title: "Older chat one" },
+    { ...main, id: mainId, is_main_chat: true, title: "One" },
+  ];
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({ conversations: rows }));
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  const retainedTree = (active: boolean) => (
+    <Activity mode={active ? "visible" : "hidden"}>{workspace()}</Activity>
+  );
+
+  const view = render(retainedTree(true));
+  await screen.findByText(`Saved answer from ${mainId}`);
+
+  // Switch to the latest new chat.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Latest new chat/ }));
+  await screen.findByText(`Saved answer from ${latestNewChat}`);
+  expect(selectedInAppChat("owner")).toBe(latestNewChat);
+
+  // Navigate to a retained tab (/one/feed) and return to /: latest new chat MUST stay active.
+  path.mockReturnValue("/one/feed");
+  view.rerender(retainedTree(false));
+  path.mockReturnValue("/");
+  view.rerender(retainedTree(true));
+  expect(screen.getByText(`Saved answer from ${latestNewChat}`)).toBeVisible();
+  expect(screen.queryByText(`Saved answer from ${mainId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${oldChat1}`)).toBeNull();
+
+  // Navigate to a subagent route (unmount) and return to /: latest new chat MUST stay active.
+  view.unmount();
+  const afterSubagent = render(workspace());
+  expect(await screen.findByText(`Saved answer from ${latestNewChat}`)).toBeVisible();
+  expect(screen.queryByText(`Saved answer from ${mainId}`)).toBeNull();
+
+  // Switch to an older chat session and simulate a full browser refresh.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Older chat one/ }));
+  await screen.findByText(`Saved answer from ${oldChat1}`);
+  expect(selectedInAppChat("owner")).toBe(oldChat1);
+
+  afterSubagent.unmount();
+  const storedKey = Object.keys(window.sessionStorage).find((key) => window.sessionStorage.getItem(key) === oldChat1)!;
+  expect(storedKey).toBeTruthy();
+  clearInAppChatSelection();
+  window.sessionStorage.setItem(storedKey, oldChat1);
+  history.evictInMemoryAgentChatHistoryForTests("owner");
+  useOneConversationSession.getState().clearPrivatePayloads();
+
+  render(workspace());
+  expect(await screen.findByText(`Saved answer from ${oldChat1}`)).toBeVisible();
+  expect(screen.queryByText(`Saved answer from ${mainId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${latestNewChat}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${oldChat2}`)).toBeNull();
+  expect(selectedInAppChat("owner")).toBe(oldChat1);
+});
+
+it("preserves both an active older chat and an explicit New chat across vault lock and unlock", async () => {
+  const oldChatId = "55555555-5555-4555-8555-555555555555";
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({ conversations: [{ ...side, id: oldChatId, title: "Older tax thread" }, main] }));
   const view = render(workspace());
   await screen.findByText("Saved answer from main");
+
+  // Select older chat, lock vault, unlock vault -> stays on older chat.
   fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /^Side chat/ }));
-  await screen.findByText("Saved answer from side");
-  view.unmount();
-  render(workspace());
-  expect(screen.getByText("Saved answer from main")).toBeVisible();
-  expect(screen.queryByText("Saved answer from side")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: /^Older tax thread/ }));
+  await screen.findByText(`Saved answer from ${oldChatId}`);
+
+  act(() => setLocked(true));
+  view.rerender(workspace());
+  expect(screen.queryByText(`Saved answer from ${oldChatId}`)).toBeNull();
+
+  act(() => setLocked(false));
+  view.rerender(workspace());
+  await screen.findByText(`Saved answer from ${oldChatId}`);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+
+  // Switch to explicit New chat, lock vault, unlock vault -> stays on New chat.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+  await waitFor(() => expect(isInAppNewChatSelected("owner")).toBe(true));
+
+  act(() => setLocked(true));
+  view.rerender(workspace());
+  act(() => setLocked(false));
+  view.rerender(workspace());
+  await waitFor(() => expect(isInAppNewChatSelected("owner")).toBe(true));
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${oldChatId}`)).toBeNull();
 });
+
+it("syncs an external deliberate chat open delivered while Chat is hidden without looping on 503", async () => {
+  const targetId = "66666666-6666-4666-8666-666666666666";
+  const failedId = "77777777-7777-4777-8777-777777777777";
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({
+      conversations: [
+        { ...side, id: targetId, title: "Replied thread" },
+        { ...side, id: failedId, title: "Flaky thread" },
+        main,
+      ],
+    }));
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  const retainedTree = (active: boolean) => (
+    <Activity mode={active ? "visible" : "hidden"}>{workspace()}</Activity>
+  );
+
+  const view = render(retainedTree(true));
+  await screen.findByText("Saved answer from main");
+
+  // User leaves to /one/feed; while away, "One replied" Open selects targetId.
+  path.mockReturnValue("/one/feed");
+  view.rerender(retainedTree(false));
+  rememberInAppChat("owner", targetId);
+
+  path.mockReturnValue("/");
+  view.rerender(retainedTree(true));
+  await screen.findByText(`Saved answer from ${targetId}`);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+
+  // If an external open points to a 503 chat while hidden, returning must attempt at most once (no retry storm).
+  let flakyReads = 0;
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) => {
+    if (conversationId === failedId) {
+      flakyReads += 1;
+      return Response.json({}, { status: 503 });
+    }
+    return transcript(conversationId);
+  });
+  path.mockReturnValue("/one/feed");
+  view.rerender(retainedTree(false));
+  rememberInAppChat("owner", failedId);
+  path.mockReturnValue("/");
+  view.rerender(retainedTree(true));
+  await waitFor(() => expect(flakyReads).toBe(1));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  expect(flakyReads).toBe(1);
+});
+
+it("never lets a settled active turn session for another chat overwrite the selected chat or explicit New chat", async () => {
+  const chatA = "88888888-8888-4888-8888-888888888888";
+  const chatB = "99999999-9999-4999-8999-999999999999";
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({
+      conversations: [
+        { ...side, id: chatA, title: "Chat A" },
+        { ...side, id: chatB, title: "Chat B" },
+        main,
+      ],
+    }));
+  setActiveAgentTurnSession({
+    ownerId: "owner",
+    vaultEpoch: snapshotVaultSessionEpoch(),
+    turnToken: Symbol("settled-chat-a"),
+    conversationId: chatA,
+    messages: [{ id: "m-a", role: "assistant", text: "Stale settled reply from A", timestamp: "Now", status: "done" }],
+    isChatLoading: false,
+    isStreaming: false,
+    stoppableTurn: false,
+    startedAtMs: Date.now(),
+    abort: null,
+    stop: null,
+  });
+
+  try {
+    rememberInAppChat("owner", chatB);
+    const firstView = render(workspace());
+    await screen.findByText(`Saved answer from ${chatB}`);
+    expect(screen.queryByText("Stale settled reply from A")).toBeNull();
+    firstView.unmount();
+
+    rememberInAppNewChat("owner");
+    render(workspace());
+    await waitFor(() => expect(isInAppNewChatSelected("owner")).toBe(true));
+    expect(screen.queryByText("Stale settled reply from A")).toBeNull();
+    expect(screen.queryByText("Saved answer from main")).toBeNull();
+  } finally {
+    clearActiveAgentTurnSession("owner");
+  }
+});
+
+it("transitions to explicit New chat when the active chat is deleted and stays on New chat after reload", async () => {
+  const deletableId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  let deleted = false;
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({
+      conversations: deleted
+        ? [main]
+        : [{ ...side, id: deletableId, title: "Disposable chat" }, main],
+    }));
+  const deleteSpy = vi.spyOn(ApiService, "deleteAgentChatConversation").mockImplementation(async ({ conversationId }) => {
+    deleted = true;
+    return Response.json({ deleted: true, conversation_id: conversationId });
+  });
+
+  const view = render(workspace());
+  await screen.findByText("Saved answer from main");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Disposable chat/ }));
+  await screen.findByText(`Saved answer from ${deletableId}`);
+
+  // Delete the active chat via its row actions menu.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Open actions for Disposable chat" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete$/i }));
+  const confirmButtons = await screen.findAllByRole("button", { name: /^Delete$/i });
+  fireEvent.click(confirmButtons.at(-1)!);
+
+  await waitFor(() => expect(deleted).toBe(true));
+  expect(deleteSpy).toHaveBeenCalled();
+  expect(isInAppNewChatSelected("owner")).toBe(true);
+  expect(screen.queryByText(`Saved answer from ${deletableId}`)).toBeNull();
+
+  // Reloading after deleting the active chat must stay on New chat and never request the deleted ID.
+  view.unmount();
+  vi.mocked(ApiService.getAgentChatHistory).mockClear();
+  const storedKey = Object.keys(window.sessionStorage).find((key) => window.sessionStorage.getItem(key) === "__new__")!;
+  expect(storedKey).toBeTruthy();
+  clearInAppChatSelection();
+  window.sessionStorage.setItem(storedKey, "__new__");
+  history.evictInMemoryAgentChatHistoryForTests("owner");
+  useOneConversationSession.getState().clearPrivatePayloads();
+
+  render(workspace());
+  await waitFor(() => expect(ApiService.listAgentChatConversations).toHaveBeenCalled());
+  expect(isInAppNewChatSelected("owner")).toBe(true);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+  expect(vi.mocked(ApiService.getAgentChatHistory).mock.calls.some(([args]) => args.conversationId === deletableId)).toBe(false);
+});
+
+it("opens fresh new chat on fresh login, restores the latest active chat after VaultLockGuard lock/unlock and refresh, and resets to fresh new chat on re-login", async () => {
+  const mainId = "11111111-1111-4111-8111-111111111111";
+  const oldChatId = "22222222-2222-4222-8222-222222222222";
+  const latestChatId = "33333333-3333-4333-8333-333333333333";
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({
+      conversations: [
+        { ...main, id: latestChatId, is_main_chat: false, title: "Latest active chat" },
+        { ...main, id: oldChatId, is_main_chat: false, title: "Older chat" },
+        { ...main, id: mainId, is_main_chat: true, title: "One" },
+      ],
+    }));
+
+  // 1. Fresh interactive login marks explicit new chat -> must open fresh new chat screen ONLY.
+  rememberInAppNewChat("owner");
+  const firstView = render(workspace());
+  await waitFor(() => expect(ApiService.listAgentChatConversations).toHaveBeenCalled());
+  expect(isInAppNewChatSelected("owner")).toBe(true);
+  expect(screen.queryByText(`Saved answer from ${mainId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${oldChatId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${latestChatId}`)).toBeNull();
+
+  // 2. User opens their latest active chat session.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Latest active chat/ }));
+  await screen.findByText(`Saved answer from ${latestChatId}`);
+  expect(selectedInAppChat("owner")).toBe(latestChatId);
+
+  // 3. Vault locks (VaultLockGuard unmounts workspace + VaultContext drops RAM caches, keeps IDB & sessionStorage).
+  firstView.unmount();
+  act(() => {
+    history.clearAgentChatHistoryCache("owner", { includeDevice: false });
+    useOneConversationSession.getState().clearPrivatePayloads();
+    setLocked(true);
+  });
+
+  // 4. Vault unlocks -> VaultLockGuard remounts workspace -> latest active chat MUST appear.
+  act(() => setLocked(false));
+  const afterVaultUnlock = render(workspace());
+  expect(await screen.findByText(`Saved answer from ${latestChatId}`)).toBeVisible();
+  expect(screen.queryByText(`Saved answer from ${mainId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${oldChatId}`)).toBeNull();
+
+  // 5. User switches to an older chat, then vault locks and unlocks -> that active older chat MUST appear.
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Older chat/ }));
+  await screen.findByText(`Saved answer from ${oldChatId}`);
+
+  afterVaultUnlock.unmount();
+  act(() => {
+    history.clearAgentChatHistoryCache("owner", { includeDevice: false });
+    useOneConversationSession.getState().clearPrivatePayloads();
+    setLocked(true);
+  });
+  act(() => setLocked(false));
+  const afterSecondUnlock = render(workspace());
+  expect(await screen.findByText(`Saved answer from ${oldChatId}`)).toBeVisible();
+  expect(screen.queryByText(`Saved answer from ${mainId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${latestChatId}`)).toBeNull();
+
+  // 6. User signs out and logs in again -> must open fresh new chat screen ONLY.
+  afterSecondUnlock.unmount();
+  act(() => {
+    useOneConversationSession.getState().clearSession();
+    window.sessionStorage.clear();
+    history.clearAgentChatHistoryCache("owner", { includeDevice: true });
+    rememberInAppNewChat("owner");
+  });
+  render(workspace());
+  await waitFor(() => expect(isInAppNewChatSelected("owner")).toBe(true));
+  expect(screen.queryByText(`Saved answer from ${mainId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${oldChatId}`)).toBeNull();
+  expect(screen.queryByText(`Saved answer from ${latestChatId}`)).toBeNull();
+}, 15_000);
 
 it("brings an unsent email back when the page loads, for the open chat only", async () => {
   const draft = { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" };

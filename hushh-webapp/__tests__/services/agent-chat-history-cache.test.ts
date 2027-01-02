@@ -35,6 +35,7 @@ import {
   isAgentChatHistorySnapshotCurrent,
 } from "@/lib/agent/agent-chat-history-cache";
 import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
+import { clearInAppChatSelection, rememberInAppChat } from "@/lib/agent/in-app-chat-selection";
 import { ownsLocationTranscript } from "@/lib/agent/main-chat-location-conversation";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
@@ -726,5 +727,53 @@ describe("agent chat history memory cache", () => {
       vaultKey: realVaultKey,
     });
     expect(reloaded?.totalFocusedCount).toBe(25);
+  });
+
+  it("retains the active selected older chat transcript beyond the top-20 page across refresh and reload", async () => {
+    await deleteEncryptedOwnerUiRecords();
+    const userId = "user-old-selected";
+    const vaultKey = "f2".repeat(32);
+    const activeOldId = "13230b09-0345-453a-b126-b5a5cb2d57dd";
+    const inactiveOldId = "24230b09-0345-453a-b126-b5a5cb2d57dd";
+    const topTwenty = Array.from({ length: 20 }, (_, index) => ({
+      ...conversation,
+      id: `conv-top-${index}`,
+      title: `Top chat ${index}`,
+      is_main_chat: index === 0,
+    }));
+    const activeOldMessages = [
+      { ...messages[0], id: "old-active-msg", conversation_id: activeOldId, content: "Active old transcript" },
+    ];
+    const inactiveOldMessages = [
+      { ...messages[0], id: "old-inactive-msg", conversation_id: inactiveOldId, content: "Inactive old transcript" },
+    ];
+
+    try {
+      rememberInAppChat(userId, activeOldId);
+      mocks.list.mockResolvedValue(topTwenty);
+      mocks.history.mockImplementation(async ({ conversationId }: { conversationId: string }) => {
+        if (conversationId === activeOldId) return activeOldMessages;
+        if (conversationId === inactiveOldId) return inactiveOldMessages;
+        return [{ ...messages[0], id: `msg-${conversationId}`, conversation_id: conversationId }];
+      });
+
+      await warmAgentChatHistoryCache({ userId, vaultOwnerToken: "token", vaultKey });
+      await loadAgentChatConversationHistory({ userId, conversationId: activeOldId, vaultOwnerToken: "token", vaultKey });
+      await loadAgentChatConversationHistory({ userId, conversationId: inactiveOldId, vaultOwnerToken: "token", vaultKey });
+
+      // Refreshing the top-20 sidebar list must keep the active older chat cached in RAM and IDB,
+      // while evicting unrelated older chats outside the top-20 window.
+      await warmAgentChatHistoryCache({ userId, vaultOwnerToken: "token", vaultKey, force: true });
+      expect(peekAgentChatConversationMessages(userId, activeOldId)).toEqual(activeOldMessages);
+      expect(peekAgentChatConversationMessages(userId, inactiveOldId)).toBeNull();
+
+      await flushEncryptedOwnerUiWritesForTests();
+      evictInMemoryAgentChatHistoryForTests(userId);
+      await hydrateAgentChatHistoryFromEncryptedCache({ userId, vaultKey });
+      expect(peekAgentChatConversationMessages(userId, activeOldId)).toEqual(activeOldMessages);
+      expect(peekAgentChatConversationMessages(userId, inactiveOldId)).toBeNull();
+    } finally {
+      clearInAppChatSelection(userId);
+    }
   });
 });

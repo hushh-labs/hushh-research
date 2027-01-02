@@ -101,6 +101,7 @@ import { clearAccountDeletionActive, markAccountDeletionActive } from "@/lib/aut
 import { shouldSkipAmbientIdentityHydrationForAutomation } from "@/lib/testing/native-test";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { desktopAccount } from "@/lib/desktop/account";
+import { rememberInAppNewChat } from "@/lib/agent/in-app-chat-selection";
 import { settleSignOutNotifications } from "@/lib/auth/sign-out-notifications";
 import { replaceWindowLocation } from "@/lib/utils/browser-navigation";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
@@ -385,6 +386,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const postAuthSettlementEpochRef = useRef(0);
   const signOutEpochRef = useRef(0);
   const activePostAuthSettlementRef = useRef<number | null>(null);
+  const pendingFreshLoginNewChatUidRef = useRef<string | null>(null);
   // Firebase JS commonly emits `null` before the native keychain/provider has
   // finished restoring. Until this flips, native restoration owns the loading
   // state and the JS listener must not publish a false signed-out transition.
@@ -461,8 +463,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
     else {
       publishValidatedAuthSessionPrincipal(principal);
       syncPriorWebAuthSessionHint(principal !== null);
+      if (
+        principal &&
+        nextUser &&
+        pendingFreshLoginNewChatUidRef.current === nextUser.uid
+      ) {
+        pendingFreshLoginNewChatUidRef.current = null;
+        rememberInAppNewChat(principal.ownerId);
+      }
     }
     if (!nextUser) {
+      pendingFreshLoginNewChatUidRef.current = null;
       setSessionVerificationRequired(false);
     }
     phoneNumberRef.current = nextPhoneNumber;
@@ -1110,6 +1121,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         postAuthSettlementEpochRef.current += 1;
         signOutEpochRef.current += 1;
         activePostAuthSettlementRef.current = null;
+        pendingFreshLoginNewChatUidRef.current = null;
         const currentUser = userRef.current;
         // A terminal native cold-restore event is dispatched before the restored
         // user is published. Retain that exact UID in the invalidation latch so
@@ -1732,6 +1744,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         // A real SDK sign-out/switch retires an in-flight interactive admission.
         postAuthSettlementEpochRef.current += 1;
         activePostAuthSettlementRef.current = null;
+        pendingFreshLoginNewChatUidRef.current = null;
         webAuthObserverPendingRef.current = false;
       }
       const revision = ++webAuthRevision;
@@ -2232,6 +2245,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
       postAuthSettlementEpochRef.current += 1;
       const settlementId = postAuthSettlementEpochRef.current;
       activePostAuthSettlementRef.current = settlementId;
+      // Interactive login: once this principal is validated, open One on a fresh
+      // new chat screen instead of resurrecting an old thread from a prior session.
+      pendingFreshLoginNewChatUidRef.current = nextUser.uid;
       webAuthObserverPendingRef.current = false;
       applyAuthUser(nextUser, null);
       publishPendingAuthSessionIdentity(nextUser.uid, true);
