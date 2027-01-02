@@ -200,8 +200,10 @@ for (const width of [393, 1440]) {
       results.getByText("No saved Google contacts found"),
     ).toBeVisible();
     await expect(
-      results.getByText("Read 0 saved Google contacts.", { exact: true }),
+      results.getByText("Contacts saved only on your phone are not included."),
     ).toBeVisible();
+    await expect(results.getByTestId("contact-sync-summary")).toHaveCount(0);
+    await expect(results.getByRole("button", { name: "Choose Google account" })).toBeEnabled();
     await expect(results.getByRole("link")).toHaveCount(0);
     await expect(results.getByRole("button", { name: "Close" })).toBeVisible();
     await expect(
