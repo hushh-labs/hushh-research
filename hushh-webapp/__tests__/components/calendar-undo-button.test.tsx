@@ -40,6 +40,26 @@ describe("CalendarUndoButton", () => {
     expect(screen.queryByTestId("calendar-undo")).toBeNull();
   });
 
+  it("sends nothing when its time passed while the page was asleep", () => {
+    const run = vi.fn();
+    render(<CalendarUndoButton undo={undo()} onUndo={run} />);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    fireEvent.click(screen.getByRole("button"));
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("calendar-undo")).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it("can be tapped again after a try that changed nothing", async () => {
+    const run = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    render(<CalendarUndoButton undo={undo()} onUndo={run}
+      failure={() => ({ text: "Nothing changed. Try again.", over: false })} />);
+    fireEvent.click(screen.getByRole("button"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing changed. Try again.");
+    await act(async () => { fireEvent.click(screen.getByRole("button")); });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     [Object.assign(new Error("x"), { reasonCode: "calendar_undo_out_of_date" }), /changed after that, so nothing was undone/, false],
     [new GoogleCalendarError("used", null, 409), /can’t be undone any more/, false],

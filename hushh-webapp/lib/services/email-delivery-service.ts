@@ -180,6 +180,11 @@ function gmailAuthorizationFailed(code: string | null, status: number): boolean 
   return (code === "GMAIL_NOT_READY" || code === "GMAIL_SEND_NOT_READY") && (status === 401 || status === 403);
 }
 
+/** Gmail was never asked, so nothing changed and the same change can be tried again. */
+export const mailboxChangeNotSent = () => new EmailDeliveryError(
+  "This didn’t reach Gmail, so nothing changed. Ask One to prepare it again.", 503, "GMAIL_MAILBOX_NOT_SENT",
+);
+
 export class EmailDeliveryError extends Error {
   readonly status: number;
   readonly code: string | null;
@@ -888,14 +893,22 @@ export class EmailDeliveryService {
     input: EmailDeliveryAuth & { proposalId: string },
   ): Promise<{ action: string; count: number; undo?: unknown }> {
     let payload: Record<string, unknown> | null;
+    let sent = false;
+    const onDispatch = () => { sent = true; };
     try {
-      payload = await ownerUsesPrivateConnectorCustody()
-        ? await confirmPrivateGoogleAction(input.proposalId, 'gmail_mailbox')
-        : asRecord(await postJson<unknown>("/api/one/email/mailbox/execute", input, {
-            proposal_id: input.proposalId,
-          }));
+      if (await ownerUsesPrivateConnectorCustody()) {
+        payload = await confirmPrivateGoogleAction(
+          input.proposalId, 'gmail_mailbox', undefined, undefined, undefined, onDispatch,
+        );
+      } else {
+        onDispatch();
+        payload = asRecord(await postJson<unknown>("/api/one/email/mailbox/execute", input, {
+          proposal_id: input.proposalId,
+        }));
+      }
     } catch (error) {
       if (error instanceof EmailDeliveryError && error.code) throw error;
+      if (!sent) throw mailboxChangeNotSent();
       throw new EmailDeliveryError(
         safeErrorMessage("GMAIL_MAILBOX_OUTCOME_UNKNOWN", 502),
         502,

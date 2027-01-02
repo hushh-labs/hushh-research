@@ -1,4 +1,4 @@
-import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import { EmailDeliveryError, EmailDeliveryService, mailboxChangeNotSent } from "@/lib/services/email-delivery-service";
 import type { DelegateResult, SpecialistDirective } from "@/lib/agent/specialist-directive-runtime";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 
@@ -50,8 +50,10 @@ function readGmailUndo(value: unknown, title: string): GmailUndo | null {
 
 export async function runGmailUndo(
   undo: GmailUndo,
-  auth: { firebaseIdToken: string; vaultOwnerToken: string },
+  authorize: () => Promise<{ firebaseIdToken: string; vaultOwnerToken: string }>,
 ): Promise<string> {
+  // Signing in again can fail with no connection, before anything is asked of Gmail.
+  const auth = await authorize().catch((): never => { throw mailboxChangeNotSent(); });
   const { count } = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId: undo.proposalId });
   return `Undone. ${count === 1 ? "1 email is back as it was" : `${count} emails are back as they were`}.`;
 }
@@ -60,6 +62,9 @@ export async function runGmailUndo(
 export function gmailUndoFailure(error: unknown): { text: string; over: boolean } {
   if ((error as { reasonCode?: string } | null)?.reasonCode === "vault_locked") {
     return { text: vaultUnlockPrompt("and try again."), over: false };
+  }
+  if (error instanceof EmailDeliveryError && error.code === "GMAIL_MAILBOX_NOT_SENT") {
+    return { text: "This didn’t reach Gmail, so nothing changed. Try again.", over: false };
   }
   if (error instanceof EmailDeliveryError && error.code !== "GMAIL_MAILBOX_OUTCOME_UNKNOWN" && error.status < 500) {
     return { text: "This can’t be undone any more. You can change these emails in Mail.", over: true };

@@ -50,7 +50,7 @@ describe("runGmailMailboxDirective", () => {
     const { gmailUndo } = await runGmailMailboxDirective({ kind: "action", payload }, auth);
     expect(gmailUndo).toEqual({ proposalId: "gmod_undo", expiresAt: expires_at, title: "Archived 2 emails." });
     execute.mockResolvedValueOnce({ action: "undo", count: 2 });
-    await expect(runGmailUndo(gmailUndo!, auth)).resolves.toBe("Undone. 2 emails are back as they were.");
+    await expect(runGmailUndo(gmailUndo!, async () => auth)).resolves.toBe("Undone. 2 emails are back as they were.");
     expect(execute).toHaveBeenLastCalledWith({ ...auth, proposalId: "gmod_undo" });
     // An agent from before Undo, or one whose time is up, offers nothing.
     for (const undo of [undefined, { proposal_id: "gmod_undo", expires_at: "2001-01-01T00:00:00Z" }]) {
@@ -62,7 +62,16 @@ describe("runGmailMailboxDirective", () => {
   it("offers Undo again only when nothing can have changed", () => {
     expect(gmailUndoFailure(Object.assign(new Error("x"), { reasonCode: "vault_locked" })).over).toBe(false);
     expect(gmailUndoFailure(new EmailDeliveryError("used", 409, "GMAIL_ACTION_NOT_PENDING")).text).toMatch(/can’t be undone any more/);
-    expect(gmailUndoFailure(new EmailDeliveryError("?", 409, "GMAIL_MAILBOX_OUTCOME_UNKNOWN")).text).toMatch(/didn’t confirm/);
+    const uncertain = gmailUndoFailure(new EmailDeliveryError("?", 409, "GMAIL_MAILBOX_OUTCOME_UNKNOWN"));
+    expect(uncertain).toMatchObject({ over: true, text: expect.stringMatching(/didn’t confirm/) });
+  });
+
+  it("keeps Undo when sign-in failed before anything was asked of Gmail", async () => {
+    vi.mocked(EmailDeliveryService.executeMailboxProposal).mockClear();
+    const undo = { proposalId: "gmod_undo", expiresAt: "2099-01-01T00:00:00Z", title: "Archived" };
+    const failure = await runGmailUndo(undo, () => Promise.reject(new Error("offline"))).catch(gmailUndoFailure);
+    expect(failure).toEqual({ text: "This didn’t reach Gmail, so nothing changed. Try again.", over: false });
+    expect(EmailDeliveryService.executeMailboxProposal).not.toHaveBeenCalled();
   });
 
   it("never reaches Gmail for a directive that is not a reviewed proposal", async () => {

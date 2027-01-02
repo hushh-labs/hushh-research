@@ -711,6 +711,7 @@ import {
   type GmailUndo,
   runGmailMailboxDirective,
 } from "@/lib/agent/gmail-mailbox-directive-runtime";
+import { createConfirmOnce } from "@/lib/agent/confirm-once";
 import {
   connectCalendarInPlace,
   connectGmailInPlace,
@@ -3461,6 +3462,9 @@ export function AgentChatWorkspace({
   // Reviews whose Allow once / Cancel was pressed and whose resume has not settled.
   const decidingMcpReviewsRef = useRef(new Set<string>());
   const [specialistBusy, setSpecialistBusy] = useState(false);
+  // A mailbox change that is waiting for sign-in. Until it is sent, Cancel still stops it.
+  const [mailboxConfirm] = useState(createConfirmOnce);
+  const [mailboxConfirming, setMailboxConfirming] = useState(false);
   const specialistBusyRef = useRef(specialistBusy);
   specialistBusyRef.current = specialistBusy;
   const [reviewPulseState, setReviewPulseState] = useState<{
@@ -15620,7 +15624,7 @@ export function AgentChatWorkspace({
     const chatEpoch = chatSessionRef.current.value;
     const token = getVaultOwnerToken();
     if (!token || !user?.getIdToken) throw Object.assign(new Error("Vault locked"), { reasonCode: "vault_locked" });
-    const text = await runGmailUndo(undo, { firebaseIdToken: await user.getIdToken(), vaultOwnerToken: token });
+    const text = await runGmailUndo(undo, async () => ({ firebaseIdToken: await user.getIdToken(), vaultOwnerToken: token }));
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     updateMessage(messageId, message => ({ ...message, text, gmailUndo: undefined }));
   };
@@ -22024,24 +22028,39 @@ export function AgentChatWorkspace({
                         );
                         return;
                       }
-                      const vaultOwnerToken = getVaultOwnerToken();
-                      if (!vaultOwnerToken || !user?.getIdToken) {
+                      if (!getVaultOwnerToken() || !user?.getIdToken) {
                         addErrorMessage(
                           "Vault access expired. Unlock again to continue.",
                         );
                         return;
                       }
-                      enqueueGmailMailboxDirective(directive, {
-                        firebaseIdToken: await user.getIdToken(),
-                        vaultOwnerToken,
+                      const chatEpoch = chatSessionRef.current.value;
+                      await mailboxConfirm.confirm({
+                        authorize: async () => {
+                          const firebaseIdToken = await user.getIdToken();
+                          const vaultOwnerToken = getVaultOwnerToken();
+                          if (!vaultOwnerToken) throw new Error("Vault access expired. Unlock again to continue.");
+                          return { firebaseIdToken, vaultOwnerToken };
+                        },
+                        stillAsked: () => chatSessionRef.current.isCurrent(chatEpoch) &&
+                          pendingSpecialistDirectiveRef.current?.directive.payload.proposalId === payload.proposalId,
+                        onBusy: busy => {
+                          setMailboxConfirming(busy);
+                          if (chatSessionRef.current.isCurrent(chatEpoch)) setSpecialistBusy(busy);
+                        },
+                        send: auth => enqueueGmailMailboxDirective(directive, auth),
+                        onFailure: () => addErrorMessage(getVaultOwnerToken()
+                          ? "This didn’t reach Gmail, so nothing changed. Try again."
+                          : "Vault access expired. Unlock again to continue."),
                       });
                     }}
                     busyLabel={
                       directiveConnectWaiting ? "Waiting for Google" : undefined
                     }
-                    cancelWhileBusy={directiveConnectWaiting}
+                    cancelWhileBusy={directiveConnectWaiting || mailboxConfirming}
                     onCancel={() => {
                       directiveConnect.cancel();
+                      mailboxConfirm.cancel();
                       if (pendingSpecialistDirective.directive.payload.type === "gmail.connect") {
                         settleConnectorMessage(pendingSpecialistDirective);
                       }

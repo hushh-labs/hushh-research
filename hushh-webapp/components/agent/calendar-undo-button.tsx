@@ -27,6 +27,8 @@ export function CalendarUndoButton<T extends Undo>({ undo, onUndo, failure = cal
   const run = async () => {
     // Two quick taps are one Undo.
     if (running.current) return;
+    // A page in the background runs its timers late.
+    if (Date.parse(undo.expiresAt) <= Date.now()) { setExpired(true); return; }
     running.current = true;
     setState({ busy: true });
     try {
@@ -41,7 +43,8 @@ export function CalendarUndoButton<T extends Undo>({ undo, onUndo, failure = cal
 
   const again = undo.action === "create";
   const showButton = !state.over && (!expired || state.busy);
-  if (!showButton && !state.text) return null;
+  // "Try again" goes away with the button it is about.
+  if (!showButton && !(state.over && state.text)) return null;
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 px-2 text-xs text-foreground/70" data-testid="calendar-undo">
       {state.text ? <span role="alert">{state.text}</span> : null}

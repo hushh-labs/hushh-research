@@ -260,6 +260,20 @@ describe("EmailDeliveryService", () => {
     expect(privateOwner ? ApiService.apiFetch : ApiService.ownerPodRequest).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["before it was sent", false, "GMAIL_MAILBOX_NOT_SENT"],
+    ["after it was sent", true, "GMAIL_MAILBOX_OUTCOME_UNKNOWN"],
+  ])("tells a private mailbox change that failed %s from one that may have gone through", async (_when, sent, code) => {
+    placement.mockResolvedValue(true);
+    vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_path, init) => {
+      // The transport calls this in the step that sends, after the pod was woken and signed in.
+      if (sent) await (init as { beforeDispatch?: () => Promise<void> }).beforeDispatch?.();
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(EmailDeliveryService.executeMailboxProposal({ ...AUTH, proposalId: "gmod_abcdefghijklmnop" }))
+      .rejects.toMatchObject({ code });
+  });
+
   it("keeps explicit draft fields and both short-lived auth credentials at the delivery boundary", async () => {
     vi.mocked(ApiService.apiFetch).mockResolvedValue(
       new Response(JSON.stringify({ action_id: "email_action_1", expires_at: "2026-08-26T00:00:00Z" }), {
