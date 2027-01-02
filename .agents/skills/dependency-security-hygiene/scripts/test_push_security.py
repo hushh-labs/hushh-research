@@ -216,8 +216,19 @@ class LocalWorkerTests(unittest.TestCase):
         )
 
         def git(*args, **kwargs):
-            if args[:4] == ("git", "worktree", "add", "--detach"):
+            if args[:5] == ("git", "worktree", "add", "--no-checkout", "--detach"):
                 self.assertEqual(args[-1], BASE)
+                self.assertIn(str(home / worker.EPHEMERAL_POOL_REL), args[-2])
+                return ""
+            if args[:3] in (
+                ("git", "sparse-checkout", "init"),
+                ("git", "sparse-checkout", "set"),
+                ("git", "checkout", "--detach"),
+            ):
+                return ""
+            if args[:3] == ("git", "worktree", "unlock"):
+                return ""
+            if args[:3] == ("git", "worktree", "prune"):
                 return ""
             if args == ("git", "rev-parse", "--show-toplevel"):
                 return str(kwargs["root"].resolve())
@@ -229,6 +240,92 @@ class LocalWorkerTests(unittest.TestCase):
         publish.assert_called_once()
         self.assertEqual(receipt["results"][0]["status"], "review_required")
         self.assertNotIn("private", json.dumps(receipt))
+
+    def test_isolated_cleans_up_if_worktree_add_fails_mid_checkout(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        seen = []
+
+        def git(*args, **kwargs):
+            seen.append(args)
+            if args[:5] == ("git", "worktree", "add", "--no-checkout", "--detach"):
+                tree = Path(args[5])
+                tree.mkdir(parents=True, exist_ok=True)
+                (tree / ".git").write_text("gitdir: /synthetic\n")
+                raise subprocess.TimeoutExpired(args, 60)
+            return ""
+
+        with patch.object(worker, "command", side_effect=git):
+            receipt = worker.reconcile(BASE, snapshot(non_breaking_companion_pr=[NPM]), worker.isolated)
+        self.assertEqual(receipt["results"][0]["status"], "review_required")
+        self.assertTrue(any(c[:3] == ("git", "worktree", "unlock") for c in seen))
+        self.assertTrue(any(c[:3] == ("git", "worktree", "prune") for c in seen))
+        pool = home / worker.EPHEMERAL_POOL_REL
+        self.assertEqual(list(pool.iterdir()), [])
+
+    def test_isolated_uses_sparse_checkout_and_unlinks_symlinks_without_recursing(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        shared_nm = home / "shared_node_modules"
+        shared_nm.mkdir()
+        sentinel = shared_nm / "keep.txt"
+        sentinel.write_text("do-not-delete")
+        sparse_cmds = []
+
+        def fake_publish(tree, sha, ecosystem, rows):
+            (tree / "hushh-webapp").mkdir(parents=True, exist_ok=True)
+            (tree / "hushh-webapp/node_modules").symlink_to(shared_nm, target_is_directory=True)
+            return {"status": "auto_merge_requested"}
+
+        def git(*args, **kwargs):
+            if args[:2] == ("git", "sparse-checkout"):
+                sparse_cmds.append(args)
+            if args[:5] == ("git", "worktree", "add", "--no-checkout", "--detach"):
+                Path(args[5]).mkdir(parents=True, exist_ok=True)
+                (Path(args[5]) / ".git").write_text("gitdir: /synthetic\n")
+            if args == ("git", "rev-parse", "--show-toplevel"):
+                return str(kwargs["root"].resolve())
+            return ""
+
+        with patch.object(worker, "command", side_effect=git), patch.object(worker, "publish", side_effect=fake_publish):
+            receipt = worker.reconcile(BASE, snapshot(non_breaking_companion_pr=[NPM]), worker.isolated)
+        self.assertEqual(receipt["results"][0]["status"], "auto_merge_requested")
+        self.assertTrue(sentinel.is_file())
+        self.assertTrue(any("--no-cone" in c and "hushh-webapp/package-lock.json" in c for c in sparse_cmds))
+        self.assertEqual(list((home / worker.EPHEMERAL_POOL_REL).iterdir()), [])
+
+    def test_reconcile_memoizes_repeated_failure_on_unchanged_dev_sha_and_retries_on_new_sha(self):
+        dispatch = Mock(side_effect=ValueError("unresolvable pip constraint"))
+        first = worker.reconcile(BASE, snapshot(non_breaking_companion_pr=[PIP]), dispatch)
+        self.assertEqual(dispatch.call_count, 1)
+        self.assertEqual(first["results"][0]["status"], "review_required")
+
+        second = worker.reconcile(BASE, snapshot(non_breaking_companion_pr=[PIP]), dispatch, previous_receipt=first)
+        self.assertEqual(dispatch.call_count, 1)
+        self.assertTrue(second["results"][0]["memoized"])
+        self.assertEqual(second["results"][0]["packages"], ["filelock"])
+
+        third = worker.reconcile(HEAD, snapshot(base_sha=HEAD, non_breaking_companion_pr=[PIP]), dispatch, previous_receipt=second)
+        self.assertEqual(dispatch.call_count, 2)
+        self.assertNotIn("memoized", third["results"][0])
+
+    def test_sweep_stale_ephemerals_removes_only_aged_security_dev_dirs(self):
+        import os
+
+        pool = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stale = pool / "security-dev-old123"
+        fresh = pool / "security-dev-new456"
+        other = pool / "unrelated-dir"
+        for d in (stale, fresh, other):
+            d.mkdir()
+        old_ts = worker.time.time() - (worker.STALE_EPHEMERAL_SECONDS + 60)
+        os.utime(stale, (old_ts, old_ts))
+        with patch.object(worker, "command", return_value=""):
+            cleaned = worker.sweep_stale_ephemerals(pool)
+        self.assertEqual(cleaned, 1)
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(other.exists())
 
 
 class PublishTests(unittest.TestCase):

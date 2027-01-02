@@ -31,8 +31,12 @@ if [ ! -f "$DELEGATE" ]; then
 fi
 
 # This is read-only and checks every route, so docs-only pushes cannot bypass it.
+# Sparse lockfile-only security companion worktrees skip scanning absent UI trees;
+# GitHub Actions UI Contracts still runs on the full checkout before merge.
 if [ -d "$REPO_ROOT/hushh-webapp" ]; then
-  node "$REPO_ROOT/hushh-webapp/scripts/architecture/verify-ui-contracts.mjs" || exit 1
+  if [ -z "${HUSSH_SECURITY_COMPANION:-}" ] || [ "$(git config --bool core.sparseCheckout 2>/dev/null || echo false)" != "true" ]; then
+    node "$REPO_ROOT/hushh-webapp/scripts/architecture/verify-ui-contracts.mjs" || exit 1
+  fi
 fi
 
 # git feeds the refs being pushed on stdin and the delegate reads them too, so
