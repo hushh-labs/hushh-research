@@ -95,6 +95,7 @@ const TRUE_REPO_WIDE_SCANNERS = [
 // imports/direct edits). Every merge_group still runs the full Vitest suite.
 const SCOPED_DOMAIN_SCANNERS = new Map([
   ["__tests__/api/backend-origin-routing.test.ts", /^(?:app\/api\/|lib\/runtime\/settings\.ts$)/],
+  ["__tests__/app/dynamic-pages-with-request-nonce.test.ts", /^(?:app\/|proxy\.ts$|lib\/security\/headers\.ts$)/],
   ["__tests__/app/profile/profile-workspace-handoff-contract.test.ts", /^(?:app\/(?:one\/)?profile\/|components\/(?:profile|consent)\/|lib\/navigation\/routes\.ts$)/],
   ["__tests__/components/ambient-chrome-tabs.contract.test.ts", /^(?:components\/app-ui\/|app\/(?:globals\.css|providers\.tsx)$|lib\/navigation\/app-route-layout|packages\/morphy\/src\/ui\/ambient-chrome)/],
   ["__tests__/components/direct-messages-type-classes.contract.test.ts", /^components\/direct-messages\//],

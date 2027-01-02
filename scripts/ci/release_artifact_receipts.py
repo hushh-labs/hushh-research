@@ -36,6 +36,7 @@ PRODUCTION_RELEASE_MEMBERS = frozenset(
         "phone-rollback/plan.json",
         "phone-rollback/qualified.json",
         "phone-rollback/workos-after.json",
+        "phone-rollback/workos-before.json",
     }
 )
 
