@@ -2373,7 +2373,8 @@ async def test_a_search_for_files_tells_the_answer_that_each_email_has_one(
     assert row.get("has_attachment", False) is marked
 
 
-def test_the_planner_is_always_asked_how_many_emails():
-    # An optional field may be left out of the answer, and "my 3 newest" then read one email.
-    assert "limit" in MailReadPlan.model_json_schema()["required"]
+def test_the_planner_is_always_asked_how_many_emails_and_which_view():
+    # An optional field may be left out of the answer. "my 3 newest" then read one email, and
+    # "What can wait?" got the whole brief.
+    assert {"limit", "brief_view"} <= set(MailReadPlan.model_json_schema()["required"])
     assert MailReadPlan.model_validate({"operation": "list_recent"}).limit is None

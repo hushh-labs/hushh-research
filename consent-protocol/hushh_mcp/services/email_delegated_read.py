@@ -126,10 +126,12 @@ _DEADLINE_NOTHING_READ = (
 
 
 class MailReadPlan(BaseModel):
-    # Asked for by name: with the owner's own key the model leaves out what is optional, and
-    # "my 3 newest" then read one email.
+    # Asked for by name: the model may leave out what is optional. "my 3 newest" then read one
+    # email, and "What can wait?" got the whole brief, urgent emails too.
     model_config = ConfigDict(
-        extra="forbid", strict=True, json_schema_extra={"required": ["operation", "limit"]}
+        extra="forbid",
+        strict=True,
+        json_schema_extra={"required": ["operation", "brief_view", "limit"]},
     )
     operation: Literal[
         "mail_brief",
