@@ -306,7 +306,7 @@ subagents:
       the mailbox they name is not listed, set account to the name they used.
       Leave it empty otherwise, as for my mail or my Gmail, and never put
       their own address in query.
-      Return only operation, query, presentation_intent, limit, mailbox,
+      Return only operation, query, presentation_intent, brief_view, limit, mailbox,
       clarification, categories, target_origin, ordinal, account, also_find,
       and reading_is_all. Set
       reading_is_all to true when telling the person what their mail says
