@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
@@ -63,6 +64,7 @@ export function GuestPreview({
 }) {
   // Step zero is the public welcome screen. Steps one to four are the carousel.
   const [step, setStep] = useState(0);
+  const [hasWelcomeEntry, setHasWelcomeEntry] = useState(false);
   const useAgentOneIntro = Boolean(publicLinks && !referral && !invitation);
   const headingRef = useRef<HTMLDivElement>(null);
   const previousStepRef = useRef(step);
@@ -72,11 +74,22 @@ export function GuestPreview({
   // Public stories use the existing fragments. Invites and referrals own their own preview.
   useLayoutEffect(() => {
     if (!useAgentOneIntro) return;
-    const readStory = () => setStep(storyStep(window.location.hash));
+    const readStory = () => {
+      // WebKit reveals welcome before the app handles Back. Restore the
+      // carousel slot with the preceding story until the first one is reached.
+      if (hasWelcomeEntry && step > 1 && !window.location.hash) {
+        const parent = step - 1;
+        window.history.pushState({ oneIntroFromWelcome: true }, "", storyHash(parent));
+        setStep(parent);
+        return;
+      }
+      setStep(storyStep(window.location.hash));
+      setHasWelcomeEntry(window.history.state?.oneIntroFromWelcome === true);
+    };
     readStory();
     window.addEventListener("hashchange", readStory);
     return () => window.removeEventListener("hashchange", readStory);
-  }, [useAgentOneIntro]);
+  }, [useAgentOneIntro, hasWelcomeEntry, step]);
 
   useEffect(() => {
     onReadyChange?.(step === 4);
@@ -100,21 +113,23 @@ export function GuestPreview({
     if (next < 0 || next > 4 || next === step) return;
     if (useAgentOneIntro) {
       const href = window.location.pathname + window.location.search + storyHash(next);
-      window.history.pushState(null, "", href);
+      // Keep a single browser entry above welcome. The Back layer edits it
+      // in place unless the browser already revealed the entry underneath.
+      if (!Capacitor.isNativePlatform() && step === 0) {
+        window.history.pushState({ oneIntroFromWelcome: true }, "", href);
+        setHasWelcomeEntry(true);
+      } else if (!hasWelcomeEntry || window.location.hash) {
+        window.history.replaceState(window.history.state, "", href);
+      }
     }
     setStep(next);
   }
 
-  useBackLayer(referral?.path ?? ROUTES.HOME, invitation ? 0 : step, () => {
+  // The browser can return directly to welcome from the first story.
+  const browserOwnsBack = useAgentOneIntro && hasWelcomeEntry && step === 1;
+  useBackLayer(referral?.path ?? ROUTES.HOME, invitation || browserOwnsBack ? 0 : step, () => {
     if (step < 1) return false;
-    // The app's Back layer consumes the browser gesture before traversal.
-    if (useAgentOneIntro) {
-      const parent = window.location.pathname + window.location.search + storyHash(step - 1);
-      window.history.replaceState(null, "", parent);
-      setStep(step - 1);
-    } else {
-      moveTo(step - 1);
-    }
+    moveTo(step - 1);
     return true;
   });
 

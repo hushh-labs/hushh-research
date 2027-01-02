@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -124,6 +125,7 @@ describe("IntroStep", () => {
 
   it("unwinds native Back through the stories and welcome, then releases its layer", () => {
     const onLogin = vi.fn();
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
     const view = render(<IntroStep onLogin={onLogin} />);
     expect(unwindBackLayer("/")).toBe(false);
     enterStories();
