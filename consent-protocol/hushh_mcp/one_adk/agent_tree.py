@@ -21,7 +21,6 @@ loaded into this runtime.
 from __future__ import annotations
 
 import contextvars
-import inspect
 import json
 import logging
 import os
@@ -2201,12 +2200,16 @@ async def open_gmail_email_draft(
             }
         resolved_to = own_address = owner_addr
 
+    from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
+
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
-    effective_draft_only = draft_only is True or allow_send is False
+    is_draft_only = (
+        draft_only is True or allow_send is False or turn_draft_only(tool_context, action_mode)
+    )
     cleaned_schedule = str(scheduled_send_at or "").strip()
-    if draft_only is None and allow_send is not True:
+    if not is_draft_only:
         from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
             is_revising_draft_only_compose_card,
         )
@@ -2216,8 +2219,8 @@ async def open_gmail_email_draft(
             to=resolved_to,
             another_email=another_email,
         ):
-            effective_draft_only = True
-    if effective_draft_only and cleaned_schedule:
+            is_draft_only = True
+    if is_draft_only and cleaned_schedule:
         return {
             "status": "clarification_required",
             "code": "draft_only_schedule_conflict",
@@ -2226,7 +2229,7 @@ async def open_gmail_email_draft(
                 "before opening the email card."
             ),
         }
-    if effective_draft_only:
+    if is_draft_only:
         action_mode = "save_draft"
     scheduled_iso = ""
     scheduled_display = ""
@@ -2260,14 +2263,9 @@ async def open_gmail_email_draft(
         payload["drive_file_id"] = file_id
     if action_mode != "send":
         payload["primary_action"] = action_mode
-    if effective_draft_only:
+    if is_draft_only:
         payload["draft_only"] = True
         payload["allow_send"] = False
-    else:
-        if isinstance(draft_only, bool):
-            payload["draft_only"] = draft_only
-        if isinstance(allow_send, bool):
-            payload["allow_send"] = allow_send
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -2275,10 +2273,13 @@ async def open_gmail_email_draft(
         "kind": "prompt",
         "payload": payload,
     }
-    draft_result_kwargs: dict[str, Any] = {"prefilled": bool(body.strip())}
-    if "draft_only" in inspect.signature(draft_opened_result).parameters:
-        draft_result_kwargs["draft_only"] = effective_draft_only
-    result = await draft_opened_result(user_id, envelope, **draft_result_kwargs)
+    result = await draft_opened_result(
+        user_id,
+        envelope,
+        prefilled=bool(body.strip()),
+        draft_only=is_draft_only,
+    )
+    result["sent"] = False
     # Transient live-only draft fields for the native SSE editable card;
     # external_read_projection replaces the entire tool response with a
     # redaction marker before durable session persistence.
@@ -2295,10 +2296,10 @@ async def open_gmail_email_draft(
     }
     if action_mode != "send":
         result["primary_action"] = action_mode
-        if action_mode == "save_draft" and not effective_draft_only:
+        if action_mode == "save_draft":
             result["message"] = (
-                "An editable draft is open. It is saved only when the person reviews it "
-                "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
+                "An editable draft is open. The owner chooses whether to save it. "
+                "Nothing has been sent." + DRAFT_CARD_OWNS_STATUS
             )
     if scheduled_iso:
         result["scheduled_send_at"] = scheduled_iso
@@ -2310,8 +2311,8 @@ async def open_gmail_email_draft(
         )
     if (
         not file_id
-        and not effective_draft_only
-        and action_mode in {"send", "save_draft"}
+        and not is_draft_only
+        and action_mode == "send"
         and not scheduled_iso
         and result.get("gmail_send") in {"ready", "unknown"}
         and result["draft"]["to"]
@@ -2335,20 +2336,11 @@ async def open_gmail_email_draft(
         sealed_pid = str(result.get("proposal_id") or "").strip()
         if sealed_pid:
             result["draft"]["proposalId"] = sealed_pid
-        # With more than one email open, only a tap says which one to send.
-        if sealed_pid and not another_email:
-            if action_mode == "save_draft":
-                result["message"] = (
-                    "An editable draft is open. The person can tap Save draft or Send on "
-                    "the card, or reply 'Confirm and send' to send it directly."
-                    + DRAFT_CARD_OWNS_STATUS
-                )
-            else:
-                result["message"] = (
-                    "An editable draft is open. The person can tap Send on the card, or "
-                    "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
-                )
-    elif effective_draft_only:
+            result["message"] = (
+                "An editable draft is open. The owner must review it in the app before sending."
+                + DRAFT_CARD_OWNS_STATUS
+            )
+    elif is_draft_only:
         from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
             _safe_envelope_digest,
             record_draft_only_restriction,
@@ -2377,30 +2369,15 @@ async def open_gmail_email_draft(
             "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
             "empty To or Subject on the card."
         )
-    if effective_draft_only:
-        result["draft_only"] = True
-        result["allow_send"] = False
-    else:
-        if isinstance(draft_only, bool):
-            result["draft_only"] = draft_only
-        if isinstance(allow_send, bool):
-            result["allow_send"] = allow_send
-    if (
-        isinstance(offer_revision, int)
-        and not isinstance(offer_revision, bool)
-        and offer_revision >= 0
-    ):
-        result["offer_revision"] = offer_revision
-    elif isinstance(offer_revision, str) and offer_revision.strip():
-        result["offer_revision"] = offer_revision.strip()[:128]
-    if (
-        isinstance(draft_revision, int)
-        and not isinstance(draft_revision, bool)
-        and draft_revision >= 0
-    ):
-        result["draft_revision"] = draft_revision
-    elif isinstance(draft_revision, str) and draft_revision.strip():
-        result["draft_revision"] = draft_revision.strip()[:128]
+    if offer_revision is not None or draft_revision is not None:
+        from hushh_mcp.one_adk.native_chat_output import mail_revision_value
+
+        offer = mail_revision_value(offer_revision, prefix="off_")
+        revision = mail_revision_value(draft_revision, prefix="drf_")
+        if offer is not None:
+            result["offer_revision"] = offer
+        if revision is not None:
+            result["draft_revision"] = revision
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
@@ -3581,10 +3558,12 @@ def _reconcile_cached_verdict_with_owner_analysis(tool_context: Any, tool_respon
 
 def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
     from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
+    from hushh_mcp.one_adk.turn_dispatch import record_step
 
     if getattr(tool, "name", None) == "get_cached_stock_verdict":
         _reconcile_cached_verdict_with_owner_analysis(tool_context, tool_response)
     record_chat_task_facts(tool, tool_context, tool_response, args=args)
+    record_step(tool, tool_context, tool_response, args)
     if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
         note_direct_mail_read(tool_context, tool_response)
     return after_external_read_tool(tool, args, tool_context, tool_response)
@@ -3643,14 +3622,15 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     # Presentation metadata reads nothing; consent/feed blocks still apply.
     if blocked or follow_ups or reaction:
         return blocked
-    from hushh_mcp.one_adk.chat_task_state import check_prerequisite_gate
-
-    prereq_guard = check_prerequisite_gate(tool, args, tool_context)
-    if prereq_guard:
-        return prereq_guard
     boundary = before_external_read_tool(tool, args, tool_context)
     if boundary:
         return boundary
+    from hushh_mcp.one_adk.chat_task_state import check_prerequisite_gate
+
+    # Only an admitted call may record a deferred recipient.
+    prereq_guard = check_prerequisite_gate(tool, args, tool_context)
+    if prereq_guard:
+        return prereq_guard
     from hushh_mcp.one_adk.plaid_connector_tools import before_plaid_connector_tool
     from hushh_mcp.one_adk.receipt_client_tools import before_receipt_tool
     from hushh_mcp.one_adk.wiki_recall_tools import before_wiki_recall_tool, pod_files_wiki_enabled
@@ -3733,6 +3713,11 @@ def build_one_text_agent(
         scope_live_tools_before_model,
         scope_tools_on_use_before_model,
     )
+    from hushh_mcp.one_adk.turn_dispatch import (
+        before_dispatch,
+        steps_before_model,
+        unfinished_steps,
+    )
     from hushh_mcp.one_adk.unfinished_turn import close_unfinished_turns_before_model
     from hushh_mcp.one_adk.wiki_recall_tools import wiki_after_model, wiki_before_model
 
@@ -3793,9 +3778,9 @@ def build_one_text_agent(
             # A typed "cancel it" ends the prepared card before One answers.
             withdraw_rejected_review,
         ],
-        before_tool_callback=_before_one_tool,
+        before_tool_callback=[_before_one_tool, before_dispatch],
         after_tool_callback=_after_one_tool,
-        after_agent_callback=[log_turn_trace, end_reading],
+        after_agent_callback=[log_turn_trace, end_reading, unfinished_steps],
         # Queued messages join at a step boundary; last, so only a real model
         # call that no earlier callback answered takes them (queued_input.py).
         before_model_callback=[
@@ -3806,6 +3791,7 @@ def build_one_text_agent(
             document_period_before_model,
             email_memory_before_model,
             guest_before_model,
+            steps_before_model,
             _scope_location_chat_review,
             # Live audio fixes its tools at connect time, so it keeps the full list.
             scope_live_tools_before_model if is_live_audio else scope_tools_on_use_before_model,
