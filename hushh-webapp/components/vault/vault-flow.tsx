@@ -25,10 +25,6 @@ import {
   AlertCircle,
   Key,
   AccentedKeyIcon,
-  Check,
-  Copy,
-  Download,
-  ArrowRight,
   Fingerprint,
   type LucideIcon,
 } from "@/components/icons";
@@ -39,6 +35,7 @@ import {
 } from "@/lib/services/vault-service";
 import { isRetryableVaultReadError, VAULT_READ_RETRY_DELAYS_MS } from "@/lib/vault/vault-read-recovery";
 import { isWebAuthnCancellationError } from "@/components/vault/vault-webauthn-cancellation";
+import { RecoveryDisclosure } from "./recovery-disclosure";
 import { downloadTextFile } from "@/lib/utils/native-download";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -132,8 +129,6 @@ interface VaultFlowProps {
   onSignOut?: () => void | Promise<void>;
 }
 
-const VAULT_ALTERNATIVE_BUTTON_CLASS =
-  "min-h-11 h-auto whitespace-normal rounded-full border border-[color:var(--app-accent-border)] px-3 py-2 text-one-action font-medium !bg-[color:var(--app-accent-tint)] !text-[color:var(--app-accent-deep)] hover:!bg-[color:var(--app-accent-surface-strong)]";
 const VAULT_ESCAPE_LINK_CLASS =
   "inline-flex min-h-11 h-auto items-center whitespace-normal rounded-none px-0 py-2 text-left text-one-action font-semibold !text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]";
 const VAULT_INPUT_SHELL_CLASS =
@@ -1410,6 +1405,12 @@ function OwnerVaultFlow({
     }
   };
 
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
   const handleCopyRecoveryKey = async () => {
     const copiedToClipboard = await copyToClipboard(recoveryKey);
     if (!copiedToClipboard) {
@@ -1418,7 +1419,6 @@ function OwnerVaultFlow({
     }
 
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   const handleRecoveryKeyContinue = async () => {
@@ -1957,7 +1957,9 @@ function OwnerVaultFlow({
 
   const handleDownloadRecoveryKey = async () => {
     const content = `Hussh Recovery Key\n\n${recoveryKey}\n\nStore this file securely. This is the ONLY way to recover your vault if you lose your vault credentials.`;
-    await downloadTextFile(content, "hushh-recovery-key.txt");
+    const exported = await downloadTextFile(content, "hushh-recovery-key.txt");
+    if (!exported) toast.error("The recovery key wasn’t exported. Try again or copy it.");
+    return exported;
   };
 
   const handleNativeVaultGateEdit = useCallback((event: NativeVaultGateEdit) => {
@@ -2198,7 +2200,9 @@ function OwnerVaultFlow({
         data-vault-flow-step={step}
         className={cn(
           "space-y-4 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-          setupPresentation || inlinePresentation
+          recoveryKeyDisclosureActive
+            ? "w-full overflow-visible p-0"
+            : setupPresentation || inlinePresentation
             ? "w-full overflow-visible px-0 py-0"
             : "max-h-[var(--vault-available-height,min(640px,calc(90svh-3rem-var(--kb-height,0px))))] overflow-y-auto px-5 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] pt-2 sm:px-7",
         )}
@@ -2703,31 +2707,16 @@ function OwnerVaultFlow({
             </div>
           )}
 
-          {/* Recovery Key Confirmation (New User) */}
           {step === "recovery" && recoveryKey ? (
-            <div
-              data-vault-recovery-key
-              className={cn(
-                setupPresentation
-                  ? "w-full max-w-none"
-                  : inlinePresentation
-                    ? "mx-auto w-full max-w-[24rem] space-y-4"
-                    : "mx-auto max-w-[21rem] space-y-4",
-              )}
+            <RecoveryDisclosure
+              recoveryKey={recoveryKey}
+              busy={isUnlocking}
+              blocked={isUnlocking || !passphrase || passphraseComposing}
+              copied={copied}
+              onCopy={handleCopyRecoveryKey}
+              onDownload={handleDownloadRecoveryKey}
+              onContinue={handleRecoveryKeyContinue}
             >
-              <VaultFlowHeader
-                user={user}
-                icon={Key}
-                title="Save your recovery key"
-                description="If you lose your password, this key is the only way back in."
-              />
-
-              {/* One plain line, no alert chrome: the warning is the content, not decoration.
-                  It must still say the key cannot be shown again. */}
-              <p data-vault-recovery-warning className="text-one-caption text-muted-foreground">
-                Save it somewhere safe and private. We can’t show it again.
-              </p>
-
               {!passphrase ? (
                 <div className={VAULT_FIELD_STACK_CLASS}>
                   <Label htmlFor="recovery-disclosure-passphrase" className="type-footnote font-medium text-muted-foreground">
@@ -2776,71 +2765,8 @@ function OwnerVaultFlow({
                   </p>
                 </div>
               ) : null}
-
-              <div data-vault-recovery-code className="rounded-[18px] border border-dashed border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] p-4">
-                <code className="break-all font-mono text-one-body font-medium">
-                  {recoveryKey}
-                </code>
-              </div>
-
-              <div data-vault-recovery-actions className="grid grid-cols-2 gap-2">
-                <Button
-                  variant="none"
-                  effect="fade"
-                  size="default"
-                  fullWidth
-                  className={VAULT_ALTERNATIVE_BUTTON_CLASS}
-                  onClick={handleCopyRecoveryKey}
-                >
-                  {copied ? (
-                    <>
-                      <Icon
-                        icon={Check}
-                        size="sm"
-                        className="mr-2 text-green-500"
-                      />
-                      Copied!
-                    </>
-                  ) : (
-                    <>
-                      <Icon icon={Copy} size="sm" className="mr-2" />
-                      Copy
-                    </>
-                  )}
-                </Button>
-                <Button
-                  variant="none"
-                  effect="fade"
-                  size="default"
-                  fullWidth
-                  className={VAULT_ALTERNATIVE_BUTTON_CLASS}
-                  onClick={() => { void handleDownloadRecoveryKey(); }}
-                >
-                  <Icon icon={Download} size="sm" className="mr-2" />
-                  Download
-                </Button>
-              </div>
-
-              {setupPresentation ? (
-                <p className="text-center text-xs leading-[18px] text-muted-foreground">
-                  Store it somewhere safe, separate from this device.
-                </p>
-              ) : null}
-
-              <Button
-                data-vault-recovery-cta
-                variant="none"
-                effect="fill"
-                size="default"
-                fullWidth
-                className="h-12 rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
-                onClick={handleRecoveryKeyContinue}
-                disabled={isUnlocking || !passphrase || passphraseComposing}
-              >
-                {isUnlocking ? "Opening" : "I’ve saved my recovery key"}
-                {setupPresentation && !isUnlocking ? <Icon icon={ArrowRight} size="sm" className="ml-2" aria-hidden="true" /> : null}
-              </Button>
-            </div>
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            </RecoveryDisclosure>
           ) : null}
       </div>
     </>

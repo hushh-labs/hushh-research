@@ -33,9 +33,8 @@ export default class Flow1LoginPhone extends Logic {
         <main
           data-testid="auth-step-primary"
           style={{
-            width: '390px',
-            minHeight: '844px',
-            height: showInlineExtras ? 'auto' : '844px',
+            width: '100%',
+            minHeight: '100svh',
             padding: '0',
             display: 'flex',
             flexDirection: 'column',
@@ -111,7 +110,7 @@ export default class Flow1LoginPhone extends Logic {
             aria-disabled={busy || undefined}
             data-voice-control-id={busy ? undefined : 'auth_back'}
             onClick={this.handleBack}
-            style={{ left: '18px', top: '50px', width: '42px', height: '38px' }}
+            style={{ left: '18px', top: 'max(calc(env(safe-area-inset-top, 0px) + 3px), clamp(12px, 25svh - 161px, 50px))', width: '42px', height: '38px' }}
           >
             <svg
               style={{ width: '22px', height: '22px', display: 'block' }}
@@ -133,17 +132,15 @@ export default class Flow1LoginPhone extends Logic {
               position: 'relative',
               zIndex: '3',
               width: '100%',
-              minHeight: '844px',
-              height: showInlineExtras ? 'auto' : '844px',
-              paddingBottom: showInlineExtras ? '28px' : undefined,
-              flex: 'none',
+              flex: '1 0 auto',
+              paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               textAlign: 'center',
             }}
           >
-            <div style={{ width: '100%', height: '340px', padding: '172px 24px 0', flex: 'none' }}>
+            <div style={{ width: '100%', padding: '0 24px 14px', minHeight: '168px', flex: 'none' }}>
               <h1
                 aria-label="Welcome to One"
                 style={{
@@ -314,10 +311,7 @@ export default class Flow1LoginPhone extends Logic {
                 position: 'relative',
                 zIndex: '5',
                 width: '100%',
-                minHeight: '402px',
-                height: showInlineExtras ? 'auto' : '402px',
-                paddingBottom: showInlineExtras ? '14px' : undefined,
-                flex: 'none',
+                flex: '1 0 auto',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',

@@ -417,3 +417,12 @@
     scroll-behavior: auto !important;
   }
 }
+
+.recovery {
+  height: 100%;
+  width: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 24px;
+  background: #faf6f0;
+}

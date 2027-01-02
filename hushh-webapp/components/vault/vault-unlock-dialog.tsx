@@ -209,7 +209,7 @@ export function VaultUnlockDialog({
           data-setup-v10-vault={setupPresentation ? "true" : undefined}
           data-vault-layout="top-centered-flat"
           data-vault-dismissible={effectiveDismissible}
-          style={setupPresentation ? {
+          style={setupPresentation || recoveryKeyDisclosureActive ? {
             position: "fixed",
             zIndex: 712,
             inset: 0,
@@ -218,7 +218,7 @@ export function VaultUnlockDialog({
             maxWidth: "none",
             maxHeight: "none",
             transform: "none",
-            overflow: "hidden",
+            overflow: recoveryKeyDisclosureActive ? "auto" : "hidden",
             background: "var(--background)",
             border: 0,
             borderRadius: 0,
@@ -240,7 +240,7 @@ export function VaultUnlockDialog({
             boxShadow: "none",
             padding: 0,
           } as CSSProperties}
-          className={cn("outline-none focus:outline-none focus-visible:outline-none", setupPresentation && styles.setupDialog, presentationClassName)}
+          className={cn("outline-none focus:outline-none focus-visible:outline-none", setupPresentation && !recoveryKeyDisclosureActive && styles.setupDialog, presentationClassName)}
           onOpenAutoFocus={(event) => {
             if (!setupPresentation) return;
             event.preventDefault();

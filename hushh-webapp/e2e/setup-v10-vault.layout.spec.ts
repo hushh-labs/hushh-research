@@ -178,10 +178,10 @@ test("deletion verification shows the centered Google mark beside its label", as
 });
 
 const scenarios = [
-  { width: 320, height: 568, theme: "light", email: "you@gmail.com", brand: "Google email domain" },
+  { width: 320, height: 568, theme: "light", email: "you@gmail.com", brand: "Google account" },
   { width: 390, height: 844, theme: "light", email: "you@icloud.com", brand: "Apple email domain" },
   { width: 390, height: 844, theme: "dark", email: "you@outlook.com", brand: "Microsoft email domain" },
-  { width: 1440, height: 900, theme: "light", email: "you@gmail.com", brand: "Google email domain" },
+  { width: 1440, height: 900, theme: "light", email: "you@gmail.com", brand: "Google account" },
 ] as const;
 
 for (const scenario of scenarios) {
@@ -224,10 +224,16 @@ for (const scenario of scenarios) {
     await expect(page.getByRole("button", { name: "Account actions" })).toBeVisible();
     await expect(heading).toHaveText("Create your vault");
     await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
-    await expect(password).toHaveCSS("font-size", "16px");
+    const mobileInput = await page.evaluate(() => matchMedia("(max-width: 767px), (any-pointer: coarse)").matches);
+    const inputSize = mobileInput ? "16px" : "14px";
+    await expect(password).toHaveCSS("font-size", inputSize);
     const identity = page.getByRole("img", { name: scenario.brand, exact: true });
     await expect(identity).toBeVisible();
-    await expect.poll(() => identity.locator("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    if (scenario.brand === "Google account") {
+      await expect(identity.locator("svg")).toBeVisible();
+    } else {
+      await expect.poll(() => identity.locator("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    }
     for (const field of [password, confirm]) {
       const shell = field.locator("..");
       const toggle = shell.getByRole("button");
@@ -318,9 +324,10 @@ for (const scenario of scenarios) {
     await expect(page.locator("[data-vault-recovery-code]")).toContainText("DEMO-ONLY-NOT-A-RECOVERY-KEY");
     await expect(page.locator("[data-vault-recovery-cta]")).toBeVisible();
     await expect(page.locator("[data-vault-recovery-cta] svg")).toBeVisible();
-    const recoveryMascot = recovery.locator('img[src="/onboarding/intro-v2/answering-poster.png"]');
-    await expect(recoveryMascot).toBeVisible();
-    await expect.poll(() => recoveryMascot.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect(recovery.getByRole("heading", {name:"Save your recovery key"})).toBeVisible();
+    await expect(recovery.getByRole("button", {name:"Copy", exact:true})).toBeVisible();
+    await expect(recovery.getByRole("button", {name:"Download", exact:true})).toBeVisible();
+    await expect(recovery.locator("[data-vault-recovery-warning]")).toContainText("won’t see it again");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     await recovery.evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: testInfo.outputPath("recovery-top.png") });

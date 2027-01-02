@@ -29,7 +29,7 @@ export default function ScreenFrame({ name, screen, device, ...data }) {
   const { Phone, Desktop } = screen;
   // the key makes every screen start fresh, so its way in plays each time
   if (kind === 'desktop') return <Desktop key={name + ' desktop'} {...data} />;
-  // The splash fits every width below the desktop breakpoint to the viewport itself.
-  if (name === 'Intro') return <Phone {...data} />;
+  // The splash and sign-in screens size themselves to the viewport.
+  if (name === 'Intro' || name === 'Flow1Login') return <Phone {...data} />;
   return <PhoneFit><Phone key={name + ' phone'} {...data} /></PhoneFit>;
 }
