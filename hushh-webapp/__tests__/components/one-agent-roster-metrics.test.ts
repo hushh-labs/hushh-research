@@ -304,4 +304,40 @@ describe("One agent roster live indicators", () => {
       label: "actions",
     });
   });
+
+  it("pluralizes multiple distinct active outbound location shares without relative timestamps", () => {
+    publishValidatedAuthSessionOwner("u-loc-plural");
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    CacheService.getInstance().set(
+      CACHE_KEYS.ONE_LOCATION_STATE("u-loc-plural"),
+      locationState({
+        ownerGrants: [
+          {
+            id: "g-recipient-1",
+            ownerUserId: "u-loc-plural",
+            recipientUserId: "u-recipient-1",
+            status: "active",
+            expiresAt: futureIso,
+          } as any,
+          {
+            id: "g-recipient-2",
+            ownerUserId: "u-loc-plural",
+            recipientUserId: "u-recipient-2",
+            status: "active",
+            expiresAt: futureIso,
+          } as any,
+        ],
+      }),
+      60_000,
+    );
+
+    try {
+      expect(resolveCachedAgentMetrics("u-loc-plural").location).toEqual({
+        value: "2",
+        label: "shares",
+      });
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+    }
+  });
 });
