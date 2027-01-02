@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BodyText, HelperText, SectionTitle } from "@/components/app-ui/typography";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   InformationExchangeError,
   InformationExchangeService,
@@ -176,7 +175,6 @@ export function SecretShareOpenPanel({ shareId }: { shareId: string }) {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
-      morphyToast.success("Copied.");
       const token = await resolveAuthToken();
       await InformationExchangeService.accessSecretShare(shareId, "copied", token).catch(
         () => undefined,
