@@ -10,6 +10,7 @@ import { net } from "electron";
 import type { LocalAttachment } from "../../../../lib/desktop/agent";
 import type { DesktopCalls, DesktopEvents } from "../../../../lib/desktop/calls";
 import type { LocalEngineStatus } from "../../../../lib/desktop/models";
+import { OwnServer, serverSelection, type ServerSelection } from "../models/own-server";
 import type { LocalVaultProof } from "../../../../lib/desktop/vault";
 import { createLocalEngine } from "../models/engine";
 import { LocalVault } from "../vault/vault";
@@ -20,7 +21,7 @@ import { Planner } from "./planner";
 
 type PageCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}` | `library:${string}`>;
 /** The main process chooses the backup file, and puts it in front of the page's own arguments. */
-export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "engine:stop" | "listening:stop";
+export type AgentCall = Exclude<PageCall, "vault:choose-backup"> | "engine:stop" | "engine:server" | "listening:stop";
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
@@ -103,6 +104,11 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     await Promise.all([engine.stop(), listener.stop()]);
   },
   "engine:stop": () => engine.stop(),
+  "engine:server": (value) => {
+    if (vault.state !== "unlocked") throw new Error("VAULT_LOCKED");
+    const server = value as ServerSelection | null;
+    agent.changeEngine(server ? new OwnServer(serverSelection(server.port, server.id)) : engine);
+  },
   "listening:stop": () => listener.stop(),
   "agent:list-chats": () => agent.listChats(),
   "agent:open-chat": (chatId) => agent.openChat(text(chatId)),

@@ -65,6 +65,7 @@ export interface LocalChatRequest {
 export type LocalInferenceErrorCode =
   | "no_model"
   | "engine_start_failed"
+  | "server_unavailable"
   | "engine_stopped"
   | "out_of_memory"
   | "context_full";

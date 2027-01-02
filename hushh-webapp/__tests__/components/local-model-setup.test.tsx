@@ -6,6 +6,7 @@ import type { LocalModel } from "@/lib/desktop/models";
 
 const GB = 1e9;
 const download = vi.fn();
+const renew = vi.fn();
 const model = (id: string, more: Partial<LocalModel> = {}): LocalModel => ({
   id,
   displayName: id,
@@ -22,12 +23,13 @@ const model = (id: string, more: Partial<LocalModel> = {}): LocalModel => ({
   ...more,
 });
 
-const show = (models: LocalModel[]) =>
+const show = (models: LocalModel[], stale = false) =>
   render(
     <LocalModelSetup
       status={{
         computer: { memoryBytes: 16 * 2 ** 30, freeDiskBytes: 20 * GB, graphics: null },
         models,
+        stale,
         selectedId: null,
         engine: { state: "off", processor: null },
       }}
@@ -37,7 +39,7 @@ const radio = (name: string) => screen.getByRole("radio", { name: new RegExp(nam
 const underMore = (name: string) => radio(name).closest("details") !== null;
 
 describe("choosing a model", () => {
-  beforeEach(() => Object.assign(window, { __HUSHH_DESKTOP__: { models: { download } } }));
+  beforeEach(() => Object.assign(window, { __HUSHH_DESKTOP__: { models: { download, renew } } }));
   afterEach(() => Reflect.deleteProperty(window, "__HUSHH_DESKTOP__"));
 
   it("shows the recommended model first and any number of others under More models", () => {
@@ -63,6 +65,15 @@ describe("choosing a model", () => {
     expect(download).toHaveBeenCalledWith("Other");
   });
 
+  it("asks for a newer list when it opens, and again when the person wants to", () => {
+    renew.mockClear();
+    show([], true);
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("The model list is out of date")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(renew).toHaveBeenCalledTimes(2);
+  });
+
   it("calls nothing best or fast when the app doesn't", () => {
     show([model("Light", { speed: "slow" })]);
     expect(screen.queryByText(/Best for this computer|Fast/)).toBeNull();
@@ -74,6 +85,13 @@ describe("choosing a model", () => {
     expect(screen.getByText("Not enough space")).toBeTruthy();
     expect(screen.getByText("Free up 5 GB to download it.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
+  });
+
+  it("says why the model can't change during a reply", async () => {
+    Object.assign(window, { __HUSHH_DESKTOP__: { models: { renew, select: vi.fn().mockRejectedValue(new Error("AGENT_BUSY")) } } });
+    show([model("Best", { fit: "recommended", state: "ready" })]);
+    fireEvent.click(screen.getByRole("button", { name: "Use this model" }));
+    expect(await screen.findByText("Finish or stop the current reply before changing models.")).toBeTruthy();
   });
 
   it("keeps a stopped download in sight", () => {

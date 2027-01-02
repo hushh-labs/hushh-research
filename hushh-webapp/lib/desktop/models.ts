@@ -59,6 +59,8 @@ export interface LocalModelsStatus {
   /** In the order to show, best for this computer first. Can be empty. */
   models: LocalModel[];
   selectedId: string | null;
+  server?: { port: number; id: string };
+  stale?: boolean;
   engine: LocalEngineStatus;
 }
 
@@ -66,6 +68,8 @@ export interface LocalModelsBridge {
   getStatus(): Promise<LocalModelsStatus>;
   /** Always the whole status, so a missed one does no harm. */
   onStatus(listener: (status: LocalModelsStatus) => void): () => void;
+  /** Call it when the person opens the models. A newer list arrives with onStatus. */
+  renew(): Promise<void>;
   /** Resolves once the download has started. The first model to arrive is selected. */
   download(id: string): Promise<void>;
   /** Fetches what a model that is already here needs to see pictures. */
@@ -73,4 +77,5 @@ export interface LocalModelsBridge {
   cancelDownload(): Promise<void>;
   remove(id: string): Promise<void>;
   select(id: string): Promise<void>;
+  useServer(port: number | null, id: string | null): Promise<boolean>;
 }

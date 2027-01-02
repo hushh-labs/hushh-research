@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import { app, net } from "electron";
+import { app, dialog, net } from "electron";
 import { freemem } from "node:os";
 import path from "node:path";
 
 import type { Desktop } from "../desktop";
-import { readCatalog } from "./catalog";
 import { readGraphics } from "./computer";
+import { serverSelection } from "./own-server";
 import { LocalModels } from "./local-models";
+import { ModelList } from "./model-list";
 
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   darwin: "mac",
@@ -31,32 +32,48 @@ function freeMemory() {
   return (free + fileBacked + purgeable) * 1024;
 }
 
-/** An expired or damaged list offers nothing. The model someone already chose keeps answering. */
-function catalogOrNothing() {
-  try {
-    return readCatalog();
-  } catch (error) {
-    console.error("The list of models can't be used.", error);
-    return [];
-  }
-}
-
 export function addModels(desktop: Desktop) {
   const { dataDir, engineDir } = modelFolders();
+  const request = net.fetch as typeof fetch;
+  const list = new ModelList({ dataDir, request });
   const models = new LocalModels({
     dataDir,
-    catalog: catalogOrNothing(),
+    ...list.offer(),
+    renew: () => list.renew(),
     readGraphics: () => readGraphics(engineDir).catch(() => null),
     freeMemory,
-    request: net.fetch as typeof fetch,
+    request,
     onStatus: (status) => desktop.tell("models:status", status),
   });
   desktop.answer("models:status", () => models.look());
+  desktop.answer("models:renew", () => models.renew());
   desktop.answer("models:download", (id) => models.download(id));
   desktop.answer("models:download-vision", (id) => models.downloadVision(id));
   desktop.answer("models:cancel-download", () => models.cancelDownload());
   desktop.answer("models:remove", (id) => models.remove(id));
   desktop.answer("models:select", (id) => models.select(id));
+  desktop.answer("models:use-server", async (port, id) => {
+    if (port === null && id === null) {
+      await models.useServer(null);
+      return true;
+    }
+    const server = serverSelection(port, id);
+    const session = models.serverSession;
+    const owner = desktop.window;
+    if (!owner || owner.isDestroyed()) return false;
+    const { response } = await dialog.showMessageBox(owner, {
+      type: "warning",
+      message: `Use ${server.id} on 127.0.0.1:${server.port} until One locks?`,
+      detail: "This program receives your chats, files and scheduled requests. It could share them. Only use a server you trust.",
+      buttons: ["Cancel", "Use my server"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (response !== 1 || session !== models.serverSession || owner.isDestroyed() || owner !== desktop.window)
+      return false;
+    await models.useServer(server);
+    return true;
+  });
   desktop.onQuit(() => void models.cancelDownload());
   return models;
 }

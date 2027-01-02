@@ -37,7 +37,17 @@ before(async () => {
   });
   parts = await import(pathToFileURL(outfile).href);
 });
-after(() => rm(folder, { recursive: true, force: true }));
+after(async () => {
+  // Windows can't delete a database that is still open.
+  for (const vault of vaults) {
+    try {
+      vault.close();
+    } catch {
+      // The test closed it.
+    }
+  }
+  await rm(folder, { recursive: true, force: true });
+});
 
 const call = (name, args, id = name) => ({
   toolCalls: [{ id, name, argumentsJson: JSON.stringify(args) }],
@@ -72,8 +82,10 @@ function scripted(...answers) {
 }
 
 let files = 0;
+const vaults = [];
 async function start(engine, file = path.join(folder, `${(files += 1)}.db`)) {
   const vault = new parts.LocalVault(file);
+  vaults.push(vault);
   if (vault.state === "none") await vault.create(PASSWORD);
   else await vault.unlock(PASSWORD);
   const agent = new parts.LocalAgent(vault, engine, () => {});
@@ -441,9 +453,11 @@ test("a reply whose tools changed something isn't made again", async () => {
   await assert.rejects(agent.regenerate((await ask(agent, "Add a task")).id), /REPLY_KEPT/);
 });
 
-test("chats are renamed, and found by their words or their title", async () => {
+test("chats are renamed, and found by their words or their title", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 0, 1) });
   const { agent } = await start(scripted([say("Bergen has\nmany stairs.")], [say("Fine.")]));
   const bergen = await ask(agent, "Where to go?");
+  t.mock.timers.tick(1000);
   const other = await ask(agent, "Hello");
   await agent.renameChat(other.chatId, "  My   stairs plan ");
   const found = await agent.searchChats("Stairs");

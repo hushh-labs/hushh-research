@@ -24,7 +24,7 @@ before(async () => {
   ({ readSelection } = await load("models/selection.ts"));
   ({ suits, rank } = await load("models/choose.ts"));
   ({ parseGraphics } = await load("models/computer.ts"));
-  ({ readCatalog } = await load("models/catalog.ts"));
+  ({ verifyCatalog: readCatalog } = await load("models/catalog.ts"));
   server = createServer((request, response) => {
     asked.push(request.headers.range);
     answer(request, response);
@@ -52,7 +52,7 @@ const sendFrom =
     });
   };
 
-function open(changes = {}) {
+function open(changes = {}, others = []) {
   const entry = {
     id: "small",
     displayName: "Small",
@@ -68,7 +68,7 @@ function open(changes = {}) {
   const seen = [];
   const models = new LocalModels({
     dataDir,
-    catalog: [entry],
+    catalog: [entry, ...others.map((other) => ({ ...entry, ...other }))],
     readGraphics: async () => null,
     freeMemory: () => GIB,
     request: fetch,
@@ -118,6 +118,22 @@ test("a broken connection continues where it stopped, from the mirror", async ()
   await models.download("small");
   assert.equal((await finished()).state, "ready");
   assert.ok(asked.some((range) => range !== "bytes=0-"));
+});
+
+test("a second source goes on from the byte where the first one broke off", async () => {
+  const sources = [];
+  answer = (request, response) => {
+    sources.push(`${request.url} ${request.headers.range}`);
+    sendFrom(bytes, request.url === "/primary" ? 1_000_000 : bytes.length)(request, response);
+  };
+  const { models, finished } = open({ mirrorUrls: [`${address}/mirror`] });
+  await models.download("small");
+  assert.equal((await finished()).state, "ready");
+  const [first, second, ...rest] = sources;
+  assert.equal(first, "/primary bytes=0-");
+  assert.match(second, /^\/mirror bytes=[1-9]\d*-$/);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(await readFile(path.join(dataDir, `${sha256}.gguf`)), bytes);
 });
 
 test("a stopped download keeps what it has", async () => {
@@ -272,6 +288,32 @@ test("a model in several files is downloaded, selected and removed as one", asyn
   assert.deepEqual(await readdir(dataDir), []);
 });
 
+test("removing a model that is still in memory ends its server, and another one's goes on", async () => {
+  const other = "b".repeat(64);
+  await writeFile(path.join(dataDir, `${sha256}.gguf`), bytes);
+  await writeFile(path.join(dataDir, `${other}.gguf`), bytes);
+  const { models } = open({}, [{ id: "other", sha256: other }]);
+  let released = 0;
+  models.releaseEngine = async () => {
+    released += 1;
+    models.setEngine({ state: "off", processor: null });
+  };
+  await models.select("small");
+  models.setEngine({ state: "starting", processor: "cpu" });
+  models.setEngine({ state: "ready", processor: "cpu" });
+  await models.select("other");
+  await models.remove("small");
+  assert.equal(released, 1);
+
+  await writeFile(path.join(dataDir, `${sha256}.gguf`), bytes);
+  models.setEngine({ state: "starting", processor: "cpu" });
+  await models.remove("small");
+  assert.equal(released, 1);
+  assert.equal((await models.status()).selectedId, "other");
+  await models.remove("other");
+  assert.deepEqual(await readdir(dataDir), []);
+});
+
 test("what a model needs to see pictures is a download of its own", async () => {
   const eyes = randomBytes(500_000);
   const vision = createHash("sha256").update(eyes).digest("hex");
@@ -294,11 +336,11 @@ test("what a model needs to see pictures is a download of its own", async () => 
 
 test("models that failed the tests are left out, and all come from the signed list", async () => {
   const file = path.resolve(import.meta.dirname, "../models/signed-test-list.json");
-  const { envelope, trustedKeyPem } = JSON.parse(await readFile(file, "utf8"));
-  const offered = readCatalog(envelope, trustedKeyPem).map(({ id }) => id);
+  const { envelope } = JSON.parse(await readFile(file, "utf8"));
+  const offered = readCatalog(envelope).catalog.map(({ id }) => id);
   const passed = ({ harness }) => harness.suiteVersion === "none" || (harness.certified && harness.semanticScorePct >= 90);
   assert.deepEqual(offered, envelope.payload.models.filter(passed).map(({ id }) => id));
 
   envelope.payload.models[0].sha256 = sha256;
-  assert.throws(() => readCatalog(envelope, trustedKeyPem), /signature/);
+  assert.throws(() => readCatalog(envelope), /signature/);
 });

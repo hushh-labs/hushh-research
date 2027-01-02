@@ -89,7 +89,7 @@ export async function hideCard(vault: OpenVault, id: string): Promise<Change[]> 
 }
 
 /** Today's ideas as a change to save, or null when there is nothing to do. Throws only when it was stopped. */
-export async function makeFeed(engine: LocalInferenceEngine, vault: OpenVault, now: Date, signal: AbortSignal) {
+export async function makeFeed(engine: Pick<LocalInferenceEngine, "streamChat">, vault: OpenVault, now: Date, signal: AbortSignal) {
   const feed = await readStored(vault);
   if (!isWanted(feed, now)) return null;
   const memory = await interests(vault);

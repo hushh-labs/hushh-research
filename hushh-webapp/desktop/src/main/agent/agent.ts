@@ -20,7 +20,6 @@ import type {
   LocalRating,
   LocalSearchResult,
 } from "../../../../lib/desktop/agent";
-import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inference-engine";
 import type { Change } from "../vault/store";
 import type { LocalVault } from "../vault/vault";
 import { card } from "./cards";
@@ -37,7 +36,7 @@ import {
 import type { Draft, Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
 import { excerpt, oneLine } from "./text";
 import { FILE_MAX, runTool } from "./tools";
-import { reviewChat, runTurn, warmUp } from "./turn";
+import { type ChatEngine, reviewChat, runTurn, warmUp } from "./turn";
 import { choose, readChoice } from "./web-search";
 
 const SHOW_EVERY = 40;
@@ -69,10 +68,18 @@ export class LocalAgent {
 
   constructor(
     private readonly vault: LocalVault,
-    private readonly engine: LocalInferenceEngine,
+    private engine: ChatEngine,
     private readonly tell: (message: LocalChatMessage) => void,
     private readonly request: typeof fetch = fetch,
   ) {}
+
+  /** Never switch the recipient of a turn in progress. */
+  changeEngine(engine: ChatEngine) {
+    if (this.active) throw new Error("AGENT_BUSY");
+    this.background.abort();
+    this.engine = engine;
+    this.read = "";
+  }
 
   /** Lets the model read the instructions and the files before the next question. */
   async warmUp() {

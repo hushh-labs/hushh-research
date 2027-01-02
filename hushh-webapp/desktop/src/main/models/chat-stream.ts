@@ -43,7 +43,10 @@ const timingOf = (timings: Timings): LocalEngineTiming => ({
 async function* dataLines(body: AsyncIterable<Uint8Array>) {
   const decoder = new TextDecoder();
   let rest = "";
+  let received = 0;
   for await (const bytes of body) {
+    received += bytes.byteLength;
+    if (received > 16 * 1024 ** 2) throw new Error("The model response was too large.");
     const lines = (rest + decoder.decode(bytes, { stream: true })).split("\n");
     rest = lines.pop()!;
     for (const line of lines) if (line.startsWith("data: ")) yield line.slice(6).trimEnd();
@@ -65,6 +68,8 @@ export async function* readChatStream(
     if (!choice) continue;
     const { content, reasoning_content: reasoning, tool_calls: parts = [] } = choice.delta ?? {};
     for (const part of parts) {
+      if (!Number.isSafeInteger(part.index) || part.index < 0 || part.index >= 128)
+        throw new Error("Invalid model tool call.");
       const call = (calls[part.index] ??= { id: "", name: "", argumentsJson: "" });
       call.id ||= part.id ?? "";
       call.name += part.function?.name ?? "";

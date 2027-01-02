@@ -1,13 +1,12 @@
 {
-  "trustedKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAf0OIIN1eNniOhEfwVXYMLRknUulbw5HKKwq5wkPpH6g=\n-----END PUBLIC KEY-----\n",
   "envelope": {
     "keyId": "test",
-    "signatureB64": "bJThXrWgbmaXyfRYw9ZM7pv2ix6Ly6PznA/NbR5l4Suz5EM6JYk/Ulnf7ZrTT/2EAKs2rgwZXuvcJyA74F2kDw==",
+    "signatureB64": "9g/9ziJHPTWVSq4pDXL05m11sgSXdI8vq5+mU++x/Ix8YE5gYI2+i0FWWOLmj+CXaS97JtR+clBAQWXp3SRNCA==",
     "payload": {
       "schemaVersion": 1,
       "manifestVersion": 1,
-      "issuedAtMs": 1798748313260,
-      "expiresAtMs": 1814300313260,
+      "issuedAtMs": 1798820907285,
+      "expiresAtMs": 1814372907285,
       "rollbackFloorVersion": 1,
       "models": [
         {

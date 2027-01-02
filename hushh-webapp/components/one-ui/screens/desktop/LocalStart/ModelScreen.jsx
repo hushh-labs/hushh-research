@@ -16,6 +16,7 @@ export default function ModelScreen({
   main,
   other,
   onBack,
+  server,
 }) {
   const row = (model) => (
     <label key={model.id} className="model">
@@ -70,6 +71,11 @@ export default function ModelScreen({
           <Key gold={main.gold} onClick={main.onClick}>
             {main.label}
           </Key>
+        ) : null}
+        {server && !progress ? (
+          <button type="button" className="plain tap" onClick={server.onClick}>
+            {server.label}
+          </button>
         ) : null}
         {other ? (
           <button type="button" className="plain tap" onClick={other.onClick}>

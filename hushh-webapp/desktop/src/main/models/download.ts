@@ -8,7 +8,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 
-import type { ModelFileV1 } from "../../../../lib/desktop/model-manifest";
+import { MAX_MODEL_BYTES, type ModelFileV1 } from "../../../../lib/desktop/model-manifest";
 import type { LocalModelError } from "../../../../lib/desktop/models";
 
 const TRIES_WITHOUT_PROGRESS = 3;
@@ -40,7 +40,16 @@ export const sizeOf = (file: string) =>
 /** Downloads a file, checks it, and only then puts it in place. */
 export async function downloadModel(download: Download) {
   const { model, part, file, signal, onChecking } = download;
-  await receive(download);
+  if (!Number.isSafeInteger(model.bytes) || model.bytes <= 0 || model.bytes > MAX_MODEL_BYTES)
+    throw new DownloadError("download_failed");
+  try {
+    if ((await sizeOf(part)) > model.bytes) throw new DownloadError("damaged_file");
+    await receive(download);
+  } catch (error) {
+    if (reasonOf(error) === "damaged_file") await rm(part, { force: true });
+    throw error;
+  }
+  signal.throwIfAborted();
   onChecking();
   const hash = createHash("sha256");
   await pipeline(createReadStream(part, { highWaterMark: 1024 ** 2 }), hash, { signal });
@@ -48,6 +57,7 @@ export async function downloadModel(download: Download) {
     await rm(part);
     throw new DownloadError("damaged_file");
   }
+  signal.throwIfAborted();
   await rename(part, file);
 }
 
@@ -55,13 +65,16 @@ async function receive(download: Download) {
   const { model, part, signal } = download;
   const urls = [model.primaryUrl, ...model.mirrorUrls];
   let failed = 0;
+  let attempts = 0;
   for (let received = await sizeOf(part); received < model.bytes; ) {
+    if (++attempts > 16) throw new DownloadError("download_failed");
     try {
-      await receiveFrom(urls[failed % urls.length]!, received, download);
+      await receiveFrom(urls[(attempts - 1) % urls.length]!, received, download);
+      if ((await sizeOf(part)) !== model.bytes) throw new DownloadError("download_failed");
     } catch (error) {
       signal.throwIfAborted();
       const reason = reasonOf(error);
-      if (reason === "no_disk_space") throw new DownloadError(reason);
+      if (reason === "no_disk_space" || reason === "damaged_file") throw new DownloadError(reason);
       failed = (await sizeOf(part)) > received ? 0 : failed + 1;
       if (failed >= TRIES_WITHOUT_PROGRESS * urls.length) throw new DownloadError(reason);
       await setTimeout(1_000, undefined, { signal });
@@ -73,11 +86,21 @@ async function receive(download: Download) {
 async function receiveFrom(
   url: string,
   from: number,
-  { model, part, request, signal, onProgress }: Download,
+  { model, part, request, signal: cancel, onProgress }: Download,
 ) {
-  const response = await request(url, { signal, headers: { range: `bytes=${from}-` } });
-  if (!response.ok || !response.body) throw new DownloadError("download_failed");
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(2 * 60 * 60 * 1000)]);
+  const response = await request(url, {
+    signal, credentials: "omit", headers: { range: `bytes=${from}-` },
+  });
+  if (![200, 206].includes(response.status) || !response.body) {
+    await response.body?.cancel();
+    throw new DownloadError("download_failed");
+  }
   let received = response.status === 206 ? from : 0;
+  if (Number(response.headers.get("content-length")) > model.bytes - received) {
+    await response.body.cancel();
+    throw new DownloadError("damaged_file");
+  }
   const count = new Transform({
     transform(bytes: Buffer, _encoding, done) {
       received += bytes.length;

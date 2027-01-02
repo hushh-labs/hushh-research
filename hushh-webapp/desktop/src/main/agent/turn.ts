@@ -14,6 +14,8 @@ import type { StoredMessage } from "./records";
 import { runTool, toolList, TOOLS } from "./tools";
 import { readChoice } from "./web-search";
 
+export type ChatEngine = Pick<LocalInferenceEngine, "listModels" | "streamChat">;
+
 type ModelMessage = Record<string, unknown>;
 
 /** The same limit the cloud agent gives a local model, in text_runtime.py. */
@@ -40,7 +42,7 @@ export class TurnError extends Error {
 interface Turn {
   /** The way to the internet, for web_search only. */
   request: typeof fetch;
-  engine: LocalInferenceEngine;
+  engine: ChatEngine;
   vault: OpenVault;
   /** Everything before this turn, oldest first. */
   history: StoredMessage[];
@@ -177,7 +179,7 @@ async function opening(vault: OpenVault, files: LocalFile[]) {
 }
 
 /** A model on the processor needs many seconds for this part, and keeps it afterwards. */
-export async function warmUp(engine: LocalInferenceEngine, vault: OpenVault, files: LocalFile[], signal: AbortSignal) {
+export async function warmUp(engine: ChatEngine, vault: OpenVault, files: LocalFile[], signal: AbortSignal) {
   const { start, tools } = await opening(vault, files);
   const messages = [...start, { role: "user", content: "Hi" }];
   const request = { messages, tools, maxTokens: 1, signal };
@@ -189,7 +191,7 @@ export async function warmUp(engine: LocalInferenceEngine, vault: OpenVault, fil
  * starts like the chat did, so the model has most of it read already.
  */
 export async function reviewChat(
-  engine: LocalInferenceEngine,
+  engine: ChatEngine,
   vault: OpenVault,
   history: StoredMessage[],
   signal: AbortSignal,
@@ -216,7 +218,7 @@ interface ModelInUse {
   vision: boolean;
 }
 
-async function modelInUse(engine: LocalInferenceEngine): Promise<ModelInUse> {
+async function modelInUse(engine: ChatEngine): Promise<ModelInUse> {
   const models = await engine.listModels();
   const model = models.find(({ state }) => state === "loaded") ?? models[0];
   return { contextTokens: model?.contextTokens ?? CONTEXT_TOKENS, vision: model?.vision ?? false };

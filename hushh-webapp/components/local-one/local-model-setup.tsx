@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { Button } from "@hushh/morphy/ui/morphy";
+import { Input } from "@/components/ui/input";
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { ModelScreen } from "@/components/one-ui/screens/desktop/LocalStart";
 import type { LocalModel, LocalModelError, LocalModelsStatus } from "@/lib/desktop/models";
@@ -62,16 +64,27 @@ function nothingFits({ computer, models }: LocalModelsStatus) {
 export function LocalModelSetup({
   status,
   onDone,
+  onServer,
 }: {
   status: LocalModelsStatus | "missing";
   /** Goes back to One. Only there once a model is ready. */
   onDone?: () => void;
+  onServer?: () => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  useEffect(() => void window.__HUSHH_DESKTOP__?.models?.renew(), []);
   return (
     <FullscreenFlowShell width="expanded" style={{ maxWidth: "none" }} data-testid="local-model-setup">
       <div className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]">
-        <ModelScreen onBack={onDone} {...screen()} />
+        <ModelScreen
+          onBack={onDone}
+          server={status !== "missing" && onServer && {
+            label: status.server ? "Manage my server" : "Use my own server",
+            onClick: onServer,
+          }}
+          {...screen()}
+        />
       </div>
     </FullscreenFlowShell>
   );
@@ -83,6 +96,14 @@ export function LocalModelSetup({
         title: "Models aren’t available",
         text: "One couldn’t open its models. Quit One, open it again, and try once more.",
         models: [],
+      };
+    }
+    if (status.stale && !status.models.length) {
+      return {
+        title: "The model list is out of date",
+        text: "Connect to the internet and try again. If that doesn’t help, update One. You can still use your own server on this computer.",
+        models: [],
+        main: { label: "Try again", onClick: () => void bridge.renew() },
       };
     }
     const models = status.models.filter(runsHere);
@@ -131,10 +152,13 @@ export function LocalModelSetup({
       return {
         ...shared,
         title: "Choose a model",
-        text: "Your chats stay the same when you change the model.",
+        text: status.stale
+          ? "Your saved models still work. To download more, connect to the internet or update One."
+          : "Your chats stay the same when you change the model.",
+        error: refused ? "Finish or stop the current reply before changing models." : undefined,
         main: {
           label: using ? "Keep using this model" : "Use this model",
-          onClick: () => void bridge.select(chosen.id).then(onDone),
+          onClick: () => void bridge.select(chosen.id).then(onDone, () => setRefused(true)),
         },
         other: using
           ? undefined
@@ -152,4 +176,64 @@ export function LocalModelSetup({
       },
     };
   }
+}
+
+/** Opened behind the vault gate. Only the native confirmation can start sharing. */
+export function LocalServerSetup({
+  current,
+  onBack,
+  onDone,
+}: {
+  current?: LocalModelsStatus["server"];
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  const [port, setPort] = useState(current?.port.toString() ?? "");
+  const [id, setId] = useState(current?.id ?? "");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function choose(disconnect: boolean) {
+    setPending(true);
+    setError("");
+    try {
+      const models = window.__HUSHH_DESKTOP__!.models!;
+      const changed = disconnect
+        ? await models.useServer(null, null)
+        : await models.useServer(Number(port), id.trim());
+      if (changed) onDone();
+    } catch (error) {
+      setError(String(error).includes("AGENT_BUSY")
+        ? "Finish or stop the current reply before changing servers."
+        : "One couldn’t change servers. Unlock your vault and try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 px-6 py-10 text-foreground">
+      <h1 className="text-2xl font-semibold">Your model server</h1>
+      <p>Start a server on this computer that supports OpenAI chat completions. One connects only to 127.0.0.1 until you lock your vault.</p>
+      <form className="grid gap-4" onSubmit={(event) => {
+        event.preventDefault();
+        void choose(false);
+      }}>
+        <label>Port
+          <Input required type="number" min={1024} max={65535} value={port} onChange={(e) => setPort(e.target.value)} />
+        </label>
+        <label>Model name
+          <Input required maxLength={120} pattern="[A-Za-z0-9][A-Za-z0-9._:\/\-]*" value={id} onChange={(e) => setId(e.target.value)} />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <Button type="submit" disabled={pending}>Use this server</Button>
+        {current && (
+          <Button type="button" variant="muted" disabled={pending} onClick={() => void choose(true)}>
+            Disconnect
+          </Button>
+        )}
+        <Button type="button" variant="link" onClick={onBack}>Back to models</Button>
+      </form>
+    </main>
+  );
 }

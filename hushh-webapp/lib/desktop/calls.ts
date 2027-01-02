@@ -24,10 +24,12 @@ export interface DesktopCalls {
   "account:expect-return": DesktopAccountBridge["expectReturn"];
   "keyring:status"(): DesktopKeyringStatus;
   "models:status": LocalModelsBridge["getStatus"];
+  "models:renew": LocalModelsBridge["renew"];
   "models:download": LocalModelsBridge["download"];
   "models:download-vision": LocalModelsBridge["downloadVision"];
   "models:cancel-download": LocalModelsBridge["cancelDownload"];
   "models:remove": LocalModelsBridge["remove"];
+  "models:use-server": LocalModelsBridge["useServer"];
   "models:select": LocalModelsBridge["select"];
   "vault:status": LocalVaultBridge["status"];
   "vault:create": LocalVaultBridge["create"];
