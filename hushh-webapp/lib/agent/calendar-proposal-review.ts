@@ -1,3 +1,5 @@
+import { serverNow } from "./server-clock";
+
 export type CalendarWeeklyReview = { count: number; lastDate: string; conflictCoverage: "all_occurrences" };
 export type CalendarReminderReview = { useDefault: false; overrides: { method: "popup" | "email"; minutes: number }[] };
 
@@ -48,7 +50,7 @@ export function calendarProposalReviewError(payload: Record<string, unknown>): s
   const start = Date.parse(payload.startAt), end = Date.parse(payload.endAt);
   if (!boundary(payload.startAt) || !boundary(payload.endAt) || !Number.isFinite(start) ||
       !Number.isFinite(end) || start >= end || !Number.isFinite(Date.parse(payload.expiresAt))) return incomplete;
-  if (Date.parse(payload.expiresAt) <= Date.now()) return "This Calendar review expired. Ask One to check the meeting again.";
+  if (Date.parse(payload.expiresAt) <= serverNow()) return "This Calendar review expired. Ask One to check the meeting again.";
   return null;
 }
 
