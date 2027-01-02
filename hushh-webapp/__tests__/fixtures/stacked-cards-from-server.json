@@ -148,7 +148,7 @@
     ]
   },
   "movedEmail": {
-    "live": "data: {\"id\":\"event-call-priya\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-priya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"priya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email priya@example.test\",\"to\":\"priya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Invoice\",\"body\":\"The invoice is ready.\",\"another_email\":false,\"card_ref\":\"card_00000000000000000000000000000003\"},\"gmail_send\":\"ready\"}}}]}}\n\n",
+    "live": "data: {\"id\":\"event-call-priya\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-priya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"priya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email priya@example.test\",\"to\":\"priya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Invoice\",\"body\":\"The invoice is ready.\",\"another_email\":false,\"card_ref\":\"card_00000000000000000000000000000002\"},\"gmail_send\":\"ready\"}}}]}}\n\n",
     "say": "It goes to Priya now.",
     "cards": [
       {
@@ -159,7 +159,7 @@
     ]
   },
   "oneMoreEmail": {
-    "live": "data: {\"id\":\"event-call-maya-2\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya-2\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"And dinner on Sunday?\",\"another_email\":true,\"card_ref\":\"card_00000000000000000000000000000004\"},\"gmail_send\":\"ready\"}}}]}}\n\n",
+    "live": "data: {\"id\":\"event-call-maya-2\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya-2\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"And dinner on Sunday?\",\"another_email\":true,\"card_ref\":\"card_00000000000000000000000000000003\"},\"gmail_send\":\"ready\"}}}]}}\n\n",
     "say": "One more for Maya is open.",
     "cards": [
       {
@@ -170,7 +170,7 @@
     ]
   },
   "twoForMaya": {
-    "live": "data: {\"id\":\"event-call-maya-call-again\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\",\"card_ref\":\"card_00000000000000000000000000000005\"},\"gmail_send\":\"ready\"}}},{\"functionResponse\":{\"id\":\"call-again\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"And dinner on Sunday?\",\"another_email\":true,\"card_ref\":\"card_00000000000000000000000000000006\"},\"gmail_send\":\"ready\"}}}]}}\n\n",
+    "live": "data: {\"id\":\"event-call-maya-call-again\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\",\"card_ref\":\"card_00000000000000000000000000000004\"},\"gmail_send\":\"ready\"}}},{\"functionResponse\":{\"id\":\"call-again\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"And dinner on Sunday?\",\"another_email\":true,\"card_ref\":\"card_00000000000000000000000000000005\"},\"gmail_send\":\"ready\"}}}]}}\n\n",
     "say": "Two for Maya are open.",
     "cards": [
       {
@@ -213,7 +213,7 @@
     ]
   },
   "emailAndMessage": {
-    "live": "data: {\"id\":\"event-call-maya-call-asha\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\",\"card_ref\":\"card_00000000000000000000000000000007\"},\"gmail_send\":\"ready\"}}}]}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-maya-call-asha:fc4e89e7a5af764d\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_0000000000000000000d\",\"clientMessageId\":\"00000000-0000-4000-8000-00000000000e\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\n",
+    "live": "data: {\"id\":\"event-call-maya-call-asha\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\",\"card_ref\":\"card_00000000000000000000000000000006\"},\"gmail_send\":\"ready\"}}}]}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-maya-call-asha:fc4e89e7a5af764d\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_0000000000000000000d\",\"clientMessageId\":\"00000000-0000-4000-8000-00000000000e\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\n",
     "say": "The email and the message are ready to review.",
     "cards": [
       {

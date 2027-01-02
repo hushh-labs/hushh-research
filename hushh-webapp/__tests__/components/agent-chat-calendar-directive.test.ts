@@ -563,6 +563,8 @@ describe("getGmailEmailDraftPayload", () => {
         body: "FYI\n\nOriginal invoice",
       },
       gmailSend: null,
+      // Always an email of its own, so it never takes on an open one's Bcc or file.
+      another: true,
     });
   });
 });
