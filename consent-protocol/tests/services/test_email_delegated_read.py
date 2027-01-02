@@ -1612,7 +1612,7 @@ def test_planner_is_manifest_owned_hands_receipts_to_one_and_briefs_every_catego
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("asked", "since"), [("", "1789776000"), ("after:2026/09/25", "1790294400")]
+    ("asked", "since"), [("", "1789862400"), ("after:2026/09/25", "1790294400")]
 )
 async def test_a_brief_with_nothing_saved_reads_the_window_live(asked, since):
     reader = _analysis_reader()
@@ -1679,7 +1679,8 @@ async def test_saved_findings_never_answer_a_narrower_question(plan, saved):
         ("work@example.com", None, ("", "")),
         ("work@example.com", None, ("",)),
         ("", "", ("", "")),
-        ("work@example.com", "", ("work@example.com",)),
+        ("work@example.com", "work@example.com", ("work@example.com",)),
+        ("work@example.com", None, ()),
     ],
 )
 async def test_a_mailbox_that_is_not_connected_is_asked_about(
@@ -1710,17 +1711,23 @@ async def test_a_mailbox_that_is_not_connected_is_asked_about(
         timezone="UTC",
         gene_runner=gene,
         reader_factory=lambda **kwargs: opened.append(kwargs.get("mailbox", "")) or reader,
+        personal_assessor=AsyncMock(return_value=SimpleNamespace(is_information_request=False)),
         clock=lambda: _NOW,
         receipt_reads=receipt_reads,
     )
-    if read is None:
+    if not connected:
+        assert result["structured"]["status"] == "connect_required"
+        assert not asked and not opened and not reader.calls
+    elif read is None:
         assert result["structured"]["status"] == "input_required"
         known = ", ".join(filter(None, connected))
         assert (known or "all your connected mail") in result["response"]
         assert ("I don't know the address" in result["response"]) is ("" in connected)
         assert not asked and not opened and not reader.calls
     else:
-        assert set(asked) <= {read} and opened == [read]
+        saved = receipt_reads and operation in {"list_needs_reply", "mail_brief"}
+        assert asked == ([account.strip()] if saved else [])
+        assert opened == [read]
 
 
 @pytest.mark.asyncio

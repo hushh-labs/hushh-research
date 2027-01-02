@@ -145,13 +145,37 @@ async def test_a_named_mailbox_is_read_alone_when_another_has_no_address_yet(ope
     assert {box for box, _, _ in port.log} == {HOME}
 
 
-def _listed(ids=("w8", "h6"), held=("default", HOME)):
+@pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize("operation", ["mail_brief", "list_needs_reply"])
+async def test_a_saved_miss_never_widens_a_named_live_read(operation, replaced):
+    """An account added after planning cannot receive a read for the original mailbox."""
+    port = _port()
+    port._addresses = {"default": "sam.work@example.test"}
+    port.mail = []  # This checks which mailbox is opened, without interpreting any content.
+    asked = []
+
+    async def miss(**kwargs):
+        asked.append(kwargs["address"])
+        if replaced:
+            port._addresses.clear()
+        port._addresses[HOME] = "sam.home@example.test"
+
+    port.saved_mailboxes = miss
+    gene, _ = _gene({"operation": operation, "account": "Sam.Work@example.test"})
+    result = await ask(port, "anything for work?", gene, port.reader)
+    assert asked == ["Sam.Work@example.test"]
+    assert {box for box, _, _ in port.log} == (set() if replaced else {"default"})
+    assert result["structured"]["status"] == ("connection_changed" if replaced else "ok")
+
+
+def _listed(ids=("w8", "h6"), held=("default", HOME), search=None):
     return make_mail_read_offer(
         {
             "message_ids": list(ids),
             "account": "sub-default",
             "mailbox": "inbox",
             "ordinal_accounts": list(held),
+            "search": search,
             "pod_credential_id": "main-credential",
         },
         owner_id="eval-owner",
@@ -174,6 +198,24 @@ async def _open_from_list(port, gene, **listed):
         gene_runner=gene,
         reader_factory=port.reader,
     )
+
+
+@pytest.mark.parametrize(
+    ("named", "allowed"),
+    [("", True), ("Sam.Work@example.test", True), ("sam.home@example.test", False)],
+)
+async def test_show_more_cannot_move_a_search_to_another_mailbox(named, allowed):
+    port = _port()
+    gene, _ = _gene({"operation": "next_results", "account": named})
+    result = await _open_from_list(
+        port,
+        gene,
+        ids=("w8",),
+        held=("default",),
+        search={"queries": ["from:Dana"], "account": "sam.work@example.test", "shown": ["w8"]},
+    )
+    assert [box for box, _, _ in port.log] == (["default"] if allowed else [])
+    assert result["structured"]["status"] == ("ok" if allowed else "input_required")
 
 
 @pytest.mark.parametrize(
@@ -482,3 +524,93 @@ async def test_a_calendar_invite_is_never_started_from_another_mailboxes_email(m
     read.assert_not_awaited()
     await tools._selected_mail_sender(context, 1, None)
     read.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("index", "wrong_folder"), [(1, False), (2, False), (2, True)])
+async def test_reading_a_brief_ordinal_rechecks_its_exact_login_before_opening(
+    monkeypatch, tmp_path, index, wrong_folder
+):
+    """An ordinal in an authorized brief belongs to the login that produced that row."""
+    from hushh_mcp.services.email_delegated_read import run_delegated_mail_read
+
+    slots = {
+        "gmail": h.credential("gmail", h.SCOPES["gmail"], credential_id="work"),
+        f"gmail:{HOME}": h.credential(
+            "gmail", h.SCOPES["gmail"], credential_id="home", account_id=HOME, subject="home"
+        ),
+    }
+    _, _, google = h.install(monkeypatch, tmp_path, connectors=slots)
+    h.route_inbox(google)
+    try:
+        gmail = PodLocalEmailReadPort(h.OWNER_UID, owner_session=True)
+        places = AsyncMock(wraps=gmail.mail_places)
+        monkeypatch.setattr(gmail, "mail_places", places)
+        offer = make_mail_read_offer(
+            {
+                "message_ids": ["m1", "m2"],
+                "thread_ids": ["t-m1", "t-m2"],
+                "ordinal_accounts": ["default", HOME],
+                "ordinal_connections": ["work", "home"],
+                "brief_states": ["needs_owner", "can_wait"],
+                "brief_start": "2026-12-20",
+                "account": h.SUBJECT,
+                "mailbox": "inbox",
+            },
+            owner_id=h.OWNER_UID,
+            conversation_id="chat",
+        )
+
+        synthetic_token = "synthetic"
+
+        async def open_row(mailbox="inbox"):
+            gene, prompts = _gene(
+                {
+                    "operation": "read_offered",
+                    "target_origin": "offered",
+                    "ordinal": index,
+                    "mailbox": mailbox,
+                },
+                {"answer": "Opened the message.", "source_refs": ["mail:1"]},
+            )
+            google.requests.clear()
+            result = await run_delegated_mail_read(
+                gmail=gmail,
+                user_id=h.OWNER_UID,
+                conversation_id="chat",
+                consent_token=synthetic_token,
+                message="read that one",
+                require_access=AsyncMock(),
+                receipt_reads=True,
+                read_offer=offer,
+                reader_factory=gmail.all_mail_reader,
+                gene_runner=gene,
+            )
+            return result["structured"]["status"], len(prompts)
+
+        assert await open_row() == ("ok", 2)
+        assert any(request.url.path.endswith(f"/messages/m{index}") for request in google.requests)
+        expected_slot = "default" if index == 1 else HOME
+        assert places.await_args.kwargs["emails"] == [(expected_slot, f"m{index}")]
+        if wrong_folder:
+            assert await open_row("sent") == ("input_required", 1)
+            assert not google.requests
+            return
+        # A late attachment lookup from another login must not reach the answer model.
+        places.return_value = [{"connection": "wrong", "files": [{"name": "private"}]}]
+        assert await open_row() == ("connection_changed", 1)
+        places.return_value = [None]
+        key = "gmail" if index == 1 else f"gmail:{HOME}"
+        from dataclasses import replace
+
+        store.set_active_connector_credentials(
+            {**slots, key: replace(slots[key], granted_scopes=("openid",))}
+        )
+        assert await open_row() == ("connection_changed", 1)
+        assert not google.requests
+        store.set_active_connector_credentials(
+            {**slots, key: replace(slots[key], credential_id="new")}
+        )
+        assert await open_row() == ("connection_changed", 1)
+        assert not google.requests
+    finally:
+        h.uninstall()
