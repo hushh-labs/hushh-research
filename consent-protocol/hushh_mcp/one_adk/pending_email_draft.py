@@ -287,8 +287,9 @@ def pending_email_draft_instruction(state_getter: Any) -> str:
     """Turn guidance for revising the draft on screen, or "" when none is pending."""
     raw = state_getter(STATE_PENDING_EMAIL_DRAFT) if callable(state_getter) else None
     draft = resolve_request_secret(raw)
+    tap_only = callable(state_getter) and state_getter("temp:one_execution_surface") == "typed_chat"
     if not isinstance(draft, str) or not draft.strip():
-        return _prepared_proposals_instruction(state_getter)
+        return "" if tap_only else _prepared_proposals_instruction(state_getter)
     head = draft.partition("\nBody:\n")[0]
     several = (
         " Other drafts are open too, each on its own card. Work out from their message which one "
@@ -341,6 +342,12 @@ def pending_email_draft_instruction(state_getter: Any) -> str:
             else:
                 clean_draft = f"{clean_draft}\nProposal ID: {matched_pid}"
             has_proposal_id = True
+    if tap_only:
+        # A chat reply cannot substitute for a tap, even on an unchanged draft.
+        clean_draft = re.sub(
+            r"(?m)^Proposal ID: gmod_[A-Za-z0-9_-]{16,64}\n?", "", clean_draft
+        ).strip()
+        has_proposal_id = False
     send_prepared_guidance = (
         " If the owner explicitly confirms sending on a clean follow-up turn with no field edits "
         "and no external email content read in this turn (for example 'Send', 'Send it', or "

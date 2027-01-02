@@ -2129,7 +2129,7 @@ _OPAQUE_MAIL_REV_CHARS = frozenset(
 )
 
 
-def _mail_revision_value(raw: Any) -> str | int | None:
+def mail_revision_value(raw: Any, *, prefix: str) -> str | int | None:
     if isinstance(raw, bool):
         return None
     if isinstance(raw, int) and raw >= 0:
@@ -2137,7 +2137,7 @@ def _mail_revision_value(raw: Any) -> str | int | None:
     if isinstance(raw, str):
         cleaned = raw.strip()
         if (
-            (cleaned.startswith("off_") or cleaned.startswith("drf_"))
+            cleaned.startswith(prefix)
             and 12 <= len(cleaned) <= 68
             and all(ch in _OPAQUE_MAIL_REV_CHARS for ch in cleaned)
         ):
@@ -2156,12 +2156,14 @@ def _attach_mail_draft_interop(
         or payload.get("allow_send") is False
         or draft_src.get("draft_only") is True
         or draft_src.get("allow_send") is False
+        or draft_src.get("primary_action") == "save_draft"
     )
-    if is_restricted:
+    if is_restricted or out.get("primary_action") == "save_draft":
         out["draft_only"] = True
         out["allow_send"] = False
         out["primary_action"] = "save_draft"
-        out.pop("gmail_send", None)
+        if is_restricted:
+            out.pop("gmail_send", None)
         out.pop("scheduled_send_at", None)
         out.pop("scheduled_send_display", None)
         if not is_reply and isinstance(out.get("draft"), dict):
@@ -2171,22 +2173,18 @@ def _attach_mail_draft_interop(
             out["affordances"] = {
                 "allow_send": False,
                 "allow_save_draft": bool(raw_aff.get("allow_save_draft", True)),
-                "rendered_actions": (
-                    [str(a) for a in raw_aff["rendered_actions"][:4] if isinstance(a, str)]
-                    if isinstance(raw_aff.get("rendered_actions"), list)
-                    else ["save_draft"]
-                ),
+                "rendered_actions": ["save_draft"] if raw_aff.get("allow_save_draft", True) else [],
             }
     raw_offer_rev = payload.get("offer_revision")
     if raw_offer_rev is None:
         raw_offer_rev = draft_src.get("offer_revision")
-    offer_rev = _mail_revision_value(raw_offer_rev)
+    offer_rev = mail_revision_value(raw_offer_rev, prefix="off_")
     if offer_rev is not None:
         out["offer_revision"] = offer_rev
     raw_draft_rev = payload.get("draft_revision")
     if raw_draft_rev is None:
         raw_draft_rev = draft_src.get("draft_revision")
-    draft_rev = _mail_revision_value(raw_draft_rev)
+    draft_rev = mail_revision_value(raw_draft_rev, prefix="drf_")
     if draft_rev is not None:
         out["draft_revision"] = draft_rev
 
@@ -2205,7 +2203,16 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         if not _MAIL_PROPOSAL_ID_RE.fullmatch(card):
             return None
         return {"status": payload["status"], "proposal_id": card}
-    if payload is None or payload.get("status") != "draft_opened":
+    if (
+        payload is None
+        or payload.get("status") != "draft_opened"
+        or payload.get("pending_confirmation")
+        or payload.get("depends_on")
+        or (
+            isinstance(payload.get("draft"), dict)
+            and (payload["draft"].get("depends_on") or payload["draft"].get("pending_confirmation"))
+        )
+    ):
         return None
 
     if tool_name == "open_gmail_reply_draft":
