@@ -618,28 +618,28 @@ def test_a_long_subject_and_label_still_make_a_card():
     assert "“Invoice”" in mailbox_tools._summary("archive", "", short)[0]
 
 
-@pytest.mark.asyncio
-async def test_a_forward_never_takes_the_place_of_another_email(monkeypatch):
-    """Review of PR 12587: a forward could land on an open email and keep its Bcc and its file."""
+def _forwarding(monkeypatch) -> Any:
+    """Two emails to forward, and the cards the app reports beside the next message."""
     from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
     from hushh_mcp.one_adk.pending_email_draft import (
         STATE_PENDING_EMAIL_DRAFT,
         admit_pending_email_draft,
     )
 
-    transport = httpx.MockTransport(
-        lambda request: _json_response(
-            _msg_payload("m_fwd", "t_fwd", sender="Vendor <v@vendor.com>", subject="Invoice")
-        )
-    )
+    def answer(request: httpx.Request) -> httpx.Response:
+        other = "m_else" in request.url.path
+        ids = ("m_else", "t_else") if other else ("m_fwd", "t_fwd")
+        subject = "Contract" if other else "Invoice"
+        return _json_response(_msg_payload(*ids, sender="Vendor <v@vendor.com>", subject=subject))
+
     monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: _FakeGmailService())
     monkeypatch.setattr(
         chat_tools,
         "GmailMetadataReader",
-        lambda **kwargs: GmailMetadataReader(transport=transport, **kwargs),
+        lambda **kwargs: GmailMetadataReader(transport=httpx.MockTransport(answer), **kwargs),
     )
     offer = make_mail_read_offer(
-        {"account": "sub-owner-1", "mailbox": "inbox", "message_ids": ["m_fwd"]},
+        {"account": "sub-owner-1", "mailbox": "inbox", "message_ids": ["m_fwd", "m_else"]},
         owner_id=OWNER,
         conversation_id="conv-fwd",
     )
@@ -652,9 +652,9 @@ async def test_a_forward_never_takes_the_place_of_another_email(monkeypatch):
             {"pendingEmailDraft": {**first, **({"others": others} if others else {})}}
         )
 
-    async def forward(**changes: Any) -> dict[str, Any]:
+    async def forward(ordinal: int = 1, to: str = "ca@example.com", **changes: Any) -> Any:
         opened = await chat_tools.open_gmail_forward_draft(
-            ordinal=1, to="ca@example.com", tool_context=ctx, **changes
+            ordinal=ordinal, to=to, tool_context=ctx, **changes
         )
         assert opened["status"] == "draft_opened", opened
         # What the app gets says the same.
@@ -663,6 +663,15 @@ async def test_a_forward_never_takes_the_place_of_another_email(monkeypatch):
             k: opened["draft"][k] for k in ("card_ref", "another_email")
         }
         return opened
+
+    return SimpleNamespace(ctx=ctx, show=show, forward=forward)
+
+
+@pytest.mark.asyncio
+async def test_a_forward_never_takes_the_place_of_another_email(monkeypatch):
+    """Review of PR 12587: a forward could land on an open email and keep its Bcc and its file."""
+    chat = _forwarding(monkeypatch)
+    show, forward = chat.show, chat.forward
 
     # Same person, same subject, and something only that email should carry.
     mine = f"card_{'a' * 32}"
@@ -690,6 +699,65 @@ async def test_a_forward_never_takes_the_place_of_another_email(monkeypatch):
     # Said out loud, so the card that had only Save gets Send back.
     assert lifted["primary_action"] == "send" and lifted["allow_send"] is True
     assert lifted["draft"]["card_ref"] == ref
+
+
+_RENAMED = {"to": "ca@example.com", "subject": "My own words", "body": "Fwd", "bcc": "me@x.com"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_has_ids", [True, False])
+@pytest.mark.parametrize(
+    ("edited", "record"),
+    [({}, "kept"), ({}, "gone"), ({"to": "someone@example.com"}, "kept")],
+    ids=["renamed", "renamed, no record", "to somebody else"],
+)
+async def test_a_forward_kept_unsent_stays_so_after_its_card_is_edited(
+    monkeypatch, app_has_ids, edited, record
+):
+    """Review of PR 12587: a renamed forward got Send back when its note was changed."""
+    from hushh_mcp.one_adk import pending_email_draft as drafts
+
+    chat = _forwarding(monkeypatch)
+    ref = (await chat.forward(primary_action="save_draft"))["draft"]["card_ref"]
+    card = {**_RENAMED, **edited, **({"cardRef": ref} if app_has_ids else {})}
+    chat.show(card)
+    if record == "gone":
+        if app_has_ids:
+            # Work on the only card of another window drops the records of every other card.
+            chat.ctx.state[drafts.STATE_PERSONAL_DRAFTS] = []
+        for n in range(0 if app_has_ids else drafts._RECORDS_LIMIT + 1):
+            drafts.place_draft(
+                chat.ctx.state,
+                asked="save_draft",
+                turn=f"turn-{n}",
+                to=f"p{n}@example.com",
+                subject=f"Number {n}",
+                whole=True,
+                another=True,
+            )
+        known = drafts.personal_drafts(chat.ctx.state.get)
+        assert not any(item.get("source") for item in known)
+
+    chat.ctx.invocation_id = "now"
+    again = await chat.forward(note="Please pay.")
+    assert again["allow_send"] is False and again["primary_action"] == "save_draft"
+    assert not again.get("proposal_id")
+    if edited or not app_has_ids or record == "gone":
+        # Which card it was is not certain, so nothing of that card comes along.
+        assert again["draft"]["another_email"] is True and not again["draft"]["bcc"]
+    chat.show(card)
+    assert (await chat.forward(primary_action="send"))["allow_send"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_has_ids", [True, False])
+async def test_a_forward_kept_unsent_holds_back_no_other(monkeypatch, app_has_ids):
+    chat = _forwarding(monkeypatch)
+    ref = (await chat.forward(primary_action="save_draft"))["draft"]["card_ref"]
+    card = {**_RENAMED, **({"cardRef": ref} if app_has_ids else {})}
+    for other in ({"ordinal": 2}, {"to": "friend@example.com"}):
+        chat.show(card)
+        assert (await chat.forward(**other))["allow_send"] is True, other
 
 
 @pytest.mark.asyncio

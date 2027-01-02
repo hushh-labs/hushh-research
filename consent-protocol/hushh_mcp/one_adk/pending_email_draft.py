@@ -430,6 +430,23 @@ def saves_an_unsent_draft(
     )
 
 
+def _may_be_forward(draft: OpenDraft, origin: str, people: frozenset[str]) -> bool:
+    """Whether an open card may be an earlier version of this forward, going by what is on record.
+
+    The owner may have renamed it or changed who it is to, and its record may be gone.
+    """
+    if any(
+        item.get("source") == origin
+        and (draft.people & people or people.intersection(item.get("people") or ()))
+        for item in draft.records
+    ):
+        return True
+    return bool(draft.people & people) and (
+        any(item.get("forgotten") is True for item in draft.records)
+        or bool(draft.ref and all(item.get("ref") != draft.ref for item in draft.records))
+    )
+
+
 class PlacedDraft(NamedTuple):
     """Which card a draft goes on. ``ref`` is "" only when the screen cannot be read."""
 
@@ -486,6 +503,10 @@ def place_draft(
                 and (draft.ref or draft in same)
             ),
             None,
+        )
+        # It opens on a card of its own, so nothing else of the other one comes along.
+        held |= target is None and any(
+            draft.unsent and _may_be_forward(draft, origin, people) for draft in drafts
         )
     elif not another and drafts:
         if whole and turn and any(item.get("turn") == turn for item in known):
