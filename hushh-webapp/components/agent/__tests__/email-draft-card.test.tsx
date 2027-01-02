@@ -519,6 +519,36 @@ describe("EmailDraftCard", () => {
     expect(onDraftingChange).not.toHaveBeenCalledWith(true);
   });
 
+  it("offers no Send when the owner said not to send", () => {
+    render(<EmailDraftCard initialInstruction="Draft a reply. Don't send it."
+      initialDraft={{ to: "ravi@example.com", cc: "", bcc: "", subject: "Re: Launch", body: "Thanks.", sourceMailRef: "rs1." + "a".repeat(40) }}
+      sourceBoundReply={{ send: vi.fn(), reportsSendStart: true }} primaryAction="save_draft"
+      getAuth={vi.fn()} onRequireVault={vi.fn()} onDismiss={vi.fn()} onSent={vi.fn()} />);
+    expect(screen.queryByTestId("one-email-draft-send")).toBeNull();
+    expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+    expect(screen.getByText("This draft stays in the original thread. Nothing will be sent.")).toBeVisible();
+  });
+
+  it.each([
+    ["with a Drive file", { driveFileId: "drive-file-1" }],
+    ["without one", {}],
+  ])("has no way to send a draft to keep unsent, %s", (_name, file) => {
+    const onEnableGmailSend = vi.fn();
+    render(<EmailDraftCard initialInstruction="Draft it. Don't send it."
+      initialDraft={{ to: "pat@example.com", cc: "", bcc: "", subject: "Brief", body: "Hello", ...file }}
+      primaryAction="save_draft" initialScheduledSendAt="2099-01-01T09:00:00Z" gmailSend="connect_required"
+      onEnableGmailSend={onEnableGmailSend}
+      getAuth={getAuth} onRequireVault={vi.fn()} onDismiss={vi.fn()} onSent={vi.fn()} />);
+    expect(screen.queryByTestId("one-email-draft-send")).toBeNull();
+    expect(screen.queryByTestId("one-email-draft-schedule-toggle")).toBeNull();
+    expect(screen.queryByRole("button", { name: /send|schedule|review attachment/i })).toBeNull();
+    const save = screen.queryByTestId("one-email-draft-save-gmail");
+    if ("driveFileId" in file) {
+      expect(save).toBeNull();
+      expect(screen.getByText(/ask One to remove the file first/)).toBeVisible();
+    } else expect(save).toBeEnabled();
+  });
+
   it("keeps Save usable when the draft was refused before Gmail was asked", async () => {
     vi.mocked(EmailDeliveryService.saveGmailDraft).mockRejectedValueOnce(
       new EmailDeliveryError("The prepared message differs.", 409, "PRIVATE_EMAIL_REVIEW_REQUIRED"),
@@ -1649,7 +1679,33 @@ describe("EmailDraftCard", () => {
       expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
     });
 
-    it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", () => {
+    it("reads which card an email goes on, and opens a forward beside the others without one", async () => {
+      const { getGmailEmailDraftPayload } = await import(
+        "@/components/agent/workspace/agent-message-transforms"
+      );
+      const read = (toolName: string, draft: Record<string, unknown>, slots = {}) => {
+        const { another, cardRef } = getGmailEmailDraftPayload({
+          callId: "call-card", actionId: "gmail.draft", slots: { request: "Write it", ...slots },
+          raw: { toolName, result: { status: "draft_opened", draft: {
+            instruction: "Write it", to: "pat@example.com", subject: "Hi", body: "Hello", ...draft } } },
+        })!;
+        return { another, cardRef };
+      };
+      const ref = `card_${"a".repeat(32)}`;
+      expect(read("open_gmail_email_draft", { card_ref: ref })).toEqual({ another: undefined, cardRef: ref });
+      expect(read("open_gmail_email_draft", { card_ref: "card_1" }).cardRef).toBeUndefined();
+      // An agent from before card ids.
+      expect(read("open_gmail_email_draft", {})).toEqual({ another: undefined, cardRef: undefined });
+      expect(read("open_gmail_forward_draft", {})).toEqual({ another: true, cardRef: undefined });
+      expect(read("open_gmail_forward_draft", { card_ref: ref }, { another_email: false }))
+        .toEqual({ another: false, cardRef: ref });
+    });
+
+    it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", async () => {
+      const { getGmailEmailDraftPayload } = await import(
+        "@/components/agent/workspace/agent-message-transforms"
+      );
+
       const payload = getGmailEmailDraftPayload({
         callId: "call-draft-only",
         actionId: "gmail.draft",

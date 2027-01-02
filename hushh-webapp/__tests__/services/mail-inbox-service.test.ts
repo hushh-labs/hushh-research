@@ -143,6 +143,25 @@ describe("changing conversations", () => {
     await expect(act()).rejects.toBeInstanceOf(MailChangePermissionError);
   });
 
+  it("says when it takes back a Trash, and never asks an older agent for more than that", async () => {
+    const answer = () => confirmed({ action: "untrash", done: [sid("a")], failed: [] });
+    const sent = () => pod.mock.calls.filter(([path]) => path === "actions/gmail/mailbox").map(([, init]) => JSON.parse(String(init!.body)).undo);
+    pod.mockResolvedValueOnce(prepared("untrash")).mockResolvedValueOnce(answer());
+    await MailInboxService.act(box, "untrash", [sid("a")], signal(), true);
+    expect(sent()).toEqual([true]);
+    for (const action of ["untrash", "trash"] as const) {
+      pod.mockResolvedValueOnce(refused(422, "GMAIL_MAILBOX_INVALID"));
+      await expect(MailInboxService.act(box, action, [sid("a")], signal(), true)).rejects.toBeInstanceOf(MailInboxNotAvailableError);
+    }
+    expect(sent()).toEqual([true, true, true]);
+    // Restore is a change of its own, and the other changes have nothing more to say.
+    pod.mockResolvedValueOnce(prepared("untrash")).mockResolvedValueOnce(answer());
+    await MailInboxService.act(box, "untrash", [sid("a")], signal());
+    pod.mockResolvedValueOnce(prepared("unarchive")).mockResolvedValueOnce(confirmed({ action: "unarchive", done: [sid("a")], failed: [] }));
+    await MailInboxService.act(box, "unarchive", [sid("a")], signal(), true);
+    expect(sent().slice(3)).toEqual([undefined, undefined]);
+  });
+
   it("says an older private agent cannot do this yet", async () => {
     pod.mockResolvedValueOnce(refused(404));
     await expect(act()).rejects.toBeInstanceOf(MailInboxNotAvailableError);

@@ -272,5 +272,7 @@ class SpecialistTurnResult:
     email_page: dict | None = field(default=None, repr=False)
     performance: dict | None = None
     email_selection: dict | None = field(default=None, repr=False)
+    # The brief or its follow-up list, which the app draws itself.
+    saved_brief: bool = False
     # A filtered answer over a previously shown, owner-scoped Mail list.
     filtered_view: bool = False

@@ -53,7 +53,7 @@ export function changeCopy(action: MailInboxAction, count: number): string | nul
 /** A change that did not happen, and where the conversation is now. Never worded as done. */
 export function changeFailureCopy(action: MailInboxAction, why: Exclude<ChangeFailure, "permission">, failed: number): string {
   if (why === "unknown") return "Couldn’t confirm this change. Check Gmail.";
-  if (why === "outdated") return "Your agent needs an update to change mail.";
+  if (why === "outdated") return "Your agent needs an update to do that. Nothing changed.";
   const what = failed > 1 ? `${failed.toLocaleString()} emails` : "this email";
   switch (action) {
     case "archive": return `Couldn’t archive ${what}. Back in the list.`;

@@ -1631,6 +1631,8 @@ async def test_a_brief_with_nothing_saved_reads_the_window_live(asked, since):
     ("plan", "saved"),
     [
         ({"operation": "mail_brief"}, True),
+        # Asked again below an earlier brief, which the planner marks as a follow-up to it.
+        ({"operation": "mail_brief", "target_origin": "offered"}, True),
         ({"operation": "mail_brief", "query": "after:2026/09/25"}, True),
         ({"operation": "mail_brief", "query": "from:dana after:2026/09/25"}, False),
         ({"operation": "mail_brief", "query": "after:2026/09/25 before:2026/09/26"}, False),
@@ -2371,7 +2373,10 @@ async def test_a_search_for_files_tells_the_answer_that_each_email_has_one(
     assert row.get("has_attachment", False) is marked
 
 
-def test_the_planner_is_always_asked_how_many_emails():
-    # An optional field may be left out of the answer, and "my 3 newest" then read one email.
-    assert "limit" in MailReadPlan.model_json_schema()["required"]
+def test_the_planner_always_answers_what_decides_the_reply():
+    # An optional field may be left out of the answer. "my 3 newest" then read one email,
+    # "What can wait?" got the whole brief, and One told a finished brief a second time.
+    assert {"limit", "brief_view", "reading_is_all"} <= set(
+        MailReadPlan.model_json_schema()["required"]
+    )
     assert MailReadPlan.model_validate({"operation": "list_recent"}).limit is None

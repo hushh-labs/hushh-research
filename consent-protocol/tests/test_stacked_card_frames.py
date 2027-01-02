@@ -16,7 +16,12 @@ from google.adk.flows.llm_flows.functions import merge_parallel_function_respons
 from google.genai import types
 
 from hushh_mcp.agents.email import chat_tools
-from hushh_mcp.one_adk import agent_tree, email_draft_tool, messages_circle_tools
+from hushh_mcp.one_adk import (
+    agent_tree,
+    email_draft_tool,
+    messages_circle_tools,
+    pending_email_draft,
+)
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
 from hushh_mcp.services import gmail_reply_source_service as reply_source
 from hushh_mcp.services import mail_overview
@@ -56,6 +61,10 @@ def _prepared_the_same_way_every_time(monkeypatch):
     )
     monkeypatch.setattr(
         tools, "secrets", SimpleNamespace(token_hex=lambda _: f"{next(numbers):020x}")
+    )
+    cards = iter(range(1, 99))
+    monkeypatch.setattr(
+        pending_email_draft, "secrets", SimpleNamespace(token_hex=lambda _: f"{next(cards):032x}")
     )
     monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
     monkeypatch.setattr(chat_tools, "_admitted_owner", AsyncMock(return_value=("owner", "chat")))
@@ -135,12 +144,23 @@ async def _circle_message(call: str, body: str) -> Event:
     return _ran(call, "propose_send_circle_message", result, state)
 
 
-async def _email(call: str, to: str, subject: str, body: str, **said: bool) -> Event:
+def _card(number: int, to: str, subject: str, body: str) -> dict[str, str]:
+    """An open email as the app reports it, with the id the reply that opened it gave it."""
+    return {"to": to, "subject": subject, "body": body, "cardRef": f"card_{number:032x}"}
+
+
+async def _email(
+    call: str, to: str, subject: str, body: str, *, on_screen: tuple[dict, ...] = (), **said: bool
+) -> Event:
+    front = {**on_screen[0], "others": list(on_screen[1:])} if on_screen else None
     context = SimpleNamespace(
         state={
             "hussh:user_id": "owner",
             "temp:hussh:email_draft_envelope": True,
             "temp:one_execution_surface": "typed_chat",
+            pending_email_draft.STATE_PENDING_EMAIL_DRAFT: (
+                pending_email_draft.admit_pending_email_draft({"pendingEmailDraft": front})
+            ),
         }
     )
     before = dict(context.state)
@@ -173,6 +193,8 @@ def _reply(prepared: list[Event], words: str) -> dict:
 
 
 async def _replies() -> dict[str, dict]:
+    maya = _card(1, "maya@example.test", "Lunch", "Friday at one?")
+    sam = _card(2, "sam@example.test", "Invoice", "The invoice is ready.")
     return {
         "twoMessages": _reply(
             [
@@ -206,6 +228,7 @@ async def _replies() -> dict[str, dict]:
                     "priya@example.test",
                     "Invoice",
                     "The invoice is ready.",
+                    on_screen=(sam, maya),
                     another_email=False,
                 )
             ],

@@ -525,6 +525,19 @@ describe("native Cloud chat", () => {
     expect(onToolWaiting).not.toHaveBeenCalled();
   });
 
+  it("shows the card for a Gmail change once, and runs nothing by itself", async () => {
+    const payload = { type: "gmail.execute_mailbox_proposal", proposalId: "gmod_abcdefgh", action: "archive",
+      summary: "Archive 1 email.", expiresAt: "2099-01-01T00:00:00Z", messages: [{ subject: "Sale", sender: "Shop" }] };
+    const card = "event: client_directive\ndata: " + JSON.stringify({ id: "gmail-change", kind: "action", payload }) + "\n\n";
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(stream(start + card + card + "event: done\ndata: {}\n\n"));
+    const handlers = { onNativeOutput: vi.fn(), onSpecialistDirective: vi.fn(), onToolWaiting: vi.fn() };
+    await streamAgentChat({ ...input, handlers });
+    expect(handlers.onSpecialistDirective).toHaveBeenCalledExactlyOnceWith({
+      delegateAgentId: "agent_email", directive: { kind: "action", payload }, message: "Review your mailbox change", stateChanged: false,
+    });
+    expect(handlers.onToolWaiting).not.toHaveBeenCalled();
+  });
+
   it("refuses a native directive before the matching session starts", async () => {
     const directive = 'event: client_directive\ndata: {"id":"dir-1","kind":"action","payload":{"actionId":"preferences.set_theme","theme":"dark"}}\n\n';
     vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(

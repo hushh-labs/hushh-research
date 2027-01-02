@@ -1199,7 +1199,9 @@ async def test_p0_4a_delegated_mail_read_saved_answer_reconciled_and_partial_fal
     assert "[Draft reply]" not in delayed_res["response"]
 
 
-def _make_reply_and_compose_harness(monkeypatch: pytest.MonkeyPatch):
+def _make_reply_and_compose_harness(
+    monkeypatch: pytest.MonkeyPatch, threads: tuple[str, str] = ("thr_1", "thr_2")
+):
     """Shared deterministic harness for reply-draft + open_gmail_email_draft + send_prepared."""
     from hushh_mcp.one_adk import agent_tree
     from hushh_mcp.one_adk.pending_email_draft import (
@@ -1209,7 +1211,7 @@ def _make_reply_and_compose_harness(monkeypatch: pytest.MonkeyPatch):
     from hushh_mcp.services.pod_gmail_mailbox import envelope_sha256
 
     gmail = _FakeGmail()
-    thread_map = {"msg_1": "thr_1", "msg_2": "thr_2"}
+    thread_map = dict(zip(("msg_1", "msg_2"), threads, strict=True))
 
     def respond(request: httpx.Request) -> httpx.Response:
         mid = request.url.path.rsplit("/", 1)[-1]
@@ -1325,7 +1327,7 @@ def _make_reply_and_compose_harness(monkeypatch: pytest.MonkeyPatch):
             "account": "sub-owner-1",
             "mailbox": "inbox",
             "message_ids": ["msg_1", "msg_2"],
-            "thread_ids": ["thr_1", "thr_2"],
+            "thread_ids": list(threads),
         },
         owner_id=OWNER,
         conversation_id="conv-p0-7-scope",
@@ -1356,6 +1358,27 @@ def _make_reply_and_compose_harness(monkeypatch: pytest.MonkeyPatch):
         sent=sent_records,
         show_card=show_card,
     )
+
+
+@pytest.mark.asyncio
+async def test_a_yes_to_one_reply_leaves_another_in_its_conversation_unsent(monkeypatch):
+    """Review of PR 12587: it was lost when the kept reply was changed with its card not shown."""
+    h = _make_reply_and_compose_harness(monkeypatch, threads=("thr_1", "thr_1"))
+
+    async def reply(ordinal: int, **asked: Any) -> bool:
+        opened = await chat_tools.open_gmail_reply_draft(
+            ordinal=ordinal, body="On it.", tool_context=h.ctx, **asked
+        )
+        assert opened["status"] == "draft_opened"
+        return opened["allow_send"]
+
+    assert await reply(1, primary_action="save_draft") is False
+    assert await reply(2, primary_action="send") is True
+    assert await reply(1) is False
+    # The one they asked to send can be changed and still be sent.
+    assert await reply(2) is True
+    assert await reply(1, primary_action="send") is True
+    assert await reply(1) is True
 
 
 @pytest.mark.asyncio

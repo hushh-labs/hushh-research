@@ -669,3 +669,14 @@ async def test_writing_a_new_one_replaces_what_was_kept():
     assert asked and rewritten["body"] != first["body"]
     kept, asked = await _draft(_confirm_thread(), 0, [CONFIRM], keep=True)
     assert asked == [] and kept["body"] == rewritten["body"]
+
+
+def test_an_address_or_a_surname_first_as_the_name_is_still_a_recipient():
+    """Gmail and Outlook write people this way, and a request to one of them must be seen."""
+    from hushh_mcp.services.mail_roles import people
+
+    line = '"owner@example.test" <owner@example.test>, "Doe, Sam" <sam@example.test>'
+    assert [(p.address, p.name) for p in people(line)] == [
+        ("owner@example.test", "owner@example.test"),
+        ("sam@example.test", "Doe, Sam"),
+    ]

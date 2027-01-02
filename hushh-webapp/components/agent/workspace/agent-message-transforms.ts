@@ -355,6 +355,8 @@ export type EmailDeliveryTimelineItem = EmailDeliveryHistoryItem & {
   from?: readonly string[];
   /** Opened from Mail, so a draft that comes back still offers the way back. */
   fromMail?: boolean;
+  /** The id of the card it was sent from, so a draft that comes back is still that card. */
+  cardRef?: string;
 };
 
 export type AgentDebugEvent = {
@@ -644,6 +646,8 @@ export function getGmailEmailDraftPayload(
   cleared?: ClearedEmailDraftField[];
   /** One said whether this is one more email (true) or takes the open one's place (false). */
   another?: boolean;
+  /** The card the server put it on: an open one it rewrites, or a new one. */
+  cardRef?: string;
 } | null {
   if (
     !event ||
@@ -713,6 +717,10 @@ export function getGmailEmailDraftPayload(
     return typeof value === "string" && value.trim().length <= limit ? value.trim() : "";
   };
   const body = draftField("body", 12_000);
+  const cardRef = rawDraftRecord?.card_ref;
+  // A forward is never a new version of some other email, whose Bcc and file it would then carry.
+  const another = typeof event.slots.another_email === "boolean" ? event.slots.another_email
+    : event.raw.toolName === "open_gmail_forward_draft" ? true : undefined;
   const proposalId = draftOnly ? null : mailProposalId(rawDraftRecord?.proposalId);
   const initialDraft = {
     to: draftField("to", 2_048),
@@ -739,7 +747,8 @@ export function getGmailEmailDraftPayload(
         ...(!draftOnly && result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
         ...(result?.cleared ? { cleared: result.cleared } : {}),
-        ...(typeof event.slots.another_email === "boolean" ? { another: event.slots.another_email } : {}),
+        ...(another === undefined ? {} : { another }),
+        ...(typeof cardRef === "string" && /^card_[0-9a-f]{32}$/.test(cardRef) ? { cardRef } : {}),
       }
     : null;
 }

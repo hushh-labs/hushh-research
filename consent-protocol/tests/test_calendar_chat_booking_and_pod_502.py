@@ -121,6 +121,43 @@ def test_native_chat_emits_calendar_execute_proposal_from_state_delta() -> None:
     assert payload["confirmLabel"] == "Add to Calendar"
 
 
+@pytest.mark.parametrize(
+    ("key", "changes", "frames"),
+    [
+        ("gmail_mailbox", {}, 1),
+        ("calendar", {}, 0),
+        ("gmail_mailbox", {"proposalId": ""}, 0),
+        ("gmail_mailbox", {"extra": "x"}, 0),
+    ],
+)
+def test_native_chat_shows_the_gmail_change_card(key, changes, frames) -> None:
+    directive = {
+        "kind": "action",
+        "delegateAgentId": "agent_email",
+        "message": "Archive 2 emails.",
+        "stateChanged": False,
+        "payload": {
+            "type": "gmail.execute_mailbox_proposal",
+            "proposalId": "gmod_abc1234567890xyz",
+            "action": "archive",
+            "label": None,
+            "summary": "Archive 2 emails.",
+            "confirmLabel": "Archive",
+            "expiresAt": "2027-01-01T10:00:00+00:00",
+            "messages": [{"subject": "Sale", "sender": "Shop", "receivedAt": None}],
+            "truncated": False,
+            **changes,
+        },
+    }
+    event = Event(
+        id="evt-mail-1",
+        author="agent_email",
+        invocation_id="inv-1",
+        actions=EventActions(state_delta={f"{STATE_PENDING_DIRECTIVE}:{key}": directive}),
+    )
+    assert len(_parse_directive_frames(_client_directive_frames(event))) == frames
+
+
 def test_native_chat_emits_calendar_invitations_from_state_delta() -> None:
     directive = _invitations_directive()
     event = Event(

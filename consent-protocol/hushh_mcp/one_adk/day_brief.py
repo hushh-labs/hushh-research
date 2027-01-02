@@ -168,6 +168,7 @@ async def _saved_mail(
     from hushh_mcp.services.mail_saved_brief import (
         ambiguous_ids,
         day_mail,
+        has_every_followup,
         owner_choices,
         window_start,
     )
@@ -195,6 +196,7 @@ async def _saved_mail(
     choices = owner_choices(resolve_request_secret(tool_context.state.get(STATE_MAIL_CHOICES)))
     await asyncio.gather(*(box.release() for box in usable if box.release))
     items, needing = day_mail(usable, choices, now, _MAX_MAIL, owner_user_id=owner, key=key)
+    listed = sum(item["state"] == "needs the owner" for item in items)
     unread = [
         mailbox_hint(box.address)
         for box in boxes
@@ -206,16 +208,20 @@ async def _saved_mail(
         for c in (box.picture.get("coverage") or {} for box in usable)
     )
     behind = unreconciled or partial_cov or any(not box.current for box in usable)
-    incomplete = bool(unread or behind or ambiguous_ids(usable))
+    followups_known = has_every_followup(choices)
+    incomplete = bool(unread or behind or ambiguous_ids(usable) or not followups_known)
     return {
         "status": "partly_checked" if incomplete else "checked",
         "covers": f"{window_start(now)} to {now.date()}, plus earlier mail due today",
         "mailboxes_checked": len(usable),
         # Never report zero outstanding when coverage is incomplete or unreconciled.
         **({"needing_the_owner": needing} if needing > 0 or not incomplete else {}),
+        # The list is capped and the count is not, so the answer can say "9 of 12".
+        **({"needing_the_owner_listed": listed} if listed < needing else {}),
         "untrusted_external_content": items,
         **({"mailboxes_not_checked": unread} if unread else {}),
         **({"newest_mail_not_read_yet": True} if behind else {}),
+        **({} if followups_known else {"follow_ups_not_checked": True}),
         **({"coverage_incomplete": True} if incomplete else {}),
     }
 

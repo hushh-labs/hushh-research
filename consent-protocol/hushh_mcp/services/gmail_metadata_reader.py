@@ -19,8 +19,8 @@ import json
 import re
 import ssl
 from collections import Counter
-from collections.abc import Awaitable, Callable, Container, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from email.utils import getaddresses
 from itertools import zip_longest
 from typing import Any, Literal
@@ -379,6 +379,28 @@ class MailboxTargets:
     preview: dict[str, Any]
     label_id: str | None = field(repr=False)
     account: str = field(repr=False)
+    #: The labels each message had when it was reviewed, so a change can be undone exactly.
+    labels: dict[str, list[str]] = field(default_factory=dict, repr=False)
+    threads: dict[str, str] = field(default_factory=dict, repr=False)
+
+    def without(
+        self, threads: Container[str], limit: int, messages: Container[str] = ()
+    ) -> MailboxTargets:
+        """The first ``limit`` of these emails that are not one of ``messages`` or in ``threads``."""
+        rows = self.preview["untrusted_external_content"]
+        kept = [
+            (identity, row)
+            for identity, row in zip(self.message_ids, rows, strict=True)
+            if identity not in messages and self.threads.get(identity) not in threads
+        ]
+        preview = {
+            **self.preview,
+            "untrusted_external_content": [row for _, row in kept[:limit]],
+            "truncated": bool(self.preview.get("truncated")) or len(kept) > limit,
+        }
+        return replace(
+            self, message_ids=tuple(identity for identity, _ in kept[:limit]), preview=preview
+        )
 
 
 class GmailMetadataError(RuntimeError):
@@ -723,6 +745,8 @@ class GmailMetadataReader:
         self._used = False
         self._remaining = _BUDGET
         self._message_ids: list[str] = []
+        self._message_labels: dict[str, list[str]] = {}
+        self._message_threads: dict[str, str] = {}
         self._offered_message_ids: tuple[str, ...] = ()
         #: Nothing held every word asked for, so the emails found only share some of them.
         self.loosely_matched = False
@@ -1326,12 +1350,12 @@ class GmailMetadataReader:
         }
 
     async def conversations_of(
-        self, message_ids: Sequence[str], *, inbox_state: bool = False
+        self, message_ids: Sequence[str], *, with_labels: bool = False
     ) -> dict[str, dict[str, Any]]:
         """The conversation each message belongs to, for a change to the whole conversation.
 
         A message that is gone or unreadable is left out, so the rest can still be changed.
-        ``inbox_state`` also reads which of its messages are in the Inbox now.
+        ``with_labels`` also reads the labels each of its messages has now.
         """
         wanted = list(dict.fromkeys(message_ids))
         if not 1 <= len(wanted) <= CONVERSATION_PAGE_SIZE or any(
@@ -1357,7 +1381,7 @@ class GmailMetadataReader:
                     ):
                         raise GmailMetadataError("invalid_response")
                     found: dict[str, Any] = {"message_id": identity, "thread_id": thread_id}
-                    if inbox_state:
+                    if with_labels:
                         thread = await self._get(
                             client,
                             token,
@@ -1365,13 +1389,11 @@ class GmailMetadataReader:
                             {"format": "minimal", "fields": "id,messages(id,labelIds)"},
                             recheck=False,
                         )
-                        found["inbox"] = [
-                            entry["id"]
+                        found["labels"] = {
+                            entry["id"]: list(entry.get("labelIds") or [])
                             for entry in thread.get("messages") or []
-                            if isinstance(entry, dict)
-                            and "INBOX" in (entry.get("labelIds") or [])
-                            and _ID.fullmatch(str(entry.get("id")))
-                        ]
+                            if isinstance(entry, dict) and _ID.fullmatch(str(entry.get("id")))
+                        }
                     return found
                 except GmailMetadataError as exc:
                     if exc.code in _CONNECTION_ERROR_CODES:
@@ -2113,36 +2135,49 @@ class GmailMetadataReader:
 
         return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=8.0)
 
-    async def resolve_thread_message_ids(
-        self,
-        thread_ids: Sequence[str],
-        *,
-        max_items: int = 25,
-    ) -> tuple[str, ...]:
-        """Expand verified server-offered thread IDs into all member message IDs (capped)."""
-        raw_tids = tuple(t for t in thread_ids if isinstance(t, str) and _ID.fullmatch(t))
-        if not raw_tids:
+    async def whole_conversations(
+        self, message_ids: Sequence[str], thread_ids: Mapping[str, str]
+    ) -> dict[str, list[str]]:
+        """Every email in the conversations of these server-offered emails, with its labels.
+
+        ``thread_ids`` are the conversations already known, by email. The rest are looked up. It
+        raises when one cannot be read, so part of a conversation is never taken for all of it.
+        """
+        wanted = list(dict.fromkeys(message_ids))
+        if not wanted or any(
+            not isinstance(v, str) or not _ID.fullmatch(v) for v in (*wanted, *thread_ids.values())
+        ):
             raise GmailMetadataError("invalid_argument")
 
-        async def body(client: httpx.AsyncClient, token: str) -> tuple[str, ...]:
-            expanded: list[str] = []
-            for tid in raw_tids[:10]:
-                payload = await self._get(
-                    client,
-                    token,
-                    f"/threads/{tid}",
-                    {"format": "minimal", "fields": "id,messages(id)"},
-                    recheck=False,
-                )
-                for msg in payload.get("messages") or []:
-                    mid = msg.get("id") if isinstance(msg, dict) else None
-                    if isinstance(mid, str) and _ID.fullmatch(mid) and mid not in expanded:
-                        expanded.append(mid)
-                        if len(expanded) >= max_items:
-                            return tuple(expanded)
-            return tuple(expanded)
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, list[str]]:
+            async def read(path: str, fields: str) -> dict[str, Any]:
+                request = {"format": "minimal", "fields": fields}
+                return await self._get(client, token, path, request, recheck=False)
 
-        result: tuple[str, ...] = await self._session(body, reads_bodies=False)
+            await self.require_current()
+            threads = dict(thread_ids)
+            unknown = [identity for identity in wanted if identity not in threads]
+            for identity, found in zip(
+                unknown,
+                await in_listing_order(unknown, lambda i: read(f"/messages/{i}", "id,threadId")),
+                strict=True,
+            ):
+                threads[identity] = str(found.get("threadId") or "")
+                if found.get("id") != identity or not _ID.fullmatch(threads[identity]):
+                    raise GmailMetadataError("invalid_response")
+            labels: dict[str, list[str]] = {}
+            for payload in await in_listing_order(
+                list(dict.fromkeys(threads[identity] for identity in wanted)),
+                lambda tid: read(f"/threads/{tid}", "id,messages(id,labelIds)"),
+            ):
+                for message in payload.get("messages") or []:
+                    labels[str(message.get("id") or "")] = list(message.get("labelIds") or [])
+            await self.require_current()
+            if not set(wanted) <= labels.keys() or not all(map(_ID.fullmatch, labels)):
+                raise GmailMetadataError("invalid_response")
+            return labels
+
+        result: dict[str, list[str]] = await self._session(body, reads_bodies=False)
         return result
 
     async def resolve_targets_by_ids(
@@ -2192,6 +2227,7 @@ class GmailMetadataReader:
                 if payload.get("id") != identity:
                     raise GmailMetadataError("invalid_response")
                 _validate_message(payload, max_headers=16)
+                self._message_labels[identity] = list(payload.get("labelIds") or [])
                 return payload
 
             await self.require_current()
@@ -2257,6 +2293,7 @@ class GmailMetadataReader:
             preview=preview,
             label_id=label_id,
             account=str(self._account),
+            labels=self._message_labels,
         )
 
     async def resolve_targets(
@@ -2293,6 +2330,8 @@ class GmailMetadataReader:
             preview=preview,
             label_id=label_id,
             account=str(self._account),
+            labels=self._message_labels,
+            threads=self._message_threads,
         )
 
     async def reply_source(self, message_id: str, *, include_cc: bool = False) -> dict[str, Any]:
@@ -2835,6 +2874,8 @@ class GmailMetadataReader:
                     _validate_message(message, max_headers=max_headers)
             else:
                 _validate_message(payload, max_headers=max_headers)
+                self._message_labels[identity] = list(payload.get("labelIds") or [])
+                self._message_threads[identity] = str(payload.get("threadId") or "")
             return payload
 
         # One page, bounded concurrent reads in listing order. No best-effort

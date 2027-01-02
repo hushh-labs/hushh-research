@@ -1078,8 +1078,13 @@ async def test_pending_save_only_card_cannot_restore_send_guidance(
     assert opened["draft_only"] and not opened["allow_send"]
     ctx.invocation_id = "followup"
     for draft, eligible in ((envelope, False), ({**envelope, "subject": "Other"}, True)):
+        if eligible:
+            opened = await agent_tree.open_gmail_email_draft(
+                "Also email", ctx, **draft, another_email=True
+            )
+        shown = {**draft, "cardRef": opened["draft"]["card_ref"]}
         state[pending_email_draft.STATE_PENDING_EMAIL_DRAFT] = (
-            pending_email_draft.admit_pending_email_draft({"pendingEmailDraft": draft})
+            pending_email_draft.admit_pending_email_draft({"pendingEmailDraft": shown})
         )
         actions = reply_card_reconciler.collect_turn_emitted_actions(ctx)
         assert "save_draft" in actions

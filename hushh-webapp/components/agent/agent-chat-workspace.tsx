@@ -369,7 +369,7 @@ import { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { changeKeptEmails, dropKeptEmailDraft, isKeptEmailSending, isKeptEmailSlotFree, KEPT_EMAIL_NOT_NOTED, keepEmailDraft, keptEmailNeverLeft, keptEmailDraftVersion, keptEmailSlotId, markKeptEmailPrepared,
   onKeptEmailOfferedAgain, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend,
   type KeptEmailDraft, type KeptEmailDraftChat } from "@/lib/chat/kept-email-draft";
-import { byOpened, draftToRewrite, EMAIL_DRAFT_SLOTS, newEmailDraft, openedNow, replyToRewrite, type OpenEmailDraft } from "@/lib/chat/open-email-drafts";
+import { byOpened, draftToRewrite, EMAIL_DRAFT_SLOTS, keepUnsent, newEmailDraft, openedNow, replyToRewrite, type OpenEmailDraft } from "@/lib/chat/open-email-drafts";
 import { scheduleMissing } from "@/components/agent/email-draft-delivery";
 import { type EmailDraftPrimaryAction } from "@/lib/agent/email-draft-tool-result";
 import {
@@ -708,6 +708,7 @@ import {
   gmailMailboxDetails,
   runGmailMailboxDirective,
 } from "@/lib/agent/gmail-mailbox-directive-runtime";
+import { createConfirmOnce } from "@/lib/agent/confirm-once";
 import {
   connectCalendarInPlace,
   connectGmailInPlace,
@@ -875,6 +876,7 @@ import {
   pendingEmailSendActionIds,
   rememberPendingEmailSendAction,
   EmailDeliveryError,
+  mailboxChangeNotSent,
   type EmailDraft,
 } from "@/lib/services/email-delivery-service";
 import {
@@ -1290,7 +1292,8 @@ export function getGmailReplyDraftPayload(
   const subject =
     (typeof parsed.subject === "string" && parsed.subject.trim()) ||
     "Reply in original thread";
-  const rawPrimary = typeof parsed.primary_action === "string" ? parsed.primary_action.trim() : "";
+  const rawPrimary = parsed.allow_send === false ? "save_draft"
+    : typeof parsed.primary_action === "string" ? parsed.primary_action.trim() : "";
   const primaryAction: EmailDraftPrimaryAction | undefined =
     rawPrimary === "save_draft" || rawPrimary === "schedule" || rawPrimary === "send"
       ? rawPrimary
@@ -3065,7 +3068,7 @@ export function AgentChatWorkspace({
       chat: { ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current,
         conversationId: keptEmailSlotId(conversationId, open.slot) },
       value: { draft, instruction: open.instruction, options: open.options, openedAt: open.openedAt,
-        cardId: open.cardId ?? undefined, from: [...open.from], replySource: open.replySource ?? undefined,
+        cardId: open.cardId ?? undefined, cardRef: open.cardRef, from: [...open.from], replySource: open.replySource ?? undefined,
         ...(open.leaving ? { leaving: true } : {}), ...(open.fromMail ? { fromMail: true } : {}),
         replyTo: (draft.sourceMailRef && mailReplyBindings.source(draft.sourceMailRef)) || undefined },
     };
@@ -3144,7 +3147,7 @@ export function AgentChatWorkspace({
           reply: { sourceMailRef: draft.sourceMailRef, to: draft.to, subject: draft.subject, expiresInSeconds: 0 } });
       }
       const restored = newEmailDraft({ slot, instruction: kept.instruction, initialValue: draft, options: kept.options,
-        cardId: kept.cardId ?? null, from: kept.from ?? [], leaving: Boolean(kept.leaving), fromMail: Boolean(kept.fromMail),
+        cardId: kept.cardId ?? null, cardRef: kept.cardRef, from: kept.from ?? [], leaving: Boolean(kept.leaving), fromMail: Boolean(kept.fromMail),
         replySource: kept.replySource ?? replyTo?.sourceId ?? null, openedAt: kept.openedAt ?? 0 });
       updateEmailDrafts((drafts) => [...drafts, restored].sort(byOpened));
       return true;
@@ -3457,6 +3460,9 @@ export function AgentChatWorkspace({
   // Reviews whose Allow once / Cancel was pressed and whose resume has not settled.
   const decidingMcpReviewsRef = useRef(new Set<string>());
   const [specialistBusy, setSpecialistBusy] = useState(false);
+  // A mailbox change that is waiting for sign-in. Until it is sent, Cancel still stops it.
+  const [mailboxConfirm] = useState(createConfirmOnce);
+  const [mailboxConfirming, setMailboxConfirming] = useState(false);
   const specialistBusyRef = useRef(specialistBusy);
   specialistBusyRef.current = specialistBusy;
   const [reviewPulseState, setReviewPulseState] = useState<{
@@ -5734,7 +5740,8 @@ export function AgentChatWorkspace({
     if (rewrites?.cardId && rewrites.cardId !== opened.cardId) markChatCardAnswered(applicationOwnerId, rewrites.cardId);
     const reply = messagesRef.current.find(({ id, role }) => id === opened.anchorMessageId && role === "assistant");
     const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? askedInMailRef.current, from: reply ? replyIds(reply) : [], ...opened,
-      slot, openedAt: openedNow(drafts) });
+      cardRef: opened.cardRef ?? rewrites?.cardRef,
+      options: keepUnsent(rewrites, opened.options), slot, openedAt: openedNow(drafts) });
     askedInMailRef.current = false;
     // The newest one is what "make it shorter" is about, so it goes last.
     updateEmailDrafts((current) => [...current.filter((item) => item.key !== rewrites?.key), draft]);
@@ -5789,9 +5796,11 @@ export function AgentChatWorkspace({
   const pendingEmailDraftContext = (besideOtherCard: boolean): PendingEmailDraftContext | null => {
     const contexts = emailDraftsRef.current.flatMap((open) => {
       const reply = open.initialValue?.sourceMailRef ? open.initialValue : null;
-      return buildPendingEmailDraftContext(open.live.value, reply ?? open.envelope, Boolean(reply || open.workflowId),
+      const context = buildPendingEmailDraftContext(open.live.value, reply ?? open.envelope, Boolean(reply || open.workflowId),
         // A renewed reply reference, so a follow-up turn never carries an expired one.
-        (ref) => mailReplyBindings.resolve(ref)?.envelope.sourceMailRef ?? ref) ?? [];
+        (ref) => mailReplyBindings.resolve(ref)?.envelope.sourceMailRef ?? ref);
+      if (!context) return [];
+      return context.sourceBound ? context : { ...context, cardRef: open.cardRef };
     });
     const current = contexts.pop();
     return current ? { ...current, ...(contexts.length ? { others: contexts.reverse() } : {}),
@@ -5819,6 +5828,7 @@ export function AgentChatWorkspace({
         draft,
         ...settled,
         slot: open.slot,
+        cardRef: open.cardRef,
         fromMail: open.fromMail,
         from: [open.cardId ?? "", ...open.from],
         sourceBoundWorkflowId: open.workflowId,
@@ -5900,7 +5910,7 @@ export function AgentChatWorkspace({
     const slot = sent && !emailDraftsRef.current.some((draft) => draft.slot === sent.slot) ? sent.slot : undefined;
     openEmailDraft({ instruction: item.instruction, initialValue: item.draft, deliveryId: item.id,
       anchorMessageId: sent?.anchorMessageId ?? null, workflowId: item.sourceBoundWorkflowId ?? null,
-      from: sent?.from ?? [], fromMail: sent?.fromMail ?? false,
+      from: sent?.from ?? [], fromMail: sent?.fromMail ?? false, cardRef: sent?.cardRef,
       ...(slot === undefined ? {} : { slot }) });
   };
 
@@ -6207,11 +6217,11 @@ export function AgentChatWorkspace({
       }
       if (!payload) return false;
       const open = draftToRewrite(drafts, payload.initialDraft ?? { to: "", subject: "", body: "" },
-        { messageId: assistantMessageId, another: payload.another });
+        { messageId: assistantMessageId, another: payload.another, cardRef: payload.cardRef });
       if (open && isEmailScheduleOpen(open)) return true;
       const mergedDraft = mergeOpenEmailDraft(open?.live.value ?? null, payload.initialDraft,
         payload.driveFileId, payload.cleared);
-      openEmailDraft({ ...offered, instruction: payload.instruction, initialValue: mergedDraft,
+      openEmailDraft({ ...offered, cardRef: payload.cardRef, instruction: payload.instruction, initialValue: mergedDraft,
         options: { primaryAction: payload.primaryAction, scheduledSendAt: payload.scheduledSendAt,
           scheduledSendDisplay: payload.scheduledSendDisplay, credentialWarning: payload.credentialWarning },
         autoDraft: !mergedDraft?.body?.trim(), gmailSend: payload.gmailSend,
@@ -15625,17 +15635,18 @@ export function AgentChatWorkspace({
     const epoch = chatSessionRef.current.value;
     const current = () => chatSessionRef.current.isCurrent(epoch) && !!applicationOwnerId &&
       workspaceOwnerIdRef.current === applicationOwnerId;
-    const firebaseIdToken = await user?.getIdToken?.();
+    const firebaseIdToken = await user?.getIdToken?.().catch(() => null);
     const vaultOwnerToken = getVaultOwnerToken();
     if (!current() || !vaultOwnerToken || !firebaseIdToken || !(Date.parse(undo.expiresAt) > Date.now())) {
-      throw new Error("Restore unavailable");
+      throw mailboxChangeNotSent();
     }
     const result = await EmailDeliveryService.executeMailboxProposal({
       firebaseIdToken, vaultOwnerToken, proposalId: undo.proposalId,
-    });
+    }, current);
     if (!current()) return;
-    if (result.action !== "add_label" || result.count !== undo.count) throw new Error("Restore unconfirmed");
-    const text = undo.count === 1 ? "Restored 1 email to your inbox." : "Restored " + undo.count + " emails to your inbox.";
+    const fromTrash = undo.action === "trash";
+    if (result.action !== (fromTrash ? "untrash" : "add_label") || result.count !== undo.count) throw new Error("Restore unconfirmed");
+    const text = "Restored " + (undo.count === 1 ? "1 email" : undo.count + " emails") + (fromTrash ? " from Trash." : " to your inbox.");
     updateMessage(messageId, message => ({ ...message, text, mailboxUndo: undefined }));
   };
 
@@ -22064,25 +22075,40 @@ export function AgentChatWorkspace({
                         );
                         return;
                       }
-                      const vaultOwnerToken = getVaultOwnerToken();
-                      if (!vaultOwnerToken || !user?.getIdToken) {
+                      if (!getVaultOwnerToken() || !user?.getIdToken) {
                         addErrorMessage(
                           "Vault access expired. Unlock again to continue.",
                         );
                         return;
                       }
-                      const epoch = chatSessionRef.current.value;
-                      const firebaseIdToken = await user.getIdToken();
-                      if (!chatSessionRef.current.isCurrent(epoch) || !applicationOwnerId ||
-                          workspaceOwnerIdRef.current !== applicationOwnerId || vaultOwnerToken !== getVaultOwnerToken()) return;
-                      enqueueGmailMailboxDirective(directive, { firebaseIdToken, vaultOwnerToken });
+                      const chatEpoch = chatSessionRef.current.value;
+                      await mailboxConfirm.confirm({
+                        authorize: async () => {
+                          const firebaseIdToken = await user.getIdToken();
+                          const vaultOwnerToken = getVaultOwnerToken();
+                          if (!vaultOwnerToken) throw new Error("Vault access expired. Unlock again to continue.");
+                          return { firebaseIdToken, vaultOwnerToken };
+                        },
+                        stillAsked: () => chatSessionRef.current.isCurrent(chatEpoch) &&
+                          Boolean(applicationOwnerId) && workspaceOwnerIdRef.current === applicationOwnerId &&
+                          pendingSpecialistDirectiveRef.current?.directive.payload.proposalId === payload.proposalId,
+                        onBusy: busy => {
+                          setMailboxConfirming(busy);
+                          if (chatSessionRef.current.isCurrent(chatEpoch)) setSpecialistBusy(busy);
+                        },
+                        send: auth => enqueueGmailMailboxDirective(directive, auth),
+                        onFailure: () => addErrorMessage(getVaultOwnerToken()
+                          ? "This didn’t reach Gmail, so nothing changed. Try again."
+                          : "Vault access expired. Unlock again to continue."),
+                      });
                     }}
                     busyLabel={
                       directiveConnectWaiting ? "Waiting for Google" : undefined
                     }
-                    cancelWhileBusy={directiveConnectWaiting}
+                    cancelWhileBusy={directiveConnectWaiting || mailboxConfirming}
                     onCancel={() => {
                       directiveConnect.cancel();
+                      mailboxConfirm.cancel();
                       if (pendingSpecialistDirective.directive.payload.type === "gmail.connect") {
                         settleConnectorMessage(pendingSpecialistDirective);
                       }

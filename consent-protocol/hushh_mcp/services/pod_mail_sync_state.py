@@ -32,7 +32,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
-from hushh_mcp.services.mail_priority import attention_key, update_key
+from hushh_mcp.services.mail_priority import attention_key, card_is_open, update_key
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
 from hushh_mcp.services.pod_mail_accounts import MAX_ACCOUNTS
 
@@ -447,6 +447,15 @@ class MailboxLedger:
         """Every conversation's open actions and reminders after the links that still stand."""
         today = datetime.fromtimestamp(now, timezone.utc).date()
         return mail_related.apply_links(self._parts(), today)
+
+    def open_threads(self, now: float) -> set[str]:
+        """The conversations that still have something open, after the links that still stand."""
+        effective, _ = self._effective(now)
+        return {
+            thread
+            for thread, part in effective.items()
+            if any(card_is_open(card) for card in part.cards)
+        }
 
     def view(self, now: float) -> tuple[list[dict], list[dict], set[str]]:
         """Every open action, then the updates still current, and what could not be verified."""

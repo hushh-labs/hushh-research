@@ -7,6 +7,7 @@ was asked and what the owner is told.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -115,7 +116,7 @@ class Gmail:
             self.sent.append(h.body(request))
             return {"id": f"sent{len(self.sent)}", "threadId": self.sent[-1].get("threadId")}, 200
         if path == "/labels":
-            names = ("INBOX", "STARRED", "TRASH")
+            names = ("INBOX", "STARRED", "TRASH", "SPAM")
             system = [{"id": n, "name": n, "type": "system"} for n in names]
             return {"labels": system + self.own_labels}, 200
         if path == "/messages":
@@ -164,7 +165,7 @@ class Gmail:
             return ({"id": identity, "messages": found} if kind == "threads" else found[0]), 200
         change = h.body(request) or {}
         if verb == "trash":
-            change = {"addLabelIds": ["TRASH"], "removeLabelIds": ["INBOX"]}
+            change = {"addLabelIds": ["TRASH"], "removeLabelIds": ["INBOX", "SPAM"]}
         if verb == "untrash":
             change = {"removeLabelIds": ["TRASH"]}
         for message in found:
@@ -940,11 +941,11 @@ def test_the_page_and_the_change_open_only_for_the_owners_session(gmail, client,
     assert gmail.requests == []
 
 
-async def _ask_one(client, action: str, **terms: Any) -> dict[str, Any]:
+async def _ask_one(client, action: str, context: Any = None, **terms: Any) -> dict[str, Any]:
     """One prepares the change in chat, and the owner confirms the card."""
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
 
-    context = h.tool_context()
+    context = context or h.tool_context()
     context.state["hussh:mail_read_offer"] = terms.pop("offer", None)
     answer = await propose_gmail_mailbox_change(context, action=action, **terms)
     card = context.state.get("hussh:pending_directive:gmail_mailbox")
@@ -976,6 +977,402 @@ async def test_one_can_make_and_undo_the_same_changes_in_chat(
     assert gmail.labels("t") == [before]
 
 
+@pytest.mark.parametrize("action", ["archive", "trash"])
+async def test_undo_in_chat_puts_back_exactly_what_changed(gmail, client, action):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    before = [
+        {"INBOX", "UNREAD"},
+        {"INBOX", "STARRED"},
+        {"IMPORTANT"},  # Already out of the Inbox and read, so Undo must leave it that way.
+    ]
+    gmail.add("t", *({"labelIds": sorted(labels)} for labels in before))
+    done = await _ask_one(client, action, query="from:ada")
+    assert done["status"] == "executed"
+    assert gmail.labels("t") != before
+
+    path = f"/api/one/pod/actions/{done['undo']['proposal_id']}/confirm"
+    undone = client.post(path, headers=SESSION)
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["result"]["status"] == "executed"
+    assert "undo" not in undone.json()["result"]
+    assert gmail.labels("t") == before
+    assert client.post(path, headers=SESSION).status_code == 409, "Undo works once"
+
+
+async def test_a_clean_up_leaves_out_what_still_matters(gmail, client):
+    from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES, admit_mail_choices
+    from hushh_mcp.services import pod_mail_saved_findings as findings
+
+    held = _login(account_id="")
+    credentials.set_active_connector_credentials({"gmail": held})
+    for thread in ("open", "a", "b", "c"):
+        gmail.add(thread)
+    store = findings.state.resolve_store(h.OWNER_UID, require_durable=True)
+    ledger = await store.load(
+        held.gmail_mailbox_id,
+        held.account_subject,
+        findings.state.fingerprint(findings.state.model_identity()),
+        1,
+    )
+    ledger.put("open", "s", 1, [{"id": "card", "title": "Sign it"}], [])
+    ledger.put("a", "s", 1, [], [])
+    await store.save(ledger)
+    context = h.tool_context()
+    nothing = {"hidden": [], "followed": [], "tracked": [], "followups": []}
+    context.state[STATE_MAIL_CHOICES] = admit_mail_choices({"mailChoices": nothing})
+    assert (await _ask_one(client, "trash", context, limit=2))["count"] == 2
+    asked = [h.query(r) for r in gmail.requests if r.url.path.endswith("/me/messages")]
+    assert "-is:starred -is:important" in asked[0]["q"][0]
+    assert [gmail.labels(t) for t in ("open", "a", "b", "c")] == [
+        [{"INBOX"}],
+        [{"TRASH"}],
+        [{"TRASH"}],
+        [{"INBOX"}],
+    ]
+    # The newest emails, when the owner asks for those in words, are still the newest emails.
+    assert (await _ask_one(client, "trash", limit=1, newest=True))["count"] == 1
+    assert gmail.labels("open") == [{"TRASH"}]
+
+
+@pytest.mark.parametrize("limit", [-1, 0, 26, "26", 26.0, 5.0, True, None])
+async def test_a_clean_up_checks_how_many_before_it_reads(gmail, client, limit):
+    """Review of PR 12587: a limit of -1 put two of three emails up for confirmation."""
+    from hushh_mcp.services import gmail_mailbox_actions as actions
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    for thread in ("a", "b", "c"):
+        gmail.add(thread)
+    asked = await _ask_one(client, "trash", limit=limit)
+    assert asked["status"] == "invalid_argument" and "1 and 25" in asked["message"]
+    with pytest.raises(GmailMetadataError, match="invalid_argument"):
+        await actions.get_gmail_mailbox_actions().propose(
+            user_id=h.OWNER_UID,
+            action="trash",
+            query="",
+            mailbox="inbox",
+            limit=limit,
+            label="",
+            require_access=AsyncMock(),
+            spare=True,
+        )
+    assert not [r for r in gmail.requests if r.url.path.endswith("/me/messages")]
+
+
+def _followup(message_id: str, thread: str | None, **changes: Any) -> dict[str, Any]:
+    return {
+        "connection": GRANT,
+        "source": _source(message_id),
+        "quotes": [["Please sign it", ""]],
+        "title": "Sign it",
+        "person": "Ada",
+        "owed": True,
+        "holds": False,
+        **({"thread": _source(thread)} if thread else {}),
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    ("sent", "left", "known"),
+    [
+        ("new app", 1, True),
+        ("another mailbox", 3, True),
+        # The one this app could not send may be about any email here.
+        ("new app with more", 1, False),
+        ("another mailbox with more", 3, False),
+        ("older app", 2, False),
+        # It sent every follow-up it has, and none of them is in this mailbox.
+        ("older app, another mailbox", 3, True),
+        ("older app, another mailbox, as many as fit", 3, False),
+        ("nothing", 3, False),
+    ],
+)
+async def test_a_clean_up_leaves_out_the_owners_own_follow_ups(gmail, client, sent, left, known):
+    """Review of PR 12587: a request the owner tracks by hand was put up for Trash."""
+    from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
+    from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
+    from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES, admit_mail_choices
+
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("tracked", {}, {})
+    gmail.add("other")
+    context = h.tool_context()
+    if sent != "nothing":
+        # Its newer email is in the same conversation, so that one stays too.
+        item = _followup("trackedm1", None if "older" in sent else "tracked")
+        if "another" in sent:
+            other = "66666666-2222-4333-8444-555555555555"
+            item |= {"connection": other, "source": _source("trackedm1", other)}
+        choices = {"hidden": [], "followed": [], "tracked": [], "followups": [item]}
+        if "as many" in sent:
+            choices["followups"] *= 200
+        if "more" in sent:
+            choices["moreFollowups"] = True
+        context.state[STATE_MAIL_CHOICES] = admit_mail_choices({"mailChoices": choices})
+    answer = await propose_gmail_mailbox_change(context, action="trash", limit=10)
+    proposed = context.state.get("hussh:pending_directive:gmail_mailbox")
+    assert gmail.writes() == []
+    if not known:
+        assert answer["status"] == "followups_unchecked" and proposed is None
+        assert "couldn’t check all your follow-ups" in answer["message"]
+        # Emails the owner names are theirs to choose.
+        named = await propose_gmail_mailbox_change(context, action="trash", query="from:ada")
+        assert named["status"] == "confirmation_required"
+        return
+    card = proposed["payload"]
+    assert answer["count"] == len(card["messages"]) == left
+    assert valid_gmail_review(card)
+
+
+@pytest.mark.parametrize(
+    ("before", "back"),
+    [
+        ([{"INBOX"}, {"TRASH"}, {"SPAM"}, {"TRASH", "UNREAD"}], 2),
+        ([{"INBOX", "UNREAD"}, {"IMPORTANT"}], 2),
+        ([{"TRASH"}, {"TRASH", "UNREAD"}], None),
+    ],
+)
+async def test_undo_leaves_what_was_already_in_trash_there(gmail, client, before, back):
+    """Review of PR 12587: Undo took emails out of Trash that the owner had put there before."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", *({"labelIds": sorted(labels)} for labels in before))
+    done = await _ask_one(client, "trash", query="from:ada", mailbox="anywhere")
+    assert done["status"] == "executed" and all("TRASH" in labels for labels in gmail.labels("t"))
+    if back is None:
+        assert "undo" not in done
+        return
+    path = f"/api/one/pod/actions/{done['undo']['proposal_id']}/confirm"
+    undone = client.post(path, headers=SESSION).json()["result"]
+    assert undone["status"] == "executed" and undone["count"] == back
+    assert gmail.labels("t") == before
+
+
+def _day_offer(*message_ids: str, **changes: Any) -> Any:
+    """A list that does not say the conversations of its emails."""
+    from hushh_mcp.services.email_delegated_read import make_mail_read_offer
+
+    return make_mail_read_offer(
+        {
+            "account": "google-b",
+            "mailbox": "inbox",
+            "message_ids": list(message_ids),
+            **changes,
+        },
+        owner_id=h.OWNER_UID,
+        conversation_id="conv-l6",
+    )
+
+
+def _reads(gmail, kind: str) -> int:
+    return sum(f"/me/{kind}/" in r.url.path and r.method == "GET" for r in gmail.requests)
+
+
+@pytest.mark.parametrize("threads", ["not known", "known"])
+async def test_a_whole_conversation_is_changed_whole(gmail, client, threads):
+    """Review of PR 12587: only the email that was picked reached the card."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {}, {})
+    gmail.add("u", {}, {})
+    gmail.add("other")
+    known = {"not known": [], "known": ["t", "u"]}[threads]
+    offer = _day_offer("tm2", "um1", thread_ids=known)
+    done = await _ask_one(client, "star", offer=offer, ordinals=[1, 2], scope="thread")
+    assert done["status"] == "executed" and done["count"] == 5
+    assert all("STARRED" in labels for t in ("t", "u") for labels in gmail.labels(t))
+    assert gmail.labels("other") == [{"INBOX"}]
+    # Conversations that are already known are not looked up again.
+    assert _reads(gmail, "messages") == 5 + (0 if threads == "known" else 2)
+    assert _reads(gmail, "threads") == 2
+
+
+async def test_one_email_of_a_conversation_is_changed_alone(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {}, {})
+    done = await _ask_one(client, "star", offer=_day_offer("tm2"), ordinals=[1])
+    assert done["count"] == 1
+    assert ["STARRED" in labels for labels in gmail.labels("t")] == [False, True, False]
+
+
+@pytest.mark.parametrize("action", ["star", "trash", "untrash"])
+@pytest.mark.parametrize(
+    "broken", ["email", "email gone", "conversation", "wrong conversation", "bad answer"]
+)
+async def test_a_conversation_that_cannot_be_read_whole_is_not_changed(
+    gmail, client, action, broken
+):
+    """Review of PR 12587: a failed lookup quietly changed the one email instead."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {}, {})
+    gmail.add("other")
+    known = ["other"] if broken == "wrong conversation" else []
+    if broken.startswith("email"):
+        gmail.broken["GET", "/messages/tm2"] = 404 if "gone" in broken else 500
+    elif broken == "conversation":
+        gmail.broken["GET", "/threads/t"] = 500
+    elif broken == "bad answer":
+        gmail.broken["GET", "/threads/t"] = lambda _r: gmail._json({"id": "t"})
+    terms = {"confirmed": True} if action == "untrash" else {}
+    answer = await _ask_one(
+        client,
+        action,
+        offer=_day_offer("tm2", thread_ids=known),
+        ordinals=[1],
+        scope="thread",
+        **terms,
+    )
+    assert answer["status"] == "failed" and "nothing was prepared" in answer["message"]
+    assert gmail.writes() == []
+
+
+@pytest.mark.parametrize(("size", "asked"), [(25, True), (26, False)])
+async def test_a_conversation_too_long_for_the_card_is_not_cut(gmail, client, size, asked):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", *({} for _ in range(size)))
+    answer = await _ask_one(client, "star", offer=_day_offer("tm2"), ordinals=[1], scope="thread")
+    if asked:
+        assert answer["count"] == 25
+    else:
+        assert answer["status"] == "too_many" and "26 emails" in answer["message"]
+        assert gmail.writes() == []
+
+
+async def test_a_conversation_the_card_cannot_list_is_not_cut(gmail, client):
+    """Long subjects fill the card before every email is on it."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    headers = [
+        {"name": "From", "value": "Ada <ada@example.test>"},
+        {"name": "Subject", "value": "ж" * 320},
+    ]
+    gmail.add(
+        "t", *({"payload": {"mimeType": "text/plain", "headers": headers}} for _ in range(25))
+    )
+    answer = await _ask_one(client, "star", offer=_day_offer("tm2"), ordinals=[1], scope="thread")
+    assert answer["status"] == "failed" and gmail.writes() == []
+
+
+async def test_a_whole_conversation_in_another_mailbox_is_refused(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {})
+    gmail.add("u", {}, {})
+    offer = _day_offer("tm1", "um1", ordinal_accounts=["default", "work"])
+    for action in ("star", "trash", "untrash"):
+        answer = await _ask_one(
+            client, action, offer=offer, ordinals=[1, 2], scope="thread", confirmed=True
+        )
+        assert answer["status"] == "invalid_argument"
+        assert "another connected mailbox" in answer["message"]
+    assert gmail.requests == []
+
+
+@pytest.mark.parametrize(
+    "terms", [{"scope": "thread", "query": "from:ada"}, {"scope": "chat", "ordinals": [1]}]
+)
+async def test_a_scope_that_cannot_be_honored_is_refused(gmail, client, terms):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {})
+    for action in ("star", "untrash"):
+        answer = await _ask_one(client, action, offer=_day_offer("tm1"), **terms)
+        assert answer["status"] == "invalid_argument"
+    assert gmail.requests == []
+
+
+async def test_a_whole_conversation_comes_back_from_trash(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["TRASH"]}, {"labelIds": ["INBOX"]})
+    chat = h.tool_context()
+    terms = {"context": chat, "offer": _day_offer("tm1"), "ordinals": [1], "scope": "thread"}
+    assert (await _ask_one(client, "untrash", **terms))["count"] == 2
+    assert await _ask_one(client, "untrash", **terms, confirmed=True) == {
+        "status": "untrashed",
+        "count": 2,
+    }
+    assert not any("TRASH" in labels for labels in gmail.labels("t"))
+    assert (await _ask_one(client, "untrash", **terms))["status"] == "no_match"
+
+
+@pytest.mark.parametrize(
+    "now",
+    [["TRASH", "TRASH"], ["INBOX", "INBOX"], ["INBOX", "TRASH"]],
+    ids=["one more", "none left", "another one"],
+)
+async def test_a_restore_covers_only_the_emails_that_were_confirmed(gmail, client, now):
+    """Review of PR 12587: an email put in Trash after the question came back with the rest."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["INBOX"]})
+    chat = h.tool_context()
+    terms = {"context": chat, "offer": _day_offer("tm1"), "ordinals": [1], "scope": "thread"}
+    assert (await _ask_one(client, "untrash", **terms))["count"] == 1
+    for message, label in zip(gmail.threads["t"], now, strict=True):
+        message["labelIds"] = [label]
+    again = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert gmail.writes() == []
+    if "TRASH" not in now:
+        assert again["status"] == "no_match"
+        return
+    assert again["status"] == "confirmation_required" and again["count"] == now.count("TRASH")
+    assert "not the emails they were asked about" in again["message"]
+    done = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert done == {"status": "untrashed", "count": now.count("TRASH")}
+
+
+async def test_a_restore_needs_a_yes_of_its_own(gmail, client):
+    """One cannot answer its own question, and a yes is good for one restore in one mailbox."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["TRASH"]})
+    chat = h.tool_context()
+    chat.invocation_id = "first"
+    terms = {"context": chat, "offer": _day_offer("tm1"), "ordinals": [1]}
+    for confirmed in (True, False, True):
+        asked = await _ask_one(client, "untrash", **terms, confirmed=confirmed)
+        assert asked["status"] == "confirmation_required" and gmail.writes() == []
+    chat.invocation_id = "second"
+    # A yes to one email is not a yes to the one now in its place, or to another mailbox.
+    for offer in (_day_offer("tm2"), _day_offer("tm1", account="google-z")):
+        held = dict(chat.state)
+        other = await _ask_one(client, "untrash", **{**terms, "offer": offer}, confirmed=True)
+        assert other["status"] == "confirmation_required" and gmail.writes() == []
+        chat.state.clear()
+        chat.state.update(held)
+    assert (await _ask_one(client, "untrash", **terms, confirmed=True))["status"] == "untrashed"
+    used = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert used["status"] == "confirmation_required" and len(gmail.writes()) == 1
+
+
+async def test_a_restore_goes_only_to_the_mailbox_it_was_asked_about(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]})
+    terms = {"context": h.tool_context(), "offer": _day_offer("tm1", account="google-z")}
+    await _ask_one(client, "untrash", **terms, ordinals=[1])
+    answer = await _ask_one(client, "untrash", **terms, ordinals=[1], confirmed=True)
+    assert answer["status"] == "failed" and gmail.writes() == []
+
+
+@pytest.mark.parametrize(
+    ("faults", "status", "count", "says"),
+    [
+        ([None, 429], "partially_executed", 1, "Recovered 1 of 2"),
+        ([None, 500], "outcome_unknown", 1, "may or may not"),
+        ([429, 500], "outcome_unknown", 0, "may or may not"),
+        ([429, 429], "failed", None, "Nothing was changed"),
+    ],
+)
+async def test_a_restore_says_how_far_it_got(gmail, client, faults, status, count, says):
+    """Review of PR 12587: one email was back and One said that the restore had failed."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["TRASH"]})
+    for n, fault in enumerate(faults, 1):
+        if fault:
+            gmail.broken["POST", f"/messages/tm{n}/untrash"] = fault
+    offer = _day_offer("tm1", "tm2")
+    terms = {"context": h.tool_context(), "offer": offer, "ordinals": [1, 2]}
+    await _ask_one(client, "untrash", **terms)
+    answer = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert (answer["status"], answer.get("count")) == (status, count)
+    assert says in answer["message"]
+    assert ["TRASH" in labels for labels in gmail.labels("t")] == [bool(f) for f in faults]
+
+
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
     from hushh_mcp.services.email_delegated_read import make_mail_read_offer
 
@@ -988,9 +1385,10 @@ async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
         owner_id=h.OWNER_UID,
         conversation_id="conv-l6",
     )
-    asked = await _ask_one(client, "untrash", offer=offer, ordinals=[1])
+    terms = {"context": h.tool_context(), "offer": offer, "ordinals": [1]}
+    asked = await _ask_one(client, "untrash", **terms)
     assert asked["status"] == "confirmation_required" and gmail.labels("t") == [{"TRASH"}]
-    done = await _ask_one(client, "untrash", offer=offer, ordinals=[1], confirmed=True)
+    done = await _ask_one(client, "untrash", **terms, confirmed=True)
     assert done == {"status": "untrashed", "count": 1}
     assert "TRASH" not in gmail.labels("t")[0]
 
@@ -1091,3 +1489,194 @@ def test_recent_people_are_names_and_addresses_from_headers_only(gmail, client):
     assert len(asked) == 6
     assert all(row.get("format", ["metadata"]) == ["metadata"] for row in asked)
     assert all(int(row.get("maxResults", ["50"])[0]) <= 50 for row in asked)
+
+
+def _undo(client, action: str, *sources: str) -> dict[str, Any]:
+    body = {"account": ACCOUNT, "connection": GRANT, "action": action, "sources": list(sources)}
+    prepared = client.post(CHANGE, headers=SESSION, json={**body, "undo": True})
+    answer = _confirm(client, prepared)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["result"]
+
+
+@pytest.mark.parametrize(
+    ("action", "before"),
+    [
+        # Thrown away one by one long ago, beside mail that is still in the Inbox.
+        ("trash", [{"TRASH"}, {"INBOX"}, {"SENT"}]),
+        ("trash", [{"INBOX"}, {"SENT"}]),
+        ("trash", [{"SPAM"}, {"SPAM"}]),
+        # The same the other way: what was never in Trash does not go there.
+        ("untrash", [{"TRASH"}, {"INBOX"}, {"SENT"}]),
+        ("untrash", [{"TRASH"}, {"SENT", "TRASH"}]),
+    ],
+)
+def test_undo_moves_back_only_what_the_change_moved(gmail, client, action, before):
+    gmail.add("t", *({"labelIds": sorted(labels)} for labels in before))
+    source = _source("tm2")
+    assert _change(client, action, source)["done"] == [source]
+    assert all(("TRASH" in labels) is (action == "trash") for labels in gmail.labels("t"))
+    back = "untrash" if action == "trash" else "trash"
+    assert _undo(client, back, source)["done"] == [source]
+    assert gmail.labels("t") == before
+
+
+def test_restore_brings_back_the_whole_conversation_and_its_inbox_again(gmail, client):
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["INBOX"]})
+    source = _source("tm2")
+    _change(client, "trash", source)
+    # Restore in the Trash folder is not an Undo: nothing of the conversation stays behind.
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [set(), {"INBOX"}]
+    _undo(client, "trash", source)
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [set(), {"INBOX"}]
+
+
+def test_undo_of_a_whole_conversation_is_one_request_and_of_a_part_names_each(gmail, client):
+    gmail.add("whole", {"labelIds": ["SENT"]}, {"labelIds": ["SENT"]})
+    gmail.add("part", {"labelIds": ["TRASH"]}, {"labelIds": ["SENT"]}, {"labelIds": ["SENT"]})
+    sources = [_source("wholem1"), _source("partm2")]
+    _change(client, "trash", *sources)
+    start = len(gmail.writes())
+    _undo(client, "untrash", *sources)
+    assert sorted(gmail.writes()[start:]) == [
+        "/messages/partm2/untrash",
+        "/messages/partm3/untrash",
+        "/threads/whole/untrash",
+    ]
+
+
+def test_a_restore_that_did_not_go_through_can_be_tried_again_in_full(gmail, client):
+    gmail.add("t")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    gmail.broken["POST", "/threads/t/untrash"] = 404
+    assert _change(client, "untrash", source)["failed"] == [source]
+    gmail.broken.clear()
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [{"INBOX"}]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_undo_of_a_restore_leaves_mail_that_came_since(gmail, client, gone):
+    gmail.add("t", {"labelIds": ["INBOX"]}, {"labelIds": ["SENT"]})
+    source = _source("tm1")
+    _change(client, "trash", source)
+    _change(client, "untrash", source)
+    reply = {**gmail.threads["t"][0], "id": "tm3", "labelIds": ["INBOX", "UNREAD"]}
+    gmail.threads["t"].append(reply)
+    if gone:
+        # Deleted for good in Gmail since, so there is nothing of it to move.
+        del gmail.threads["t"][1]
+    assert _undo(client, "trash", source)["done"] == [source]
+    assert gmail.labels("t")[-1] == {"INBOX", "UNREAD"}
+    assert all("TRASH" in labels for labels in gmail.labels("t")[:-1])
+    # A reply can also come while it runs, so Gmail is never asked to move the conversation.
+    assert gmail.writes().count("/threads/t/trash") == 1
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_undo_follows_the_change_gmail_made_not_one_it_refused(gmail, client, beside):
+    """Review of PR 12587: a refused Delete was noted over the one that did go through."""
+    gmail.add("t")
+    gmail.add("other")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    gmail.threads["t"].append({**gmail.threads["t"][0], "id": "tm2", "labelIds": ["INBOX"]})
+    gmail.broken["POST", "/threads/t/trash"] = 404
+    also = [_source("otherm1")] if beside else []
+    assert _change(client, "trash", source, *also)["failed"] == [source]
+    _undo(client, "untrash", source)
+    assert gmail.labels("t") == [{"INBOX"}, {"INBOX"}]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_restore_puts_back_the_inbox_of_every_delete_before_it(gmail, client, lost):
+    gmail.add("t")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    reply = {**gmail.threads["t"][0], "id": "tm2", "labelIds": ["INBOX"]}
+    gmail.threads["t"].append(reply)
+    if lost:
+
+        def made_but_unanswered(request):
+            reply["labelIds"] = ["TRASH"]
+            raise httpx.ReadTimeout("lost")
+
+        gmail.broken["POST", "/threads/t/trash"] = made_but_unanswered
+    _change(client, "trash", source)
+    gmail.broken.clear()
+    assert gmail.labels("t") == [{"TRASH"}, {"TRASH"}]
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [{"INBOX"}, {"INBOX"}]
+
+
+def test_undo_of_a_second_delete_leaves_the_first_one_deleted(gmail, client):
+    gmail.add("t")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    gmail.threads["t"].append({**gmail.threads["t"][0], "id": "tm2", "labelIds": ["INBOX"]})
+    _change(client, "trash", source)
+    _undo(client, "untrash", source)
+    assert gmail.labels("t") == [{"TRASH"}, {"INBOX"}]
+
+
+@pytest.mark.parametrize(
+    ("fault", "first"), [(404, "failed"), (httpx.ReadTimeout("lost"), "no answer")]
+)
+def test_only_what_was_restored_loses_its_way_back_to_the_inbox(gmail, client, fault, first):
+    gmail.add("a")
+    gmail.add("b")
+    both = [_source("am1"), _source("bm1")]
+    _change(client, "trash", *both)
+    gmail.broken["POST", "/threads/b/untrash"] = fault
+    result = _change(client, "untrash", *both)
+    assert result["done"] == both[:1]
+    assert result["failed" if first == "failed" else "unknown"] == both[1:]
+    assert "changed_threads" not in result
+    gmail.broken.clear()
+    assert _change(client, "untrash", both[1])["done"] == both[1:]
+    assert gmail.labels("a") == gmail.labels("b") == [{"INBOX"}]
+    # The one that did come back is no longer waiting for its old place.
+    gmail.threads["a"][0]["labelIds"] = ["TRASH"]
+    _change(client, "untrash", both[0])
+    assert gmail.labels("a") == [set()]
+
+
+async def test_running_out_of_time_leaves_no_more_half_made_than_are_open_at_once(monkeypatch):
+    from hushh_mcp.services import gmail_conversation_changes as changes
+
+    monkeypatch.setattr(changes, "_SECONDS", 0.25)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.04)
+        return httpx.Response(200, json={})
+
+    items = [{"message_id": f"m{n}", "thread_id": f"t{n}", "inbox": [f"m{n}"]} for n in range(50)]
+    made = await changes.change_conversations(
+        "token", "untrash", items, transport=httpx.MockTransport(slow)
+    )
+    states = list(made.values())
+    assert states.count("unknown") <= changes._CONCURRENCY
+    assert states.count("done") and states.count("failed"), "the rest were never asked for"
+
+
+@pytest.mark.parametrize(
+    ("faults", "status", "where"),
+    [
+        ({"tm2": 404}, "outcome_unknown", "unknown"),
+        ({"tm2": 404, "tm3": 404}, "executed", "failed"),
+        ({"tm3": httpx.ReadTimeout("lost")}, "outcome_unknown", "unknown"),
+    ],
+)
+def test_undo_of_a_part_never_claims_more_than_gmail_confirmed(
+    gmail, client, faults, status, where
+):
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["SENT"]}, {"labelIds": ["SENT"]})
+    source = _source("tm2")
+    _change(client, "trash", source)
+    for message, fault in faults.items():
+        gmail.broken["POST", f"/messages/{message}/untrash"] = fault
+    result = _undo(client, "untrash", source)
+    assert (result["status"], result[where]) == (status, [source])

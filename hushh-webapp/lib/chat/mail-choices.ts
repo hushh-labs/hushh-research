@@ -18,16 +18,23 @@ const quoteKey = (quote: string) => [...quote].slice(0, QUOTE_KEY).join("");
  */
 export function mailChoices(all: readonly TodoItem[], now: Date) {
   const tasks = all.filter((task) => task.sourceAgent === "gmail").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  // One mailbox's decisions are read once, not again for each of its items.
+  const allowed = new Map<string, ReturnType<typeof attentionAllowed>>();
+  const attention = (meta: Parameters<typeof attentionAllowed>[1]) => {
+    const key = `${meta.account} ${meta.connection}`;
+    return allowed.get(key) ?? allowed.set(key, attentionAllowed(tasks, meta, now)).get(key)!;
+  };
   const hidden = tasks.flatMap(({ mailReminder: meta, status }) => {
     if (!meta?.stamp || meta.manual || meta.subject === "reminder") return [];
     const away = meta.subject === "attention"
-      ? !attentionAllowed(tasks, meta, now)(meta.item, meta.stamp)
+      ? !attention(meta)(meta.item, meta.stamp)
       : meta.state === "dismissed" && status === "deleted";
     return away ? [{ connection: meta.connection, item: meta.item, stamp: meta.stamp }] : [];
   });
-  const mail = tasks.flatMap(({ mailFollowup: item, status }) => item ? [{ item, status }] : []);
-  const followed = mail.flatMap(({ item, status }) =>
-    !item.automatic && status !== "deleted" ? [{ connection: item.connection, source: item.source }] : []);
+  // A follow-up the owner made and then deleted is as if it never was: the email's own request is back.
+  const mail = tasks.flatMap(({ mailFollowup: item, status }) =>
+    item && (item.automatic || status !== "deleted") ? [{ item, status }] : []);
+  const followed = mail.flatMap(({ item }) => item.automatic ? [] : [{ connection: item.connection, source: item.source }]);
   const tracked = mail.flatMap(({ item, status }) => {
     const settled = Boolean(item.automatic) && (status !== "pending" || Date.parse(item.snoozedUntil ?? "") > now.getTime());
     return [item, ...(item.next ? [item.next] : [])].map((ask) => ({
@@ -43,18 +50,32 @@ export function mailChoices(all: readonly TodoItem[], now: Date) {
       quotes: [saved!, ...(saved!.next ? [saved!.next] : [])].map((ask) => [ask.source, quoteKey(ask.quote)]),
       owed: column === "To Do" && Boolean(item.arrived || !item.scheduleId),
       holds: Boolean(item.arrived || item.draft),
+      thread: saved!.thread,
     }];
   });
   return {
     hidden: hidden.slice(0, MAX_EACH), followed: followed.slice(0, MAX_EACH),
     tracked: tracked.slice(0, MAX_EACH), followups: followups.slice(0, MAX_EACH),
+    // The agent must not take a cut list for all of them.
+    moreFollowups: followups.length > MAX_EACH,
   };
 }
 
-export async function loadMailChoices(session: { userId: string; vaultKey: string; vaultOwnerToken: string }) {
+/** An older agent refuses a field it does not know, so `reads` says which of the newer ones this one takes. */
+export async function loadMailChoices(
+  session: { userId: string; vaultKey: string; vaultOwnerToken: string },
+  reads: { threads?: boolean; moreFollowups?: boolean } = {},
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const read = PersonalKnowledgeModelService.loadDomainData({ ...session, domain: TODO_LIST_PKM_DOMAIN })
-    .then((data) => mailChoices(readTodoListState(data).tasks, new Date()))
+    .then((data) => {
+      const { moreFollowups, followups, ...choices } = mailChoices(readTodoListState(data).tasks, new Date());
+      return {
+        ...choices,
+        followups: reads.threads ? followups : followups.map(({ thread: _thread, ...item }) => item),
+        ...(reads.moreFollowups ? { moreFollowups } : {}),
+      };
+    })
     .catch(() => null);
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LOAD_BUDGET_MS); });
   return Promise.race([read, late]).finally(() => clearTimeout(timer));

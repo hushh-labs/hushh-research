@@ -49,6 +49,8 @@ export type KeptEmailDraft = {
   scheduling?: number;
   /** The offer in the answer that opened it, so that answer does not offer it again. */
   cardId?: string;
+  /** The card's own id, so "do not send" finds it after a reload. */
+  cardRef?: string;
   /** Several drafts come back in the order they were opened. */
   openedAt?: number;
   /** What the answer that opened it is called. */
@@ -220,7 +222,7 @@ function readable(value: unknown): KeptEmailDraft | null {
     },
     replyTo: sourceId ? { sourceId, expectedAccount: text(replyTo?.expectedAccount) ?? null } : undefined,
     actionId: text(kept.actionId), scheduling: time(kept.scheduling),
-    cardId: text(kept.cardId), replySource: text(kept.replySource), openedAt: time(kept.openedAt),
+    cardId: text(kept.cardId), cardRef: text(kept.cardRef), replySource: text(kept.replySource), openedAt: time(kept.openedAt),
     from: Array.isArray(kept.from) ? kept.from.filter((id): id is string => Boolean(text(id))) : undefined,
     leaving: kept.leaving === true || undefined,
   };

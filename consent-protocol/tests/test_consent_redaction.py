@@ -561,8 +561,8 @@ async def test_the_consent_answer_is_printed_once_and_reads_nothing(
 async def test_negative_control_a_non_terminal_refusal_restates_the_answer(monkeypatch) -> None:
     """The pre-fix gate refused every tool, chips included, and let ADK call again."""
 
-    def refuse_every_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
-        del tool, args
+    def refuse_every_tool(tool: Any, args: dict, tool_context: Any, **more: Any) -> dict | None:
+        del tool, args, more
         if tool_context.state.get(STATE_CONSENT_CONTINUATION):
             return {"status": "blocked", "reason": "consent_answer_turn"}
         return None

@@ -239,7 +239,7 @@ function MailBriefCard({
               type="button"
               variant="outline"
               size="compact"
-              onClick={() => onMailQuickAction("Check older mail beyond the last 7 days.")}
+              onClick={() => onMailQuickAction("Brief me on older mail that still needs me, from before the last 7 days.")}
             >
               Check older mail
             </Button>

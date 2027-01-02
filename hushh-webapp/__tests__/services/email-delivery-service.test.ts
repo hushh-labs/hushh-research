@@ -253,6 +253,22 @@ describe("EmailDeliveryService", () => {
     }
   });
 
+  it("offers Undo for Trash with the number of emails it can put back", async () => {
+    placement.mockResolvedValue(true);
+    const proposalId = "gmod_abcdefghijklmnop";
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const inverse = { proposal_id: "gmod_inverse1", expires_at: expiresAt };
+    for (const [count, undo] of [
+      [2, { proposalId: "gmod_inverse1", expiresAt, count: 2, action: "trash" }], [4, undefined], [0, undefined],
+    ] as const) {
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(JSON.stringify({
+        proposalId, kind: "gmail_mailbox",
+        result: { status: "executed", action: "trash", count: 3, undo: { ...inverse, count } },
+      }), { status: 200 }));
+      expect((await EmailDeliveryService.executeMailboxProposal({ ...AUTH, proposalId })).undo).toEqual(undo);
+    }
+  });
+
   it.each([false, true])("does not turn partial or uncertain mailbox changes into completed actions (private=%s)", async (privateOwner) => {
     placement.mockResolvedValue(privateOwner);
     const proposalId = "gmod_abcdefghijklmnop";
@@ -273,6 +289,20 @@ describe("EmailDeliveryService", () => {
       .rejects.toMatchObject({ code: "GMAIL_MAILBOX_OUTCOME_UNKNOWN" });
     expect(transport).toHaveBeenCalledTimes(2);
     expect(privateOwner ? ApiService.apiFetch : ApiService.ownerPodRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["before it was sent", false, "GMAIL_MAILBOX_NOT_SENT"],
+    ["after it was sent", true, "GMAIL_MAILBOX_OUTCOME_UNKNOWN"],
+  ])("tells a private mailbox change that failed %s from one that may have gone through", async (_when, sent, code) => {
+    placement.mockResolvedValue(true);
+    vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_path, init) => {
+      // The transport calls this in the step that sends, after the pod was woken and signed in.
+      if (sent) await (init as { beforeDispatch?: () => Promise<void> }).beforeDispatch?.();
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(EmailDeliveryService.executeMailboxProposal({ ...AUTH, proposalId: "gmod_abcdefghijklmnop" }))
+      .rejects.toMatchObject({ code });
   });
 
   it("keeps explicit draft fields and both short-lived auth credentials at the delivery boundary", async () => {

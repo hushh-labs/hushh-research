@@ -333,17 +333,19 @@ def collect_waiting_state_actions(state: Any) -> frozenset[str]:
     if isinstance(pending_draft_ref, str) and pending_draft_ref.strip():
         from hushh_mcp.agents.email.workspace_tools import (
             _is_screen_draft_restricted,
-            _screen_reply_thread_id,
+            _screen_reply,
         )
-        from hushh_mcp.one_adk.pending_email_draft import screen_draft_digest
+        from hushh_mcp.one_adk.pending_email_draft import open_drafts, screen_draft_digest
 
         # A carried card is still subject to its own compose or reply restriction.
         # Another eligible card can independently contribute its actions below.
         context: Any = SimpleNamespace(state=state_map)
         actions.add("save_draft")
-        if not _is_screen_draft_restricted(
+        cards = open_drafts(state_map.get, None) or []
+        every_card_kept = bool(cards) and all(card.unsent for card in cards)
+        if not every_card_kept and not _is_screen_draft_restricted(
             context,
-            screen_reply_thread=_screen_reply_thread_id(context),
+            screen_reply=_screen_reply(context),
             screen_digest=screen_draft_digest(state_map.get),
         ):
             actions.update({"send", "schedule"})

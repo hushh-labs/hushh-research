@@ -180,6 +180,11 @@ function gmailAuthorizationFailed(code: string | null, status: number): boolean 
   return (code === "GMAIL_NOT_READY" || code === "GMAIL_SEND_NOT_READY") && (status === 401 || status === 403);
 }
 
+/** Gmail was never asked, so nothing changed and the same change can be tried again. */
+export const mailboxChangeNotSent = () => new EmailDeliveryError(
+  "This didn’t reach Gmail, so nothing changed. Ask One to prepare it again.", 503, "GMAIL_MAILBOX_NOT_SENT",
+);
+
 export class EmailDeliveryError extends Error {
   readonly status: number;
   readonly code: string | null;
@@ -584,7 +589,7 @@ async function schedulePrepared(input: {
   };
 }
 
-export type MailboxUndo = { proposalId: string; expiresAt: string; count: number };
+export type MailboxUndo = { proposalId: string; expiresAt: string; count: number; action?: "trash" };
 
 export class EmailDeliveryService {
   /** A Mail reply, which its own service prepares, sent later the same way as any other email. */
@@ -888,16 +893,27 @@ export class EmailDeliveryService {
   /** Apply the exact reviewed mailbox change; the server holds its messages and labels. */
   static async executeMailboxProposal(
     input: EmailDeliveryAuth & { proposalId: string },
+    /** Asked in the step that sends. False means Gmail is never asked. */
+    isCurrent?: () => boolean,
   ): Promise<{ action: string; count: number; undo?: MailboxUndo }> {
     let payload: Record<string, unknown> | null;
+    let sent = false;
+    const onDispatch = () => { sent = true; };
     try {
-      payload = await ownerUsesPrivateConnectorCustody()
-        ? await confirmPrivateGoogleAction(input.proposalId, 'gmail_mailbox')
-        : asRecord(await postJson<unknown>("/api/one/email/mailbox/execute", input, {
-            proposal_id: input.proposalId,
-          }));
+      if (await ownerUsesPrivateConnectorCustody()) {
+        payload = await confirmPrivateGoogleAction(
+          input.proposalId, 'gmail_mailbox', undefined, undefined, isCurrent, onDispatch,
+        );
+      } else {
+        if (isCurrent?.() === false) throw mailboxChangeNotSent();
+        onDispatch();
+        payload = asRecord(await postJson<unknown>("/api/one/email/mailbox/execute", input, {
+          proposal_id: input.proposalId,
+        }));
+      }
     } catch (error) {
       if (error instanceof EmailDeliveryError && error.code) throw error;
+      if (!sent) throw mailboxChangeNotSent();
       throw new EmailDeliveryError(
         safeErrorMessage("GMAIL_MAILBOX_OUTCOME_UNKNOWN", 502),
         502,
@@ -926,11 +942,18 @@ export class EmailDeliveryService {
     }
     const action = stringValue(payload, "action");
     const undo = asRecord(payload.undo);
-    if (action === "archive" && count > 0 && count <= 25 && undo &&
+    if ((action === "archive" || action === "trash") && count > 0 && count <= 25 && undo &&
         typeof undo.proposal_id === "string" && /^gmod_[A-Za-z0-9_-]{8,128}$/.test(undo.proposal_id) &&
         undo.proposal_id !== input.proposalId && typeof undo.expires_at === "string" &&
         Date.parse(undo.expires_at) > Date.now()) {
-      return { action, count, undo: { proposalId: undo.proposal_id, expiresAt: undo.expires_at, count } };
+      // Emails that were already in Trash stay there, so Undo can cover fewer than were changed.
+      const restores = Number.isInteger(undo.count) ? undo.count as number : count;
+      if (restores > 0 && restores <= count) {
+        return { action, count, undo: {
+          proposalId: undo.proposal_id, expiresAt: undo.expires_at, count: restores,
+          ...(action === "trash" ? { action } : {}),
+        } };
+      }
     }
     return { action, count };
   }

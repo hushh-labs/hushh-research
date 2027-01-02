@@ -84,7 +84,7 @@ describe("Mail brief in chat", () => {
       "Read email #1 in full.",
       "Draft a reply to email #1.",
       "Add email #1 as a to-do item.",
-      "Check older mail beyond the last 7 days.",
+      "Brief me on older mail that still needs me, from before the last 7 days.",
     ]);
   });
 
@@ -154,7 +154,7 @@ describe("Mail brief in chat", () => {
     expect(parseInAppMailActionHref("#one-mail-read-2")).toBe("Read email #2 in full.");
     expect(parseInAppMailActionHref("#one-mail-reply-12")).toBe("Draft a reply to email #12.");
     expect(parseInAppMailActionHref("#one-mail-todo-45")).toBe("Add email #45 as a to-do item.");
-    expect(parseInAppMailActionHref("#one-mail-older")).toBe("Check older mail beyond the last 7 days.");
+    expect(parseInAppMailActionHref("#one-mail-older")).toBe("Brief me on older mail that still needs me, from before the last 7 days.");
     expect(parseInAppMailActionHref("#one-mail-read-0")).toBeNull();
     expect(parseInAppMailActionHref("#one-mail-read-51")).toBeNull();
     expect(parseInAppMailActionHref("#one-mail-delete-2")).toBeNull();

@@ -943,7 +943,9 @@ function EmailDraftCardView({
               {isDraftOnly
                 ? sourceBoundReply
                   ? "This draft stays in the original thread. Nothing will be sent."
-                  : "Draft only. Edit or save to Gmail Drafts without sending."
+                  : draft.driveFileId
+                    ? "Nothing is sent. Gmail can't save a draft with a Drive file, so ask One to remove the file first."
+                    : "Draft only. Edit or save to Gmail Drafts without sending."
                 : sourceBoundReply
                   ? "Goes in the original thread when you tap Send reply"
                   : "Verify recipients and content before sending"}

@@ -35,8 +35,10 @@ export function CalendarUndoButton(props: Props<CalendarUndo>) {
 }
 
 export function ArchiveUndoButton(props: Props<MailboxUndo>) {
-  return <UndoButton {...props} title={props.undo.count === 1 ? "Archive 1 email" : "Archive " + props.undo.count + " emails"}
-    testId="archive-undo" failure={() => ({ text: "Check Gmail before trying again. The restore wasn’t confirmed.", over: true })} />;
+  return <UndoButton {...props} title={(props.undo.action === "trash" ? "Trash " : "Archive ") + (props.undo.count === 1 ? "1 email" : props.undo.count + " emails")}
+    testId="archive-undo" failure={(error) => (error as { code?: unknown } | null)?.code === "GMAIL_MAILBOX_NOT_SENT"
+      ? { text: "This didn’t reach Gmail, so nothing changed. Try again.", over: false }
+      : { text: "Check Gmail before trying again. The restore wasn’t confirmed.", over: true }} />;
 }
 
 function UndoButton<T extends { expiresAt: string }>({

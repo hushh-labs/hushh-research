@@ -1,4 +1,5 @@
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import { formatMailMoment } from "@/lib/mail/mail-overview-copy";
 import type { DelegateResult, SpecialistDirective } from "@/lib/agent/specialist-directive-runtime";
 
 export type GmailMailboxAction =
@@ -55,7 +56,9 @@ export function gmailMailboxDetails(payload: Record<string, unknown>): string[] 
     const message = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const subject = String(message.subject || "(no subject)");
     const sender = String(message.sender || "Unknown sender");
-    return `${sender} · ${subject}`;
+    // Two emails can share a sender and a subject. The time says which is which.
+    const when = typeof message.receivedAt === "string" ? formatMailMoment(message.receivedAt) : null;
+    return [sender, subject, when].filter(Boolean).join(" · ");
   });
 }
 
@@ -75,7 +78,7 @@ export async function runGmailMailboxDirective(
     throw new Error("Check Gmail before trying again. The result didn’t match the review.");
   }
   return {
-    ...(action === "archive" && result.undo ? { mailboxUndo: result.undo } : {}),
+    ...(result.undo ? { mailboxUndo: result.undo } : {}),
     delegate_agent_id: "agent_email",
     kind: "action",
     id: proposalId,

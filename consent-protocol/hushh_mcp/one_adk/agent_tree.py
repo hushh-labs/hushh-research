@@ -79,7 +79,16 @@ from hushh_mcp.agents.email.mailbox_tools import (
     propose_gmail_mailbox_change,
     propose_gmail_todo,
 )
-from hushh_mcp.agents.email.workspace_tools import GMAIL_WORKSPACE_TOOLS
+from hushh_mcp.agents.email.workspace_tools import (
+    DRAFT_ONLY_FLAGS,
+    DRAFT_ONLY_SCHEDULE_CONFLICT,
+    GMAIL_WORKSPACE_TOOLS,
+    _safe_envelope_digest,
+    asked_action,
+    clear_draft_only_restriction,
+    is_revising_draft_only_compose_card,
+    record_draft_only_restriction,
+)
 from hushh_mcp.agents.onboarding.agent import (
     OnboardingAssessmentV1,
     OnboardingJourneyContext,
@@ -191,6 +200,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_MAIL_ANSWER_FINAL,
     after_external_read_tool,
     before_external_read_tool,
+    external_read_active,
 )
 from hushh_mcp.one_adk.feed_attention import (
     block_tools_during_feed_attention,
@@ -1922,6 +1932,8 @@ async def _specialist_turn(
         payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
+    if getattr(result, "saved_brief", False):
+        payload["saved_brief"] = True
     if getattr(result, "filtered_view", False):
         payload["filtered_view"] = True
     if getattr(result, "more_mail", False):
@@ -2117,7 +2129,7 @@ async def open_gmail_email_draft(
     cc_names: str = "",
     recipient_choices: str = "",
     to_self: bool = False,
-    primary_action: str = "send",
+    primary_action: str = "",
     scheduled_send_at: str = "",
     another_email: bool | None = None,
     people_scope: PeopleScope = "inherit",
@@ -2149,7 +2161,9 @@ async def open_gmail_email_draft(
     never guesses an address, and reports an ambiguous or unknown name instead of
     opening the draft. If it offers choices, put the numbers (or refs) the owner picks in
     recipient_choices, comma-separated. to_self=True addresses the owner's own connected
-    Gmail. Pass primary_action="save_draft" to save a Gmail draft without sending, or
+    Gmail. Pass primary_action="save_draft" to save a Gmail draft, also when they say not
+    to send it: it then cannot be sent, and neither can a revision. Pass "send" only when they
+    now ask to send a draft they had kept unsent, or
     scheduled_send_at (owner-local ISO-8601, e.g. "2026-11-28T09:00:00") to schedule it.
     The result says whether Gmail can send. This never contacts Gmail or sends; the
     recipients, subject and body never enter persisted state, and only the owner's
@@ -2184,7 +2198,7 @@ async def open_gmail_email_draft(
         resolve_draft,
     )
     from hushh_mcp.one_adk.mail_instruction import DRAFT_CARD_OWNS_STATUS
-    from hushh_mcp.one_adk.pending_email_draft import fields_left_on_card
+    from hushh_mcp.one_adk.pending_email_draft import fields_left_on_card, place_draft
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
         ScheduleTimeError,
@@ -2204,35 +2218,17 @@ async def open_gmail_email_draft(
 
     from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
 
-    action_mode = str(primary_action or "send").strip().lower()
-    if action_mode not in {"send", "save_draft", "schedule"}:
-        action_mode = "send"
-    is_draft_only = (
-        draft_only is True or allow_send is False or turn_draft_only(tool_context, action_mode)
+    # Said either way, "don't send it" counts. Saying it may be sent is not a yes to send it.
+    asked = asked_action(
+        primary_action,
+        True
+        if allow_send is False or turn_draft_only(tool_context, primary_action)
+        else draft_only,
     )
+    action_mode = asked or "send"
     cleaned_schedule = str(scheduled_send_at or "").strip()
-    if not is_draft_only:
-        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
-            is_revising_draft_only_compose_card,
-        )
-
-        if is_revising_draft_only_compose_card(
-            tool_context,
-            to=resolved_to,
-            another_email=another_email,
-        ):
-            is_draft_only = True
-    if is_draft_only and cleaned_schedule:
-        return {
-            "status": "clarification_required",
-            "code": "draft_only_schedule_conflict",
-            "message": (
-                "Clarify whether you want an unsent draft only or a scheduled send "
-                "before opening the email card."
-            ),
-        }
-    if is_draft_only:
-        action_mode = "save_draft"
+    if cleaned_schedule and asked == "save_draft":
+        return dict(DRAFT_ONLY_SCHEDULE_CONFLICT)
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -2257,17 +2253,36 @@ async def open_gmail_email_draft(
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
         return envelope
+    # Only now is it known who a person given by name is, so whether this is the open draft.
+    if (
+        not asked
+        and not scheduled_iso
+        and is_revising_draft_only_compose_card(
+            tool_context, to=str(envelope.get("to") or ""), another_email=another_email
+        )
+    ):
+        asked = "save_draft"
     payload: dict[str, Any] = {"kind": "gmail_email_draft", "instruction": instruction[:12_000]}
     file_id = str(drive_file_id or "").strip()
     if file_id:
         # A model-selected ID is only an untrusted draft hint. The owner must
         # review the server-resolved file metadata before any Gmail send.
         payload["drive_file_id"] = file_id
-    if action_mode != "send":
+    placed = place_draft(
+        tool_context.state,
+        asked="schedule" if scheduled_iso else asked,
+        turn=getattr(tool_context, "invocation_id", None),
+        to=str(envelope.get("to") or ""),
+        subject=subject,
+        whole=bool(body.strip()),
+        another=another_email,
+        body=body,
+    )
+    is_draft_only = placed.unsent
+    if asked or scheduled_iso:
         payload["primary_action"] = action_mode
     if is_draft_only:
-        payload["draft_only"] = True
-        payload["allow_send"] = False
+        payload |= DRAFT_ONLY_FLAGS
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -2293,16 +2308,13 @@ async def open_gmail_email_draft(
         "subject": str(subject or "").strip()[:512],
         "body": str(body or "").strip()[:12_000],
         **({"drive_file_id": file_id} if file_id else {}),
-        # Which card it goes on. The app decides from the words when One did not say.
+        # Which card it goes on. An app that knows no card ids decides from the words.
+        **({"card_ref": placed.ref} if placed.ref else {}),
         **({} if another_email is None else {"another_email": another_email is True}),
     }
-    if action_mode != "send":
+    # Said only when it was asked for, so the app can keep a revision unsent.
+    if asked or scheduled_iso:
         result["primary_action"] = action_mode
-        if action_mode == "save_draft":
-            result["message"] = (
-                "An editable draft is open. The owner chooses whether to save it. "
-                "Nothing has been sent." + DRAFT_CARD_OWNS_STATUS
-            )
     if scheduled_iso:
         result["scheduled_send_at"] = scheduled_iso
         result["scheduled_send_display"] = scheduled_display
@@ -2311,9 +2323,27 @@ async def open_gmail_email_draft(
             "the person taps Schedule. If the card says their private agent can't schedule "
             "email, Send sends it right away. Never say it is scheduled." + DRAFT_CARD_OWNS_STATUS
         )
-    if (
+    mark = record_draft_only_restriction if is_draft_only else clear_draft_only_restriction
+    mark(
+        tool_context,
+        envelope_digest=_safe_envelope_digest(
+            **{key: result["draft"][key] for key in ("to", "cc", "bcc", "subject", "body")}
+        ),
+    )
+    if is_draft_only:
+        result |= DRAFT_ONLY_FLAGS
+        result["message"] = (
+            "An editable draft is open, and it cannot be sent from here. "
+            + (
+                "Gmail cannot save a draft with a Drive file attached. Offer to remove the file, "
+                "so the person can save it."
+                if file_id
+                else "It is saved only when the person taps Save to Gmail Drafts."
+            )
+            + DRAFT_CARD_OWNS_STATUS
+        )
+    elif (
         not file_id
-        and not is_draft_only
         and action_mode == "send"
         and not scheduled_iso
         and result.get("gmail_send") in {"ready", "unknown"}
@@ -2334,6 +2364,7 @@ async def open_gmail_email_draft(
             subject=result["draft"]["subject"],
             body=result["draft"]["body"],
             thread_id="",
+            card_ref=placed.ref,
         )
         sealed_pid = str(result.get("proposal_id") or "").strip()
         if sealed_pid:
@@ -2342,28 +2373,14 @@ async def open_gmail_email_draft(
                 "An editable draft is open. The owner must review it in the app before sending."
                 + DRAFT_CARD_OWNS_STATUS
             )
-    elif is_draft_only:
-        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
-            _safe_envelope_digest,
-            record_draft_only_restriction,
-        )
-
-        restricted_digest = _safe_envelope_digest(
-            to=result["draft"]["to"],
-            cc=result["draft"]["cc"],
-            bcc=result["draft"]["bcc"],
-            subject=result["draft"]["subject"],
-            body=result["draft"]["body"],
-        )
-        record_draft_only_restriction(
-            tool_context,
-            envelope_digest=restricted_digest,
-        )
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
         result["cleared"] = cleared
     kept = fields_left_on_card(
-        tool_context.state.get, {**result["draft"], "another_email": another_email}, cleared
+        tool_context.state.get,
+        {**result["draft"], "another_email": another_email or not placed.card},
+        cleared,
+        placed.card,
     )
     if kept:
         result["message"] += (
@@ -2554,7 +2571,9 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     result = await _specialist_turn("agent_email", request, tool_context)
     # Only a sole, complete Email delegation may own the final answer. Compound
     # cross-domain batches keep One's normal continuation for their other tools.
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY, SHOWN_NOTE, proof
     from hushh_mcp.one_adk.search_answer import _ANSWER, EMAIL_TERMINAL_STATUSES, _sole_search
+    from hushh_mcp.one_adk.turn_dispatch import asked_beside_mail, asked_for_more_than_mail
 
     invocation = getattr(tool_context, "_invocation_context", None)
     handoff = _ANSWER.get()
@@ -2566,6 +2585,7 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     # has already filtered that exact list. Preserve its result only if it saw
     # the whole question and decided there is no other job to do.
     filtered_view = result.pop("filtered_view", False) is True
+    saved_brief = result.pop("saved_brief", False) is True
     asked = " ".join(part.text for part in getattr(said, "parts", None) or () if part.text).strip()
     mail_only = result.pop("reading_is_all", False) is True and (
         _same_words(request, said)
@@ -2582,6 +2602,7 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         and invocation is not None
         and result.get("is_complete")
         and _sole_search(invocation, "ask_email_agent")
+        and not asked_for_more_than_mail(tool_context)
     ):
         # A private pod has no managed handoff below.
         tool_context.state[STATE_MAIL_ANSWER_FINAL] = invocation.invocation_id
@@ -2612,6 +2633,17 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         tool_context.actions.skip_summarization = True
     if result.get("status") == "ok":
         result["not_counted"] = _MAIL_READ_NOT_COUNTED
+        # The app draws a brief itself. One that speaks after it is told so, whatever else was
+        # asked, or it writes the brief again. A search stays One's to answer in a few words.
+        if (
+            tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+            and tool_context.state.get(STATE_MAIL_ANSWER_FINAL)
+            != getattr(invocation, "invocation_id", "")
+            and result.get("is_complete")
+            and proof(str(result.get("text") or ""))
+            and (saved_brief or asked_beside_mail(tool_context))
+        ):
+            result[SHOWN_KEY] = SHOWN_NOTE
     return result
 
 
@@ -3578,7 +3610,9 @@ def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any
     return after_external_read_tool(tool, args, tool_context, tool_response)
 
 
-def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
+def _before_one_tool(
+    tool: Any, args: dict, tool_context: Any, *, owner_task: bool = False
+) -> dict | None:
     """One's tool gate: a consent answer or feed-attention turn runs no tools; then the read boundary.
 
     Follow-up suggestions read and act on nothing, so the post-read barrier does
@@ -3631,7 +3665,7 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     # Presentation metadata reads nothing; consent/feed blocks still apply.
     if blocked or follow_ups or reaction:
         return blocked
-    boundary = before_external_read_tool(tool, args, tool_context)
+    boundary = None if owner_task else before_external_read_tool(tool, args, tool_context)
     if boundary:
         return boundary
     from hushh_mcp.one_adk.chat_task_state import check_prerequisite_gate
@@ -3657,9 +3691,15 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
 
 async def _admit_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     """Apply the read and consent barriers before requesting a tool-free plan."""
-    from hushh_mcp.one_adk.turn_dispatch import before_dispatch
+    from hushh_mcp.one_adk.turn_dispatch import before_dispatch, owner_asked_for_task
 
-    barrier = _before_one_tool(tool, args, tool_context)
+    # The model may read first. The reminder the owner asked for beside it is still theirs.
+    owner_task = (
+        getattr(tool, "name", "") == "create_task"
+        and external_read_active(tool_context)
+        and await owner_asked_for_task(args, tool_context)
+    )
+    barrier = _before_one_tool(tool, args, tool_context, owner_task=owner_task)
     if barrier is not None:
         return barrier
     return await before_dispatch(tool, args, tool_context)

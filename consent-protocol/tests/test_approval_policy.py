@@ -306,3 +306,26 @@ def test_location_approval_only_covers_a_single_person(people):
     )
     assert result["status"] == "proposal_ready"
     assert result.get("autoExecute", False) is (len(people) == 1)
+
+
+@pytest.mark.parametrize("bad_type", [["gmail.create_todos"], {"type": "x"}, 7, None])
+def test_a_malformed_card_is_skipped_and_the_next_one_shows(bad_type) -> None:
+    from hushh_mcp.one_adk.native_chat_output import _read_directives
+
+    def _event(delta):
+        return SimpleNamespace(
+            partial=False, id="e1", content=None, actions=SimpleNamespace(state_delta=delta)
+        )
+
+    good = {
+        "kind": "action",
+        "delegateAgentId": "agent_kai",
+        "payload": {"type": "gmail.connect", "url": "/one/connectors", "label": "Connect Gmail"},
+    }
+    delta = {
+        f"{STATE_PENDING_DIRECTIVE}:a_broken": {"kind": "action", "payload": {"type": bad_type}},
+        f"{STATE_PENDING_DIRECTIVE}:b_good": good,
+    }
+    alone, _ = _read_directives(_event({f"{STATE_PENDING_DIRECTIVE}:b_good": good}))
+    shown, _ = _read_directives(_event(delta))
+    assert alone and shown == alone

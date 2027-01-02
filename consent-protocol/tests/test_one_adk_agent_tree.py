@@ -15,6 +15,7 @@ Contract under test:
 from __future__ import annotations
 
 import inspect
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -1733,6 +1734,7 @@ class TestGmailEmailDraftDirective:
 
         assert result["status"] == "draft_opened"
         assert result["prefilled"] is True
+        assert re.fullmatch(r"card_[0-9a-f]{32}", result["draft"].pop("card_ref"))
         assert result["draft"] == {
             "instruction": "Send a hello email",
             "to": "person@example.com",

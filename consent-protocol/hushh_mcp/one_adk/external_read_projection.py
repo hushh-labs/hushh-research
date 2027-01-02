@@ -121,6 +121,8 @@ _EPHEMERAL = frozenset(
         "hussh:pending_directive:gmail_information_request_reply",
         "hussh:pending_directive:agent_email_specialist",
         "hussh:pending_directive:gmail_reply_draft",
+        # A forward's directive holds the whole email. That it may not be sent is kept apart from it.
+        "hussh:pending_directive:gmail_email_draft",
         "hussh:pending_directive:gmail_mailbox",
     }
 )

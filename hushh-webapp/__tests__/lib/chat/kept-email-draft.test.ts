@@ -28,6 +28,14 @@ it("brings back the last words written, in that chat and for that owner only", a
   expect(await readKeptEmailDraft({ ...chat, vaultKey: "b".repeat(64) })).toBeNull();
 });
 
+it("brings a card back with its own id, so the same email is still meant", async () => {
+  const cardRef = `card_${"a".repeat(32)}`;
+  keepEmailDraft(chat, { ...kept("Lunch?"), cardRef });
+  vi.runAllTimers();
+  vi.useRealTimers();
+  await vi.waitFor(async () => expect((await readKeptEmailDraft(chat))?.cardRef).toBe(cardRef));
+});
+
 it("never brings back an email that was sent or dismissed, even while its last words are being saved", async () => {
   keepEmailDraft(chat, kept("Sent already"));
   dropKeptEmailDraft(chat.ownerId, chat.conversationId);

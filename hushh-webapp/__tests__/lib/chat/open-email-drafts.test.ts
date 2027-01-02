@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { buildPendingEmailDraftContext, emailDraftForAgent, soleEmailDraft } from "@/lib/chat/email-agent-contract";
-import { byOpened, draftToRewrite, newEmailDraft, openedNow, replyToRewrite } from "@/lib/chat/open-email-drafts";
+import { byOpened, draftToRewrite, keepUnsent, newEmailDraft, openedNow, replyToRewrite } from "@/lib/chat/open-email-drafts";
 
 const email = (to: string, subject: string, body = "Words") => ({ to, cc: "", bcc: "", subject, body });
 const open = (to: string, subject: string, anchorMessageId = "first") => newEmailDraft({
@@ -31,6 +31,24 @@ it.each([
   ["the newest, when One says it takes its place", email("li@example.test", "Report"), { ...later, another: false }, sam],
 ])("rewrites %s", (_name, incoming, options, expected) => {
   expect(draftToRewrite(both, incoming, options)).toBe(expected);
+});
+
+it("puts an email on the card the agent names, whatever either one says now", () => {
+  const edited = { ...maya, live: { ...maya.live, value: email("kim@example.test", "Brunch") } };
+  const named = (cardRef: string, another?: boolean) =>
+    draftToRewrite([edited, sam], email("sam@example.test", "Report"), { ...later, another, cardRef });
+  expect(named(maya.cardRef)).toBe(edited);
+  expect(named(maya.cardRef, true)).toBe(edited);
+  // A card that is not open is a new one, never the closest match.
+  expect(named(`card_${"0".repeat(32)}`)).toBeNull();
+  expect(named(`card_${"0".repeat(32)}`, false)).toBeNull();
+});
+
+it("gives every card its own id, and keeps the one it is given", () => {
+  expect(maya.cardRef).toMatch(/^card_[0-9a-f]{32}$/);
+  expect(maya.cardRef).not.toBe(sam.cardRef);
+  expect(newEmailDraft({ slot: 1, openedAt: 1, instruction: "", initialValue: null, cardRef: maya.cardRef }).cardRef)
+    .toBe(maya.cardRef);
 });
 
 it("rewrites a reply only when it answers the same email", () => {
@@ -71,4 +89,13 @@ it("tells only an agent that knows several cards about a draft that is not the o
     expect(soleEmailDraft(several)).toEqual({});
     expect(emailDraftForAgent(several, true)).toEqual(several);
   }
+});
+
+it("keeps a draft unsendable through a rewrite until they ask to send it", () => {
+  const held = newEmailDraft({ slot: 0, openedAt: 0, instruction: "", initialValue: email("maya@example.test", "Lunch"),
+    options: { primaryAction: "save_draft" } });
+  expect(keepUnsent(held, undefined).primaryAction).toBe("save_draft");
+  expect(keepUnsent(held, { primaryAction: "send" }).primaryAction).toBe("send");
+  expect(keepUnsent(maya, undefined).primaryAction).toBeUndefined();
+  expect(keepUnsent(null, {}).primaryAction).toBeUndefined();
 });

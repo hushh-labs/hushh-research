@@ -401,6 +401,28 @@ def _remember_mail_offer(
         tool_context.state[_STATE_MAIL_READ_OFFER] = offer
 
 
+def _keep_mail_offer(
+    tool_context: ToolContext, offer: Any, opened: list[int], added: list[tuple[int, str, str]]
+) -> None:
+    """Opening an email keeps the list it came from, so the other numbers still name theirs.
+
+    ``added`` are the further messages of an opened conversation: the row it was opened by, the
+    message and its conversation. They are numbered after the list.
+    """
+    raw = offer.model_dump(mode="json", exclude={"created_at_ms"})
+    for ordinal, message, thread in added[: 50 - len(offer.message_ids)]:
+        raw["message_ids"].append(message)
+        if raw["thread_ids"]:
+            raw["thread_ids"].append(thread)
+        for name in ("ordinal_accounts", "ordinal_connections", "brief_states"):
+            if raw[name]:
+                raw[name].append(raw[name][ordinal - 1])
+    raw["selected_ordinal"] = opened[0] if len(opened) == 1 else None
+    kept = make_mail_read_offer(raw, owner_id=offer.owner_id, conversation_id=offer.conversation_id)
+    if kept is not None:
+        tool_context.state[_STATE_MAIL_READ_OFFER] = kept
+
+
 def _emit_gmail_read_connect_directive(
     tool_context: ToolContext,
     *,
@@ -1455,7 +1477,9 @@ async def gmail_read_thread(
 
     Use ``ordinals`` (e.g. ``[2]`` for "the second one" or ``mail:2``) whenever
     referring to messages already returned in this conversation — the server
-    resolves exact provider IDs securely from ``STATE_MAIL_READ_OFFER``.
+    resolves exact provider IDs securely from ``STATE_MAIL_READ_OFFER``. The list
+    stays, and each email's ``source_ref`` is its number in it: reply to ``mail:2``
+    with ordinal 2.
     Use ``query`` when starting a direct thread read without a prior list.
     ``to`` and ``cc`` say who each message was sent to, and a request belongs to
     the people it names: never give someone else's task to the owner. ``draft``
@@ -1519,7 +1543,7 @@ async def gmail_read_thread(
             }
 
         raw_items: list[dict[str, Any]] = []
-        last_reader: GmailMetadataReader | None = None
+        added: list[tuple[int, str, str]] = []
         last_result: dict[str, Any] = {"coverage": {}, "truncated": False, "metadata_only": False}
         for acct_key, (resolved_messages, resolved_threads) in grouped_ordinals.items():
             if acct_key == "default":
@@ -1543,7 +1567,6 @@ async def gmail_read_thread(
                 expose_message_links=True,
                 timezone_name=tz_name,
             )
-            last_reader = reader
             try:
                 use_threads = bool(whole_thread and resolved_threads and len(resolved_threads) > 0)
                 result = await reader.read_threads(
@@ -1576,9 +1599,21 @@ async def gmail_read_thread(
                 logger.exception("one_adk.gmail_read_thread_failed reason=unexpected")
                 return _error_payload("internal_error", tool_context)
             last_result = result
-            for item in result.get("untrusted_external_content") or []:
+            # Each message is named by its number in the list, which a reply then uses.
+            opened = zip(reader.offered_message_ids(), reader.offered_thread_ids(), strict=False)
+            numbers = []
+            for message, thread in opened:
+                if message in offer.message_ids:
+                    numbers.append(offer.message_ids.index(message) + 1)
+                    continue
+                row = next((n for n in clean_ordinals if offer.thread_id_at(n) == thread), None)
+                added.append((row or clean_ordinals[0], message, thread))
+                numbers.append(len(offer.message_ids) + len(added))
+            for index, item in enumerate(result.get("untrusted_external_content") or []):
                 if isinstance(item, dict):
                     tagged = dict(item)
+                    if index < len(numbers):
+                        tagged["source_ref"] = f"mail:{numbers[index]}"
                     if acct_email_tag and "account_email" not in tagged:
                         tagged["account_email"] = acct_email_tag
                     raw_items.append(tagged)
@@ -1590,16 +1625,7 @@ async def gmail_read_thread(
             conversation_id=conversation_id,
             sensitive_masking=normalize_sensitive_masking(sensitive_masking),
         )
-        if last_reader is not None and not offer.ordinal_accounts:
-            _remember_mail_offer(
-                tool_context,
-                reader=last_reader,
-                owner_id=user_id,
-                conversation_id=conversation_id,
-                mailbox=offer.mailbox,
-                selected_ordinal=clean_ordinals[0] if len(clean_ordinals) == 1 else None,
-                search=offer.search.model_dump(mode="json") if offer.search else None,
-            )
+        _keep_mail_offer(tool_context, offer, clean_ordinals, added)
         result = last_result
         out_payload: dict[str, Any] = {
             "status": "ok",
@@ -3424,7 +3450,7 @@ async def open_gmail_reply_draft(
     tool_context: ToolContext,
     reply_all: bool = False,
     follow_up: bool = False,
-    primary_action: str = "send",
+    primary_action: str = "",
     scheduled_send_at: str = "",
     draft_only: bool | None = None,
     offer_revision: str = "",
@@ -3446,7 +3472,9 @@ async def open_gmail_reply_draft(
     ``In-Reply-To``, and ``References`` are re-read and cryptographically sealed
     server-side via ``gmail_reply_source_service`` so untrusted email text can
     NEVER retarget a reply to another address. Nothing sends until the owner
-    taps Send, Save draft, or Schedule.
+    taps Send, Save draft, or Schedule. Once ``draft_only``, neither it nor a revision can
+    be sent. Pass primary_action="send" only when they now ask to send a reply they had
+    kept unsent.
     """
     from hushh_mcp.one_adk.capability_contract import (  # noqa: PLC0415
         SettledExecutionState,
@@ -3473,23 +3501,25 @@ async def open_gmail_reply_draft(
             "message": "Keep the reply within the supported size and try again.",
         }
 
+    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+        DRAFT_ONLY_FLAGS,
+        DRAFT_ONLY_SCHEDULE_CONFLICT,
+        _is_target_draft_only_restricted,
+        asked_action,
+        clear_draft_only_restriction,
+        keep_unsent,
+        record_draft_only_restriction,
+    )
+    from hushh_mcp.one_adk.turn_dispatch import asked_ordinal, mail_source, reply_matches
     from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
-    from hushh_mcp.one_adk.turn_dispatch import mail_source, reply_matches
 
-    is_draft_only = draft_only is True or turn_draft_only(tool_context, primary_action)
-    action_mode = str(primary_action or "send").strip().lower()
-    if action_mode not in {"send", "save_draft", "schedule"}:
-        action_mode = "send"
+    asked = asked_action(
+        primary_action, True if turn_draft_only(tool_context, primary_action) else draft_only
+    )
+    action_mode = asked or "send"
     cleaned_schedule = str(scheduled_send_at or "").strip()
-    if is_draft_only and cleaned_schedule:
-        return {
-            "status": "clarification_required",
-            "code": "draft_only_schedule_conflict",
-            "message": (
-                "Clarify whether you want an unsent draft only or a scheduled send "
-                "before I open the reply."
-            ),
-        }
+    if cleaned_schedule and asked == "save_draft":
+        return dict(DRAFT_ONLY_SCHEDULE_CONFLICT)
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -3525,8 +3555,11 @@ async def open_gmail_reply_draft(
                 "List your mail again or confirm which email you want to reply to."
             ),
         }
-    ordinal_accounts = getattr(offer, "ordinal_accounts", None)
-    if ordinal_accounts and len(ordinal_accounts) < ordinal:
+    if (
+        getattr(offer, "ordinal_accounts", None)
+        and offer.message_id_at(ordinal)
+        and not _offer_account_id_at(offer, ordinal)
+    ):
         return {
             "status": "clarification_required",
             "code": "ambiguous_mailbox_reference",
@@ -3554,6 +3587,12 @@ async def open_gmail_reply_draft(
         "message": "The mail selection changed. Open the exact thread to draft a reply.",
     }
     thread = _offer_thread_id_at(offer, ordinal)
+    wanted = asked_ordinal(tool_context)
+    if wanted and wanted != ordinal:
+        return {
+            "status": "invalid_argument",
+            "message": f"The owner asked about email {wanted}. Open this again with ordinal={wanted}.",
+        }
     if not thread or not reply_matches(tool_context, offer, ordinal):
         return changed
     source_key = mail_source(offer, ordinal)
@@ -3640,23 +3679,13 @@ async def open_gmail_reply_draft(
             "message": "I couldn't verify that email's reply details just now. Try again.",
         }
 
-    if draft_only is None:
-        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
-            _is_target_draft_only_restricted,
-        )
-
-        if _is_target_draft_only_restricted(tool_context, thread_id=source.thread_id):
-            is_draft_only = True
-    if is_draft_only and cleaned_schedule:
-        return {
-            "status": "clarification_required",
-            "code": "draft_only_schedule_conflict",
-            "message": (
-                "Clarify whether you want an unsent draft only or a scheduled send "
-                "before I open the reply."
-            ),
-        }
-
+    if scheduled_iso:
+        asked = "schedule"
+    elif not asked and _is_target_draft_only_restricted(
+        tool_context, thread_id=source.thread_id, message_id=source.message_id
+    ):
+        asked = "save_draft"
+    is_draft_only = keep_unsent(tool_context, asked, card=message_id)
     affordances = resolve_card_affordances(
         resolve_tool_capability("open_gmail_reply_draft"),
         SettledExecutionState(
@@ -3668,11 +3697,6 @@ async def open_gmail_reply_draft(
         ),
     )
     allow_send = affordances.allow_send
-    if not allow_send:
-        action_mode = "save_draft"
-        scheduled_iso = ""
-        scheduled_display = ""
-
     mailbox_slot = _offer_account_id_at(offer, ordinal) or "default"
     draft_rev = (
         _draft_revision_token(
@@ -3687,6 +3711,9 @@ async def open_gmail_reply_draft(
         if current_offer_rev or not allow_send
         else ""
     )
+    # One conversation can have several replies open, each answering its own email.
+    mark = clear_draft_only_restriction if allow_send else record_draft_only_restriction
+    mark(tool_context, thread_id=source.thread_id, message_id=source.message_id)
     tool_context.state[_STATE_REPLY_DRAFT_BINDING] = {
         "offer_revision": current_offer_rev,
         "draft_revision": draft_rev,
@@ -3699,26 +3726,6 @@ async def open_gmail_reply_draft(
         "draft_only": not allow_send,
         "allow_send": allow_send,
     }
-    if not allow_send:
-        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
-            record_draft_only_restriction,
-        )
-
-        record_draft_only_restriction(
-            tool_context,
-            thread_id=source.thread_id,
-            draft_revision=draft_rev,
-        )
-    elif draft_only is False:
-        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
-            clear_draft_only_restriction,
-        )
-
-        clear_draft_only_restriction(
-            tool_context,
-            thread_id=source.thread_id,
-        )
-
     cc_list = list(source.cc_list)
     payload: dict[str, Any] = {
         "kind": "gmail_reply_draft",
@@ -3731,8 +3738,10 @@ async def open_gmail_reply_draft(
     }
     if cc_list:
         payload["cc"] = ", ".join(cc_list)
-    if action_mode != "send":
+    if asked:
         payload["primary_action"] = action_mode
+    if is_draft_only:
+        payload |= DRAFT_ONLY_FLAGS
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -3745,7 +3754,7 @@ async def open_gmail_reply_draft(
         if reply_mode == "reply_all"
         else ("follow-up" if reply_mode == "follow_up" else "reply")
     )
-    if action_mode == "save_draft":
+    if is_draft_only:
         action_note = "The owner chooses whether to save it. Nothing has been sent."
     elif action_mode == "schedule" and scheduled_display:
         action_note = (
@@ -3776,8 +3785,10 @@ async def open_gmail_reply_draft(
     }
     if cc_list:
         result_out["cc"] = ", ".join(cc_list)
-    if action_mode != "send":
+    if asked:
         result_out["primary_action"] = action_mode
+    if is_draft_only:
+        result_out |= DRAFT_ONLY_FLAGS
     if scheduled_iso:
         result_out["scheduled_send_at"] = scheduled_iso
         result_out["scheduled_send_display"] = scheduled_display
@@ -3793,7 +3804,8 @@ async def open_gmail_forward_draft(
     recipient_names: str = "",
     cc_names: str = "",
     recipient_choices: str = "",
-    draft_only: bool = False,
+    primary_action: str = "",
+    draft_only: bool | None = None,
     offer_revision: str = "",
 ) -> dict[str, Any]:
     """Open an editable forward draft for an email already shown in this chat.
@@ -3802,8 +3814,8 @@ async def open_gmail_forward_draft(
     resolves named ``hussh`` connections in ``to``/``recipient_names``/``cc_names``
     when needed, prepends the owner's optional ``note``, formats a standard
     ``Fwd:`` subject and quoted original block, and opens the editable Mail draft
-    card. Pass ``draft_only=True`` when the owner asks to draft without sending.
-    Nothing sends until the owner reviews and taps Send. Notes any original
+    card. Nothing sends until the owner reviews and taps Send. When they say not to send
+    it, pass draft_only=True: it then cannot be sent. Notes any original
     attachments that cannot be re-attached automatically.
     """
     from hushh_mcp.one_adk.capability_contract import (  # noqa: PLC0415
@@ -3924,12 +3936,33 @@ async def open_gmail_forward_draft(
         "subject": fwd_subject,
         "body": full_body[:12_000],
     }
+    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+        _attach_prepared_draft_proposal,
+        asked_action,
+    )
+    from hushh_mcp.one_adk.pending_email_draft import place_draft  # noqa: PLC0415
     from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
 
+    asked = asked_action(
+        primary_action, True if turn_draft_only(tool_context, primary_action) else draft_only
+    )
+    # A forward never takes the place of another email: that one has its own Bcc and files.
+    placed = place_draft(
+        tool_context.state,
+        asked=asked,
+        turn=getattr(tool_context, "invocation_id", None),
+        to=recipient,
+        subject=fwd_subject,
+        whole=True,
+        # Two mailboxes can hold different emails under one id.
+        source="forward:"
+        f"{_held_account(fwd_gmail_svc) or offer.account_id_at(ordinal) or 'default'}:{message_id}",
+    )
+    unsent = placed.unsent
     affordances = resolve_card_affordances(
         resolve_tool_capability("open_gmail_forward_draft"),
         SettledExecutionState(
-            draft_only_requested=bool(draft_only) or turn_draft_only(tool_context, "send"),
+            draft_only_requested=unsent,
             resolved_clarifications=frozenset({"target_thread", "recipient"}),
             supports_draft_save=True,
             send_label="Send",
@@ -3945,22 +3978,20 @@ async def open_gmail_forward_draft(
         "allow_send": allow_send,
         "affordances": affordances.to_dict(),
     }
-    if not allow_send:
-        directive_payload["primary_action"] = "save_draft"
+    # Said when it was asked for too, so the app lifts "do not send" from the card with the server.
+    action = {"primary_action": asked if allow_send else "save_draft"} if asked or unsent else {}
+    directive_payload |= action
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:gmail_email_draft"] = {
         "kind": "prompt",
         "payload": directive_payload,
     }
     # The owner reviews this card before a send can leave a receipt.
-    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
-        _attach_prepared_draft_proposal,
-    )
-
     prepared = await _attach_prepared_draft_proposal(
         tool_context=tool_context,
         user_id=user_id,
         draft_result={},
         draft_only=not allow_send,
+        card_ref=placed.ref,
         **envelope,
     )
     draft_id = (
@@ -3986,11 +4017,13 @@ async def open_gmail_forward_draft(
         "draft_only": not allow_send,
         "allow_send": allow_send,
         "affordances": affordances.to_dict(),
-        **({"primary_action": "save_draft"} if not allow_send else {}),
+        **action,
         "envelope": {"to": recipient, "cc": envelope["cc"], "subject": fwd_subject},
         "draft": {
             "instruction": f"Forward: {fwd_subject}",
             **envelope,
+            "another_email": not placed.revises,
+            **({"card_ref": placed.ref} if placed.ref else {}),
             **({"proposalId": draft_id["proposal_id"]} if draft_id else {}),
         },
         "attachments_omitted": list(attachments),

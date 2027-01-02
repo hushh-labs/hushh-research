@@ -11,9 +11,9 @@ import asyncio
 import copy
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from hushh_mcp.services import pod_connector_credentials as store
@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 # How long an answer waits for mail newer than the saved findings.
 CHECK_SECONDS = 5.0
+# How long an answer waits for a mailbox's first check, which usually outlasts it.
+_FIRST_CHECK_SECONDS = 12.0
+# One read of mail the saved findings do not cover. Judging it alone can take most of a minute.
+_LIVE_SECONDS = 90.0
 _VERIFY_SECONDS = 4.0
 _CALENDAR_SECONDS = 1.5
 # A check that outlasts its answer still finishes and saves, so its AI calls are not wasted.
@@ -53,6 +57,8 @@ class SavedMailbox:
     # Mail newer than the saved findings was checked to the end.
     current: bool = False
     needs_reconnect: bool = False
+    # The first check of this mailbox is still running. It saves what it finds for the next answer.
+    checking: bool = False
     # Newer mail that is not read yet, by sender and subject. None when it could not be listed.
     new: list[dict[str, Any]] | None = None
     more_new: bool = False
@@ -109,6 +115,48 @@ async def _open(owner: str, held: Any) -> SavedMailbox:
     if ledger.threads:
         box.picture = copy.deepcopy(ledger.picture(now))
     return box
+
+
+@dataclass(frozen=True)
+class OpenMail:
+    """What one mailbox still has open, by Gmail's own ids."""
+
+    threads: set[str]
+    messages: set[str]
+    # Whether every follow-up the owner has in this mailbox is among them.
+    followups_known: bool
+
+
+async def open_mail(
+    owner: str, held: Any, followups: Iterable[Any] | None, *, all_followups: bool
+) -> OpenMail:
+    """What Mail and the owner's own follow-ups still list as open in this mailbox. Reads no mail.
+
+    `followups` are what the device sent with this turn, or None when it sent nothing.
+    `all_followups` says it has no others, since one it left out can be of any mailbox.
+    """
+    from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+    from hushh_mcp.services.mail_source_identity import open_source_id
+
+    now = time.time()
+    ledger = await state.resolve_store(owner, require_durable=True).load(
+        held.gmail_mailbox_id, held.account_subject, state.fingerprint(state.model_identity()), now
+    )
+    found = OpenMail(ledger.open_threads(now), set(), True)
+    here = [item for item in followups or () if item.connection == held.credential_id]
+    known = followups is not None and all_followups
+    key = await asyncio.to_thread(resolve_pod_log_key) if here else b""
+    for item in here:
+        for source, ids in ((item.source, found.messages), (item.thread, found.threads)):
+            try:
+                opened = open_source_id(source, key=key, owner_user_id=owner)
+            except ValueError:
+                # An app from before follow-ups named their conversation.
+                known = False
+                continue
+            if opened.account == held.gmail_mailbox_id:
+                ids.add(opened.message_id)
+    return replace(found, followups_known=known)
 
 
 def _reaches(box: SavedMailbox, since: float) -> bool:
@@ -178,6 +226,9 @@ async def _refresh(
     box.release = release
     try:
         await release()
+        if not box.picture and not task.done():
+            box.checking = True
+            return
         if box.refresh_failed:
             box.new, box.more_new = None, False
             return
@@ -222,6 +273,9 @@ async def _refresh(
         }:
             box.picture, box.targets, box.release, box.needs_reconnect = {}, {}, None, True
             box.current, box.reconciled, box.refresh_failed = False, False, True
+            return
+        if not box.picture:
+            box.checking = True  # Checked and saved, and only verifying it again was cut short.
             return
         box.picture["coverage"]["unverified"] = True
     await box.release()
@@ -297,9 +351,12 @@ async def saved_mailboxes(
     model_factory: Callable[[], Any],
     address: str = "",
     since: float | None = None,
-    wait: float = CHECK_SECONDS,
+    wait: float | None = None,
 ) -> list[SavedMailbox] | None:
     """The mailboxes with their saved findings, or None when those cannot answer.
+
+    A mailbox the Mail page never checked gets that same check here, because a one-off read of a
+    busy week cannot finish inside an answer and would be thrown away. See `checking`.
 
     `address` asks for one mailbox. `since` is how far back the answer must reach. `wait` is
     how long the answer may be held for newer mail.
@@ -312,13 +369,32 @@ async def saved_mailboxes(
     ]
     try:
         boxes = await asyncio.gather(*(_open(owner, held) for held in logins))
-        opened = [(box, held) for box, held in zip(boxes, logins, strict=True) if box.picture]
+        pairs = list(zip(boxes, logins, strict=True))
+        opened = [(box, held) for box, held in pairs if box.picture]
+        reached = time.time() - state.DEFAULT_WINDOW_DAYS * 86400
+        first = [
+            (box, held)
+            for box, held in pairs
+            if not box.picture and not box.needs_reconnect and (since is None or since >= reached)
+        ]
         if since is not None and not all(_reaches(box, since) for box, _ in opened):
             return None
         await asyncio.gather(
             *(
-                _refresh(box, owner, held, check, consent_token, model_factory, wait)
-                for box, held in opened
+                _refresh(
+                    box,
+                    owner,
+                    held,
+                    check,
+                    consent_token,
+                    model_factory,
+                    wait
+                    if wait is not None
+                    else CHECK_SECONDS
+                    if box.picture
+                    else _FIRST_CHECK_SECONDS,
+                )
+                for box, held in [*opened, *first]
             )
         )
     except PermissionError:
@@ -327,7 +403,8 @@ async def saved_mailboxes(
         logger.warning("mail_saved_findings.unavailable reason=%s", type(exc).__name__[:23])
         return None
     await check()
-    return list(boxes) if any(box.picture and not box.refresh_failed for box in boxes) else None
+    usable = any(box.checking or (box.picture and not box.refresh_failed) for box in boxes)
+    return list(boxes) if usable else None
 
 
 async def live_mailboxes(
@@ -362,6 +439,7 @@ async def live_mailboxes(
     stop = before or int(time.time()) + 1
     revision = ai_selection_revision()
     capacity = asyncio.Semaphore(3)
+    unfinished: list[str] = []
 
     async def one(mailbox: Any) -> SavedMailbox:
         missing = SavedMailbox("", "", "", mailbox.email, mailbox.key)
@@ -370,13 +448,14 @@ async def live_mailboxes(
             return missing
         async with capacity:
             try:
-                async with asyncio.timeout(14):
+                async with asyncio.timeout(_LIVE_SECONDS):
                     return await read(mailbox)
             except GmailMetadataError as exc:
                 if address and exc.code == "connection_changed":
                     raise
                 return missing
             except (TimeoutError, brief.MailOverviewError):
+                unfinished.append(mailbox.key)
                 return missing
 
     async def read(mailbox: Any) -> SavedMailbox:
@@ -513,5 +592,6 @@ async def live_mailboxes(
     boxes = list(await asyncio.gather(*(one(mailbox) for mailbox in selected)))
     boxes = [box for box in boxes if box.picture or not box.connection]
     if not any(box.picture for box in boxes):
-        raise GmailMetadataError("retryable")
+        # Gmail answered and the reading did not finish: never say Gmail was down.
+        raise GmailMetadataError("internal_error" if unfinished else "retryable")
     return boxes

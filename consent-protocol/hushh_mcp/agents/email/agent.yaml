@@ -201,7 +201,8 @@ subagents:
       list. You have no message IDs or contents. For a follow-up about
       that brief use mail_brief with target_origin offered and an empty query.
       Set brief_view to can_wait for deferrable items, done_or_stale for
-      what was handled or has passed, older for the preceding 7 days.
+      what was handled or has passed, older for the 7 days before the
+      brief, as in "check older mail" or "anything older?".
       Otherwise use overview. If the position is unclear, choose read_offered with no
       ordinal so the server asks instead of reading the newest message. Never
       convert a prior-list reference into read_message with an empty query.

@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -58,6 +59,7 @@ class Request(BaseModel):
 
 
 _SLOT = "turn_plan"
+STATE_TASKS_SAVED = "temp:one_tasks_saved"
 _READS = {"mail", "calendar"}
 _CALENDAR = {"create", "reschedule", "cancel"}
 _MESSAGE = {"reply", "message"}
@@ -153,6 +155,7 @@ async def _read(context: Any, text: str) -> Request:
     from hushh_mcp.hushh_adk.manifest import ManifestLoader
     from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+    from hushh_mcp.services.email_delegated_read import current_mail_read_offer
 
     model = await context._invocation_context.agent.canonical_model_async(context)
     manifest = ManifestLoader.load(
@@ -160,12 +163,21 @@ async def _read(context: Any, text: str) -> Request:
     )
     gene = next(item for item in manifest.subagents if item.id == "one_dispatch_intent")
     pending = _pending_changes(context)
+    owner, chat = _binding(context)
+    offer = current_mail_read_offer(
+        context.state.get("hussh:mail_read_offer"), owner_id=owner, conversation_id=chat
+    )
     value = await run_single_turn(
         build_single_turn_agent(gene, output_schema=Request, model=model),
         prompt_parts=json.dumps(
-            {"owner": text, "prior_calendar_requests": pending}, ensure_ascii=False
+            {
+                "owner": text,
+                "prior_calendar_requests": pending,
+                "shown_mail_count": len(offer.message_ids) if offer else 0,
+            },
+            ensure_ascii=False,
         ),
-        user_id=_binding(context)[0],
+        user_id=owner,
         consent_token=resolve_request_secret(context.state.get("hussh:consent_token")),
         timeout_seconds=5,
     )
@@ -190,6 +202,38 @@ def _distinct_quotes(request: Request, text: str, kinds: set[str]) -> bool:
             return False
         spans.append((start, end))
     return True
+
+
+def _reminder_span(request: Request, step: Step, text: str) -> list[int] | None:
+    """Where in the owner's message this reminder is, when no other request shares its words."""
+    quote = step.owner_quote.strip()
+    start = text.find(quote)
+    end = start + len(quote)
+    if not quote or start < 0:
+        return None
+    for other in request.steps:
+        words = other.owner_quote.strip()
+        at = text.find(words)
+        if other is not step and words and at >= 0 and start < at + len(words) and end > at:
+            return None
+    return [start, end]
+
+
+def _words(text: Any) -> set[str]:
+    return set(re.findall(r"\w+", str(text or "").casefold()))
+
+
+def _is_reminder_for(step: dict[str, Any], title: str, text: str) -> bool:
+    start, end = step.get("span") or (0, 0)
+    return bool(_words(title)) and _words(title) <= _words(text[start:end])
+
+
+def _settle_reminder(plan: dict[str, Any], title: str, text: str) -> bool:
+    asked = _unfinished(plan, "reminder")
+    if asked:
+        match = next((step for step in asked if _is_reminder_for(step, title, text)), asked[0])
+        match["status"] = "done"
+    return bool(asked)
 
 
 async def _prepare(context: Any, text: str) -> dict[str, Any]:
@@ -231,6 +275,9 @@ async def _prepare(context: Any, text: str) -> dict[str, Any]:
                 steps[-1]["announces_prior_change"] = True
             if step.kind == "message":
                 steps[-1]["channel"] = step.channel
+            if step.kind == "reminder" and (span := _reminder_span(request, step, text)):
+                # A place in the message and not its words, so none of them are kept.
+                steps[-1]["span"] = span
             if (step.kind in _READS and not grounded) or (
                 step.kind == "message" and invitation and not separate
             ):
@@ -248,6 +295,9 @@ async def _prepare(context: Any, text: str) -> dict[str, Any]:
             if any(i < 1 or i > 50 for i in request.archive_ordinals):
                 raise ValueError("invalid mail selection")
             plan["archive_ordinals"] = request.archive_ordinals
+        # A reminder may be saved before anything asked for this reading.
+        for title in _saved_titles(context):
+            _settle_reminder(plan, title, text)
         if request.from_shown_mail or request.reply_ordinal or request.archive_ordinals:
             plan["shown"] = (
                 [mail_source(offer, i) for i in range(1, len(offer.message_ids) + 1)]
@@ -294,6 +344,63 @@ async def _prepare(context: Any, text: str) -> dict[str, Any]:
     return plan
 
 
+def _saved_titles(context: Any) -> list[str]:
+    raw = context.state.get(STATE_TASKS_SAVED)
+    if not isinstance(raw, dict) or raw.get("turn") != context.invocation_id:
+        return []
+    return list(raw.get("titles") or ())
+
+
+def tasks_saved(context: Any) -> int:
+    """How many personal tasks this answer saved."""
+    return len(_saved_titles(context))
+
+
+def asked_for_more_than_mail(context: Any) -> bool:
+    """Whether another thing the owner asked for is still to do, so a mail answer is not the end."""
+    plan = current_plan(context)
+    return plan is not None and any(
+        step["kind"] != "mail" and step["status"] == "pending" and not step.get("implicit")
+        for step in plan["steps"]
+    )
+
+
+def asked_beside_mail(context: Any) -> bool:
+    """Whether the owner asked for another thing too, done by now or not."""
+    plan = current_plan(context)
+    return plan is not None and any(
+        step["kind"] != "mail" and not step.get("implicit") for step in plan["steps"]
+    )
+
+
+async def owner_asked_for_task(args: dict, context: Any) -> bool:
+    """Whether a task saved after a read is a reminder the owner asked for in this message.
+
+    What was read is untrusted, so it can neither ask for a task nor word one: every word of the
+    title is from where the owner asked for that reminder, it has no notes, and each request they
+    made saves one. A name from another request in the message does not count.
+    """
+    from hushh_mcp.agents.calendar.request_scope import current_user_messages
+
+    if context.state.get("temp:one_execution_surface") != "typed_chat" or not all(
+        _binding(context)
+    ):
+        return False
+    text = "\n".join(current_user_messages(context))
+    title = str(args.get("title") or "")
+    if (
+        not _words(title)
+        or str(args.get("notes") or "").strip()
+        or not _words(title) <= _words(text)
+    ):
+        return False
+    plan = await _prepare(context, text)
+    return any(
+        not step["needs"] and _is_reminder_for(step, title, text)
+        for step in _unfinished(plan, "reminder")
+    )
+
+
 def _pending_changes(context: Any) -> list[str]:
     """Only the active task owns live reviews and their settlement."""
     from hushh_mcp.one_adk.chat_task_state import get_held_task, list_pending_prerequisites
@@ -328,7 +435,7 @@ def _referenced_proposals(
 
 
 def _unfinished(plan: dict[str, Any], kind: str) -> list[dict[str, Any]]:
-    return [s for s in plan["steps"] if s["kind"] == kind and s["status"] == "pending"]
+    return [s for s in plan.get("steps", ()) if s["kind"] == kind and s["status"] == "pending"]
 
 
 def _candidates(plan: dict[str, Any], kind: str, name: str) -> list[dict[str, Any]]:
@@ -494,6 +601,18 @@ def record_step(tool: Any, context: Any, result: Any, args: dict | None = None) 
         "update",
     ):
         kind = "message"
+    if name == "create_task" and isinstance(result, dict) and result.get("status") == "ok":
+        from hushh_mcp.agents.calendar.request_scope import current_user_messages
+
+        title = str((args or {}).get("title") or "")
+        context.state[STATE_TASKS_SAVED] = {
+            "turn": context.invocation_id,
+            "titles": [*_saved_titles(context), title],
+        }
+        text = "\n".join(current_user_messages(context))
+        if (plan := current_plan(context)) and _settle_reminder(plan, title, text):
+            write_private(context.state, _SLOT, plan)
+        return
     if not kind or not isinstance(result, dict):
         return
     plan = current_plan(context)
@@ -648,6 +767,11 @@ def reply_limit(context: Any) -> int:
     if not plan:
         return 50
     return max(1, sum(1 for s in plan["steps"] if s["kind"] == "respond"))
+
+
+def asked_ordinal(context: Any) -> int:
+    """The position the owner named for this reply, or 0."""
+    return int((current_plan(context) or {}).get("ordinal") or 0)
 
 
 def reply_matches(context: Any, offer: Any, ordinal: int) -> bool:

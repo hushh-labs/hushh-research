@@ -321,6 +321,10 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         "severalEmailDraftsVersion": 1,
         # This pod accepts `mailChoices`, so a brief leaves out what the owner put away.
         "mailChoicesVersion": 1,
+        # `mailChoices.followups[].thread` too. An older pod refuses the field.
+        "mailFollowupThreadsVersion": 1,
+        # `mailChoices.moreFollowups` too, which a pod that only takes the one above refuses.
+        "mailMoreFollowupsVersion": 1,
         # Legacy top-level capability pins stay within the range admitted by
         # already-shipped Production App Store / TestFlight binaries (v1) so pod
         # upgrades never break existing clients. Newer additive versions live in

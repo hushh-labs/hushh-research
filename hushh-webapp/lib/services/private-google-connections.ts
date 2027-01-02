@@ -1,5 +1,5 @@
 import { readOnlyReviewerBridge } from '@/lib/testing/native-test';
-import { ApiService } from './api-service';
+import { ApiService, type ApiFetchOptions } from './api-service';
 import {
   CALENDAR_WRITE_FAILURE_BY_REASON,
   GoogleCalendarError,
@@ -429,14 +429,16 @@ const KNOWN_CALENDAR_409_REFUSAL_CODES = new Set([
   'calendar_undo_out_of_date',
 ]);
 
-export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string, isCurrent?: () => boolean): Promise<Record<string, unknown>> {
+export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string, isCurrent?: () => boolean, onDispatch?: () => void): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
   const serviceLabel = kind === 'calendar' ? 'Google Calendar' : 'Gmail';
   if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) {
     throw new Error('This confirmation is no longer valid. Ask One to prepare it again.');
   }
-  const request: RequestInit = {
+  const request: ApiFetchOptions = {
     method: 'POST',
+    // Called in the step that sends, so an error before it means Google was never asked.
+    ...(onDispatch ? { beforeDispatch: async () => onDispatch() } : {}),
     ...(kind === 'calendar' && typeof AbortSignal.timeout === 'function'
       ? { signal: AbortSignal.timeout(PRIVATE_CALENDAR_ACTION_TIMEOUT_MS) }
       : {}),
@@ -449,6 +451,7 @@ export async function confirmPrivateGoogleAction(proposalId: string, kind: 'cale
   // `isCurrent` is asked by the transport in the same step that sends. False means nothing is sent.
   const response = await (isCurrent ? ApiService.ownerPodRequest(path, request, false, undefined, undefined, isCurrent)
     : ApiService.ownerPodRequest(path, request));
+  onDispatch?.();
   if (kind === 'calendar' && (response.status === 413 || response.status === 422)) {
     const code = (await response.json().catch(() => null))?.detail?.code;
     if (code === 'ACTION_CONFIRMATION_INVALID' || code === 'ACTION_CONFIRMATION_TOO_LARGE') {

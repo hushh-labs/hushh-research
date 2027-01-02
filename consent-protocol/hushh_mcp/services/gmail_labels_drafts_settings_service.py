@@ -1,8 +1,8 @@
-"""Direct Gmail REST API v1 operon for Labels, Drafts, Untrash & Settings.
+"""Direct Gmail REST API v1 operon for Labels, Drafts & Settings.
 
 Reuses ``GmailReceiptsService`` for owner credential custody, token refresh, and
 scope verification; never duplicates OAuth or stores plaintext mailbox content.
-- Labels CRUD & Untrash: ``gmail.readonly`` (reads) / ``gmail.modify`` (writes)
+- Labels CRUD: ``gmail.readonly`` (reads) / ``gmail.modify`` (writes)
 - Drafts CRUD: ``gmail.readonly`` (reads) / ``gmail.compose`` (writes)
 - Filters, Signatures, Vacation & Forwarding status: ``gmail.settings.basic``
   (filter preview runs over ``gmail.readonly``)
@@ -14,7 +14,6 @@ import asyncio
 import base64
 import logging
 import re
-from collections.abc import Sequence
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -119,7 +118,7 @@ def _extract_draft_headers(message: dict[str, Any]) -> dict[str, str]:
 
 
 class GmailLabelsDraftsSettingsService:
-    """Owner-bound direct Gmail REST client for Labels, Drafts, Untrash & Settings."""
+    """Owner-bound direct Gmail REST client for Labels, Drafts & Settings."""
 
     def __init__(
         self,
@@ -496,27 +495,6 @@ class GmailLabelsDraftsSettingsService:
             "deleted_label_name": target.get("name"),
             "emails_safe_note": "Deleting a label never deletes emails; all emails remain safe in All Mail.",
         }
-
-    # ------------------------------------------------------------------
-    # Untrash (recover from Gmail Trash — gmail.modify)
-    # ------------------------------------------------------------------
-
-    async def untrash_messages(self, *, user_id: str, message_ids: Sequence[str]) -> dict[str, Any]:
-        ids = [mid for mid in message_ids if isinstance(mid, str) and _SAFE_ID_RE.fullmatch(mid)][
-            :25
-        ]
-        if not ids:
-            raise _err("GMAIL_INVALID_ARGUMENT", "No messages selected to recover from Trash.", 422)
-        recovered = 0
-        for mid in ids:
-            await self._request(
-                user_id=user_id,
-                required_scope=_GMAIL_MODIFY_SCOPE,
-                method="POST",
-                path=f"/messages/{mid}/untrash",
-            )
-            recovered += 1
-        return {"status": "untrashed", "count": recovered}
 
     # ------------------------------------------------------------------
     # Drafts CRUD (gmail.readonly / gmail.compose)

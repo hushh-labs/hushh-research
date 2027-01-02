@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { runGmailMailboxDirective } from "@/lib/agent/gmail-mailbox-directive-runtime";
+import { gmailMailboxDetails, runGmailMailboxDirective } from "@/lib/agent/gmail-mailbox-directive-runtime";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 
-vi.mock("@/lib/services/email-delivery-service", () => ({
+vi.mock("@/lib/services/email-delivery-service", async (original) => ({
+  ...(await original<typeof import("@/lib/services/email-delivery-service")>()),
   EmailDeliveryService: { executeMailboxProposal: vi.fn() },
 }));
 
@@ -40,6 +41,18 @@ describe("runGmailMailboxDirective", () => {
       status: "completed",
       detail: "Added the label “Receipts” to 2 emails.",
     });
+  });
+
+  it("tells two emails with one sender and subject apart by when they came", () => {
+    const invoice = { subject: "Your invoice", sender: "Shop" };
+    const notes = gmailMailboxDetails({ messages: [
+      { ...invoice, receivedAt: "2026-12-01T09:00:00+00:00" }, { ...invoice, receivedAt: "2026-12-01T17:30:00+00:00" },
+      { ...invoice, receivedAt: null }, { ...invoice, receivedAt: "not a date" }, invoice,
+    ] });
+    expect(notes[0]).toMatch(/^Shop · Your invoice · .*2026/);
+    expect(notes[1]).toMatch(/^Shop · Your invoice · .*:30/);
+    expect(new Set(notes.slice(0, 2)).size).toBe(2);
+    expect(notes.slice(2)).toEqual(Array(3).fill("Shop · Your invoice"));
   });
 
   it("only offers the sealed inverse of an exact, fully confirmed archive", async () => {

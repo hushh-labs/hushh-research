@@ -41,6 +41,8 @@ export type PendingEmailDraftContext = {
   subject: string;
   body: string;
   driveFileId?: string;
+  /** The card of a personal email, so One and the app always mean the same one. */
+  cardRef?: string;
   /** Opaque server-issued source for a generic Gmail reply; request memory only. */
   sourceMailRef?: string;
   /** A reply to the selected Gmail request; its envelope stays server-derived. */

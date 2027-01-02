@@ -55,6 +55,30 @@ describe("what the owner decided about their mail, for one chat turn", () => {
     expect(sent.followed.map((item) => item.source)).toEqual([source("owner"), source("done")]);
   });
 
+  it("gives the request back when a follow-up the owner made is deleted", () => {
+    const settled = (automatic: boolean, status: TodoItem["status"]) =>
+      mailChoices([followup("one", { automatic }, { status })], NOW).tracked.map((ask) => ask.settled);
+    expect(settled(false, "deleted")).toEqual([]);
+    // One that Mail made itself is how the owner says the request needs nothing more.
+    expect(settled(true, "deleted")).toEqual([true]);
+    expect(settled(true, "done")).toEqual([true]);
+    expect(settled(false, "done")).toEqual([false]);
+  });
+
+  it.each([[200, false], [201, true]])("says so when %i open follow-ups do not all fit", async (open, cut) => {
+    const tasks = Array.from({ length: open }, (_, n) => followup(`item${n}`));
+    const finished = Array.from({ length: 5 }, (_, n) => followup(`done${n}`, {}, { status: "done" }));
+    const sent = mailChoices([...tasks, ...finished], NOW);
+    expect(sent.followups).toHaveLength(200);
+    expect(sent.moreFollowups).toBe(cut);
+    const session = { userId: "u", vaultKey: "k", vaultOwnerToken: "t" };
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({ _private: { tasks } } as never);
+    expect((await loadMailChoices(session, { threads: true, moreFollowups: true }))?.moreFollowups).toBe(cut);
+    // An agent from before it refuses all the choices when it is there, also one that reads `thread`.
+    expect(await loadMailChoices(session)).not.toHaveProperty("moreFollowups");
+    expect(await loadMailChoices(session, { threads: true })).not.toHaveProperty("moreFollowups");
+  });
+
   it("keeps the newest decisions within what the agent accepts, and cuts long quotes by character", () => {
     const many = Array.from({ length: 260 }, (_, n) => decision(`item${n}`, "dismissed", {
       status: "deleted", updatedAt: new Date(NOW.getTime() - n * 1000).toISOString(),
@@ -63,6 +87,13 @@ describe("what the owner decided about their mail, for one chat turn", () => {
     expect(sent.hidden).toHaveLength(200);
     expect(sent.hidden[0]!.item).toBe("item0");
     expect(sent.tracked[0]!.quote).toBe("é".repeat(80));
+  });
+
+  it("names a follow-up's conversation only to an agent that reads it", async () => {
+    const session = { userId: "u", vaultKey: "k", vaultOwnerToken: "t" };
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({ _private: { tasks: [followup("one")] } } as never);
+    expect((await loadMailChoices(session))?.followups[0]).not.toHaveProperty("thread");
+    expect((await loadMailChoices(session, { threads: true }))?.followups[0]).toMatchObject({ thread: source("one") });
   });
 
   it("never holds a message up", async () => {

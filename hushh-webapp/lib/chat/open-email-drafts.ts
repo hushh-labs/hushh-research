@@ -13,6 +13,8 @@ export const MAX_OPEN_EMAIL_DRAFTS = 8;
 export type OpenEmailDraft = {
   /** New when One rewrites the draft, so the card starts again from the new words. */
   key: string;
+  /** The card's own id, which One is told and answers with. It stays through every rewrite. */
+  cardRef: string;
   /** Where this chat keeps the draft on this device. */
   slot: number;
   openedAt: number;
@@ -52,7 +54,7 @@ export type OpenEmailDraft = {
 export const EMAIL_DRAFT_SLOTS: readonly number[] = Array.from({ length: MAX_OPEN_EMAIL_DRAFTS }, (_, slot) => slot);
 
 export function newEmailDraft(
-  opened: Partial<Omit<OpenEmailDraft, "key" | "live">> &
+  opened: Partial<Omit<OpenEmailDraft, "key" | "cardRef" | "live">> & { cardRef?: string | null } &
     Pick<OpenEmailDraft, "slot" | "openedAt" | "instruction" | "initialValue">,
 ): OpenEmailDraft {
   return {
@@ -60,9 +62,16 @@ export function newEmailDraft(
     envelope: null, fromMail: false, drafting: false, saveState: "idle",
     ...opened,
     key: crypto.randomUUID(),
+    cardRef: opened.cardRef || `card_${crypto.randomUUID().replaceAll("-", "")}`,
     live: { value: opened.initialValue, saveState: "idle", saveAttempt: null, schedule: null },
   };
 }
+
+/** A rewrite of a draft the owner said not to send stays unsendable until they ask to send or schedule it. */
+export const keepUnsent = (
+  rewrites: OpenEmailDraft | null, options: OpenEmailDraft["options"] = {},
+): OpenEmailDraft["options"] => !options.primaryAction && rewrites?.options.primaryAction === "save_draft"
+  ? { ...options, primaryAction: "save_draft" } : options;
 
 /** The order they were opened in, whichever was read first. Older ones can share a time, never a place. */
 export const byOpened = (a: OpenEmailDraft, b: OpenEmailDraft) => a.openedAt - b.openedAt || a.slot - b.slot;
@@ -85,17 +94,19 @@ const sameSubject = (open: OpenEmailDraft, subject: string) =>
   (open.live.value?.subject ?? "").trim().toLowerCase() === subject.trim().toLowerCase();
 
 /**
- * The open draft an email from One rewrites, or null when it is one more email. `another` is
- * what One said about it: true for one more, false when it takes the open one's place. Without
- * that, a draft is only rewritten when it is clearly the same one, so no email is ever lost.
+ * The open draft an email from One rewrites, or null when it is one more email. An agent that
+ * answers with `cardRef` has decided. From an older one, `another` is what it said: true for one
+ * more, false when it takes the open one's place. Without that, a draft is only rewritten when
+ * it is clearly the same one, so no email is ever lost.
  */
 export function draftToRewrite(
   open: readonly OpenEmailDraft[],
   incoming: { to: string; subject: string; body: string },
-  { messageId, another }: { messageId: string; another?: boolean },
+  { messageId, another, cardRef }: { messageId: string; another?: boolean; cardRef?: string },
 ): OpenEmailDraft | null {
-  if (another) return null;
   const drafts = open.filter(isPersonalDraft);
+  if (cardRef) return drafts.find((draft) => draft.cardRef === cardRef) ?? null;
+  if (another) return null;
   const to = incoming.to.trim();
   // One answer that writes two emails means two emails. Only the same one again corrects itself.
   const sameAnswer = drafts.filter((draft) => draft.anchorMessageId === messageId);

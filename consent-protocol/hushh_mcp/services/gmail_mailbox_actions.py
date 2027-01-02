@@ -48,6 +48,16 @@ _FIXED_LABEL_CHANGES: dict[str, tuple[list[str], list[str]]] = {
 }
 
 
+def label_changes(action: str, label_id: str | None) -> tuple[list[str], list[str]]:
+    """``(added, removed)`` labels for one reviewed change. Trash is its own Gmail call."""
+    if action not in LABEL_ACTIONS:
+        return _FIXED_LABEL_CHANGES[action]
+    if label_id == "SPAM":
+        return (["SPAM"], ["INBOX"]) if action == "add_label" else (["INBOX"], ["SPAM"])
+    named = [str(label_id)]
+    return (named, []) if action == "add_label" else ([], named)
+
+
 def _error(code: str, message: str, status_code: int = 409) -> GmailApiError:
     return GmailApiError(message, status_code=status_code, code=code)
 
@@ -106,9 +116,15 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
         require_access: RequireAccess,
         message_ids: Sequence[str] | None = None,
         expect_account: str | None = None,
+        spare: bool = False,
+        followups: Sequence[Any] | None = None,
+        all_followups: bool = False,
     ) -> dict[str, Any]:
         if action not in MAILBOX_ACTIONS or (action in LABEL_ACTIONS) != bool(label.strip()):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
+        if spare:
+            # Only the owner's own agent holds what is still open, so no email is picked here.
+            return {"status": "followups_unchecked"}
         await self._purge(user_id=user_id)
         await self.assert_modify_ready(user_id=user_id)
         if action == "archive" and not (message_ids or query.strip()):
@@ -186,7 +202,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
 
     async def _restore_proposal(
         self, user_id: str, proposal: dict[str, Any], message_ids: list[str]
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | None:
         undo_id, expires = await self._issue(
             user_id,
             "add_label",
@@ -203,16 +219,16 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
         """Require a durable inverse before Gmail writes. Its opaque ID stays
         private until every reviewed change is confirmed. Unused IDs expire.
         """
-        if proposal.get("action") != "archive":
+        if proposal.get("action") != "archive" and not proposal.get("before"):
             return None
         if not 1 <= len(message_ids) <= 25 or len(set(message_ids)) != len(message_ids):
-            raise _error("GMAIL_MAILBOX_INVALID", "Review the exact messages to archive.", 422)
+            raise _error("GMAIL_MAILBOX_INVALID", "Review the exact messages to change.", 422)
         try:
             return await self._restore_proposal(user_id, proposal, message_ids)
         except Exception:
             raise _error(
                 "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
-                "I couldn't prepare Undo. No emails were archived.",
+                "I couldn't prepare Undo. No emails were changed.",
                 409,
             ) from None
 
@@ -221,8 +237,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
         result: dict[str, Any], message_ids: list[str], inverse: dict[str, Any] | None
     ) -> dict[str, Any]:
         if (
-            result.get("action") != "archive"
-            or result.get("status") != "executed"
+            result.get("status") != "executed"
             or result.get("count") != len(message_ids)
             or inverse is None
         ):
@@ -297,6 +312,16 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
             inverse,
         )
 
+    async def untrash(
+        self, *, user_id: str, message_ids: Sequence[str], account: str
+    ) -> dict[str, Any]:
+        """Take emails the owner just confirmed out of Trash, in the mailbox they were read from."""
+        token = await self._gmail.get_modify_access_token(
+            user_id=user_id, expected_google_sub=account
+        )
+        outcome = await self._apply(token, "untrash", list(message_ids), None)
+        return {"total": len(message_ids), **outcome}
+
     async def _mark_failed(self, user_id: str, proposal_id: str) -> None:
         await self._sql(
             """UPDATE gmail_mailbox_action_proposals SET status = 'failed'
@@ -313,7 +338,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
         ) as client:
             # HTTPX spans would otherwise record message IDs from the URL.
             with suppress_instrumentation():
-                if action == "trash":
+                if action in {"trash", "untrash"}:
                     # Gmail has no batch Trash endpoint. Bound fanout and the
                     # whole operation: each result is recorded separately, and
                     # a timed-out POST is unknown even if the local task stopped.
@@ -323,7 +348,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
                         async with semaphore:
                             try:
                                 response = await client.post(
-                                    f"{_BASE}/messages/{message_id}/trash", headers=headers
+                                    f"{_BASE}/messages/{message_id}/{action}", headers=headers
                                 )
                                 _check(response)
                                 return "confirmed", None
@@ -355,31 +380,31 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
                         return {"status": "partially_executed", "count": confirmed}
                     rejection = next(error for _, error in outcomes if error is not None)
                     raise rejection
-                if action in LABEL_ACTIONS:
-                    if action == "add_label" and label_id == "SPAM":
-                        add, remove = ["SPAM"], ["INBOX"]
-                    elif action == "remove_label" and label_id == "SPAM":
-                        add, remove = ["INBOX"], ["SPAM"]
-                    else:
-                        add, remove = (
-                            ([label_id], []) if action == "add_label" else ([], [label_id])
-                        )
-                else:
-                    add, remove = _FIXED_LABEL_CHANGES[action]
-                try:
-                    response = await client.post(
-                        f"{_BASE}/messages/batchModify",
-                        headers=headers,
-                        json={"ids": message_ids, "addLabelIds": add, "removeLabelIds": remove},
-                    )
-                    _check(response)
-                except GmailApiError as exc:
-                    if exc.status_code < 500:
-                        raise
-                    return {"status": "outcome_unknown", "count": 0}
-                except httpx.RequestError:
-                    return {"status": "outcome_unknown", "count": 0}
-                return {"status": "executed", "count": len(message_ids)}
+                add, remove = label_changes(action, label_id)
+                return await self._relabel(client, headers, message_ids, add, remove)
+
+    @staticmethod
+    async def _relabel(
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        message_ids: list[str],
+        add: list[str],
+        remove: list[str],
+    ) -> dict[str, Any]:
+        try:
+            response = await client.post(
+                f"{_BASE}/messages/batchModify",
+                headers=headers,
+                json={"ids": message_ids, "addLabelIds": add, "removeLabelIds": remove},
+            )
+            _check(response)
+        except GmailApiError as exc:
+            if exc.status_code < 500:
+                raise
+            return {"status": "outcome_unknown", "count": 0}
+        except httpx.RequestError:
+            return {"status": "outcome_unknown", "count": 0}
+        return {"status": "executed", "count": len(message_ids)}
 
 
 def gmail_busy(response: httpx.Response) -> bool:

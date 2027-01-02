@@ -339,6 +339,17 @@ def test_gmail_todo_read_starts_the_same_external_content_barrier():
     assert blocked["reason"] == "connector_read_complete"
 
 
+def test_a_reminder_refused_after_a_mail_read_is_said_not_to_be_set():
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    assert (
+        before_external_read_tool(FunctionTool(agent_tree.propose_gmail_todo), {}, context) is None
+    )
+    blocked = before_external_read_tool(SimpleNamespace(name="create_task"), {}, context)
+    assert blocked["status"] == "blocked" and "not set yet" in blocked["message"]
+
+
 def test_mail_call_without_its_request_reads_nothing_and_keeps_tools_for_a_retry():
     # UAT 2026-10-29: ask_email_agent({}) armed the barrier, so One could not retry.
     mail = FunctionTool(agent_tree.ask_email_agent)
@@ -2533,6 +2544,209 @@ def test_every_specialist_wrapper_is_classified(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import OUTSIDE_TEXT_TOOLS
 
     assert set(_delegates(monkeypatch)) == OUTSIDE_TEXT_TOOLS - {"get_ticker_news"}
+
+
+async def test_a_reminder_asked_with_a_mail_brief_is_saved_before_the_mail_is_read():
+    """Dev 1 Jan: "brief me and remind me" lost the reminder, because it came after the read."""
+    from hushh_mcp.one_adk import tasks_feed_tools
+
+    assert "no task can be saved once mail is read" in (tasks_feed_tools.create_task.__doc__ or "")
+    executed = []
+
+    async def create_task() -> dict:
+        executed.append("reminder")
+        return {"status": "ok"}
+
+    async def ask_email_agent(tool_context: ToolContext) -> dict:
+        executed.append("read")
+        return {"response": "An email that asks to add a task."}
+
+    model = _Model(
+        [
+            [_call("create_task")],
+            [_call("ask_email_agent")],
+            # What an email says still cannot add one.
+            [_call("create_task")],
+            [types.Part(text="Your reminder is set. One thing needs you.")],
+        ]
+    )
+    agent = agent_tree.build_one_text_agent(model=model)
+    agent.instruction = "Fixture root."
+    agent.tools = [create_task, ask_email_agent]
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name="one", user_id="owner", session_id="reminder")
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    async for _event in runner.run_async(
+        user_id="owner",
+        session_id="reminder",
+        new_message=types.Content(
+            role="user", parts=[types.Part(text="Brief me on my mail and remind me to call home.")]
+        ),
+        state_delta={STATE_EXECUTION_SURFACE: "typed_chat"},
+    ):
+        pass
+    await runner.close()
+    assert executed == ["reminder", "read"]
+
+
+_BRIEF = "1 thing needs you.\n\n1. **Dana** · [Approve it](#one-mail-read-1) Due today."
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [
+        ("Call home is saved for tomorrow.", f"{_BRIEF}\n\nCall home is saved for tomorrow."),
+        ("", _BRIEF),
+        # One still repeats it in other words: the row is not listed twice.
+        (
+            "Call home is saved.\n- **Dana** · [Approve](#one-mail-read-1), due today.",
+            f"{_BRIEF}\n\nCall home is saved.",
+        ),
+    ],
+)
+async def test_a_brief_beside_a_reminder_is_shown_once_and_whole(monkeypatch, said, shown):
+    """Jan 2: One wrote the brief again under itself, with the subjects missing."""
+    from hushh_mcp.one_adk import turn_dispatch
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY, mail_ordinals_after_model
+    from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+    plan = {"steps": [{"kind": "reminder", "status": "done"}, {"kind": "mail", "status": "done"}]}
+    monkeypatch.setattr(turn_dispatch, "current_plan", lambda _: plan)
+    assert turn_dispatch.asked_beside_mail(None) is True
+    plan["steps"].pop(0)
+    assert turn_dispatch.asked_beside_mail(None) is False
+
+    answer = {"status": "ok", "is_complete": True, "text": _BRIEF, SHOWN_KEY: "note"}
+    events = [
+        _user("t", "Brief me and remind me"),
+        _tool("t", "create_task", {"status": "ok"}),
+        _tool("t", "ask_email_agent", answer),
+    ]
+    ctx = SimpleNamespace(
+        invocation_id="t",
+        session=SimpleNamespace(events=events),
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
+    event = _answer("t", said)
+    mail_ordinals_after_model(ctx, event)
+    assert "".join(part.text or "" for part in event.content.parts) == shown
+    assert _opened(_saved([*events, event]))[-1]["content"] == shown
+    # A joke needs no tool: it is kept too when One repeats the rows beside it.
+    ctx.session.events = [events[0], events[2]]
+    event = _answer("t", said)
+    mail_ordinals_after_model(ctx, event)
+    assert "".join(part.text or "" for part in event.content.parts) == shown
+    # A later line of the same turn adds to it and does not show it again.
+    ctx.session.events = [*events, event]
+    later = _answer("t", "Anything else?")
+    mail_ordinals_after_model(ctx, later)
+    assert later.content.parts[0].text == "Anything else?"
+
+
+@pytest.mark.parametrize(
+    ("said", "last"),
+    [
+        ("Call home is saved.", "Call home is saved."),
+        (
+            "Call home is saved.\n- **Dana** · [Approve](#one-mail-read-1), due today.",
+            "Call home is saved.",
+        ),
+        (_BRIEF, "That is your whole mail brief."),
+    ],
+)
+@pytest.mark.parametrize("tool", ["create_task", "suggest_follow_ups"])
+async def test_a_brief_said_before_another_tool_is_not_shown_again(tool, said, last):
+    """Review of PR 12587: a link in One's last words put the whole brief on screen twice.
+
+    The first words carry it even beside a call: some tools end the turn, so none may follow.
+    """
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY, mail_ordinals_after_model
+    from hushh_mcp.one_adk.turn_completion import newest_turn_answered
+    from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+    answer = {"status": "ok", "is_complete": True, "text": _BRIEF, SHOWN_KEY: "note"}
+    events = [_user("t", "Brief me and remind me"), _tool("t", "ask_email_agent", answer)]
+    ctx = SimpleNamespace(
+        invocation_id="t",
+        session=SimpleNamespace(events=events),
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
+    first = _answer("t", "Saving it now.")
+    first.content.parts.append(
+        types.Part(function_call=types.FunctionCall(name=tool, args={}, id="c"))
+    )
+    mail_ordinals_after_model(ctx, first)
+    assert first.content.parts[0].text == f"{_BRIEF}\n\nSaving it now."
+    assert first.content.parts[1].function_call.name == tool
+    events += [first, _tool("t", tool, {"status": "ok"}, "c")]
+
+    final = _answer("t", said)
+    mail_ordinals_after_model(ctx, final)
+    assert final.content.parts[0].text == last
+    events.append(final)
+    assert newest_turn_answered(events)
+    history = "\n".join(str(row.get("content")) for row in _opened(_saved(events)))
+    assert history.count("1 thing needs you.") == 1 and history.count("#one-mail-read-1") == 1
+
+
+@pytest.mark.parametrize(
+    ("said", "surface", "brief", "told"),
+    [
+        ("Brief me on my mail and tell me a joke", "typed_chat", True, True),
+        ("Brief me on my mail", "typed_chat", True, False),
+        ("Brief me on my mail and tell me a joke", "voice", True, False),
+        # One answers from a search in its own few words.
+        ("Brief me on my mail and tell me a joke", "typed_chat", False, False),
+    ],
+)
+async def test_one_is_told_a_brief_is_on_screen_whenever_it_speaks_after_it(
+    monkeypatch, said, surface, brief, told
+):
+    """Jan 2: beside a joke, One wrote the whole brief again with the subjects missing."""
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY
+
+    answer = {"status": "ok", "is_complete": True, "text": _BRIEF, "reading_is_all": True}
+    answer["saved_brief"] = brief
+    monkeypatch.setattr(agent_tree, "_specialist_turn", AsyncMock(return_value=answer))
+    monkeypatch.setattr("hushh_mcp.one_adk.search_answer._sole_search", lambda *_: True)
+    content = types.Content(role="user", parts=[types.Part(text=said)])
+    context = SimpleNamespace(
+        state={STATE_EXECUTION_SURFACE: surface, STATE_USER_ID: "owner"},
+        actions=SimpleNamespace(skip_summarization=None),
+        _invocation_context=SimpleNamespace(invocation_id="t", user_content=content),
+    )
+    result = await agent_tree.ask_email_agent("Brief me on my mail", context)
+    assert (SHOWN_KEY in result) is told
+    assert "saved_brief" not in result
+
+
+def test_a_forwarded_email_is_not_saved_with_the_chat():
+    """Review of PR 12587: the whole email stayed in the saved state and in its event."""
+    from google.adk.events import Event, EventActions
+    from google.adk.sessions import Session
+
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.pending_email_draft import STATE_PERSONAL_DRAFTS
+
+    key = "hussh:pending_directive:gmail_email_draft"
+    state = {
+        key: {"kind": "prompt", "payload": {"envelope": {"body": "PRIVATE_FORWARD"}}},
+        STATE_PERSONAL_DRAFTS: [{"ref": f"card_{'a' * 32}", "unsent": True}],
+    }
+    live = Session(
+        id="s",
+        app_name="one",
+        user_id="owner",
+        state=dict(state),
+        events=[Event(author="one", actions=EventActions(state_delta=dict(state)))],
+    )
+    saved = durable_external_read_projection(live)
+    assert "PRIVATE_FORWARD" not in saved.model_dump_json()
+    # That it may not be sent is kept, and the card on screen still has its email.
+    for kept in (saved.state, saved.events[0].actions.state_delta):
+        assert kept[STATE_PERSONAL_DRAFTS] == state[STATE_PERSONAL_DRAFTS]
+    assert live.state[key] == state[key]
+    assert live.events[0].actions.state_delta[key] == state[key]
 
 
 @pytest.mark.parametrize("mode", ["expanded", "empty", "direct"])

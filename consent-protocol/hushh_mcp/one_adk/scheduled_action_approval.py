@@ -373,6 +373,8 @@ async def execute_resumed_scheduled_pod_action(
             {},
             require_access=port.owner.require_access,
         )
+    # A scheduled run has no Undo button, so nothing may say that there is one.
+    outcome = {name: value for name, value in outcome.items() if name != "undo"}
 
     return {
         "status": "ok",

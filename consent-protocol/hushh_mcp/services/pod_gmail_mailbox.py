@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 import httpx
+from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.services import mail_scheduled_files as scheduled_files
 from hushh_mcp.services import pod_connector_credentials as credentials
@@ -43,7 +44,11 @@ from hushh_mcp.services.gmail_mailbox_actions import (
     busy_error,
     gmail_busy,
 )
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader, RequireAccess
+from hushh_mcp.services.gmail_metadata_reader import (
+    GmailMetadataError,
+    GmailMetadataReader,
+    RequireAccess,
+)
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.mail_attachment_staging import (
     AttachmentRefused,
@@ -122,8 +127,24 @@ def envelope_sha256(
     return hashlib.sha256(encoded).hexdigest()
 
 
-# An undo, and the change whose record says what was in the Inbox before.
-_UNDOES = {"unarchive": "archive", "untrash": "trash"}
+# A change, and the one before it that it takes back.
+_UNDOES = {"unarchive": "archive", "untrash": "trash", "trash": "untrash"}
+
+
+def _what_it_moves(action: str, labels: Mapping[str, list[str]]) -> dict[str, Any]:
+    """What one change to a whole conversation is about to do, so Undo takes back that and no more."""
+    record: dict[str, Any] = {}
+    if action in ("archive", "trash"):
+        record["inbox"] = [i for i, held in labels.items() if "INBOX" in held]
+    if action in ("trash", "untrash"):
+        moved = [i for i, held in labels.items() if ("TRASH" in held) is (action == "untrash")]
+        # Nearly always all of it, which Gmail takes back out of Trash in one request. Going back
+        # to Trash needs every id, because mail that came since the restore has to stay.
+        whole = action == "trash" and len(moved) == len(labels)
+        record["moved"] = "all" if whole else moved
+    if action == "trash" and (spam := [i for i, held in labels.items() if "SPAM" in held]):
+        record["spam"] = spam
+    return record
 
 
 class _SendExpired(GmailApiError):
@@ -221,12 +242,22 @@ class PodGmailMailboxActions(GmailMailboxActions):
         require_access: RequireAccess,
         message_ids: Sequence[str] | None = None,
         expect_account: str | None = None,
+        spare: bool = False,
+        followups: Sequence[Any] | None = None,
+        all_followups: bool = False,
     ) -> dict[str, Any]:
+        """``spare`` leaves out emails in conversations that still need something: what Mail lists
+        as open, and the owner's own ``followups``, which only their device can name. When not all
+        of those are known, no email is picked for Trash."""
         if user_id != self._owner:
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
         if action not in MAILBOX_ACTIONS or (action in LABEL_ACTIONS) != bool(label.strip()):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
-        bound = (await credentials.read_login(self._credential)).credential_id
+        # Sparing reads more than was asked for, so the reader never sees the number asked for.
+        if spare and (type(limit) is not int or not 1 <= limit <= 25):
+            raise GmailMetadataError("invalid_argument")
+        held = await credentials.read_login(self._credential)
+        bound = held.credential_id
         await self.assert_modify_ready(user_id=user_id)
         if action == "archive" and not (message_ids or query.strip()):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose the messages to archive first.", 422)
@@ -247,7 +278,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
         else:
             arguments: dict[str, Any] = {
-                "limit": limit,
+                "limit": 25 if spare else limit,
                 "mailbox": target_mailbox,
             }
             if query.strip():
@@ -259,6 +290,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 transport=self._transport,
             )
             targets = await reader.resolve_targets(arguments, label_name=label_name)
+            if spare:
+                from hushh_mcp.services.pod_mail_saved_findings import open_mail
+
+                still = await open_mail(user_id, held, followups, all_followups=all_followups)
+                if not still.followups_known:
+                    return {"status": "followups_unchecked"}
+                targets = targets.without(still.threads, limit, still.messages)
         if not targets.message_ids:
             return {"status": "no_match", "preview": targets.preview}
         await credentials.read_login(self._credential, bound)
@@ -270,6 +308,12 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "action": action,
                 "message_ids": list(targets.message_ids),
                 "label_id": targets.label_id,
+                # What Undo has to put back. An archive only ever takes emails out of the Inbox.
+                **(
+                    {"before": {i: targets.labels.get(i, []) for i in targets.message_ids}}
+                    if action == "trash"
+                    else {}
+                ),
                 "google_sub": targets.account,
                 "credential_id": bound,
             },
@@ -284,17 +328,28 @@ class PodGmailMailboxActions(GmailMailboxActions):
 
     async def _restore_proposal(
         self, user_id: str, proposal: dict[str, Any], message_ids: list[str]
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | None:
         # Restore only the exact messages from this successful operation, in
         # the same owner's original login. The normal claim is single use.
+        change: dict[str, Any] = {"action": "add_label", "label_id": "INBOX"}
+        if proposal["action"] == "trash":
+            # An email that was in Trash before this change stays there.
+            before = {i: v for i, v in proposal["before"].items() if "TRASH" not in v}
+            message_ids = [i for i in message_ids if i in before]
+            if not message_ids:
+                return None
+            # Gmail does not put a recovered email back in the Inbox or Spam by itself.
+            back = {
+                label: [i for i in message_ids if label in before[i]] for label in ("INBOX", "SPAM")
+            }
+            change = {"action": "untrash", "back": back}
         issued = await self._proposals().issue(
             kind=KIND,
             owner_id=user_id,
             ttl_s=120,
             payload={
-                "action": "add_label",
+                **change,
                 "message_ids": message_ids,
-                "label_id": "INBOX",
                 "google_sub": proposal["google_sub"],
                 "credential_id": proposal["credential_id"],
             },
@@ -302,7 +357,19 @@ class PodGmailMailboxActions(GmailMailboxActions):
         return {
             "proposal_id": issued["proposal_id"],
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
+            "count": len(message_ids),
         }
+
+    async def _put_back(self, token: str, back: dict[str, list[str]]) -> bool:
+        """Return recovered emails to where they were. False when Gmail did not confirm it all."""
+        for label, ids in back.items():
+            try:
+                done = not ids or await self._apply(token, "add_label", ids, label)
+            except GmailApiError:
+                return False
+            if done is not True and done["status"] != "executed":
+                return False
+        return True
 
     async def propose_email(
         self,
@@ -613,7 +680,6 @@ class PodGmailMailboxActions(GmailMailboxActions):
         await require_access()
         held_mailbox(proposal["mailbox"])
         done = {"status": "executed", "action": "delete_draft"}
-        from opentelemetry.instrumentation.utils import suppress_instrumentation  # noqa: PLC0415
 
         try:
             with suppress_instrumentation():
@@ -1077,18 +1143,41 @@ class PodGmailMailboxActions(GmailMailboxActions):
         )
         held_mailbox(box)
         message_ids = list(dict.fromkeys(message_ids))
-        found = await reader.conversations_of(message_ids, inbox_state=action in _UNDOES.values())
+        undoing = change.undo and action in _UNDOES
+        found = await reader.conversations_of(
+            # Taking back a Trash needs no labels: its own record says what to put back.
+            message_ids,
+            with_labels=action in _UNDOES.values() and not (undoing and action == "untrash"),
+        )
         if not found:
             return {"status": "no_match", "action": action}
         store = self._proposals()
-        if action in _UNDOES:
-            # Put back in the Inbox only what this app took out of it.
-            taken = await store.taken_from_inbox(
-                owner_id=self._owner, mailbox=held.gmail_mailbox_id, action=_UNDOES[action]
+        now: dict[str, dict[str, list[str]]] = {}
+        for item in found.values():
+            if (labels := item.pop("labels", None)) is not None:
+                now[item["thread_id"]] = labels
+                item.update(_what_it_moves(action, labels))
+        if undoing or action in ("unarchive", "untrash"):
+            # Put back only what this app moved.
+            last = await store.last_change(
+                owner_id=self._owner,
+                mailbox=held.gmail_mailbox_id,
+                action=_UNDOES[action],
+                undone_by=action,
             )
             for item in found.values():
-                if item["thread_id"] in taken:
-                    item["inbox"] = taken[item["thread_id"]]
+                if (before := last.get(item["thread_id"])) is None:
+                    continue
+                if action != "trash":
+                    item["inbox"] = before.get("inbox") or []
+                if undoing:
+                    item.update({k: before[k] for k in ("moved", "spam") if k in before})
+                if undoing and (moved := before.get("moved", "all")) != "all":
+                    # What stays where it is does not change its place in the Inbox either.
+                    item["inbox"] = [i for i in item.get("inbox") or [] if i in moved]
+                    if action == "trash":
+                        # Named one by one, so a reply that arrives meanwhile is never among them.
+                        item["moved"] = [i for i in moved if i in now[item["thread_id"]]]
         await require_access()
         held_mailbox(box)
         issued = await store.issue(
@@ -1098,6 +1187,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "action": action,
                 "conversations": list(found.values()),
                 "missing": [identity for identity in message_ids if identity not in found],
+                "undo": undoing,
                 **box,
                 "mailbox_lineage": held.gmail_mailbox_id,
                 "google_sub": held.account_subject,
@@ -1113,7 +1203,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
 
     async def _change_conversations(
         self, proposal: dict[str, Any], require_access: RequireAccess | None
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], list[str]]:
+        """The answer for the app, and the conversations Gmail confirmed."""
         from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
         from hushh_mcp.services.mail_source_identity import seal_source_id
 
@@ -1148,8 +1239,17 @@ class PodGmailMailboxActions(GmailMailboxActions):
         current()
         action = str(proposal["action"])
         outcomes = await change_conversations(
-            token, action, proposal["conversations"], transport=self._transport
+            token,
+            action,
+            proposal["conversations"],
+            undo=proposal.get("undo") is True,
+            transport=self._transport,
         )
+        changed_threads = [
+            item["thread_id"]
+            for item in proposal["conversations"]
+            if outcomes[item["message_id"]] == "done"
+        ]
         outcomes |= dict.fromkeys(proposal["missing"], "failed")
         result: dict[str, Any] = {"action": action, "done": [], "failed": [], "unknown": []}
         for message_id, state in outcomes.items():
@@ -1163,7 +1263,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 )
             )
         result["status"] = "outcome_unknown" if result["unknown"] else "executed"
-        return result
+        return result, changed_threads
 
     def _reviewed_files(self, refs: Sequence[dict[str, Any]]) -> list[StagedAttachment]:
         if not refs:
@@ -1313,7 +1413,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
 
         if "conversations" in proposal:
             try:
-                result = await self._change_conversations(proposal, require_access)
+                result, threads = await self._change_conversations(proposal, require_access)
             except Exception as exc:
                 await self._proposals().settle(proposal_id=proposal_id, status=_settlement(exc))
                 raise
@@ -1324,6 +1424,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 else "executed"
                 if result["done"]
                 else "failed",
+                changed_threads=threads,
             )
             return result
         if "reply_fingerprint" in proposal or "reviewed_message" in proposal:
@@ -1413,6 +1514,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 outcome = await self._apply(
                     token, str(proposal["action"]), message_ids, proposal.get("label_id")
                 )
+                if (
+                    outcome["status"] == "executed"
+                    and proposal.get("back")
+                    and not await self._put_back(token, proposal["back"])
+                ):
+                    # They left Trash, so this is neither done nor safe to repeat.
+                    outcome = {"status": "outcome_unknown", "count": 0}
                 result = {
                     "action": proposal["action"],
                     **outcome,
@@ -1518,7 +1626,6 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 # Gmail sends the draft with these words and removes it, so it cannot go out twice.
                 path = "/drafts/send"
                 payload = {"id": existing, "message": payload}
-        from opentelemetry.instrumentation.utils import suppress_instrumentation  # noqa: PLC0415
 
         with suppress_instrumentation():
             async with httpx.AsyncClient(

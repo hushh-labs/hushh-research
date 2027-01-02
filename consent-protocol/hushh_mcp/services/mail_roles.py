@@ -108,7 +108,10 @@ class Person:
 
 
 def person(value: Any) -> Person | None:
-    name, address = parseaddr(str(value or ""))
+    return _named(*parseaddr(str(value or "")))
+
+
+def _named(name: str, address: str) -> Person | None:
     address = address.strip().casefold()
     if "@" not in address:
         return None
@@ -118,7 +121,7 @@ def person(value: Any) -> Person | None:
 def people(value: Any) -> list[Person]:
     found: list[Person] = []
     for name, address in getaddresses([str(value or "")]):
-        item = person(f"{name} <{address}>" if name else address)
+        item = _named(name, address)
         if item and all(item.address != other.address for other in found):
             found.append(item)
     return found

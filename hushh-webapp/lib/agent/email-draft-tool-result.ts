@@ -109,9 +109,11 @@ export function parseEmailDraftToolResult(value: unknown): EmailDraftToolResult 
       .map(parseRecord)
       .find((candidate) => typeof candidate?.status === "string");
   if (!result) return null;
-  const rawPrimary = oneOf(["send", "save_draft", "schedule"] as const, result.primary_action);
+  // A draft the owner said not to send stays one, whatever else the result says.
+  const unsent = result.allow_send === false;
+  const rawPrimary = unsent ? "save_draft" : oneOf(["send", "save_draft", "schedule"] as const, result.primary_action);
   const scheduledSendAt =
-    typeof result.scheduled_send_at === "string" && result.scheduled_send_at.trim().length <= 64
+    !unsent && typeof result.scheduled_send_at === "string" && result.scheduled_send_at.trim().length <= 64
       ? result.scheduled_send_at.trim()
       : null;
   const scheduledSendDisplay =

@@ -199,6 +199,8 @@ def _fold_proposals(
                 }
             if payload.get("status") == "executed" and isinstance(payload.get("receipt"), dict):
                 entry["receipt"] = payload["receipt"]
+            if isinstance(payload.get("changed_threads"), list):
+                entry["changed_threads"] = payload["changed_threads"]
             state[proposal_id] = entry
         return state
 
@@ -750,15 +752,16 @@ class PodActionProposalStore:
             and held["proposal"].get("ownerId") == owner_id
         ]
 
-    async def taken_from_inbox(
-        self, *, owner_id: str, mailbox: str, action: str
-    ) -> dict[str, list[str]]:
-        """The messages the latest ``archive`` or ``trash`` of each conversation took out of the Inbox.
+    async def last_change(
+        self, *, owner_id: str, mailbox: str, action: str, undone_by: str
+    ) -> dict[str, dict[str, Any]]:
+        """What the latest ``action`` on each conversation changed, unless ``undone_by`` followed it.
 
-        Doing it again to one that already left the Inbox takes nothing out, so the first one counts.
+        Doing it again to one that already changed moves nothing, so the first one counts. So does
+        one Gmail refused. One it did not confirm adds only what may have to go back to the Inbox.
         """
         state, _ = await self._snapshot(self._log())
-        latest: dict[str, list[str]] = {}
+        latest: dict[str, dict[str, Any]] = {}
         for held in state.values():
             proposal = held["proposal"]
             payload = proposal.get("payload") or {}
@@ -766,15 +769,32 @@ class PodActionProposalStore:
                 held["status"] == STATUS_PENDING
                 or proposal.get("ownerId") != owner_id
                 or proposal.get("kind") != "gmail_mailbox"
-                or payload.get("action") not in (action, f"un{action}")
+                or payload.get("action") not in (action, undone_by)
                 or payload.get("mailbox_lineage") != mailbox
             ):
                 continue
+            # A change from before each conversation was noted only says how all of it ended.
+            changed = held.get("changed_threads")
+            unsure = held["status"] in (STATUS_EXECUTING, STATUS_UNCERTAIN)
             for item in payload["conversations"]:
+                thread = item["thread_id"]
+                made = held["status"] == "executed" if changed is None else thread in changed
                 if payload["action"] != action:
-                    latest.pop(item["thread_id"], None)
-                elif item.get("inbox") or item["thread_id"] not in latest:
-                    latest[item["thread_id"]] = item.get("inbox") or []
+                    # One that did not go through took nothing back, and may be tried again.
+                    if made:
+                        latest.pop(thread, None)
+                    continue
+                if not made and not unsure:
+                    continue
+                before = latest.get(thread)
+                if before is None:
+                    latest[thread] = item
+                elif item.get("inbox") or item.get("moved"):
+                    latest[thread] = item if made else before
+                    if not made or isinstance(item.get("moved"), list):
+                        # What the earlier one took away is still there, so it goes back as well.
+                        inbox = [*(before.get("inbox") or []), *(item.get("inbox") or [])]
+                        latest[thread] = {**latest[thread], "inbox": list(dict.fromkeys(inbox))}
         return latest
 
     async def calendar_cancellations(
@@ -867,6 +887,7 @@ class PodActionProposalStore:
         status: str,
         calendar_event_id: str | None = None,
         receipt: dict[str, Any] | None = None,
+        changed_threads: list[str] | None = None,
     ) -> None:
         """Record how it ended. Best effort: a claimed proposal never reruns."""
         if status not in TERMINAL:
@@ -877,6 +898,8 @@ class PodActionProposalStore:
                 settlement["calendar_event_id"] = calendar_event_id
             if status == "executed" and isinstance(receipt, dict):
                 settlement["receipt"] = copy.deepcopy(receipt)
+            if changed_threads is not None:
+                settlement["changed_threads"] = list(changed_threads)
             await self._log().append(SETTLED_KIND, settlement)
         except Exception as exc:  # noqa: BLE001 - the action's outcome already stands
             logger.warning("pod_action_proposals.settle_failed reason=%s", type(exc).__name__)
