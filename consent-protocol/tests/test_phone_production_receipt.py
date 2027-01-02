@@ -433,7 +433,7 @@ def test_production_tag_reader_ignores_stale_local_inspection_ref(tmp_path, monk
         "error_status",
         "wrong_log",
         "later_request",
-        "duplicate_generation",
+        "conflicting_generation",
         "contrary_preserved",
     ],
 )
@@ -521,9 +521,9 @@ def test_retired_post_restoration_revision_requires_authenticated_service_comple
         }
 
     completions = [completion_row("comp-312", 312, "consent-protocol-00312-fig", retired_sha, flag)]
-    if defect == "duplicate_generation":
+    if defect == "conflicting_generation":
         completions.append(
-            completion_row("comp-312b", 312, "consent-protocol-00312-fig", retired_sha, flag)
+            completion_row("comp-312b", 312, "consent-protocol-00312-gif", retired_sha, flag)
         )
     preserved_event = copy.deepcopy(request_event)
     preserved_event["timestamp"] = "2026-10-27T01:36:00Z"
@@ -597,7 +597,8 @@ def test_retired_post_restoration_revision_requires_authenticated_service_comple
     if defect:
         expected = (
             "workos_service_completion_unqualified"
-            if defect in {"wrong_service_uid", "error_status", "wrong_log", "duplicate_generation"}
+            if defect
+            in {"wrong_service_uid", "error_status", "wrong_log", "conflicting_generation"}
             else "workos_historical_issuer_not_proven_closed"
         )
         with pytest.raises(ValueError, match=expected):

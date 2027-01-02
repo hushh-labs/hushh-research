@@ -270,6 +270,23 @@ def _valid_completion_envelope(event, project, region, service, start, until, in
     return response, meta, stamp
 
 
+def _repeated_completion(event, stamp, first):
+    """Cloud Logging can record one service completion twice under two insert ids.
+
+    Only a record equal to the first in everything except its insert id and its
+    time, and written within seconds of it, is the same completion.
+    """
+
+    def content(row):
+        return {k: v for k, v in row.items() if k not in {"insertId", "timestamp"}}
+
+    original, original_stamp = first
+    return (
+        content(event) == content(original)
+        and abs((stamp - original_stamp).total_seconds()) <= 5
+    )
+
+
 def validate_service_completions(
     rows,
     *,
@@ -285,7 +302,7 @@ def validate_service_completions(
 ):
     if not isinstance(rows, list) or len(rows) >= limit:
         raise ValueError("workos_audit_history_incomplete")
-    seen_ids, generations, stamps, accepted = set(), set(), {}, []
+    seen_ids, generations, stamps, accepted = set(), {}, {}, []
     observed_uid = service_uid
     for event in rows:
         if not isinstance(event, dict):
@@ -305,16 +322,22 @@ def validate_service_completions(
             or (observed_uid is not None and uid != observed_uid)
             or type(generation) is not int
             or generation < 1
-            or generation in generations
+            or (
+                generation in generations
+                and not _repeated_completion(event, stamp, generations[generation])
+            )
             or not isinstance(completed_name, str)
             or not completed_name
         ):
             raise ValueError("workos_service_completion_unqualified")
+        if generation in generations:
+            seen_ids.add(insert_id)
+            continue
         template = (response.get("spec") or {}).get("template") or {}
         name = revision_name(template.get("metadata") or {}, completed_name, service)
         observed_uid = uid
         seen_ids.add(insert_id)
-        generations.add(generation)
+        generations[generation] = (event, stamp)
         if name in skip_names:
             continue
         stamps[name] = max(stamps.get(name, stamp), stamp)
