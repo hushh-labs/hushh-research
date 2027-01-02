@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import importlib.util
 from io import StringIO
 import json
@@ -26,6 +26,20 @@ SPEC.loader.exec_module(verify)
 SHA = "a" * 40
 DIGEST = "sha256:" + "b" * 64
 REPOSITORY = "hushh-labs/hushh-research"
+
+
+@contextmanager
+def _release_version_fixture(version: str):
+    """Isolate historical 26.12.19 maintenance tests from later repo release bumps."""
+    original_read_text = Path.read_text
+
+    def _read_text(self: Path, *args, **kwargs):
+        if self == Path("config/release-version.json"):
+            return json.dumps({"version": version})
+        return original_read_text(self, *args, **kwargs)
+
+    with mock.patch.object(Path, "read_text", _read_text):
+        yield
 
 
 def documents():
@@ -785,6 +799,7 @@ class ProductionVerificationTests(unittest.TestCase):
             events = [runtime, connect(outside, instance="elsewhere"), other]
             read.side_effect = filtered
             with (
+                _release_version_fixture("26.12.19"),
                 mock.patch.dict("os.environ", env, clear=True),
                 mock.patch.multiple(engine, **dict.fromkeys((
                     "unlocked", "inventory", "configure_hosts", "maintenance_database",
@@ -2124,6 +2139,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 "FENCE": "true",
             }
             with (
+                _release_version_fixture("26.12.19"),
                 mock.patch.object(cfg, "current", cfg.PRODUCTION),
                 mock.patch.dict(os.environ, env, clear=False),
                 mock.patch.object(maintenance, "unlocked") as unlocked,
@@ -2157,6 +2173,15 @@ class ProductionVerificationTests(unittest.TestCase):
                 mk_review.assert_not_called()
                 mk_record.assert_not_called()
                 rev_reset.assert_not_called()
+
+            with (
+                _release_version_fixture("27.1.1"),
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, env, clear=False),
+                mock.patch.object(maintenance, "unlocked"),
+                self.assertRaisesRegex(SystemExit, "Maintenance blocked: release version"),
+            ):
+                maintenance.main("preflight")
 
             # Real read-only prepare + check_clients when deployer SA appears in 24h audit log
             # (reproduces UAT run 53076913972 KeyError: 'templates').
@@ -2215,6 +2240,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 for principal in (cfg.PRODUCTION.runtime_account, cfg.PRODUCTION.deployer_account)
             ]
             with (
+                _release_version_fixture("26.12.19"),
                 mock.patch.object(cfg, "current", cfg.PRODUCTION),
                 mock.patch.dict(os.environ, env, clear=False),
                 mock.patch.object(maintenance, "unlocked"),
@@ -2629,6 +2655,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 "STOP_AFTER": "staged",
             }
             with (
+                _release_version_fixture("26.12.19"),
                 mock.patch.object(cfg, "current", cfg.UAT),
                 mock.patch.dict(os.environ, uat_env, clear=False),
                 mock.patch.multiple(
