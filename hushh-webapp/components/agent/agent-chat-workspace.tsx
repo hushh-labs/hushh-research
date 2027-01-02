@@ -669,7 +669,7 @@ import { CALENDAR_PENDING_TEXT, calendarFailureText, runCalendarDirective } from
 import { markOutdatedSchedules } from "@/lib/agent/calendar-outdated";
 import { runCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
-import { CalendarUndoButton } from "@/components/agent/calendar-undo-button";
+import { ArchiveUndoButton, CalendarUndoButton, GuestChangeActions } from "@/components/agent/calendar-undo-button";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
   createSourceBoundEmailReply,
@@ -15607,6 +15607,24 @@ export function AgentChatWorkspace({
     updateMessage(messageId, message => ({ ...message, text, calendarUndo: undefined }));
   };
 
+  const restoreArchive = async (messageId: string, undo: NonNullable<AgentMessage["mailboxUndo"]>) => {
+    const epoch = chatSessionRef.current.value;
+    const current = () => chatSessionRef.current.isCurrent(epoch) && !!applicationOwnerId &&
+      workspaceOwnerIdRef.current === applicationOwnerId;
+    const firebaseIdToken = await user?.getIdToken?.();
+    const vaultOwnerToken = getVaultOwnerToken();
+    if (!current() || !vaultOwnerToken || !firebaseIdToken || !(Date.parse(undo.expiresAt) > Date.now())) {
+      throw new Error("Restore unavailable");
+    }
+    const result = await EmailDeliveryService.executeMailboxProposal({
+      firebaseIdToken, vaultOwnerToken, proposalId: undo.proposalId,
+    });
+    if (!current()) return;
+    if (result.action !== "add_label" || result.count !== undo.count) throw new Error("Restore unconfirmed");
+    const text = undo.count === 1 ? "Restored 1 email to your inbox." : "Restored " + undo.count + " emails to your inbox.";
+    updateMessage(messageId, message => ({ ...message, text, mailboxUndo: undefined }));
+  };
+
   const enqueueGmailMailboxDirective = (
     directive: SpecialistDirectiveEvent,
     auth: { firebaseIdToken: string; vaultOwnerToken: string },
@@ -20748,7 +20766,14 @@ export function AgentChatWorkspace({
                     >
                     <AskProposalMessageContext.Provider value={message.id}>
                     <AgentBubble
-                      calendarNote={message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
+                      calendarNote={message.mailboxUndo ? <ArchiveUndoButton key={message.mailboxUndo.proposalId}
+                        undo={message.mailboxUndo} onUndo={undo => restoreArchive(message.id, undo)} />
+                        : message.guestChange && message.id === latestVisibleMessage?.id && !input.trim() ? (
+                        <GuestChangeActions onEdit={draft => {
+                          setInput(current => current || draft);
+                          composerTextareaRef.current?.focus();
+                        }} />
+                      ) : message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
                         onUndo={undo => undoCalendarChange(message.id, undo)} />
                         : message.calendarOutdated ? <p className="mt-1 px-2 text-xs text-foreground/70" data-testid="calendar-outdated">
                           Your calendar changed after this.</p> : null}
