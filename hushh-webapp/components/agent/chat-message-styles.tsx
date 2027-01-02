@@ -40,7 +40,7 @@ export const ONE_CHAT_MUSE_BUBBLE_CLASSNAME =
  * no outer shadow or border, and readable muted contrast.
  */
 export const ONE_CHAT_MUSE_CARD_CLASSNAME =
-  `w-full min-w-0 max-w-[32rem] overflow-hidden ${ONE_CHAT_MUSE_SURFACE_CLASSNAME} [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)]`;
+  `one-chat-review-card w-full min-w-0 max-w-[32rem] overflow-hidden ${ONE_CHAT_MUSE_SURFACE_CLASSNAME} [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)]`;
 
 type OneChatBubbleProps = Omit<ComponentPropsWithoutRef<"div">, "children"> & {
   children: ReactNode;
@@ -94,7 +94,7 @@ export function OneChatTimeSeparator({
   );
 
   return (
-    <div className="flex justify-center whitespace-nowrap pb-0 pt-1 first:pt-0">
+    <div data-chat-time-divider className="flex justify-center whitespace-nowrap pb-0 pt-1 first:pt-0">
       {dateTime ? (
         <time
           dateTime={dateTime}

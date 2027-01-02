@@ -1,10 +1,12 @@
 "use client";
 
 import { useId } from "react";
-import { Check, ChevronRight } from "@/components/icons";
+import { BookOpen, Check, ChevronRight, Compass, Target, Users } from "@/components/icons";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import type { NextAction } from "@/lib/agent/follow-up-suggestions";
 import { isBareReviewReply } from "@/lib/agent/mcp-review-typed-reply";
+
+const starterIcons = [Compass, BookOpen, Users, Target];
 
 type FollowUpMessage = {
   id: string;
@@ -136,8 +138,9 @@ export function AgentSuggestionList({
           {disabledReason}
         </span>
       ) : null}
-      {suggestions.map((item) => {
+      {suggestions.map((item, index) => {
         const { label: suggestion, prompt } = typeof item === "string" ? { label: item, prompt: item } : item;
+        const StarterIcon = starterIcons[index] ?? BookOpen;
         const isSelected = hasSelection && selectedSuggestion === prompt;
         const isDimmed = hasSelection && !isSelected;
         return (
@@ -149,20 +152,16 @@ export function AgentSuggestionList({
             data-selected={isSelected ? "true" : undefined}
             onClick={() => onSelect(prompt)}
             className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,border-color,opacity,transform] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] ${isInset ? "focus-visible:ring-inset" : "focus-visible:ring-offset-2"} active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${isStarter
-              ? "!min-h-[max(44px,2.75rem)] w-full !justify-start !rounded-lg !border-0 !bg-transparent items-start gap-[clamp(0.4em,1.5vw,0.7em)] !px-0 !py-[0.45em] text-foreground"
+              ? "min-h-11 w-full justify-start text-foreground"
               : isInset
                 ? `!min-h-[max(44px,2.75rem)] w-full !justify-between items-center gap-[clamp(0.5em,1.5vw,0.85em)] !rounded-[8px] border border-dashed !bg-transparent !px-3 !py-2.5 ${isSelected ? "border-foreground/50 bg-foreground/[0.05] text-foreground font-semibold" : `border-muted-foreground/55 text-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:border-foreground/50 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] ${isDimmed ? "opacity-45" : ""}`}`
               : isSelected
                 ? "!min-h-11 w-full !justify-between items-center gap-3 !rounded-lg !border-0 !bg-transparent !px-0 !py-1.5 text-foreground font-semibold"
                 : `!min-h-11 w-full !justify-between items-center gap-3 !rounded-lg !border-0 !bg-transparent !px-0 !py-1.5 text-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground ${isDimmed ? "opacity-45" : ""}`}`}
           >
-            {isStarter ? (
-              <span aria-hidden className="flex h-5 shrink-0 items-center text-muted-foreground">
-                <ChevronRight className="size-3.5 transition-transform motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:translate-x-0.5" />
-              </span>
-            ) : null}
-            <span data-profile-role={layout === "starter-grid" ? "label" : undefined} className="min-w-0 whitespace-normal leading-5 [overflow-wrap:anywhere]">{suggestion}</span>
-            {!isStarter ? (
+            {isStarter ? <StarterIcon aria-hidden="true" className="one-starter-icon" /> : null}
+            <span data-starter-label={isStarter || undefined} className="min-w-0 whitespace-normal leading-5 [overflow-wrap:anywhere]">{suggestion}</span>
+            {isStarter ? <ChevronRight aria-hidden="true" className="one-starter-chevron" /> : (
               isSelected ? (
                 <Check
                   className="h-4 w-4 shrink-0 text-foreground"
@@ -174,7 +173,7 @@ export function AgentSuggestionList({
                   aria-hidden
                 />
               )
-            ) : null}
+            )}
             <MaterialRipple variant="none" effect="glass" disabled={disabled} disableHover={layout === "starter-grid"} />
           </button>
         );

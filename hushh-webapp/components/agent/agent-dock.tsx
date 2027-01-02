@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { NativeDockPortProvider } from "./native-dock-port";
 
 type Dock = {
+  chatVoiceHost: HTMLDivElement | null;
+  setChatVoiceHost: (host: HTMLDivElement | null) => void;
   host: HTMLDivElement | null;
   setHost: (host: HTMLDivElement | null) => void;
   extrasHost: HTMLDivElement | null;
@@ -26,6 +28,7 @@ const VoiceSurfaceContext = createContext<{ persistent: boolean; expectsComposer
  * their existing feature authorities; nothing is copied into a shell store. */
 export function AgentDockProvider({ children }: { children: ReactNode }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [chatVoiceHost, setChatVoiceHost] = useState<HTMLDivElement | null>(null);
   const [extrasHost, setExtrasHost] = useState<HTMLDivElement | null>(null);
   const [hasClaim, setHasClaim] = useState(false);
   const [composerVisible, setComposerVisible] = useState(false);
@@ -45,8 +48,8 @@ export function AgentDockProvider({ children }: { children: ReactNode }) {
     setSuppressed(false);
   }, []);
   const value = useMemo<Dock>(
-    () => ({ host, setHost, extrasHost, setExtrasHost, hasClaim, composerVisible, suppressed, claim, release }),
-    [host, extrasHost, hasClaim, composerVisible, suppressed, claim, release],
+    () => ({ host, setHost, chatVoiceHost, setChatVoiceHost, extrasHost, setExtrasHost, hasClaim, composerVisible, suppressed, claim, release }),
+    [host, chatVoiceHost, extrasHost, hasClaim, composerVisible, suppressed, claim, release],
   );
   return <DockContext.Provider value={value}><NativeDockPortProvider>{children}</NativeDockPortProvider></DockContext.Provider>;
 }

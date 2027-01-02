@@ -564,11 +564,11 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
         return { size: style.fontSize, weight: style.fontWeight, line: style.lineHeight };
       });
       expect(greetingStyle).toEqual({
-        size: width < 475 ? "19px" : "24px",
-        weight: "600",
-        line: width < 475 ? "20.9px" : "26.4px",
+        size: width < 760 ? "26px" : "36px",
+        weight: "700",
+        line: width < 760 ? "37px" : "51px",
       });
-      await expect(page.locator('[data-agent-chat-header-region="identity"] [data-profile-role="label"]')).toHaveText("One");
+      await expect(page.locator('[data-agent-chat-header-region="identity"] [data-agent-chat-name]')).toHaveText("One");
       await page.screenshot({ path: testInfo.outputPath("chat-welcome.png"), animations: "disabled" });
       if (width === 393) {
         // Browser zoom halves the effective CSS layout width. Keep height
@@ -613,6 +613,13 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await expect(page.getByText("Ready for your new question.", { exact: true })).toBeVisible();
     if (width === 393 && !anonymous) {
+      // Let the send button finish handing its space back to the attachment control.
+      await expect(page.locator("[data-one-editor]")).toHaveAttribute("data-one-editor", "idle");
+      await page.locator("[data-one-editor]").evaluate(async node => {
+        await Promise.all(node.getAnimations({ subtree: true }).filter(animation =>
+          animation.effect?.getComputedTiming().iterations !== Infinity
+        ).map(animation => animation.finished.catch(() => {})));
+      });
       const formBox = (await page.getByTestId("agent-chat-composer").boundingBox())!;
       const attachTrigger = page.getByTestId("agent-chat-attach-trigger");
       const attachBox = (await attachTrigger.boundingBox())!;

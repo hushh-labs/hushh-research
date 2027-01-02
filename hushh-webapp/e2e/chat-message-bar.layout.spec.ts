@@ -88,6 +88,15 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     const bar = page.locator('[data-app-bottom-shell] [data-agent-dock-surface="text"]');
     await expect(transcript.getByText("Closing note 12", { exact: false })).toBeVisible();
     await expect(page.getByRole("navigation").last()).toBeVisible();
+    // The voice command must be independently tappable between the two
+    // halves of the retained route switcher, including at narrow widths.
+    const mic = page.getByTestId("one-voice-agent-chat-start");
+    await expect(mic).toHaveCount(1);
+    await expect(mic).toBeVisible();
+    await mic.click({ trial: true });
+    const seat = (await mic.boundingBox())!;
+    const nav = (await page.getByRole("navigation").last().boundingBox())!;
+    expect(Math.abs(seat.x + seat.width / 2 - nav.x - nav.width / 2)).toBeLessThanOrEqual(1);
     await page.evaluate(() => document.fonts.ready);
     const settle = () => page.evaluate(async () => {
       for (let still = 0, last = ""; still < 6;) {
@@ -111,9 +120,10 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       }, { message: "the message bar comes to rest", intervals: [50] }).toBe(true);
       return last;
     };
-    // A line of text, an address in a table and a link, each placed right under the bar.
+    // Use a line late enough to reach the bar before scrolling on both
+    // wide and narrow layouts. The table and link follow the same line.
     for (const [name, line] of [
-      ["text", transcript.getByText("Meeting 9 overlaps", { exact: false })],
+      ["text", transcript.getByText("Meeting 15 overlaps", { exact: false })],
       ["address", transcript.getByText("owner.with.a.long.name@example.test").nth(2)],
       ["link", transcript.getByRole("link", { name: "Open in Gmail" }).nth(3)],
     ] as const) {

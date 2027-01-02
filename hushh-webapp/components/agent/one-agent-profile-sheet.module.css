@@ -218,7 +218,7 @@
   font-weight: 500;
   line-height: 1;
   letter-spacing: -0.01em;
-  color: var(--app-secondary-label);
+  color: var(--app-side-pane-row-color);
   transition: color 150ms ease;
 }
 
@@ -420,3 +420,31 @@
     animation-timing-function: var(--morphy-spring-default-ease);
   }
 }
+
+/* The profile sheet and its retained copy share the same paper and ink. */
+:global(html:not(.dark)) .content {
+  --background: #faf6f0;
+  --foreground: #1d1d1f;
+  --app-accent: #1b4fa8;
+  --app-label: #1d1d1f;
+  --app-secondary-label: #5b554d;
+  --app-neutral-fill: #fffcf7;
+  --app-card-surface-default-solid: #fffdf9;
+  --border: #dcc8a2;
+  --font-app-body: "Plus Jakarta Sans", system-ui, sans-serif;
+  font-family: var(--font-app-body);
+  background: linear-gradient(rgb(250 246 240 / 91%), rgb(250 246 240 / 91%)), url("/chat-paper/grain.png") 0 0 / 200px 200px, var(--background);
+}
+.content .tabList {
+  height: 48px;
+  padding: 4px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1.5px var(--border);
+}
+.content .tabIndicator {
+  border-radius: 8px;
+  inset-block: 4px;
+  background: #1b4fa8;
+  box-shadow: none;
+}
+.content .tabTrigger[data-state="active"] { --app-side-pane-row-color: #fff8ee; color: #fff8ee; }

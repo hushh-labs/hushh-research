@@ -180,6 +180,10 @@ export function useComposerMotion(
     const text = surface?.querySelector<HTMLElement>(".one-editor-text");
     if (!surface || !text || !visible || nativeOwned || typeof ResizeObserver === "undefined") return;
     const frame = surface.parentElement?.closest<HTMLElement>("[data-agent-dock-surface]") ?? surface;
+    // A wrap can resize the editor before its next observer callback. Anchor
+    // at the actual bottom edge even while an earlier spring is still playing.
+    const previousOrigin = frame.style.transformOrigin;
+    frame.style.transformOrigin = "center bottom";
     let bar: Glide | null = null;
     let pieces = new Map<HTMLElement, Piece>();
     let width = 0;
@@ -266,10 +270,7 @@ export function useComposerMotion(
       const scale = (unit: number, unitV: number) => 1 + drawn(size, unit, unitV) / height;
       const grows = moving(size);
       if (grows) tracks.push(
-        { element: frame, property: "transform", format: (unit, unitV) => {
-          const s = scale(unit, unitV);
-          return `translateY(${((1 - s) * height) / 2}px) scaleY(${s})`;
-        } },
+        { element: frame, property: "transform", format: (unit, unitV) => `scaleY(${scale(unit, unitV)})` },
       );
       for (const [element, { x, y, half }] of next) {
         if (!grows && !moving(x) && !moving(y)) continue;
@@ -299,6 +300,7 @@ export function useComposerMotion(
       observer.disconnect();
       cancel?.();
       stop();
+      frame.style.transformOrigin = previousOrigin;
     };
   }, [ref, host, visible, scope, nativeOwned]);
 }
