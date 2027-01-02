@@ -1922,6 +1922,13 @@ async def _selected_mail_sender(
         return None
     if (offer.account_id_at(ordinal) or "default") != "default":
         return None  # The credential is the main mailbox's, and this email is in another.
+    from hushh_mcp.one_adk.turn_dispatch import current_plan, draft_only, mail_source, reply_matches
+
+    selected = mail_source(offer, ordinal)
+    if not reply_matches(tool_context, offer, ordinal):
+        return None
+    if reply_body is not None and current_plan(tool_context) and draft_only(tool_context, "send"):
+        return None
 
     async def require_access() -> None:
         if await pod_tool_owner(tool_context, "gmail") != owner:
@@ -1936,6 +1943,20 @@ async def _selected_mail_sender(
             require_access=require_access,
         )
     except GmailMetadataError:
+        return None
+    latest = current_mail_read_offer(
+        tool_context.state.get("hussh:mail_read_offer"),
+        owner_id=owner,
+        conversation_id=_conversation_id(tool_context),
+    )
+    if mail_source(latest, ordinal) != selected or (
+        reply_body is not None
+        and (
+            not offer.thread_id_at(ordinal)
+            or message.get("threadId") != offer.thread_id_at(ordinal)
+            or message.get("id") != message_id
+        )
+    ):
         return None
     if {"SENT", "DRAFT", "TRASH", "SPAM"} & set(message.get("labelIds", [])):
         return None

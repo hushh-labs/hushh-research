@@ -3473,7 +3473,10 @@ async def open_gmail_reply_draft(
             "message": "Keep the reply within the supported size and try again.",
         }
 
-    is_draft_only = draft_only is True
+    from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
+    from hushh_mcp.one_adk.turn_dispatch import mail_source, reply_matches
+
+    is_draft_only = draft_only is True or turn_draft_only(tool_context, primary_action)
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
@@ -3546,6 +3549,32 @@ async def open_gmail_reply_draft(
     if resolved_svc is None:
         return _error_payload("reconnect_required", tool_context)
     reply_gmail_svc, reply_expect_acct = resolved_svc
+    changed = {
+        "status": "source_changed",
+        "message": "The mail selection changed. Open the exact thread to draft a reply.",
+    }
+    thread = _offer_thread_id_at(offer, ordinal)
+    if not thread or not reply_matches(tool_context, offer, ordinal):
+        return changed
+    source_key = mail_source(offer, ordinal)
+    login = getattr(offer, "connection_id_at", None)
+    expected_login = login(ordinal) if callable(login) else offer.pod_credential_id
+
+    def same_login() -> bool:
+        if not expected_login:
+            return True
+        from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+        try:
+            return (
+                isinstance(reply_gmail_svc, PodGmailConnection)
+                and reply_gmail_svc._credential().credential_id == expected_login
+            )
+        except Exception:
+            return False
+
+    if not same_login():
+        return changed
     reply_mode: reply_source_service.ReplyMode = (
         "reply_all" if reply_all else ("follow_up" if follow_up else "reply")
     )
@@ -3572,8 +3601,7 @@ async def open_gmail_reply_draft(
                 reply_mode = "follow_up"
             else:
                 raise
-        expected_thread_id = _offer_thread_id_at(offer, ordinal)
-        if expected_thread_id and source.thread_id and expected_thread_id != source.thread_id:
+        if source.thread_id != thread:
             return {
                 "status": "clarification_required",
                 "code": "thread_binding_mismatch",
@@ -3582,6 +3610,17 @@ async def open_gmail_reply_draft(
                     "List your mail again before replying."
                 ),
             }
+        latest = current_mail_read_offer(
+            tool_context.state.get(_STATE_MAIL_READ_OFFER),
+            owner_id=user_id,
+            conversation_id=conversation_id,
+        )
+        if (
+            source.message_id != message_id
+            or mail_source(latest, ordinal) != source_key
+            or not same_login()
+        ):
+            return changed
         sealed_ref = reply_source_service.seal_reply_source_ref(
             source,
             owner_user_id=user_id,
@@ -3706,13 +3745,8 @@ async def open_gmail_reply_draft(
         if reply_mode == "reply_all"
         else ("follow-up" if reply_mode == "follow_up" else "reply")
     )
-    if not allow_send:
-        action_note = (
-            "It is draft-only and cannot be sent from this card; review, edit, or save it "
-            "to Gmail Drafts."
-        )
-    elif action_mode == "save_draft":
-        action_note = "It will not send or save until the person reviews it and presses Save draft."
+    if action_mode == "save_draft":
+        action_note = "The owner chooses whether to save it. Nothing has been sent."
     elif action_mode == "schedule" and scheduled_display:
         action_note = (
             f"It is ready to schedule for {scheduled_display}, and will not schedule or "
@@ -3890,10 +3924,12 @@ async def open_gmail_forward_draft(
         "subject": fwd_subject,
         "body": full_body[:12_000],
     }
+    from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
+
     affordances = resolve_card_affordances(
         resolve_tool_capability("open_gmail_forward_draft"),
         SettledExecutionState(
-            draft_only_requested=bool(draft_only),
+            draft_only_requested=bool(draft_only) or turn_draft_only(tool_context, "send"),
             resolved_clarifications=frozenset({"target_thread", "recipient"}),
             supports_draft_save=True,
             send_label="Send",
@@ -3915,7 +3951,7 @@ async def open_gmail_forward_draft(
         "kind": "prompt",
         "payload": directive_payload,
     }
-    # The draft's id. Sending it from the card or by typing leaves a receipt under it.
+    # The owner reviews this card before a send can leave a receipt.
     from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
         _attach_prepared_draft_proposal,
     )
