@@ -1062,6 +1062,35 @@ def test_must_fix_2_ordinary_prose_code_tables_lists_and_earlier_cards_preserved
 
 
 @pytest.mark.asyncio
+async def test_pending_save_only_card_cannot_restore_send_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scope action guidance to the earlier draft's actual consent restriction."""
+    from hushh_mcp.one_adk import email_draft_tool
+
+    monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
+    state = _typed_state()
+    ctx = SimpleNamespace(state=state, invocation_id="original")
+    envelope = {"to": "sam@example.test", "subject": "Notes", "body": "Review this"}
+    opened = await agent_tree.open_gmail_email_draft(
+        "Just draft the notes", ctx, **envelope, draft_only=True
+    )
+    assert opened["draft_only"] and not opened["allow_send"]
+    ctx.invocation_id = "followup"
+    for draft, eligible in ((envelope, False), ({**envelope, "subject": "Other"}, True)):
+        state[pending_email_draft.STATE_PENDING_EMAIL_DRAFT] = (
+            pending_email_draft.admit_pending_email_draft({"pendingEmailDraft": draft})
+        )
+        actions = reply_card_reconciler.collect_turn_emitted_actions(ctx)
+        assert "save_draft" in actions
+        for action in ("send", "schedule"):
+            assert (action in actions) is eligible
+            prose = f"Tap {action.title()} on the card."
+            edited = reply_card_reconciler.reconcile_unbacked_action_references(prose, actions)
+            assert (edited == prose) is eligible
+
+
+@pytest.mark.asyncio
 async def test_lane_2_mail_draft_interop_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
     """Optional draft_only / allow_send / offer_revision / draft_revision fields pass through cleanly."""
     from hushh_mcp.one_adk import email_draft_tool
