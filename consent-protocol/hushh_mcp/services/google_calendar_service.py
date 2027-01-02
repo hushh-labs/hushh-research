@@ -2363,7 +2363,8 @@ class GoogleCalendarService:
                         )
                     )
                     if (
-                        prior_clean.get("dispatch_state") in {"sent", "unknown", "not_attempted"}
+                        prior_clean.get("guests_notified") is True
+                        or prior_clean.get("dispatch_state") in {"sent", "unknown", "not_attempted"}
                         or (
                             isinstance(prior_clean.get("affordances"), dict)
                             and prior_clean["affordances"].get("allow_undo") is False
@@ -2454,9 +2455,8 @@ class GoogleCalendarService:
                     binding=binding,
                     before_write=before_create,
                 )
-                sent_updates = guest_notice.send_updates(
-                    plan["send_updates"], self._event_payload(plan)
-                )
+                if plan.get("guests_notified"):
+                    sent_updates = "all"
             else:
                 await self._check_secondary_event_target(user_id, plan, binding)
                 current = await self._request(
@@ -2633,6 +2633,7 @@ class GoogleCalendarService:
                 "event": self._event_summary(response, provider_only=True),
                 "dispatch_state": dispatch_state.value,
                 "affordances": affordances.to_dict(),
+                **({"guests_notified": True} if dispatched_to_guests else {}),
                 **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
                 **({"undo": undo} if undo is not None else {}),
             }

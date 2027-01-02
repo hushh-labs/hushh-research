@@ -908,15 +908,19 @@ async def execute_create(
     payload = calendar._event_payload(plan)
     event_id = link_booking_id or payload.get("id") or booking_event_id(user_id, plan)
 
+    # Reconciliation can prove the booking exists, but not a new invitation.
+    plan.pop("guests_notified", None)
+
     async def insert(effective_payload: dict[str, Any]) -> dict[str, Any]:
-        return await calendar._request(
+        updates = guest_notice.send_updates(plan["send_updates"], effective_payload)
+        result = await calendar._request(
             user_id=user_id,
             method="POST",
             path="/calendars/primary/events",
             access="manage",
             expected_binding=binding,
             params={
-                "sendUpdates": guest_notice.send_updates(plan["send_updates"], effective_payload),
+                "sendUpdates": updates,
                 **(
                     {"conferenceDataVersion": 1}
                     if plan.get("meeting_type", "google_meet") == "google_meet"
@@ -926,6 +930,9 @@ async def execute_create(
             payload=effective_payload,
             **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
         )
+        if updates == "all" and result.get("id") == event_id:
+            plan["guests_notified"] = True
+        return result
 
     def unconfirmed() -> GoogleConnectionError:
         return GoogleConnectionError(

@@ -138,6 +138,17 @@ FIVE = {"start_at": "2099-10-01T17:00:00+05:30", "end_at": "2099-10-01T18:00:00+
 TITLE = {"title": "Gym", "time_zone": "Asia/Kolkata"}
 
 
+async def test_a_legacy_guest_undo_cannot_dispatch_during_rollout(calendar):
+    """Stale signed proposals must be refused before a second guest email."""
+    gym(calendar, attendees=[ME, ARI])
+    review = await calendar.propose(user_id="me", action="cancel", payload={"event_id": "gym"})
+    calendar.proposals.held[review["proposal_id"]]["plan"]["undo_of"] = "old"
+    with pytest.raises(GoogleConnectionError) as exc:
+        await run(calendar, review["proposal_id"])
+    assert exc.value.reason_code == "calendar_undo_not_allowed"
+    assert not calendar.google.writes
+
+
 async def test_undo_takes_a_new_event_off_even_after_google_edits_it_itself(calendar):
     review, done = await change(calendar, "create", **TITLE, **FIVE)
     assert review["undoable"] is True
