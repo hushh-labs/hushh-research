@@ -283,13 +283,14 @@ async def test_open_gmail_reply_draft_real_crypto_seal_and_adversarial_tampering
     gmail = _FakeGmailService()
     current_reply_to = "ravi@sequoia.example"
     current_labels = ["INBOX"]
+    current_thread = "thr_other"
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/messages/msg_ravi_1")
         return _json_response(
             {
                 "id": "msg_ravi_1",
-                "threadId": "thr_ravi_1",
+                "threadId": current_thread,
                 "internalDate": "1760000001000",
                 "labelIds": list(current_labels),
                 "payload": {
@@ -336,6 +337,11 @@ async def test_open_gmail_reply_draft_real_crypto_seal_and_adversarial_tampering
     )
     ctx = _make_ctx(state)
 
+    changed = await chat_tools.open_gmail_reply_draft(
+        ordinal=1, body="Tuesday 3pm works great!", tool_context=ctx
+    )
+    assert changed["status"] != "draft_opened" and "source_mail_ref" not in changed
+    current_thread = "thr_ravi_1"
     out = await chat_tools.open_gmail_reply_draft(
         ordinal=1, body="Tuesday 3pm works great!", tool_context=ctx
     )
