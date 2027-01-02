@@ -976,6 +976,9 @@ async def conversations(
     sessions = await readable_sessions(
         getattr(owner, "log", None), owner.owner, recent_chats(response.sessions, limit)
     )
+    from hushh_mcp.one_adk.pod_chat_titles import schedule_missing_titles
+
+    schedule_missing_titles(owner, sessions)
     # Old clients could stamp multiple rows as Main. Deterministically expose the
     # newest Main as canonical and keep older conflicting legacy Mains readable as
     # secondary chats so Main always resolves and zero history is lost.
@@ -1306,6 +1309,10 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
         await permit.release()
     if session is None:
         raise HTTPException(404, detail="Conversation not found.")
+    if payload.title is not None or payload.undo_title_revision is not None:
+        from hushh_mcp.one_adk.pod_chat_transport import notify_conversation_title_changed
+
+        notify_conversation_title_changed(owner.owner, session.id)
     category, category_source = _session_category_projection(session)
     revision = title_revision(session)
     return {

@@ -47,6 +47,7 @@ import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
+import { isUntitledConversationTitle } from "@/lib/agent/agent-chat-history-cache";
 import {
   filterVisibleUnifiedConversations,
   getChatOriginMeta,
@@ -385,6 +386,12 @@ export function AgentHistorySidebar({
   };
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [submittingRename, setSubmittingRename] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const pendingRenameFocusRef = useRef(false);
+  const submittingRenameRef = useRef(false);
+  const cancelIntentRef = useRef(false);
+  const renameReadyForBlurRef = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<AgentChatConversation | null>(null);
   const [clearMainTarget, setClearMainTarget] = useState<AgentChatConversation | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -408,9 +415,28 @@ export function AgentHistorySidebar({
 
   useEffect(() => {
     if (!drawerOpen) {
+      pendingRenameFocusRef.current = false;
+      submittingRenameRef.current = false;
+      cancelIntentRef.current = false;
+      renameReadyForBlurRef.current = false;
       setOpenMenuId(null);
+      setRenamingId(null);
+      setRenameValue("");
+      setSubmittingRename(false);
     }
   }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!renamingId) return;
+    const frame = window.requestAnimationFrame(() => {
+      const input = renameInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.select();
+      renameReadyForBlurRef.current = true;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [renamingId]);
   const searchQuery = search?.query ?? localSearchQuery;
   const setSearchQuery = search?.setQuery ?? setLocalSearchQuery;
   const searchingMessages = !!search && !!searchQuery.trim();
@@ -479,31 +505,65 @@ export function AgentHistorySidebar({
     if (deleteTarget && !deleteAllowed) setDeleteTarget(null);
     if (clearMainTarget && !clearMainAllowed) setClearMainTarget(null);
     if (renamingId && !renameAllowed) {
+      pendingRenameFocusRef.current = false;
+      submittingRenameRef.current = false;
+      cancelIntentRef.current = false;
+      renameReadyForBlurRef.current = false;
       setRenamingId(null);
       setRenameValue("");
+      setSubmittingRename(false);
     }
   }, [deleteTarget, deleteAllowed, clearMainTarget, clearMainAllowed, renamingId, renameAllowed]);
 
-  const startRename = useCallback((conversation: AgentChatConversation) => {
-    setRenamingId(conversation.id);
-    setRenameValue(displayConversationLabel(conversation));
-  }, []);
+  const startRename = useCallback(
+    (conversation: AgentChatConversation, options?: { fromMenu?: boolean }) => {
+      const fromMenu = Boolean(options?.fromMenu);
+      pendingRenameFocusRef.current = fromMenu;
+      cancelIntentRef.current = false;
+      submittingRenameRef.current = false;
+      renameReadyForBlurRef.current = !fromMenu;
+      setSubmittingRename(false);
+      setOpenMenuId(null);
+      setRenamingId(conversation.id);
+      setRenameValue(
+        isUntitledConversationTitle(conversation.title) ? "" : displayConversationLabel(conversation),
+      );
+    },
+    [],
+  );
 
   const cancelRename = useCallback(() => {
+    pendingRenameFocusRef.current = false;
+    cancelIntentRef.current = false;
+    submittingRenameRef.current = false;
+    renameReadyForBlurRef.current = false;
+    setSubmittingRename(false);
     setRenamingId(null);
     setRenameValue("");
   }, []);
 
-  const submitRename = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!renamingId || !renameChanged) return;
+  const commitRename = async () => {
+    if (!renamingId || !renameChanged || submittingRenameRef.current) return;
+    const targetId = renamingId;
+    const targetTitle = nextTitle;
+    submittingRenameRef.current = true;
+    setSubmittingRename(true);
     try {
-      await onRenameConversation(renamingId, nextTitle);
-      cancelRename();
+      await onRenameConversation(targetId, targetTitle);
+      setRenamingId((current) => (current === targetId ? null : current));
+      setRenameValue((current) => (normalizeTitle(current) === targetTitle ? "" : current));
     } catch {
       // The owning workspace reports the error. Preserve the editor and its
       // typed value so a transient failure can be retried without retyping.
+    } finally {
+      submittingRenameRef.current = false;
+      setSubmittingRename(false);
     }
+  };
+
+  const submitRename = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await commitRename();
   };
 
   const confirmDelete = () => {
@@ -610,17 +670,16 @@ export function AgentHistorySidebar({
 
   // Opening replaces the workspace callbacks. Keep the painted list and dispatch
   // its events through the latest committed handlers.
-  const rowActions = useRef({ onSelectConversation, onSelectConversationOrigin, submitRename });
+  const rowActions = useRef({ onSelectConversation, onSelectConversationOrigin, submitRename, commitRename });
   useLayoutEffect(() => {
-    rowActions.current = { onSelectConversation, onSelectConversationOrigin, submitRename };
+    rowActions.current = { onSelectConversation, onSelectConversationOrigin, submitRename, commitRename };
   });
 
   const renderConversationItem = useCallback((conversation: AgentChatConversation) => {
     const title = displayConversationLabel(conversation);
     const rowOrigin = resolveChatOrigin(conversation, surface);
     const rowKey = conversation.chat_origin ? `${rowOrigin}:${conversation.id}` : conversation.id;
-    const originMeta =
-      showOriginLabels || conversation.chat_origin ? getChatOriginMeta(rowOrigin) : null;
+    const originMeta = showOriginLabels ? getChatOriginMeta(rowOrigin) : null;
     const active =
       conversation.id === activeConversationId &&
       (!conversation.chat_origin || rowOrigin === ownedOrigin);
@@ -682,15 +741,41 @@ export function AgentHistorySidebar({
         {isRenaming ? (
           <form
             onSubmit={(event) => rowActions.current.submitRename(event)}
+            onBlur={(event) => {
+              if (cancelIntentRef.current) {
+                cancelIntentRef.current = false;
+                return;
+              }
+              if (!renameReadyForBlurRef.current || pending || submittingRenameRef.current) return;
+              const nextFocused = event.relatedTarget as Node | null;
+              if (nextFocused && event.currentTarget.contains(nextFocused)) return;
+              if (renameChanged) {
+                void rowActions.current.commitRename();
+              } else {
+                cancelRename();
+              }
+            }}
             className="flex items-center gap-1 rounded-[12px] bg-[color:var(--one-chat-raised)] p-1 ring-1 ring-[color:var(--one-chat-divider)]"
           >
             <Input
+              ref={renameInputRef}
               value={renameValue}
-              onChange={(event) => setRenameValue(event.target.value)}
+              onChange={(event) => {
+                renameReadyForBlurRef.current = true;
+                setRenameValue(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelRename();
+                }
+              }}
+              placeholder="Chat name"
               className={cn("h-7 min-w-0 flex-1 border-0 bg-transparent px-2 text-one-body font-normal text-foreground focus-visible:ring-0", isMobileMode && "h-11")}
               maxLength={160}
               autoFocus
-              disabled={pending}
+              disabled={pending || submittingRename}
               aria-label="Rename chat"
               autoComplete="off"
               autoCorrect="off"
@@ -701,18 +786,32 @@ export function AgentHistorySidebar({
               variant="ghost"
               size="icon-xs"
               className={isMobileMode ? "h-11 w-11 rounded-[8px] text-[color:var(--app-accent)] hover:bg-[color:var(--one-chat-field)]" : "h-7 w-7 rounded-[8px] text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-500 dark:text-emerald-400"}
-              disabled={pending || !renameChanged}
+              disabled={pending || submittingRename || !renameChanged}
+              onPointerDown={(event) => event.preventDefault()}
+              onMouseDown={(event) => event.preventDefault()}
               aria-label="Save chat name"
             >
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              {submittingRename ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="icon-xs"
               className={cn("h-7 w-7 rounded-[8px] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground", isMobileMode && "h-11 w-11")}
+              onPointerDown={(event) => {
+                cancelIntentRef.current = true;
+                event.preventDefault();
+              }}
+              onMouseDown={(event) => {
+                cancelIntentRef.current = true;
+                event.preventDefault();
+              }}
               onClick={cancelRename}
-              disabled={pending}
+              disabled={pending || submittingRename}
               aria-label="Cancel rename"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -731,6 +830,11 @@ export function AgentHistorySidebar({
                 active ? "font-medium text-foreground" : "font-normal text-foreground/85 group-hover:text-foreground"
               )}
               onClick={selectRow}
+              onDoubleClick={() => {
+                if (!disabled && !pending && canEdit(conversation)) {
+                  startRename(conversation);
+                }
+              }}
               disabled={disabled || pending}
               aria-current={active ? "page" : undefined}
               title={title}
@@ -817,6 +921,12 @@ export function AgentHistorySidebar({
                 <DropdownMenuContent
                   data-one-chat-surface
                   data-app-pane-material={isMobileMode ? "profile" : undefined}
+                  onCloseAutoFocus={(event) => {
+                    if (pendingRenameFocusRef.current) {
+                      event.preventDefault();
+                      pendingRenameFocusRef.current = false;
+                    }
+                  }}
                   // Beside the row on desktop, as in the reference; in the
                   // phone drawer there is no room to the right, so below it.
                   side={isMobileMode ? "bottom" : "right"}
@@ -830,7 +940,7 @@ export function AgentHistorySidebar({
                   {/* Concentric 11px inner radius inside 17px card with 6px padding; symmetric vertical centering keeps icon and text centered inside the hover pill. */}
                   <DropdownMenuItem
                     className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-one-label leading-none focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground [&_svg]:!size-[18px] [&_svg]:shrink-0"
-                    onSelect={() => startRename(conversation)}
+                    onSelect={() => startRename(conversation, { fromMenu: true })}
                   >
                     <Pencil aria-hidden="true" />
                     <span>Rename</span>
@@ -853,8 +963,8 @@ export function AgentHistorySidebar({
     );
   }, [
     activeConversationId, actionPendingId, renameAllowed, renamingId, renameValue, renameChanged,
-    collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId, subscribeTime,
-    ownedOrigin, showOriginLabels, surface,
+    submittingRename, collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId,
+    subscribeTime, ownedOrigin, showOriginLabels, surface,
   ]);
 
   const railMode = collapsed && !isMobileMode;

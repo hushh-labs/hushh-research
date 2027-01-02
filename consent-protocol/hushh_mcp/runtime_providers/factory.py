@@ -781,6 +781,37 @@ def build_managed_regional_gemini_adk_model(
     ).build_regional_adk_model(model)
 
 
+def _developer_api_gemini_class():
+    """Lazily cache a single Gemini subclass for Developer API BYOK schema compatibility."""
+    global _DEVELOPER_API_GEMINI_CLASS
+    if _DEVELOPER_API_GEMINI_CLASS is None:
+        from google.adk.models import Gemini
+        from pydantic import BaseModel
+
+        class _DeveloperApiGemini(Gemini):
+            async def generate_content_async(self, llm_request: Any, stream: bool = False):
+                config = getattr(llm_request, "config", None)
+                copier = getattr(config, "model_copy", None)
+                req_copier = getattr(llm_request, "model_copy", None)
+                if callable(copier) and callable(req_copier):
+                    update: dict[str, Any] = {"labels": None}
+                    schema = getattr(config, "response_schema", None)
+                    if isinstance(schema, type) and issubclass(schema, BaseModel):
+                        update |= {
+                            "response_schema": None,
+                            "response_json_schema": schema.model_json_schema(),
+                        }
+                    llm_request = req_copier(update={"config": copier(update=update)})
+                async for response in super().generate_content_async(llm_request, stream=stream):
+                    yield response
+
+        _DEVELOPER_API_GEMINI_CLASS = _DeveloperApiGemini
+    return _DEVELOPER_API_GEMINI_CLASS
+
+
+_DEVELOPER_API_GEMINI_CLASS: type[Any] | None = None
+
+
 def build_gemini_byok_adk_model(
     model: str,
     api_key: str,
@@ -818,7 +849,8 @@ def build_gemini_byok_adk_model(
                 "http_options": _vertex_api_key_http_options(location),
             },
         )
-    return Gemini(
+    developer_gemini = _developer_api_gemini_class()
+    return developer_gemini(
         model=clean_model,
         client_kwargs={"vertexai": False, "api_key": clean_key},
     )

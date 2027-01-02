@@ -2026,7 +2026,9 @@ export function chatHeaderSubtitle(input: {
   const current = input.activeToolCalls.at(-1);
   if (current) return current.activity || current.label;
   if (input.statusText === "Ready") {
-    const title = typeof input.conversationTitle === "string" ? input.conversationTitle.trim() : "";
+    const raw = typeof input.conversationTitle === "string" ? input.conversationTitle.trim() : "";
+    const lowered = raw.toLowerCase();
+    const title = lowered === "new chat" || lowered === "new conversation" ? "" : raw;
     const label = title || "Ready";
     return input.nonDefaultModelLabel ? `${label} · ${input.nonDefaultModelLabel}` : label;
   }

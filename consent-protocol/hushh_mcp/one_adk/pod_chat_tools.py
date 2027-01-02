@@ -449,6 +449,9 @@ async def rename_chat(
             "message": "That conversation could not be found.",
         }
     await access.require_access()
+    from hushh_mcp.one_adk.pod_chat_transport import notify_conversation_title_changed
+
+    notify_conversation_title_changed(access.owner_id, updated.id)
     [updated] = await access.readable([updated])
     new_title = _chat_tool_title(updated, None)  # The owner's own words, typed just now.
     revision = title_revision(updated)

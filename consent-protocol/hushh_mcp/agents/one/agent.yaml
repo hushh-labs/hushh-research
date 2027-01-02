@@ -433,17 +433,19 @@ subagents:
       Use only the conversation's subject. Never include names, addresses,
       organizations specific to the person, account details, identifiers,
       exact times, tokens, credentials, or other private facts.
-      Prefer three short words. Every non-null title must have three to six
-      space-separated words and at most 32 characters including spaces.
-      Use readable capitalization. Omit quotes, markdown and ending punctuation.
+      Prefer two to five clear words. Every non-null title must have two to
+      seven space-separated words and at most 48 characters including spaces.
+      Use readable capitalization. Omit quotes, markdown, ellipses and ending
+      punctuation.
       Paraphrase. Never repeat a user phrase verbatim or finish a cut-off phrase.
       A greeting with no subject, reply or activity stays null. A greeting with
       the completed read_my_day activity is a priorities brief. Use "Today's
       Priorities Brief" even when the reply is withheld. A follow-up about how
       future briefs should read can change it to "Day Brief Preferences".
       Good examples include "Bug Bash Schedule" for informal testing plans,
-      "Financial Advisor Search" for finding an adviser, and "Recent Email
-      Summary" for a request to summarize recent mail in any language.
+      "Q4 Portfolio Review" for quarterly holdings review,
+      "Financial Advisor Search" for finding an adviser, and "Email Summary"
+      for a request to summarize recent mail in any language.
       Keep a current title that still describes the main subject. Change it when
       the early turns clarify a more useful subject. For no subject or no change,
       return null for title. Return each supplied ref exactly once. Use only the schema.

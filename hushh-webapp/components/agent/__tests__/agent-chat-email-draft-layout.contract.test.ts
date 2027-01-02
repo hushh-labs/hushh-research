@@ -6,6 +6,7 @@ import ts from "typescript";
 import { publishValidatedAuthSessionPrincipal, snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { titleRevision } from "@/lib/agent/chat-navigation";
+import { isUntitledConversationTitle } from "@/lib/agent/agent-chat-history-cache";
 import type { ComponentProps } from "react";
 import type { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply } from "@/lib/chat/email-draft-review";
@@ -100,7 +101,8 @@ function historyCallbacks() {
     getVaultOwnerToken: () => "synthetic-capability",
     vaultKeyRef: { current: "synthetic-key" },
     pkmCaptureReadinessRef: { current: { authLoading: false, sessionVerificationRequired: false, isVaultUnlocked: true } },
-    titleRevision, updateAgentChatConversation: vi.fn(), dispatchAgentChatTitlesChanged: vi.fn(),
+    titleRevision, isUntitledConversationTitle, updateAgentChatConversation: vi.fn(), dispatchAgentChatTitlesChanged: vi.fn(),
+    clearTitleReconcile: vi.fn(), patchAgentChatHistoryConversation: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
     clearAgentChatHistoryCache: vi.fn(), dropKeptEmailDraft: vi.fn(), EMAIL_DRAFT_SLOTS, keptEmailSlotId,
     setRefreshingHistoryList: vi.fn(),

@@ -927,4 +927,54 @@ describe("One agent profile feed preview", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("lets the user rename the active secondary chat inside OneAgentProfileSheet without closing the sheet on Escape", async () => {
+    const onOpenChange = vi.fn();
+    const deferred = Promise.withResolvers<void>();
+    const onRename = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("CHAT_RENAME_FAILED"))
+      .mockReturnValueOnce(deferred.promise);
+
+    render(
+      <OneAgentProfileSheet
+        open
+        onOpenChange={onOpenChange}
+        activeChat={{ id: "conv-active", title: "New chat", onRename }}
+      />,
+    );
+
+    const section = screen.getByTestId("one-profile-active-chat-rename");
+    expect(within(section).getByText("Current chat")).toBeInTheDocument();
+    expect(within(section).getByText("New chat")).toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Rename chat" }));
+    const input = await within(section).findByRole("textbox", { name: "Rename current chat" });
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("placeholder", "Chat name");
+
+    // Escape cancels inline edit and leaves the profile sheet open.
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(within(section).queryByRole("textbox", { name: "Rename current chat" })).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Failed save keeps typed value open for retry.
+    fireEvent.click(within(section).getByRole("button", { name: "Rename chat" }));
+    const retryInput = await within(section).findByRole("textbox", { name: "Rename current chat" });
+    fireEvent.change(retryInput, { target: { value: "Tokyo Trip Plan" } });
+    fireEvent.submit(retryInput.closest("form")!);
+    await waitFor(() => expect(onRename).toHaveBeenCalledTimes(1));
+    expect(within(section).getByRole("textbox", { name: "Rename current chat" })).toHaveValue("Tokyo Trip Plan");
+
+    // Second submit deduplicates double submission while in flight and closes editor on success.
+    const form = within(section).getByRole("textbox", { name: "Rename current chat" }).closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onRename).toHaveBeenCalledTimes(2);
+    expect(onRename).toHaveBeenLastCalledWith("Tokyo Trip Plan");
+    deferred.resolve();
+    await waitFor(() =>
+      expect(within(section).queryByRole("textbox", { name: "Rename current chat" })).toBeNull(),
+    );
+  });
 });
