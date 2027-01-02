@@ -83,9 +83,7 @@ fi
 source scripts/deploy/backend-drive-search-settings.sh
 source scripts/deploy/backend-model-settings.sh
 source scripts/deploy/backend-drive-secret-settings.sh
-# UAT's Drive work-drain scheduler identity is packed into one Cloud Build
-# entry with the payment rollout switch. Keep all five values explicit so a
-# missing substitution cannot enable a rollout or drop the drain's identity.
+# Both Drive roles require the scheduler identity packed with the payment switches.
 _PKM_ANSWER_REQUESTS_ENABLED=""
 _answer_requests_seen=0
 _PROTECTED_DOCUMENT_DELIVERY_ENABLED=false
@@ -129,6 +127,27 @@ if [[ "${#_drive_work_pairs[@]}" -ne $((16 + _answer_requests_seen + _protected_
   [[ "${_DRIVE_REQUEST_PAYMENTS_ENABLED:-}" != "true" && "${_DRIVE_REQUEST_PAYMENTS_ENABLED:-}" != "false" ]]; then
   echo "Drive work-drain settings require all base keys and explicit rollout booleans." >&2; exit 1
 fi
+_DRIVE_ISSUED_MAINTENANCE_ENABLED="${_DRIVE_ISSUED_MAINTENANCE_ENABLED:-false}"
+if [[ "${_DRIVE_ISSUED_MAINTENANCE_ENABLED}" == true ]]; then
+  if [[ "${_DRIVE_WORK_DRAIN_ENABLED}" != false || "${DRIVE_WORKER_MODE:-false}" != false ||
+        "${DRIVE_WORKER_V1_ONLY:-false}" != false || "${DRIVE_WORKER_REMOVALS_ONLY:-false}" != false ]]; then
+    echo "DRIVE_ISSUED_MAINTENANCE_ENABLED requires DRIVE_WORK_DRAIN_ENABLED, DRIVE_WORKER_MODE, DRIVE_WORKER_V1_ONLY and DRIVE_WORKER_REMOVALS_ONLY to be false." >&2
+    exit 1
+  fi
+  if [[ -n "${_DARK_EDGE_ROUTE:-}" || "${_PHONE_DEPLOY_PHASE:-standard}" == cold ||
+        "${_CLOUD_RUN_TAG:-}" == *dark* ||
+        "${_CLOUD_RUN_TAG:-}" == stage* || "${_CLOUD_RUN_TAG:-}" == staging* ||
+        "${HUSHH_TRAFFIC_POSTURE:-}" == stage_dark || "${TRAFFIC_POSTURE:-}" == stage_dark ]]; then
+    _DRIVE_ISSUED_MAINTENANCE_ENABLED=false
+  elif [[ "${_BACKEND_SERVICE}" != consent-protocol || ! "${_DEPLOY_ENV}" =~ ^(production|uat)$ ||
+          "${_RUNTIME_ENVIRONMENT:-${_DEPLOY_ENV}}" != "${_DEPLOY_ENV}" ]]; then
+    echo "Drive issued maintenance requires the production or UAT consent-protocol service." >&2
+    exit 1
+  fi
+elif [[ "${_DRIVE_ISSUED_MAINTENANCE_ENABLED}" != false ]]; then
+  echo "DRIVE_ISSUED_MAINTENANCE_ENABLED must be true or false." >&2
+  exit 1
+fi
 if [[ -n "${_STRIPE_MODE}" && "${_STRIPE_MODE}" != "test" && "${_STRIPE_MODE}" != "live" ]]; then
   echo "Stripe mode must be test or live." >&2; exit 1
 fi
@@ -137,7 +156,7 @@ for _required in _DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID _DRIVE_WORK_DRAIN_SCHEDU
     echo "Drive work-drain settings are missing ${_required}." >&2; exit 1
   fi
 done
-if [[ "${_DRIVE_WORK_DRAIN_ENABLED}" == "true" ]]; then
+if [[ "${_DRIVE_WORK_DRAIN_ENABLED}" == true || "${_DRIVE_ISSUED_MAINTENANCE_ENABLED}" == true ]]; then
   for _required in _DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID _DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL _DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE; do
     if [[ -z "${!_required}" ]]; then
       echo "Enabled Drive work-drain settings require ${_required}." >&2; exit 1
@@ -358,7 +377,8 @@ if [[ "${_DEPLOY_ENV}" == "production" && "$PROJECT_ID" == "hushh-pda" &&
 fi
 # Disabling new paid requests must not strand existing Checkout/refund work.
 # Bind configured secrets in either mode; enabled rollout requires both.
-if [[ "${_DRIVE_REQUEST_PAYMENTS_ENABLED}" == "true" || "${_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED}" == "true" ]]; then
+if [[ "${_DRIVE_REQUEST_PAYMENTS_ENABLED}" == "true" || "${_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED}" == "true" ||
+      "${_DRIVE_ISSUED_MAINTENANCE_ENABLED}" == true ]]; then
   for required_secret in "${_STRIPE_SECRET_KEY_SECRET}" "${_STRIPE_WEBHOOK_SECRET_SECRET}"; do
     if [[ -z "${required_secret}" ]] || ! gcloud secrets describe "${required_secret}" --project="$PROJECT_ID" >/dev/null 2>&1; then
       echo "Enabled Drive request payments require both Stripe secrets." >&2
@@ -585,6 +605,10 @@ append_optional_env "ONE_EMAIL_ADDRESS" "${_ONE_EMAIL_ADDRESS}"
 # Pin intake on this immutable revision; mutable runtime JSON cannot prove OFF.
 append_optional_env "PROTECTED_DOCUMENT_DELIVERY_ENABLED" "${_PROTECTED_DOCUMENT_DELIVERY_ENABLED}"
 append_optional_env "DRIVE_WORK_DRAIN_ENABLED" "${_DRIVE_WORK_DRAIN_ENABLED}"
+append_optional_env "DRIVE_ISSUED_MAINTENANCE_ENABLED" "${_DRIVE_ISSUED_MAINTENANCE_ENABLED}"
+if [[ "${_DRIVE_ISSUED_MAINTENANCE_ENABLED}" == true ]]; then
+  env_vars+=("DRIVE_WORKER_MODE=false" "DRIVE_WORKER_V1_ONLY=false" "DRIVE_WORKER_REMOVALS_ONLY=false")
+fi
 append_optional_env "DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED" "${_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED}"
 append_optional_env "STRIPE_MODE" "${_STRIPE_MODE}"
 append_optional_env "STRIPE_CONNECT_MODE" "${_STRIPE_CONNECT_MODE}"
@@ -1480,7 +1504,7 @@ if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
         dark_vars+=("REFERRAL_SCORING_DRAIN_ENABLED=false" "MAIL_SCHEDULED_DRAIN_ENABLED=false")
         entry="HUSHH_TRAFFIC_POSTURE=stage_dark" ;;
       # Paid Answer workers also admit work via the payments flag alone.
-      DRIVE_WORK_DRAIN_ENABLED=*|ANSWER_WORK_DRAIN_ENABLED=*|CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=*|PKM_ANSWER_PAYMENTS_ENABLED=*)
+      DRIVE_WORK_DRAIN_ENABLED=*|DRIVE_ISSUED_MAINTENANCE_ENABLED=*|ANSWER_WORK_DRAIN_ENABLED=*|CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=*|PKM_ANSWER_PAYMENTS_ENABLED=*)
         entry="${entry%%=*}=false" ;;
       HUSSH_HUB_BASE_URL=*)
         dark_vars+=("HUSSH_STAGE_HUB_BASE_URL=$stage_hub_url")
