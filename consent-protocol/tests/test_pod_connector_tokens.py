@@ -102,6 +102,48 @@ def _source(log, post, clock=lambda: 1000.0) -> PodGoogleTokenSource:
     return PodGoogleTokenSource(log_resolver=lambda: log, post=post, clock=clock)
 
 
+@pytest.mark.parametrize("extra", ["drive", "gmail.modify"])
+async def test_hosted_refresh_keeps_service_boundary_across_rotation_and_restart(
+    log, monkeypatch, extra
+):
+    """A later bearer must not add another service or replace a working login on refusal."""
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_ID", CLIENT)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    original = await _connect(log, client_profile="hussh_web")
+    calls = []
+    mixed = _ok("extra", scope=f"{READ_GMAIL} {G}{extra}", refresh_token="untrusted")
+    answers = [mixed, _ok("scoped", refresh_token="rotated"), mixed]
+
+    async def exchange(_url, form, *, connector=None):
+        calls.append((connector, form["refresh_token"]))
+        return answers.pop(0)
+
+    monkeypatch.setattr(google, "hosted_web_oauth_exchange", exchange)
+    source = _source(log, None)
+    with pytest.raises(ConnectorTokenError) as refused:
+        await source.access_token("gmail")
+    assert refused.value.code == SCOPE_NOT_GRANTED
+    assert store.active_connector_credential("gmail") == original
+    assert await source.access_token("gmail") == "scoped"
+    restored, _ = await store.read_connector_credentials(log, hushh_id=OWNER)
+    store.set_active_connector_credentials(restored)
+    with pytest.raises(ConnectorTokenError) as again:
+        await _source(log, None).access_token("gmail")
+    assert again.value.code == SCOPE_NOT_GRANTED
+    assert calls == [("gmail", REFRESH), ("gmail", REFRESH), ("gmail", "rotated")]
+    assert store.active_connector_credential("gmail") == restored["gmail"]
+
+    # A stored login from before service binding keeps the previous exchange contract.
+    payload = store._payload(OWNER, original)
+    payload.pop("serviceBoundRefresh")
+    legacy = store._from_payload(payload)
+    assert legacy is not None
+    store.set_active_connector_credentials({"gmail": legacy})
+    answers.append(_ok("legacy", scope=f"{READ_GMAIL} {G}drive"))
+    assert await _source(log, None).access_token("gmail") == "legacy"
+    assert calls[-1] == (None, REFRESH)
+
+
 async def test_account_scoped_refresh_cache_and_late_refresh_cannot_cross_mailboxes(log):
     work = await _connect(log, mail_account={"mode": "add"})
     personal = await _connect(
