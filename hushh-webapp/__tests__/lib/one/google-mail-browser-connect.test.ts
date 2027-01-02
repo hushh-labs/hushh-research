@@ -28,7 +28,6 @@ beforeEach(() => {
     refused = options.error_callback;
     return { requestCode };
   } } } });
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   request.mockImplementation(async (route, init) => Response.json(init.method === "GET"
     ? { connectorId: route.split("/").at(-1), browserClientId: id, status: "absent" }
     : { connectorId: route.split("/").at(-1), status: "connected" }));
@@ -184,19 +183,63 @@ it("explains how to recover a blocked popup without directing Calendar users to 
   expect(message).not.toMatch(/mail/i);
 });
 
-it("lets Drive cancel its popup retry dialog without submitting credentials", async () => {
+it("resumes Drive from the same Connect action and ignores both a stale code and cancellation", async () => {
   const pending = connectGoogleConnector("drive", opts);
   await popup();
+  const stale = callback;
   refused({ type: "popup_failed_to_open" });
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Connect Google Drive"]');
-  expect(dialog?.open).toBe(true);
-  const cancel = Array.from(dialog!.querySelectorAll("button")).find(button => button.textContent === "Cancel");
-  expect(cancel).toBeDefined();
-  cancel!.click();
-  expect(await pending).toEqual({ ok: false, code: "SIGN_IN_CANCELLED" });
+  expect(await pending).toEqual({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
   expect(document.querySelector("dialog")).toBeNull();
-  expect(requestCode).toHaveBeenCalledOnce();
+  const again = connectGoogleConnector("drive", opts);
+  expect(requestCode).toHaveBeenCalledTimes(2);
+  stale({ code: "stale" });
+  refused({ type: "popup_closed" });
+  expect(await again).toEqual({ ok: false, code: "SIGN_IN_CANCELLED" });
   expect(request).toHaveBeenCalledTimes(1);
+  expect(prepare).toHaveBeenCalledOnce();
+});
+
+it.each(["gmail", "calendar", "drive"] as const)("limits a fresh %s retry to the requested permissions only after a scope conflict", async connector => {
+  const first = connectGoogleConnector(connector, opts);
+  await popup();
+  request.mockResolvedValueOnce(Response.json({ code: "GOOGLE_SCOPE_CONFLICT" }, { status: 422 }));
+  callback({ code: "first" });
+  expect(await first).toEqual({ ok: false, code: "GOOGLE_SCOPE_CONFLICT" });
+  expect(requestCode).toHaveBeenCalledOnce();
+  const retry = connectGoogleConnector(connector, opts);
+  await vi.waitFor(() => expect(requestCode).toHaveBeenCalledTimes(2));
+  expect(includeGrantedScopes).toBe(false);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  callback({ code: "second" });
+  expect(await retry).toMatchObject({ ok: true });
+  const writes = request.mock.calls.filter(([, init]) => init.method === "PUT").map(([, init]) => JSON.parse(init.body));
+  expect(writes.map(body => body.code)).toEqual(["first", "second"]);
+  expect(writes[1].scopes).toEqual(writes[0].scopes);
+  const later = connectGoogleConnector(connector, opts);
+  await vi.waitFor(() => expect(requestCode).toHaveBeenCalledTimes(3));
+  expect(includeGrantedScopes).toBe(true);
+  callback({ error: "access_denied" });
+  expect(await later).toEqual({ ok: false, code: "SIGN_IN_CANCELLED" });
+});
+
+it.each(["service", "lock", "list", "intent", "refusal"])("does not carry a scoped retry across a different %s", async change => {
+  const first = connectGoogleConnector("calendar", opts);
+  await popup();
+  const code = change === "refusal" ? "CODE_REFUSED" : "GOOGLE_SCOPE_CONFLICT";
+  request.mockResolvedValueOnce(Response.json({ code }, { status: 422 }));
+  callback({ code: "first" });
+  expect(await first).toEqual({ ok: false, code });
+  if (change === "lock") advanceVaultSessionEpoch();
+  const later = connectGoogleConnector(change === "service" ? "drive" : "calendar", {
+    ...opts,
+    includeCalendarList: change === "list",
+    ...(change === "intent" ? { mailAccount: { mode: "add" as const } } : {}),
+  });
+  await vi.waitFor(() => expect(requestCode).toHaveBeenCalledTimes(2));
+  expect(includeGrantedScopes).toBe(true);
+  callback({ error: "access_denied" });
+  expect(await later).toEqual({ ok: false, code: "SIGN_IN_CANCELLED" });
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it("accepts only the retried Calendar authorization", async () => {

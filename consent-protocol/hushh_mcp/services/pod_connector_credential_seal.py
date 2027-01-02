@@ -164,6 +164,43 @@ def allowed_scopes(connector_id: str) -> frozenset[str]:
     return IDENTITY_SCOPES | {s for sets in levels.values() for group in sets for s in group}
 
 
+# Google can include earlier project grants in a browser code exchange. These
+# scopes may trigger a narrower exchange, never a request or a stored capability.
+_GOOGLE_PRIOR_SCOPES = frozenset(
+    {
+        "profile",
+        _G + "userinfo.profile",
+        _G + "gmail.send",
+        _G + "gmail.compose",
+        _G + "gmail.settings.basic",
+        _G + "drive.file",
+        _G + "drive.meet.readonly",
+        _G + "drive.metadata.readonly",
+        _G + "meetings.space.readonly",
+        _G + "calendar",
+        _G + "calendar.readonly",
+        _G + "calendar.calendarlist",
+        _G + "calendar.events.freebusy",
+    }
+) | (allowed_scopes("contacts") - IDENTITY_SCOPES)
+HOSTED_WEB_SCOPES = frozenset(
+    scope for service in HOSTED_WEB_GOOGLE_CONNECTORS for scope in allowed_scopes(service)
+)
+
+
+def hosted_grant_to_narrow(connector: str | None, returned: set[str]) -> tuple[str, ...]:
+    """Allow a narrower exchange only for a proven hosted service, never a sibling."""
+    if (
+        connector is None
+        or connector not in HOSTED_WEB_GOOGLE_CONNECTORS
+        or not returned <= HOSTED_WEB_SCOPES | _GOOGLE_PRIOR_SCOPES
+    ):
+        return ()
+    if not any(returned.issuperset(group) for group in CONNECTOR_SCOPES[connector]["read"]):
+        return ()
+    return tuple(sorted((returned & allowed_scopes(connector)) - IDENTITY_SCOPES))
+
+
 def expected_kind(connector_id: Any, provider: Any) -> str:
     """The plaintext kind this connector carries, or a typed refusal."""
     if provider == PROVIDER_GOOGLE and connector_id in GOOGLE_CONNECTORS:

@@ -34,6 +34,8 @@ _TIMEOUT_S = 15.0
 #: What the Sentinel gate answers when it holds no Google web client (see sentinel_proxy_server).
 GOOGLE_OAUTH_GATE_UNCONFIGURED = "oauth_gate_unconfigured"
 INVALID_GRANT = "INVALID_GRANT"
+GOOGLE_SCOPE_CONFLICT = "GOOGLE_SCOPE_CONFLICT"
+CONNECTOR_HEADER = "X-Hushh-Google-Connector"
 PROVIDER_UNREACHABLE = "PROVIDER_UNREACHABLE"
 PROVIDER_REFUSED = "PROVIDER_REFUSED"
 ACCOUNT_UNVERIFIED = "ACCOUNT_UNVERIFIED"
@@ -248,7 +250,7 @@ async def ready_mail_web_client() -> Optional[str]:
 
 
 async def hosted_web_oauth_exchange(
-    url: str, form: Mapping[str, str]
+    url: str, form: Mapping[str, str], *, connector: str | None = None
 ) -> tuple[int, Optional[dict[str, Any]]]:
     """Redeem or refresh browser Google OAuth via out-of-sandbox Sentinel (or legacy loopback)."""
     import httpx  # noqa: PLC0415
@@ -269,6 +271,9 @@ async def hosted_web_oauth_exchange(
                 headers={
                     "Authorization": f"Bearer {surrogate}",
                     "Content-Type": "application/json",
+                    # Never put the routing hint in Google's form. Older gateways
+                    # ignore the header and keep their existing strict allowlist.
+                    **({CONNECTOR_HEADER: connector} if connector else {}),
                 },
             )
         try:
@@ -316,6 +321,8 @@ def _grant(status: int, body: Mapping[str, Any]) -> TokenGrant:
     # A client configuration failure says nothing about a saved owner grant.
     if status in (400, 401) and body.get("error") == "invalid_grant":
         raise GoogleOAuthError(INVALID_GRANT)
+    if status == 403 and body.get("error") == "invalid_scope":
+        raise GoogleOAuthError(GOOGLE_SCOPE_CONFLICT)
     if status >= 500:
         raise GoogleOAuthError(PROVIDER_UNREACHABLE)
     access = body.get("access_token")
@@ -441,6 +448,8 @@ def id_token_email(id_token: Optional[str], *, client_id: str) -> str:
 
 __all__ = [
     "ACCOUNT_UNVERIFIED",
+    "CONNECTOR_HEADER",
+    "GOOGLE_SCOPE_CONFLICT",
     "INVALID_GRANT",
     "PROVIDER_REFUSED",
     "PROVIDER_UNREACHABLE",

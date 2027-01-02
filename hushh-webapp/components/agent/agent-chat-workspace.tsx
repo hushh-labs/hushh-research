@@ -1,5 +1,5 @@
 "use client";
-import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleScopeRetryMessage } from "@/lib/connections/google-access-receipt";
 import { OwnerPodEnrollmentError, userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { MemoryShareReview } from "@/components/agent/memory-share-review";
 import { isMemoryShare, memoryShareProposal, reviewedShare, stillSaved, type ShareSelection } from "@/lib/agent/memory-share";
@@ -6124,6 +6124,7 @@ export function AgentChatWorkspace({
               if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
                 return "phone_handoff" as const;
               }
+              if (outcome.code === "GOOGLE_SCOPE_CONFLICT") return "scope_conflict" as const;
               if (outcome.code === "GOOGLE_POPUP_BLOCKED") return "window_blocked" as const;
               if (outcome.code === "SIGN_IN_CANCELLED") return "not_connected" as const;
               return "failed" as const;
@@ -6149,6 +6150,8 @@ export function AgentChatWorkspace({
               });
             }
             toast.success(`${label} access connected.`);
+          } else if (outcome === "scope_conflict") {
+            toast.info(googleScopeRetryMessage(label));
           } else if (outcome === "cleanup_unconfirmed") {
             toast.info(googleAccessRecheckMessage(label));
           } else if (outcome === "phone_handoff") {

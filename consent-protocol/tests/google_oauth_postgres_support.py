@@ -18,7 +18,7 @@ from db.db_client import DatabaseClient
 from hushh_mcp.services.google_connection_service import GoogleConnectionService
 
 
-def install_calendar_schema(connection: Any, owner: str) -> None:
+def install_calendar_schema(connection: Any, owner: str, *, mail_grants: bool = False) -> None:
     connection.execute(text("CREATE TABLE actor_profiles (user_id TEXT PRIMARY KEY)"))
     # The shared connector publication guard reads these legacy
     # identities even when this fixture has no private-pod owner.
@@ -44,10 +44,20 @@ def install_calendar_schema(connection: Any, owner: str) -> None:
     # are removed because this fixture already owns the transaction.
     sql = migration.read_text().replace("BEGIN;", "").replace("COMMIT;", "")
     connection.exec_driver_sql(sql)
-    for name in (
-        "369_calendar_additional_accounts.sql",
-        "434_calendar_guest_photo_access.sql",
-    ):
+    migrations = ["369_calendar_additional_accounts.sql", "434_calendar_guest_photo_access.sql"]
+    # Follow-up and rollback fixtures install the mail migration themselves.
+    if mail_grants:
+        connection.exec_driver_sql(
+            "ALTER TABLE kai_gmail_connections ADD COLUMN google_sub TEXT, ADD COLUMN scope_csv TEXT"
+        )
+        migrations.extend(
+            (
+                "442_calendar_mail_read_grant.sql",
+                "443_calendar_email_followups.sql",
+                "474_calendar_sync.sql",
+            )
+        )
+    for name in migrations:
         migration = Path(__file__).parents[1] / "db/migrations" / name
         sql = migration.read_text().replace("BEGIN;", "").replace("COMMIT;", "")
         # This isolated fixture has no account-deletion guard function.
@@ -78,7 +88,7 @@ def pg_service(monkeypatch):
     engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
     try:
         with engine.begin() as connection:
-            install_calendar_schema(connection, OWNER)
+            install_calendar_schema(connection, OWNER, mail_grants=True)
         monkeypatch.setenv(
             "GOOGLE_OAUTH_TOKEN_KEY", base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         )
@@ -105,7 +115,7 @@ def pg_service(monkeypatch):
                 "https://www.googleapis.com/auth/calendar.freebusy "
                 "https://www.googleapis.com/auth/calendar.calendarlist.readonly "
                 "https://www.googleapis.com/auth/contacts.readonly "
-                "https://www.googleapis.com/auth/drive.readonly",
+                "https://www.googleapis.com/auth/drive",
                 "expires_in": 3600,
             }
 

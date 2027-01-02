@@ -14,10 +14,11 @@
  * only a connector intent.
  */
 import { invalidatePrivateGoogleConnectorStatus } from "@/lib/cache/connector-status-cache";
-import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleVerificationPending, recordGoogleReceipt, type ConnectOutcome, type PhoneHandoff } from "@/lib/connections/google-access-receipt";
-import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleScopeRetryMessage, googleVerificationPending, recordGoogleReceipt, type ConnectOutcome, type PhoneHandoff } from "@/lib/connections/google-access-receipt";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import {
   snapshotValidatedAuthSessionPrincipal,
+  subscribeAuthSessionGeneration,
   isValidatedAuthSessionOwnerCurrent,
   matchesValidatedFirebaseIdentity,
 } from "@/lib/auth/session-owner";
@@ -258,18 +259,34 @@ export function phoneHandoff(connector: GoogleConnector, includeOtherContacts?: 
   return { connector, deepLink: `hushh://one/connect/google/${connector}${suffix}` };
 }
 
-// Keep a blocked Gmail or Calendar attempt until the original control supplies a
-// fresh gesture. Google has yet to issue an authorization code.
-let blockedGooglePopup: {
-  key: string;
-  ownerSessionCurrent: () => boolean;
-  resume: (operationIsCurrent: () => boolean) => Promise<ConnectOutcome>;
-  timer: ReturnType<typeof setTimeout>;
-} | undefined;
+// A blocked popup has no code yet and needs a fresh gesture. A rejected
+// exchange must start over, retaining only the scope choice for the next tap.
+type GoogleRetry =
+  | { kind: "blocked"; key: string; resume: (current: () => boolean) => Promise<ConnectOutcome> }
+  | { kind: "scoped"; key: string; clientId: string };
 
-function clearBlockedGooglePopup() {
-  if (blockedGooglePopup) clearTimeout(blockedGooglePopup.timer);
-  blockedGooglePopup = undefined;
+let pendingRetry: { retry: GoogleRetry; dispose: () => void } | undefined;
+
+function takeGoogleRetry() {
+  const pending = pendingRetry;
+  pendingRetry = undefined;
+  pending?.dispose();
+  return pending?.retry;
+}
+
+function rememberGoogleRetry(retry: GoogleRetry) {
+  takeGoogleRetry();
+  const timer = setTimeout(takeGoogleRetry, 60_000);
+  const stopVault = subscribeVaultSessionEpoch(takeGoogleRetry);
+  const stopOwner = subscribeAuthSessionGeneration(takeGoogleRetry);
+  pendingRetry = {
+    retry,
+    dispose() {
+      clearTimeout(timer);
+      stopVault();
+      stopOwner();
+    },
+  };
 }
 
 /** Sign in on this phone, seal the code to the agent, and let the agent redeem it. */
@@ -311,12 +328,13 @@ export async function connectGoogleConnector(
   if (!capability) return { ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' };
   if (!current()) return { ok: false, code: changedCode() };
   const requestedScopes = connectorScopes(connector, deps.includeOtherContacts, deps.includeCalendarList);
-  const popupKey = JSON.stringify([owner, vaultEpoch, connector, requestedScopes, deps.mailAccount ?? null, Boolean(deps.upgradeCustody), webOrigin]);
-  const blocked = blockedGooglePopup;
-  clearBlockedGooglePopup();
-  // The prepared authorization stays with the same owner session. The new
-  // click supplies the request guard for the retried popup and its result.
-  if (browserSupported && blocked?.key === popupKey && blocked.ownerSessionCurrent()) return blocked.resume(current);
+  const popupKey = JSON.stringify([
+    owner, principal.generation, vaultEpoch, connector, requestedScopes, deps.mailAccount ?? null,
+    Boolean(deps.upgradeCustody), Boolean(deps.requireSignIn), webOrigin,
+  ]);
+  const retry = takeGoogleRetry();
+  // Only a pre-code block may reuse preparation, with this click's guard.
+  if (browserSupported && retry?.kind === "blocked" && retry.key === popupKey) return retry.resume(current);
   // Prove this installation can reach its owner's session-only connector door
   // before asking Google for any new authority.
   try {
@@ -352,6 +370,7 @@ export async function connectGoogleConnector(
     return { ok: false, code: current() ? (error instanceof Error ? error.message : 'GOOGLE_TRANSITION_UNAVAILABLE') : changedCode() };
   }
   const approvedClient = client;
+  const includeGrantedScopes = retry?.kind !== "scoped" || retry.key !== popupKey || retry.clientId !== approvedClient.clientId;
   async function authorize(operationIsCurrent: () => boolean): Promise<ConnectOutcome> {
     let verifier: string | null = null;
     let code: string;
@@ -359,7 +378,7 @@ export async function connectGoogleConnector(
     try {
       if (!operationIsCurrent()) throw new Error(changedCode());
       if (browserSupported) {
-        code = await requestHostedBrowserGoogleCode(approvedClient.clientId, requestedScopes, operationIsCurrent, connector);
+        code = await requestHostedBrowserGoogleCode(approvedClient.clientId, requestedScopes, operationIsCurrent, { includeGrantedScopes });
       } else {
         const pkce = await createPkce();
         verifier = pkce.verifier;
@@ -374,10 +393,8 @@ export async function connectGoogleConnector(
       if (!operationIsCurrent()) throw new Error(changedCode());
     } catch (error) {
       if (browserSupported && !operationIsCurrent()) return { ok: false, code: changedCode() };
-      if ((connector === "gmail" || connector === "calendar") && error instanceof Error && error.message === "GOOGLE_POPUP_BLOCKED" && operationIsCurrent()) {
-        clearBlockedGooglePopup();
-        blockedGooglePopup = { key: popupKey, ownerSessionCurrent, resume: authorize,
-          timer: setTimeout(clearBlockedGooglePopup, 60_000) };
+      if (browserSupported && error instanceof Error && error.message === "GOOGLE_POPUP_BLOCKED" && operationIsCurrent()) {
+        rememberGoogleRetry({ kind: "blocked", key: popupKey, resume: authorize });
       }
       return { ok: false, code: error instanceof Error ? error.message : "SIGN_IN_INCOMPLETE" };
     }
@@ -401,6 +418,9 @@ export async function connectGoogleConnector(
         invalidatePrivateGoogleConnectorStatus(owner, vaultEpoch, connector);
       }
       return { ok: false, code: changedCode() };
+    }
+    if (browserSupported && !desktopAccount() && !delivered.ok && delivered.code === "GOOGLE_SCOPE_CONFLICT") {
+      rememberGoogleRetry({ kind: "scoped", key: popupKey, clientId: approvedClient.clientId });
     }
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
       const confirmed = owner && delivered.ok && !googleAccessNeedsRecheck(delivered) &&
@@ -471,7 +491,8 @@ export function connectRefusalMessage(code: string, connectorName: string): stri
     case 'POD_OWNER_CHANGED': return `Your signed-in account changed. Start connecting again.`;
     case "SCOPE_NOT_GRANTED": return `Google did not grant access to ${connectorName}. Try again and allow access.`;
     case "REFRESH_TOKEN_MISSING": return `Google did not give your agent lasting access. Try again.`;
-    case "CODE_REFUSED": return `Google did not accept this sign-in. Try again.`;
+    case "GOOGLE_SCOPE_CONFLICT": return googleScopeRetryMessage(connectorName);
+    case "CODE_REFUSED": return "This Google sign-in could not be verified. Try again.";
     case "ACCOUNT_UNVERIFIED": return `Your agent could not confirm which Google account signed in. Try again.`;
     case "PROVIDER_UNREACHABLE": return `Google could not be reached. Try again in a moment.`;
     case "STALE_CREDENTIAL": return `This sign-in changed on another device. Try again.`;

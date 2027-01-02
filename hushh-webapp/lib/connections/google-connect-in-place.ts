@@ -33,7 +33,7 @@ import { GmailReceiptsService, type GmailConnectionStatus } from "@/lib/services
 import { calendarAccountStatus } from "@/lib/calendar/calendar-account-status";
 import { privateGoogleAccounts } from '@/lib/services/private-google-connections';
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
-import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
+import { googleAccessNeedsRecheck, googleAccessRecheckMessage, googleScopeRetryMessage } from "@/lib/connections/google-access-receipt";
 import type { GoogleConnectorConnectOptions } from '@/lib/one/google-native-connect';
 
 /**
@@ -57,6 +57,7 @@ export type InPlaceConnectOutcome =
   /** The web displayed an intent-only phone handoff. */
   | "phone_handoff"
   | "unlock_required"
+  | "scope_conflict"
   | "cleanup_unconfirmed"
   | "window_blocked"
   /** Starting or completing the connection failed. */
@@ -160,7 +161,7 @@ async function connectPrivate(
   current: () => boolean,
   controls: ConnectControls,
   mailAccount?: GoogleConnectorConnectOptions['mailAccount'],
-): Promise<false | { accountId?: string } | 'phone_handoff' | 'unlock_required' | 'cleanup_unconfirmed' | 'window_blocked'> {
+): Promise<false | { accountId?: string } | 'phone_handoff' | 'unlock_required' | 'cleanup_unconfirmed' | 'window_blocked' | 'scope_conflict'> {
   if (!current() || controls.cancelSignal?.aborted) return false;
   const { connectGoogleConnector } = await import('@/lib/one/google-native-connect');
   if (!current() || controls.cancelSignal?.aborted) return false;
@@ -196,6 +197,7 @@ async function connectPrivate(
     return 'phone_handoff';
   }
   if (!outcome.ok && outcome.code === 'PRIVATE_AGENT_UNLOCK_REQUIRED') return 'unlock_required';
+  if (!outcome.ok && outcome.code === 'GOOGLE_SCOPE_CONFLICT') return 'scope_conflict';
   if (!outcome.ok && outcome.code === 'GOOGLE_POPUP_BLOCKED') return 'window_blocked';
   if (!outcome.ok && outcome.code === 'MAIL_ACCOUNT_ALREADY_CONNECTED') return false;
   if (!outcome.ok && outcome.code !== 'SIGN_IN_CANCELLED') throw new Error('Google connection could not be completed.');
@@ -736,6 +738,7 @@ export function inPlaceConnectCopy(
   kind: InPlaceConnectKind,
   outcome: Exclude<InPlaceConnectOutcome, 'stale'>,
 ): string {
+  if (outcome === "scope_conflict") return googleScopeRetryMessage(kind === "calendar" ? "Calendar" : "Gmail");
   const copy: Record<InPlaceConnectKind, Record<typeof outcome, string>> = {
     gmail_read: {
       unlock_required: "Unlock your vault, then connect Gmail again.",

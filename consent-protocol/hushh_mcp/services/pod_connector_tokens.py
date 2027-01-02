@@ -8,7 +8,7 @@ the agent gets a token:
   ``SCOPE_NOT_GRANTED`` before Google is asked;
 * each refresh is narrowed to exactly those scopes (RFC 6749 section 6), and the
   answer must carry them all. Narrowing fails open at Google (it may return more),
-  which is acceptable here only because the token never leaves this process;
+  so service-bound logins also check the response before caching or use;
 * a cached token is reused until 90 seconds before it expires;
 * one refresh at a time per connector (single flight), so ten tools asking at once
   cost Google one call and cannot race a rotation;
@@ -29,11 +29,17 @@ import asyncio
 import logging
 import os
 import time
+from functools import partial
 from typing import Any, Callable, Optional
 
 from hushh_mcp.services import pod_connector_credentials as store
 from hushh_mcp.services import pod_google_oauth as google
-from hushh_mcp.services.pod_connector_credential_seal import CONNECTOR_SCOPES, GOOGLE_OWNER_CLIENT
+from hushh_mcp.services.pod_connector_credential_seal import (
+    CONNECTOR_SCOPES,
+    GOOGLE_OWNER_CLIENT,
+    HOSTED_WEB_CLIENT_PROFILES,
+    IDENTITY_SCOPES,
+)
 from hushh_mcp.services.pod_mail_accounts import credential_key
 
 logger = logging.getLogger(__name__)
@@ -328,15 +334,18 @@ class PodGoogleTokenSource:
                 )
             raise
 
+        exchange = post if post is not None else self._post
+        if credential.client_profile in HOSTED_WEB_CLIENT_PROFILES:
+            exchange = google.hosted_web_oauth_exchange
+            if credential.service_bound_refresh:
+                exchange = partial(google.hosted_web_oauth_exchange, connector=service)
         try:
             grant = await google.refresh(
                 client_id=credential.client_id,
                 refresh_token=credential.refresh_token,
                 scopes=scopes,
                 client_secret=client_secret,
-                post=google.hosted_web_oauth_exchange
-                if credential.client_profile in {"hussh_web", "hussh_uat_mail_web"}
-                else (post if post is not None else self._post),
+                post=exchange,
             )
         except google.GoogleOAuthError as exc:
             if exc.code != google.INVALID_GRANT:
@@ -346,6 +355,11 @@ class PodGoogleTokenSource:
             await self._advance(credential, service, needs_reauth=True)
             logger.info("pod_connector_tokens.needs_reauth connector=%s", service)
             raise ConnectorTokenError(NEEDS_REAUTH) from None
+        # A rolling upgrade may still reach a gateway that ignores the hint.
+        if credential.service_bound_refresh and (
+            set(grant.scopes) - IDENTITY_SCOPES - set(credential.granted_scopes)
+        ):
+            raise ConnectorTokenError(SCOPE_NOT_GRANTED)
         if not set(scopes) <= set(grant.scopes):
             raise ConnectorTokenError(SCOPE_NOT_GRANTED)
         generation = credential.generation

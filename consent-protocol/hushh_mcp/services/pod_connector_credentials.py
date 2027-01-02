@@ -30,6 +30,7 @@ from hushh_mcp.services.pod_connector_credential_seal import (
     CONNECTOR_SCOPES,
     GOOGLE_CONNECTORS,
     GOOGLE_OWNER_CLIENT,
+    HOSTED_WEB_CLIENT_PROFILES,
     IDENTITY_SCOPES,
     KIND_AUTHORIZATION_CODE,
     REFRESH_TOKEN_MISSING,
@@ -106,6 +107,9 @@ class ConnectorCredential:
     account_id: str = ""
     account_email: str = field(default="", repr=False)
     gmail_mailbox_lineage: str = ""
+    # Old log entries can represent a combined hosted grant. A new sign-in
+    # verified for one service must keep that boundary across token rotations.
+    service_bound_refresh: bool = False
 
     @property
     def gmail_mailbox_id(self) -> str:
@@ -141,6 +145,7 @@ def _from_payload(payload: Mapping[str, Any]) -> Optional[ConnectorCredential]:
             account_id=str(payload.get("accountId") or ""),
             account_email=str(payload.get("accountEmail") or ""),
             gmail_mailbox_lineage=str(payload.get("gmailMailboxLineage") or ""),
+            service_bound_refresh=payload.get("serviceBoundRefresh") is True,
         )
     except (KeyError, TypeError, ValueError):
         logger.warning("pod_connector_credentials.stored_record_ignored")
@@ -325,6 +330,7 @@ def _payload(hushh_id: str, credential: ConnectorCredential) -> dict[str, Any]:
         "mcp": credential.mcp,
         "accountId": credential.account_id,
         "accountEmail": credential.account_email,
+        **({"serviceBoundRefresh": True} if credential.service_bound_refresh else {}),
         **(
             {"gmailMailboxLineage": credential.gmail_mailbox_lineage}
             if credential.gmail_mailbox_lineage
@@ -489,6 +495,10 @@ async def record_connector_credential(
             account_id=account_id,
             account_email=account_email,
             gmail_mailbox_lineage=gmail_mailbox_lineage,
+            service_bound_refresh=(
+                opened.client_profile in HOSTED_WEB_CLIENT_PROFILES
+                and set(granted_scopes) <= allowed_scopes(opened.connector_id)
+            ),
         )
         return (
             ACCOUNT_RECORD_KIND if credential.account_id else RECORD_KIND,
