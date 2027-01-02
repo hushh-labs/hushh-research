@@ -5462,7 +5462,7 @@ async def calendar_invitations(
             for i, one in raw_advice.items():
                 if not isinstance(one, dict):
                     continue
-                is_asked = bool(one.get("asked", False))
+                is_asked = one.get("asked") is True
                 advisory_decision = one.get("advisory_decision") or one.get("decision")
                 advisory_scope = one.get("advisory_scope") or one.get("scope")
                 reason = one.get("reason")
@@ -5475,7 +5475,7 @@ async def calendar_invitations(
                     advisory_entry["reason"] = reason
                 advisory_by_index[i] = advisory_entry
                 if is_asked:
-                    chosen_decision = one.get("asked_decision") or advisory_decision
+                    chosen_decision = one.get("asked_decision")
                     chosen_scope: Literal["series", "instance"] = (
                         "series"
                         if one.get("asked_scope") == "series"
@@ -5484,6 +5484,10 @@ async def calendar_invitations(
                     )
                     if chosen_decision in _REPLIES:
                         asked[i] = (str(chosen_decision), chosen_scope)
+            if asked and _exceeds_reply_limit(
+                tool_context, {offered[i - 1]["review_ref"] for i in asked}
+            ):
+                asked.clear()
             for i, row in enumerate(projected, 1):
                 if i in advisory_by_index:
                     entry = advisory_by_index[i]
@@ -5519,7 +5523,9 @@ async def calendar_invitations(
                 ),
             )
             # Only replies the owner explicitly asked for in words reach the card pre-chosen.
-            if asked and affordances.allow_send:
+            if not affordances.allow_send:
+                asked.clear()
+            if asked:
                 for i in sorted(asked):
                     chosen_decision, chosen_scope = asked[i]
                     review = directive["payload"]["review"]
@@ -5577,6 +5583,16 @@ _MAX_CARDS = 4
 _MAX_CHANGES_NOW_BYTES = 16_000
 _REPLIES = ("accepted", "declined", "tentative")
 _STATE_REPLIES_CARD = "temp:hussh:calendar_replies_card"
+
+
+def _exceeds_reply_limit(tool_context: ToolContext, refs: set[str]) -> bool:
+    """Count distinct replies across list and open calls sharing this turn's review."""
+    from hushh_mcp.one_adk.turn_dispatch import reply_limit
+
+    held = tool_context.state.get(_STATE_REPLIES_CARD) or {}
+    if held.get("turn") == getattr(tool_context, "invocation_id", None):
+        refs = refs.union(held.get("asked") or {})
+    return len(refs) > reply_limit(tool_context)
 
 
 def _replies_card(
@@ -5734,6 +5750,12 @@ async def open_calendar_invitation(
             ref = review["rows"][ordinal - 1]["ref"]
             directive["payload"]["timeZone"] = prior["timeZone"]
             if decision in _REPLIES:
+                # A parallel call may have filled the card since the initial tool gate.
+                if _exceeds_reply_limit(tool_context, {ref}):
+                    return {
+                        "status": "input_required",
+                        "message": "The requested response already has a review. Choose another invitation separately.",
+                    }
                 replies = _replies_card(
                     tool_context, review, ref, decision, organizer_message, scope="instance"
                 )
