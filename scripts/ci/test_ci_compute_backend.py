@@ -154,11 +154,16 @@ class ExpressionSemantics(unittest.TestCase):
 
 class LaneSelectionParity(unittest.TestCase):
     def test_policy_lanes_are_exactly_the_linux_lane_jobs(self):
+        default_runner_ctx = {
+            "needs": {"preflight-gate": {"outputs": {"linux_runner": '"ubuntu-24.04"'}}},
+        }
         linux = {
             job_id
             for job_id, job in WORKFLOW["jobs"].items()
             if "preflight-gate" in (job.get("needs") or [])
-            and str(job.get("runs-on", "")).startswith("ubuntu")
+            and str(gha.render_value(job.get("runs-on", ""), default_runner_ctx)).startswith(
+                "ubuntu"
+            )
             # iOS Web Export runs on Linux but is the iOS build's own input
             # (an artifact ios-native-check downloads), so iOS keeps it on GitHub.
             and job_id not in ("cloudbuild-lanes", "ci-status", "ios-web-export")
@@ -2561,6 +2566,147 @@ class LaneRunnerParity(unittest.TestCase):
         r_api2.create.assert_called_once()
         self.assertEqual(rerun_obj.build_id, "r-fresh-retry")
         self.assertEqual(rerun_obj.status, "SUCCESS")
+
+
+class SpotRunnerRouting(unittest.TestCase):
+    """Wave B Spot runner routing, fork isolation, rollback, and auto-burst compatibility."""
+
+    SPOT_LABELS = ["self-hosted", "linux", "x64", "ci-spot-c3d8"]
+    SPOT_RUNS_ON_EXPR = "${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}"
+    ROUTED_JOBS = (*POLICY.lanes, "ios-web-export")
+    CONTROL_PLANE_JOBS = (
+        "preflight-checks",
+        "preflight-gate",
+        "uat-exact-source",
+        "cloudbuild-lanes",
+        "ci-status",
+    )
+
+    def _eval_linux_runner(
+        self,
+        *,
+        enabled: str = "",
+        event_name: str = "pull_request",
+        head_repo: str | None = "hushh-labs/hushh-research",
+        uat_candidate_sha: str = "",
+        production_recovery_sha: str = "",
+    ) -> object:
+        expr = WORKFLOW["jobs"]["preflight-gate"]["outputs"]["linux_runner"]
+        event: dict[str, object] = {}
+        if event_name == "pull_request":
+            event = {
+                "pull_request": {
+                    "head": {"repo": None if head_repo is None else {"full_name": head_repo}}
+                }
+            }
+        ctx = {
+            "vars": {"CI_SPOT_RUNNERS_ENABLED": enabled} if enabled != "" else {},
+            "github": {
+                "event_name": event_name,
+                "repository": "hushh-labs/hushh-research",
+                "event": event,
+            },
+            "inputs": {
+                "uat_candidate_sha": uat_candidate_sha,
+                "production_recovery_sha": production_recovery_sha,
+            },
+        }
+        raw_json = gha.render_value(expr, ctx, status=STATUS)
+        return gha.render_value(
+            self.SPOT_RUNS_ON_EXPR,
+            {"needs": {"preflight-gate": {"outputs": {"linux_runner": raw_json}}}},
+            status=STATUS,
+        )
+
+    def test_heavy_linux_lanes_use_linux_runner_and_control_plane_stays_hosted(self):
+        for job_id in self.ROUTED_JOBS:
+            self.assertEqual(WORKFLOW["jobs"][job_id]["runs-on"], self.SPOT_RUNS_ON_EXPR, job_id)
+        for job_id in self.CONTROL_PLANE_JOBS:
+            self.assertEqual(WORKFLOW["jobs"][job_id]["runs-on"], "ubuntu-24.04", job_id)
+        self.assertEqual(WORKFLOW["jobs"]["ios-native-check"]["runs-on"], "xcode-27")
+
+    def test_default_and_rollback_route_to_ubuntu_24_04(self):
+        for enabled in ("", "false", "0", "TRUE-typo"):
+            self.assertEqual(self._eval_linux_runner(enabled=enabled), "ubuntu-24.04", enabled)
+
+    def test_same_repo_trusted_events_route_to_spot_when_enabled(self):
+        for event_name in ("pull_request", "merge_group", "push", "workflow_dispatch"):
+            self.assertEqual(
+                self._eval_linux_runner(enabled="true", event_name=event_name),
+                self.SPOT_LABELS,
+                event_name,
+            )
+
+    def test_fork_pull_requests_and_deleted_forks_never_reach_self_hosted_spot(self):
+        for head_repo in ("attacker/hushh-research", "fork-owner/other-repo", "", None):
+            self.assertEqual(
+                self._eval_linux_runner(
+                    enabled="true", event_name="pull_request", head_repo=head_repo
+                ),
+                "ubuntu-24.04",
+                repr(head_repo),
+            )
+
+    def test_exact_source_recovery_and_uat_candidate_stay_on_ubuntu_24_04(self):
+        self.assertEqual(
+            self._eval_linux_runner(
+                enabled="true", event_name="workflow_dispatch", uat_candidate_sha="a" * 40
+            ),
+            "ubuntu-24.04",
+        )
+        self.assertEqual(
+            self._eval_linux_runner(
+                enabled="true", event_name="workflow_dispatch", production_recovery_sha="b" * 40
+            ),
+            "ubuntu-24.04",
+        )
+
+    def test_runs_on_is_excluded_from_cloudbuild_referenced_needs_and_idempotency(self):
+        for job_id in POLICY.lanes:
+            refs = cb.referenced_needs(WORKFLOW["jobs"][job_id])
+            self.assertNotIn(("preflight-gate", "linux_runner"), refs, job_id)
+
+    def test_auto_mode_counts_spot_queue_depth_for_cloudbuild_overflow(self):
+        now = dt.datetime(2026, 12, 28, 3, 0, tzinfo=dt.timezone.utc)
+        spot_jobs = [
+            {
+                "status": "queued",
+                "labels": self.SPOT_LABELS,
+                "created_at": "2026-12-28T02:59:10Z",
+            }
+            for _ in range(4)
+        ]
+        # Default ubuntu-only prefix ignores spot labels.
+        self.assertEqual(cb.queue_stats(spot_jobs, "ubuntu", now), cb.QueueStats(0, 0.0, 0))
+        # Spot-enabled multi-prefix counts queued spot jobs so Cloud Build auto bursts cleanly.
+        stats = cb.queue_stats(spot_jobs, ("ubuntu", "ci-spot-"), now)
+        self.assertEqual(stats, cb.QueueStats(4, 50.0, 0))
+        decision = cb.decide_backend(
+            "auto",
+            event="pull_request",
+            fork=False,
+            exact_source=False,
+            lanes_needed=6,
+            auth_ok=True,
+            ongoing_builds=0,
+            queue=stats,
+            policy=POLICY,
+        )
+        self.assertEqual(decision.backend, "cloudbuild")
+
+        def fake_get(path, token):
+            if "status=queued" in path:
+                return {"workflow_runs": [{"id": 10}]}
+            if "status=in_progress" in path:
+                return {"workflow_runs": []}
+            return {"jobs": spot_jobs}
+
+        with (
+            patch.dict(os.environ, {"CI_SPOT_RUNNERS_ENABLED": "true"}, clear=False),
+            patch.object(cb, "github_get", side_effect=fake_get),
+        ):
+            live_stats = cb.read_queue("owner/repo", "", POLICY)
+        self.assertEqual(live_stats.queued_jobs, 4)
 
 
 if __name__ == "__main__":

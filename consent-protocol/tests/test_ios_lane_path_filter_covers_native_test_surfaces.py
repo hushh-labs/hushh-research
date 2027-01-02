@@ -362,7 +362,13 @@ def test_mac_job_never_builds_the_web_export() -> None:
             f"ios-native-check builds the web export again in {step.get('name')!r}"
         )
 
-    assert str(export["runs-on"]).startswith("ubuntu-")
+    assert export["runs-on"] == "${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}"
+    linux_runner_expr = _load_workflow(MONO_WORKFLOW_PATH)["jobs"]["preflight-gate"]["outputs"][
+        "linux_runner"
+    ]
+    assert '"ubuntu-24.04"' in linux_runner_expr
+    assert "macos" not in linux_runner_expr.lower()
+    assert "xcode" not in linux_runner_expr.lower()
     _step_running(export["steps"], "cap:build")
     # Same selection, settings, Node major and candidate/recovery source.
     assert export["if"] == native["if"]

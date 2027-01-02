@@ -1239,6 +1239,16 @@ jobs:
       # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
       compute: ${{ steps.compute-plan.outputs.compute }}
       mirrored_lanes: ${{ steps.compute-plan.outputs.mirrored_lanes }}
+      # Self-hosted Spot routing (Wave B): strictly same-repo non-fork trusted
+      # runs when vars.CI_SPOT_RUNNERS_ENABLED == 'true'; instant 1-switch
+      # rollback to ubuntu-24.04. Fork PRs and exact-source recovery always stay
+      # on GitHub-hosted ubuntu-24.04.
+      linux_runner: >-
+        ${{ (vars.CI_SPOT_RUNNERS_ENABLED == 'true' &&
+             (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+             inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '')
+            && '["self-hosted","linux","x64","ci-spot-c3d8"]'
+            || '"ubuntu-24.04"' }}
     steps:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
@@ -1388,6 +1398,7 @@ jobs:
         env:
           CI_COMPUTE_TELEMETRY_FILE: ${{ runner.temp }}/cloudbuild-telemetry.json
           CI_COMPUTE_BACKEND: ${{ vars.CI_COMPUTE_BACKEND }}
+          CI_SPOT_RUNNERS_ENABLED: ${{ vars.CI_SPOT_RUNNERS_ENABLED }}
           CI_COMPUTE_AUTH_OUTCOME: ${{ steps.compute-sdk.outcome }}
           CI_COMPUTE_EXACT_SOURCE: ${{ inputs.uat_candidate_sha }}${{ inputs.production_recovery_sha }}
           CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
@@ -1418,7 +1429,7 @@ jobs:
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',repo-governance,'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -1576,7 +1587,7 @@ jobs:
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.frontend == 'true') &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
@@ -1657,7 +1668,7 @@ jobs:
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.frontend == 'true') &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
@@ -1693,7 +1704,7 @@ jobs:
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.frontend == 'true') &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     # Unknown impact retains all tests through native Vitest sharding.
     timeout-minutes: 45
     strategy:
@@ -1728,20 +1739,25 @@ jobs:
 
       - name: Configure APT network retries for transient mirror drops
         run: |
-          printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+              | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          fi
 
       # Native reviewer-resolution contracts execute the authored Zsh runner;
       # Ubuntu does not guarantee that interpreter is preinstalled.
       - name: Install Zsh for native runner contracts
         run: |
-          # Keep the signed official fallbacks when the preferred mirror has no DNS.
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]|d' /etc/apt/apt-mirrors.txt
+          if [ -z "${HUSSH_CI_LOCAL_CACHE_DIR:-}" ] || ! command -v zsh >/dev/null 2>&1; then
+            # Keep the signed official fallbacks when the preferred mirror has no DNS.
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]|d' /etc/apt/apt-mirrors.txt
+            fi
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y zsh
           fi
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y zsh
+          command -v zsh >/dev/null 2>&1
 
       - *ci_impact
 
@@ -2079,7 +2095,7 @@ jobs:
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.ios == 'true')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 25
     env: *ios_native_env
     steps:
@@ -2136,7 +2152,7 @@ jobs:
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.android == 'true') &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 25
     env:
       NEXT_PUBLIC_BACKEND_URL: https://api.example.com
@@ -2210,7 +2226,7 @@ jobs:
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     services: &protocol_services
       command-postgres:
@@ -2261,9 +2277,11 @@ jobs:
 
       - name: Configure APT network retries for transient mirror drops
         run: |
-          printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+              | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          fi
 
       - name: Prepare native migration replay prerequisites
         # These tests own disposable clusters, separate from the PG17 service.
@@ -2272,11 +2290,13 @@ jobs:
         timeout-minutes: 4
         run: |
           set -euo pipefail
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]|d' /etc/apt/apt-mirrors.txt
+          if ! test -x /usr/lib/postgresql/16/bin/initdb || ! test -f /usr/share/postgresql/16/extension/vector.control; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]|d' /etc/apt/apt-mirrors.txt
+            fi
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y postgresql-16-pgvector=0.6.0-1
           fi
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y postgresql-16-pgvector=0.6.0-1
           test -x /usr/lib/postgresql/16/bin/initdb
           test -f /usr/share/postgresql/16/extension/vector.control
           echo 'HUSHH_TEST_PG_BIN=/usr/lib/postgresql/16/bin' >> "$GITHUB_ENV"
@@ -2307,7 +2327,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     services: *protocol_services
     steps: *protocol_steps
@@ -2322,7 +2342,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     services: *protocol_services
     steps: *protocol_steps
@@ -2340,7 +2360,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2372,19 +2392,23 @@ jobs:
           protocol-dir: ./consent-protocol
       - name: Configure APT network retries for transient mirror drops
         run: |
-          printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+              | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          fi
       - name: Prepare native migration replay prerequisites
         shell: bash
         timeout-minutes: 4
         run: |
           set -euo pipefail
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]|d' /etc/apt/apt-mirrors.txt
+          if ! test -x /usr/lib/postgresql/16/bin/initdb || ! test -f /usr/share/postgresql/16/extension/vector.control; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]|d' /etc/apt/apt-mirrors.txt
+            fi
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y postgresql-16-pgvector=0.6.0-1
           fi
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y postgresql-16-pgvector=0.6.0-1
           test -x /usr/lib/postgresql/16/bin/initdb
           test -f /usr/share/postgresql/16/extension/vector.control
           echo 'HUSHH_TEST_PG_BIN=/usr/lib/postgresql/16/bin' >> "$GITHUB_ENV"
@@ -2416,7 +2440,7 @@ jobs:
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2434,7 +2458,7 @@ jobs:
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2452,7 +2476,7 @@ jobs:
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2470,7 +2494,7 @@ jobs:
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-five,'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2488,7 +2512,7 @@ jobs:
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-six,'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2506,7 +2530,7 @@ jobs:
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-seven,'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2524,7 +2548,7 @@ jobs:
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
       !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-eight,'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -2542,7 +2566,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.mcp_lane != 'false' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -2576,7 +2600,7 @@ jobs:
       (needs['preflight-gate'].outputs.frontend == 'true' || needs['preflight-gate'].outputs.backend == 'true' || needs['preflight-gate'].outputs.document == 'true') &&
       needs['preflight-gate'].outputs.integration_lane != 'false' &&
       needs['preflight-gate'].outputs.compute != 'cloudbuild'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
