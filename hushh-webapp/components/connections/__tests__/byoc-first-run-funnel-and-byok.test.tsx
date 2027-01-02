@@ -227,7 +227,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     expect(screen.getByTestId("first-run-setup-step-label")).toHaveTextContent(
       "Step 2 of 4",
     );
-    expect(screen.getByText("Choose your AI")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Choose your AI" })).toBeVisible();
     expect(screen.getByTestId("mock-step-2-ai")).toBeVisible();
 
     // Back button returns cleanly to Step 1, then Continue returns to Step 2
@@ -245,7 +245,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
 
     // STEP 3: sample request
     expect(
-      await screen.findByText("Your information, your call"),
+      await screen.findByRole("heading", { name: "Your information, your call" }),
     ).toBeVisible();
     expect(screen.getByTestId("first-run-setup-step-label")).toHaveTextContent(
       "Step 3 of 4",
@@ -356,7 +356,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm Built-in AI" }));
     fireEvent.click(screen.getByTestId("first-run-step-2-continue"));
-    expect(await screen.findByText("Your information, your call")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Your information, your call" })).toBeVisible();
     expect(
       screen.getByText(
         "Google or Apple signs you in. Your Vault key is a second lock on your vault, and only you hold it. Hussh sees only the locked copy. You also use it to approve requests.",

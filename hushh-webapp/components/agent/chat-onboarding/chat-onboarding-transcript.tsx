@@ -1,5 +1,9 @@
 "use client";
 
+import { cx } from "@/components/one-ui/onboarding/cx";
+import { Headline } from "@/components/one-ui/onboarding/Headline";
+import onboarding from "@/components/one-ui/onboarding/onboarding.module.css";
+import s from "@/components/one-ui/account-setup/account-setup.module.css";
 import { useState } from "react";
 import { X } from "@/components/icons";
 import { OneNameForm } from "@/components/agent/one-name-form";
@@ -10,22 +14,27 @@ export const FIRST_CHAT_QUESTION = "Hi, I'm One. What would you like to call me?
 export function FirstChatGreeting({ controller }: { controller: ChatOnboardingController }) {
   const [custom, setCustom] = useState(false);
   return (
-    <section aria-label="Name your private agent" className="mx-auto w-full max-w-2xl px-1 py-4">
-      <p className="text-base leading-6 text-foreground">{FIRST_CHAT_QUESTION}</p>
-      <div className="mt-3 flex flex-wrap gap-2">
+    <section aria-label="Name your private agent" className={cx(s.screen, onboarding.screen, s.greeting)}>
+      <div className={cx(s.head, onboarding.head)}>
+        <Headline first="Set up" word="One" />
+        <div className={s.sub}><p className={s.s}>{FIRST_CHAT_QUESTION}</p></div>
+      </div>
+      <div className={s.form}>
+        <div className={cx(s.field, s.tabs)} role="group" aria-label="Quick picks">
         {(["One", "Jack", "Sam", "Custom"] as const).map((name) => (
           <button key={name} type="button" disabled={controller.busy}
             aria-expanded={name === "Custom" ? custom : undefined}
             onClick={() => name === "Custom" ? setCustom(!custom) : controller.choose(name)}
-            className="min-h-11 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-4 text-sm font-medium text-foreground hover:bg-[color:var(--app-shell-surface-bg-hover)] active:opacity-70">
+            className={(custom ? name === "Custom" : name === "One") ? s.sel : undefined}>
             {name}
           </button>
         ))}
       </div>
-      {custom && <div className="mt-4 max-w-sm">
-        <OneNameForm focusOnMount busy={controller.busy} onSave={controller.choose} />
+      {custom && <div className={s.nameField}>
+        <OneNameForm setup focusOnMount busy={controller.busy} onSave={controller.choose} />
       </div>}
       {controller.error && <p role="alert" className="mt-2 text-sm text-destructive">Couldn’t save the name. Try again.</p>}
+      </div>
     </section>
   );
 }

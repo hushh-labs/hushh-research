@@ -1,4 +1,10 @@
 "use client";
+import { PodSessionLockdownControl } from "@/components/connections/pod-session-lockdown-row";
+import { cn } from "@/lib/utils";
+import { back as backIcon } from "@/components/one-ui/account-setup/icons";
+import { HomeSteps } from "@/components/one-ui/account-setup/Steps";
+import { Screen } from "@/components/one-ui/account-setup/Screen";
+import s from "@/components/one-ui/account-setup/account-setup.module.css";
 import { VAULT_CREATE_TITLE, VAULT_SETUP_REMINDER } from "@/lib/vault/vault-copy";
 import { useFinanceShareContextForVault } from "@/lib/finance-sharing/use-finance-share-context";
 import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
@@ -32,7 +38,7 @@ import {
 } from "@/components/connections/hussh-pods-cloud-card";
 import { OwnerCloudProviderChoice } from "@/components/connections/owner-cloud-provider-choice";
 import {
-  FirstRunSetupStepBar,
+
   type FirstRunSetupStep,
 } from "@/components/onboarding/setup/first-run-setup-step-bar";
 import { PchpLiveKnockPreviewStep } from "@/components/onboarding/setup/pchp-live-knock-preview-step";
@@ -1321,7 +1327,7 @@ function OwnerCloudSetupPage({
               >
                 <div
                   key={selectedSandboxHosting}
-                  className="motion-step-enter space-y-4"
+                  className="space-y-4"
                 >
                   {selectedSandboxHosting === "own" ? (
                     ownCloudSelectable ? (
@@ -1510,42 +1516,36 @@ function OwnerCloudSetupPage({
     </div>
   );
 
-  const firstRunStepHeader =
-    activeStep === 1
-      ? {
-          // A new person has no existing setup to keep (UAT-04).
-          title: "Where your agent lives",
-          description: "Choose where Agent One works for you.",
-        }
-      : activeStep === 2
-        ? {
-            title: "Choose your AI",
-            description:
-              "Built-in AI works right away. You can also use your own AI key.",
-          }
-        : activeStep === 3
-          ? {
-              title: "Your information, your call",
-              description:
-                "Google or Apple signs you in. Your Vault key is a second lock on your vault, and only you hold it. Hussh sees only the locked copy. You also use it to approve requests.",
-            }
-          : null;
+  const firstRunStepHeader = activeStep === 1 ? {
+    first: "Where your",
+    word: "One lives",
+    description: "Choose where Agent One works for you.",
+  } : activeStep === 2 ? {
+    first: "Choose",
+    word: "your AI",
+    description: "Built-in AI works right away. You can also use your own AI key.",
+  } : activeStep === 3 ? {
+    first: "Your information,",
+    word: "your call",
+    description: "Google or Apple signs you in. Your Vault key is a second lock on your vault, and only you hold it. Hussh sees only the locked copy. You also use it to approve requests.",
+  } : null;
 
   const firstRunStepBody =
     activeStep === 1 ? (
       <div
         key="first-run-step-1"
         data-testid="first-run-step-1"
-        className="motion-step-enter space-y-5"
+        className="space-y-4"
       >
-        <SetupExperienceStrip />
         {contentBody}
+        {authorized && hostingMode === "hussh_pods" && <PodSessionLockdownControl accountSetup />}
+        <SetupExperienceStrip />
       </div>
     ) : activeStep === 2 ? (
       <div
         key="first-run-step-2"
         data-testid="first-run-step-2"
-        className="motion-step-enter space-y-4"
+        className="space-y-4"
       >
         <GeminiRuntimeConfigurationPage
           key={ownerId}
@@ -1559,7 +1559,7 @@ function OwnerCloudSetupPage({
       <div
         key="first-run-step-3"
         data-testid="first-run-step-3"
-        className="motion-step-enter space-y-4"
+        className="space-y-4"
       >
         <PchpLiveKnockPreviewStep />
       </div>
@@ -1567,7 +1567,7 @@ function OwnerCloudSetupPage({
       <div key="first-run-step-4" data-testid="first-run-step-4-vault"
         className={vaultRecoveryDisclosed
           ? "fixed inset-0 z-[712] overflow-y-auto overscroll-contain"
-          : "motion-step-enter rounded-[24px] border border-[var(--app-border)] bg-[var(--app-card-surface-default)] p-5 sm:p-6"}
+          : s.vaultStep}
       >
         {user ? (
           <VaultFlow
@@ -1619,6 +1619,7 @@ function OwnerCloudSetupPage({
     <>
       {activeStep === 1 && !authorized && hostingCommit ? (
         <SetupCompletionFooter
+          accountSetup
           label={hostingCommit.label}
           onComplete={hostingCommit.onClick}
           busy={hostedSaving}
@@ -1630,6 +1631,7 @@ function OwnerCloudSetupPage({
         />
       ) : activeStep === 1 && authorized ? (
         <SetupCompletionFooter
+          accountSetup
           label="Continue"
           onComplete={handleStep1Continue}
           busy={hostingSaving}
@@ -1641,6 +1643,7 @@ function OwnerCloudSetupPage({
         />
       ) : activeStep === 2 ? (
         <SetupCompletionFooter
+          accountSetup
           label="Continue"
           onComplete={() => void handleStep2Continue()}
           busy={hostingSaving}
@@ -1655,6 +1658,7 @@ function OwnerCloudSetupPage({
         />
       ) : activeStep === 3 ? (
         <SetupCompletionFooter
+          accountSetup
           label="Create my Vault key"
           onComplete={() => void handleStep3Continue()}
           busy={hostingSaving}
@@ -1708,6 +1712,17 @@ function OwnerCloudSetupPage({
     </>
   );
 
+  const timeoutNotice = checkTimedOut && !authorized ? (
+      <p
+        className="text-sm text-[var(--app-text-secondary)]"
+        data-testid="byoc-cloud-check-timed-out"
+        aria-live="polite"
+      >
+        We couldn&rsquo;t confirm your agent home. Your existing setup is
+        unchanged; refresh to check before choosing a hosting option.
+      </p>
+    ) : null;
+
   if (embedded) {
     return (
       <div data-testid="byoc-cloud-setup-embedded" className="space-y-5">
@@ -1720,6 +1735,7 @@ function OwnerCloudSetupPage({
   return (
     <AppPageShell
       as="main"
+      className={isFirstRunFunnel ? s.funnelShell : undefined}
       width="agent"
       nativeTest={{
         routeId: owningRoute,
@@ -1731,46 +1747,45 @@ function OwnerCloudSetupPage({
         dataState: saving ? "loading" : "loaded",
       }}
     >
-      <AppPageHeaderRegion className={isFirstRunFunnel ? "space-y-3" : undefined}>
-        {isFirstRunFunnel ? (
-          <FirstRunSetupStepBar
-            step={activeStep}
-            canGoBack={canStepBack}
-            onBack={() => void handleStepBack()}
-          />
-        ) : null}
-        {isFirstRunFunnel ? (
-          firstRunStepHeader ? (
+      {isFirstRunFunnel ? (
+        <AppPageContentRegion className={s.funnel}>
+          {firstRunStepHeader ? (
+            <Screen
+              className={s.funnelScreen}
+              first={firstRunStepHeader.first}
+              word={firstRunStepHeader.word}
+              sub={firstRunStepHeader.description}
+              steps={<HomeSteps at={activeStep} />}
+              back={canStepBack ? () => void handleStepBack() : undefined}
+              backTestId="first-run-setup-back"
+              action={footerAndDialogs}
+            >
+              {activeStep === 1 && timeoutNotice}
+              {firstRunStepBody}
+            </Screen>
+          ) : (
+            <div className={cn(s.screen, s.lastStep)}>
+              {!vaultRecoveryDisclosed && <HomeSteps at={4} />}
+              {canStepBack && !vaultRecoveryDisclosed && <button type="button" className={s.vaultBack}
+                data-testid="first-run-setup-back" onClick={() => void handleStepBack()} aria-label="Back">{backIcon}</button>}
+              {firstRunStepBody}
+            </div>
+          )}
+        </AppPageContentRegion>
+      ) : (
+        <>
+          <AppPageHeaderRegion>
             <PageHeader
-              title={firstRunStepHeader.title}
-              description={firstRunStepHeader.description}
+              title="Where your agent lives"
+              description="Choose where Agent One runs. Your existing setup stays in place."
               accent="neutral"
             />
-          ) : null
-        ) : (
-          <PageHeader
-            title="Where your agent lives"
-            description="Choose where Agent One runs. Your existing setup stays in place."
-            accent="neutral"
-          />
-        )}
-        {(!isFirstRunFunnel || activeStep === 1) &&
-        checkTimedOut &&
-        !authorized ? (
-          <p
-            className="text-sm text-[var(--app-text-secondary)]"
-            data-testid="byoc-cloud-check-timed-out"
-            aria-live="polite"
-          >
-            We couldn&rsquo;t confirm your agent home. Your existing setup is
-            unchanged; refresh to check before choosing a hosting option.
-          </p>
-        ) : null}
-      </AppPageHeaderRegion>
-      <AppPageContentRegion className="space-y-6">
-        {isFirstRunFunnel ? firstRunStepBody : contentBody}
-      </AppPageContentRegion>
-      {footerAndDialogs}
+            {timeoutNotice}
+          </AppPageHeaderRegion>
+          <AppPageContentRegion className="space-y-6">{contentBody}</AppPageContentRegion>
+          {footerAndDialogs}
+        </>
+      )}
     </AppPageShell>
   );
 }
