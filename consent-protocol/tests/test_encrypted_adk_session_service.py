@@ -1293,6 +1293,121 @@ def test_stm_counts_system_tools_and_ltm_and_never_cuts_a_tool_pair():
     assert [part.text for content in request.contents for part in content.parts] == ["newest"]
 
 
+def test_stm_keeps_the_running_turn_whole_when_private_facts_follow_its_tool_results():
+    """Trimming drops the older turn, never this turn's question or search result."""
+    from types import SimpleNamespace
+
+    from google.adk.models.llm_request import LlmRequest
+
+    from hushh_mcp.one_adk.chat_memory import ContextBudget, fit_recent_context
+
+    def said(role, text):
+        return types.Content(role=role, parts=[types.Part(text=text)])
+
+    old, question = said("user", "old " * 100), said("user", "my total and the rate?")
+    call = types.Part(function_call=types.FunctionCall(id="s", name="google_search", args={}))
+    result = types.Part(
+        function_response=types.FunctionResponse(
+            id="s", name="google_search", response={"result": "6.1%"}
+        )
+    )
+    running = [
+        question,
+        types.Content(role="model", parts=[call]),
+        types.Content(role="user", parts=[result]),
+        said("user", "private facts for this answer"),
+    ]
+    session = SimpleNamespace(
+        events=[
+            SimpleNamespace(author="user", invocation_id="turn-1", content=old),
+            SimpleNamespace(author="user", invocation_id="turn-2", content=question),
+        ]
+    )
+    request = LlmRequest(model="fixture", contents=[old, said("model", "ok"), *running])
+    fit_recent_context(
+        request,
+        # Smaller than the running turn alone, so trimming goes as far as it can.
+        ContextBudget(200, 100),
+        summary_applied=False,
+        session=session,
+        invocation_id="turn-2",
+    )
+    assert request.contents == running
+
+
+@pytest.mark.parametrize(
+    ("asked_times", "summarized"),
+    # The rolling horizon trims the 30-turn chats before the checkpoint is applied.
+    [(6, 1), (30, 0), (30, 26)],
+)
+def test_stm_keeps_the_running_turn_when_the_same_question_is_repeated(
+    monkeypatch, asked_times, summarized
+):
+    """Older repeats leave the request; the running one keeps its question and results."""
+    from google.adk.events import Event
+    from google.adk.models.llm_request import LlmRequest
+
+    from hushh_mcp.one_adk import chat_memory as stm
+    from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
+
+    def said(role, text):
+        return types.Content(role=role, parts=[types.Part(text=text)])
+
+    asked = "my total and the rate?"
+    events, contents = [], []
+    for turn in range(1, asked_times + 1):
+        for author, role, text in (("user", "user", asked), ("one", "model", f"answer {turn}")):
+            if (turn, author) == (asked_times, "one"):
+                continue
+            events.append(
+                Event(
+                    id=f"{author}-{turn}",
+                    author=author,
+                    invocation_id=f"turn-{turn}",
+                    content=said(role, text),
+                )
+            )
+            contents.append(said(role, text))
+    call = types.Part(function_call=types.FunctionCall(id="s", name="google_search", args={}))
+    result = types.Part(
+        function_response=types.FunctionResponse(
+            id="s", name="google_search", response={"result": "6.1%"}
+        )
+    )
+    contents += [
+        types.Content(role="model", parts=[call]),
+        types.Content(role="user", parts=[result]),
+        said("user", "private facts for this answer"),
+    ]
+    running = contents[-4:]
+    covered = events[: summarized * 2]
+    session = SimpleNamespace(
+        app_name="one", user_id="owner", id="repeated", events=events, state={}
+    )
+    if covered:
+        session.state[stm.CHECKPOINT_KEY] = {
+            "version": 1,
+            "cutoff": stm._event_identity(covered[-1]),
+            "prefixDigest": stm.prefix_digest(covered),
+            "consentDigest": stm._consent_digest(session.state, covered),
+            "summary": "Asked before.",
+        }
+    context = SimpleNamespace(
+        session=session, state=session.state, invocation_id=f"turn-{asked_times}"
+    )
+    # Smaller than the running turn alone, so trimming goes as far as it can.
+    monkeypatch.setattr(stm, "context_budget", lambda _model: stm.ContextBudget(200, 100))
+    monkeypatch.setattr(stm, "_schedule", lambda *_args: False)
+    request = LlmRequest(model="fixture", contents=contents)
+
+    compact_horizon_before_model(context, request)
+    stm.chat_memory_before_model(context, request)
+
+    if covered:
+        assert "Asked before." in request.contents.pop(0).parts[0].text
+    assert request.contents == running
+
+
 def test_azure_usage_reconciles_input_once_without_adding_cached_or_reasoning_tokens(monkeypatch):
     from hushh_mcp.one_adk import chat_memory as stm
     from hushh_mcp.runtime_providers.azure_response_codec import _response

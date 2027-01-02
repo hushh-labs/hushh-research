@@ -1,11 +1,16 @@
 ---
 name: finance-and-wallet
-description: Portfolio holdings and allocation context, stock previews and market gainers, Kai/RIA/Investor delegation, Plaid financial mirror, purchase history and invoice status from device receipts, and Wallet cards.
+description: Portfolio holdings and allocation context, stock previews and market gainers, Kai/RIA/Investor delegation, Plaid financial mirror, purchase history and invoice status from device receipts, Wallet cards, and public financial, tax, or investment figures (such as contribution limits) that need a cited source and year.
 ---
 
 # Finance, Plaid, Receipts, and Wallet Playbook
 
-Use this playbook for portfolio analysis, market quotes/previews, Plaid bank/brokerage mirrors, saved device receipt snapshots, and Wallet card actions.
+Use this playbook for portfolio analysis, market quotes/previews, Plaid bank/brokerage mirrors, saved device receipt snapshots, Wallet card actions, and any public financial, tax, or investment figure the owner asks about.
+
+## Public Financial, Tax, and Investment Figures
+- A public figure such as a contribution limit, tax bracket, or standard deduction amount is never personal to the owner's own accounts. Name its source with `google_search` and the year it applies to; never state it as current with no source and no date.
+- Source and date the public figure even when the same turn also answers from `read_portfolio_context` or Plaid data for a different, personal part of the reply: a public figure next to a personal one still needs its own citation and year.
+- Never source or look up the owner's own private figures (Plaid balances, portfolio holdings, receipt totals, account values) externally. Those come only from the authorized record (`read_portfolio_context`, `read_plaid_mirror`, `receipt_spending`, and similar) and are never something to verify online.
 
 Opening a Finance screen (holdings, allocation, portfolio, Wallet) is navigation, not a question: use `list_app_actions` and `run_app_action`, and read portfolio data only when the person asks about it.
 

@@ -24,6 +24,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date
 from typing import Any
 
 from google.adk.apps.base_events_summarizer import BaseEventsSummarizer
@@ -85,9 +86,58 @@ _PLAID_TOKEN_RE = re.compile(
 )
 _API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{16,}|AIza[0-9A-Za-z_\-]{20,})\b")
 # Payment card PAN (13-19 digits, optionally grouped by space or hyphen) and
-# standalone 9-17 digit bank/account/routing identifiers.
-_PAN_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_LONG_ACCOUNT_DIGITS_RE = re.compile(r"(?<!\d)\d{9,17}(?!\d)")
+# standalone 8-17 digit bank/account/routing identifiers, contiguous or split
+# by single spaces/hyphens. Slash and dot are matched only as the 8-digit 4+4
+# and 4+2+2 groupings, so an amount such as 1234567.89 is not an identifier.
+# Real hyphenated ISO dates are let through by _redact_account_digits.
+#
+# A run of calendar years ("2025-2026", "2024 2025 2026", "500 2020-2024") has the
+# shape of a grouped identifier, so both patterns try it first and it is kept. It
+# must stand alone: "2025-2026 1234" and "2025-2026/5678" are still identifiers.
+_YEAR_RUN = r"(?P<years>(?:\d{1,3} )?(?:19|20)\d{2}(?:[ /-](?:19|20)\d{2})+(?![./-]?\d| \d{4}| \d{1,3}[ /-]\d))"
+_PAN_RE = re.compile(rf"(?<!\d)(?:{_YEAR_RUN}|(?:\d[ -]?){{13,19}})(?!\d)")
+_LONG_ACCOUNT_DIGITS_RE = re.compile(
+    rf"(?<!\d)(?:{_YEAR_RUN}|\d(?:[ -]?\d){{7,16}}|\d{{4}}[./]\d{{2}}[./]?\d{{2}})(?!\d)"
+)
+
+
+def _is_calendar_date(text: str) -> bool:
+    """A hyphenated YYYY-MM-DD the calendar has, so not 2026-02-29 or 2026-04-31."""
+    # fromisoformat alone would also accept a bare YYYYMMDD.
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return False
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _redact_account_digits(text: str) -> str:
+    """Redact account-like runs, keeping real dates and runs of years.
+
+    A match can run on past a date and take the first digits of what follows
+    ("2026-12-30 1234" out of "2026-12-30 1234/5678"). So after a kept date the
+    search resumes in the full text right behind it, not in the match's remainder.
+    """
+    kept: list[str] = []
+    position = 0
+    while match := _LONG_ACCOUNT_DIGITS_RE.search(text, position):
+        start, end = match.span()
+        date_end = start + 10
+        if match["years"]:
+            kept.append(text[position:end])
+        elif (
+            _is_calendar_date(text[start:date_end]) and not text[date_end : date_end + 1].isdigit()
+        ):
+            end = date_end
+            kept.append(text[position:end])
+        else:
+            kept += (text[position:start], "[REDACTED_ACCOUNT]")
+        position = end
+    return "".join(kept) + text[position:]
+
+
 _LABELED_SECRET_RE = re.compile(
     r"(?i)\b(cvv|cvc|cid|security\s*code|pin|passphrase|vault[_\s-]*key|password|"
     r"consent[_\s-]*token|access[_\s-]*token|routing[_\s-]*number|account[_\s-]*number|"
@@ -155,8 +205,8 @@ def scrub_sensitive_text(text: str) -> str:
     cleaned = _BEARER_OR_JWT_RE.sub("[REDACTED_TOKEN]", cleaned)
     cleaned = _API_KEY_RE.sub("[REDACTED_KEY]", cleaned)
     cleaned = _LABELED_SECRET_RE.sub(lambda m: f"{m.group(1)}=[REDACTED]", cleaned)
-    cleaned = _PAN_RE.sub("[REDACTED_CARD_OR_ACCOUNT]", cleaned)
-    cleaned = _LONG_ACCOUNT_DIGITS_RE.sub("[REDACTED_ACCOUNT]", cleaned)
+    cleaned = _PAN_RE.sub(lambda m: m["years"] or "[REDACTED_CARD_OR_ACCOUNT]", cleaned)
+    cleaned = _redact_account_digits(cleaned)
     return cleaned
 
 

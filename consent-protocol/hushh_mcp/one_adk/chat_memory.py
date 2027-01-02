@@ -536,7 +536,7 @@ def _apply_checkpoint(request: Any, session: Any, *, state: Any = None) -> bool:
         return False
     covered = {event.invocation_id for event in prefix if event.invocation_id}
     contents = list(request.contents or [])
-    turns, _ = _align_turns(contents, session.events)
+    turns, _ = _align_turns(contents, session.events, newest_first=True)
     # Only remove exactly aligned historical turns. Unknown/current content stays.
     remaining = [
         content for content, turn in zip(contents, turns, strict=True) if turn not in covered
@@ -641,6 +641,27 @@ def _fit_puppy_history(
     return fixed + size, prefix + size
 
 
+def _running_turn_start(
+    contents: list[Any], history: list[Any], session: Any, invocation_id: str | None
+) -> int | None:
+    """Where the running turn begins in ``contents``, or None when it cannot be placed.
+
+    Turns are aligned on ``history``, the request before a checkpoint removed the
+    turns it covers, and from the newest turn back, because the rolling horizon may
+    already have trimmed the oldest ones. Otherwise a question asked several times
+    is matched to the turns that are gone, which leaves the running one unplaced.
+    """
+    if session is None or not invocation_id:
+        return None
+    from hushh_mcp.one_adk.consent_redaction import _align_turns
+
+    turns, _ = _align_turns(history, session.events, newest_first=True)
+    if invocation_id not in turns:
+        return None
+    first = history[turns.index(invocation_id)]
+    return next((index for index, content in enumerate(contents) if content is first), None)
+
+
 def fit_recent_context(
     request: Any,
     budget: ContextBudget,
@@ -648,8 +669,17 @@ def fit_recent_context(
     summary_applied: bool,
     token_ratio: float = 1.0,
     estimated_bytes: int | None = None,
+    session: Any = None,
+    invocation_id: str | None = None,
+    history: list[Any] | None = None,
 ) -> int:
     """Drop only complete oldest request groups; keep summary and newest turn.
+
+    With ``session`` and ``invocation_id`` the newest turn is the running one,
+    whole. A private read is delivered as user-role text after the turn's tool
+    results, so by role alone it looks like a newer turn, and the question and
+    a public search result from the same step were dropped in its favour.
+    ``history`` is the request before a checkpoint was applied, if one was.
 
     Returns the final request byte estimate so callers avoid re-serializing
     the entire request multiple times per model step.
@@ -660,7 +690,9 @@ def fit_recent_context(
     reserve = getattr(request.config, "max_output_tokens", None) or budget.output
     if math.ceil(current_bytes * token_ratio) + reserve <= budget.context:
         return current_bytes
-    groups = _groups(list(request.contents or []))
+    contents = list(request.contents or [])
+    start = _running_turn_start(contents, history or contents, session, invocation_id)
+    groups = _groups(contents) if start is None else [*_groups(contents[:start]), contents[start:]]
     protected = groups.pop(0) if summary_applied and groups else []
     while len(groups) > 1 and math.ceil(current_bytes * token_ratio) + reserve > budget.context:
         groups.pop(0)
@@ -876,6 +908,7 @@ def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
     reserve = getattr(llm_request.config, "max_output_tokens", None) or budget.output
     state = callback_context.state
     ratio = _calibration_ratio(llm_request, state)
+    history = list(llm_request.contents or [])
     applied = _apply_checkpoint(llm_request, session, state=state)
     estimated_bytes = estimate_request_tokens(llm_request)
     pending = False
@@ -898,6 +931,9 @@ def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
             summary_applied=applied,
             token_ratio=ratio,
             estimated_bytes=estimated_bytes,
+            session=session,
+            invocation_id=str(callback_context.invocation_id),
+            history=history,
         )
         input_tokens = math.ceil(final_bytes * ratio)
     invocation_id = str(callback_context.invocation_id)

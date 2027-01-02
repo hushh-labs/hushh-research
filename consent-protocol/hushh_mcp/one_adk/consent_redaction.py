@@ -388,23 +388,28 @@ def _strip_stale_shared_block(state: Any, llm_request: Any, ended: Mapping[str, 
     return count
 
 
-def _align_turns(contents: list[Any], events: list[Any]) -> tuple[list[str | None], set[int]]:
+def _align_turns(
+    contents: list[Any], events: list[Any], *, newest_first: bool = False
+) -> tuple[list[str | None], set[int]]:
     """Each request content's invocation, by aligning the person's messages in order.
 
     Returns ``(turn per content, indexes of the person's own messages)``. A
     content before the first aligned message has no known turn (``None``).
+
+    ``newest_first`` aligns from the end. A request that lost its oldest turns
+    needs it: from the start, a repeated question matches the turns that are gone.
     """
+    step = -1 if newest_first else 1
     person_events = [
         (str(getattr(event, "invocation_id", "") or ""), keys)
         for event in events
         if getattr(event, "author", "") == "user"
         and (keys := _person_part_keys(getattr(event, "content", None))) is not None
-    ]
-    turns: list[str | None] = []
-    person: set[int] = set()
+    ][::step]
+    owners: dict[int, str] = {}
     cursor = 0
-    current: str | None = None
-    for index, content in enumerate(contents):
+    for index in range(len(contents))[::step]:
+        content = contents[index]
         keys = _person_part_keys(content)
         if keys is not None and not _has_shared_fence(content):
             match = next(
@@ -421,11 +426,14 @@ def _align_turns(contents: list[Any], events: list[Any]) -> tuple[list[str | Non
                     None,
                 )
             if match is not None:
-                current = person_events[match][0]
+                owners[index] = person_events[match][0]
                 cursor = match + 1
-                person.add(index)
+    turns: list[str | None] = []
+    current: str | None = None
+    for index in range(len(contents)):
+        current = owners.get(index, current)
         turns.append(current)
-    return turns, person
+    return turns, set(owners)
 
 
 def redact_ended_consent_context(callback_context: Any, llm_request: Any) -> int:
