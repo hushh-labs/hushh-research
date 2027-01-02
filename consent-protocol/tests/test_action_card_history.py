@@ -740,3 +740,43 @@ def test_a_withdrawable_card_keeps_numbered_choices_without_exposing_private_fie
         types.Part(function_call=types.FunctionCall(name="manage_connector"))
     )
     assert projected_event(model, answer).content.parts[0].text == answer
+
+
+@pytest.mark.parametrize("case", ["isolated", "mixed", "retry", "other"])
+def test_failed_connections_never_stream_an_unverified_review(case):
+    """An isolated failed read may replace a claim, never another job or a successful retry."""
+    from types import SimpleNamespace
+
+    from google.adk.models import LlmResponse
+
+    from hushh_mcp.one_adk.closing_line import closing_line_after_model
+
+    tool = "run_app_action" if case == "other" else "list_my_connections"
+    tools = [_tool("one", tool, {"status": "failed"})]
+    text = "I couldn't check the shared folder."
+    if case == "isolated":
+        text = "Toca Revisar dirección para verla."
+    elif case == "mixed":
+        tools.append(_tool("one", "read_my_day", {"status": "ok"}))
+    elif case == "retry":
+        result = {"status": "ok", "people": [_directory_question()]}
+        tools.append(_tool("one", tool, result, call_id="retry"))
+        text = "3. Ari Rao (Designer)\n5. Ari Rao (Engineer)"
+    ctx = SimpleNamespace(
+        state={"temp:one_execution_surface": "typed_chat"},
+        invocation_id="one",
+        session=SimpleNamespace(events=tools),
+    )
+    delta = LlmResponse(content=_answer("one", text).content, partial=True)
+    closing_line_after_model(ctx, delta)
+    assert delta.content.parts[0].text == ("" if case in {"isolated", "mixed"} else text)
+    reply = LlmResponse(content=_answer("one", text).content)
+    closing_line_after_model(ctx, reply)
+    final = reply.content.parts[0].text
+    if case == "isolated":
+        assert "couldn't check your connections" in final and text not in final
+    else:
+        assert final == text
+    checked = _answer("one", final).model_copy(update={"custom_metadata": reply.custom_metadata})
+    saved = _saved([_user("one", "Check"), *tools, checked])
+    assert _opened(saved)[-1]["content"] == final

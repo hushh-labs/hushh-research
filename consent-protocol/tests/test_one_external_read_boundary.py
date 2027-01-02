@@ -2637,6 +2637,12 @@ def test_mail_actions_do_not_leak_across_deltas_or_displace_parallel_calendar_wo
     [
         ("Meeting starts at 4. [Mail](#one-mail-read-1)", "Meeting starts at 4."),
         ("1. [Wrong](#one-mail-read-1) DUE\nKeep the draft.", "Keep the draft."),
+        ("- [Wrong](#one-mail-read-1) due\nKeep the draft.", "Keep the draft."),
+        ("* [Wrong](#one-mail-reply-4) due\nAt 4 PM.", "At 4 PM."),
+        ("2) [Wrong](#one-mail-read-1) due\n[Next](#calendar)", "[Next](#calendar)"),
+        ("- [Wrong](#one-mail-read-1) due 9.25", "- due 9.25"),
+        ("- [Wrong](#one-mail-read-1) due? Verify first.", "- due? Verify first."),
+        ("2.5 [Wrong](#one-mail-read-1) due", "2.5 due"),
         ("1. [Wrong](#one-mail-read-1) due tomorrow.", "1. due tomorrow."),
         ("[Wrong](#one-mail-reply-3) [Calendar](#one-event)", "[Calendar](#one-event)"),
         ("4 PM [Wrong [label]](&#35;ONE-MAIL-TODO-4) today", "4 PM today"),

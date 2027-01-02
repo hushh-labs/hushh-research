@@ -119,8 +119,24 @@ def mail_ordinals_after_model(callback_context: Any, llm_response: Any) -> None:
     llm_response.custom_metadata = {**(llm_response.custom_metadata or {}), **proof(surface)}
 
 
-def _row_key(text: str) -> str:
-    return text.strip().casefold().replace(". ", ", ")
+def _row_key(text: str) -> tuple[bool, str]:
+    """Match a repeated linked list item even when the model changes the list style."""
+    value = text.strip().casefold()
+    # Only a Markdown marker followed by whitespace is presentation. Keep
+    # amounts, times, task boxes and every word of a separate instruction.
+    end = 0
+    if value.startswith(("-", "+", "*")):
+        end = 1
+    else:
+        while end < min(len(value), 9) and "0" <= value[end] <= "9":
+            end += 1
+        if end and value.startswith((".", ")"), end):
+            end += 1
+        else:
+            end = 0
+    item = end > 0 and value.startswith((" ", "\t"), end)
+    body = value[end:].lstrip() if item else value
+    return item, body.replace(". ", ", ")
 
 
 def _inactive_line(line: str, *, keep_labels: bool = True) -> str:
