@@ -9,8 +9,10 @@ const nativeStaticExportUserId =
   "UWHGeUyfUAbmEl5xwIPoWJ7Cyft2";
 
 export async function generateStaticParams(): Promise<Array<{ userId: string; requestId: string }>> {
+  // The root layout reads the request nonce. An empty list makes the web build
+  // treat this route as static, so every real link would fail with a 500.
   if (process.env.CAPACITOR_BUILD !== "true") {
-    return [];
+    return [{ userId: "client-render-probe", requestId: "request-render-probe" }];
   }
   return [...new Set([nativeStaticExportUserId, "native-audit-fixture"])].map(userId => ({
     userId,

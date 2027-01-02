@@ -263,7 +263,10 @@ function routeRequest(request: NextRequest, requestHeaders?: Headers) {
     pathname.startsWith("/favicon") ||
     pathname.includes(".")
   ) {
-    return NextResponse.next();
+    // A page address may contain a dot, so it still needs the nonce its policy names.
+    return requestHeaders
+      ? NextResponse.next({ request: { headers: requestHeaders } })
+      : NextResponse.next();
   }
 
   // =========================================================================
