@@ -283,13 +283,14 @@ async def test_open_gmail_reply_draft_real_crypto_seal_and_adversarial_tampering
     gmail = _FakeGmailService()
     current_reply_to = "ravi@sequoia.example"
     current_labels = ["INBOX"]
+    current_thread = "thr_other"
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/messages/msg_ravi_1")
         return _json_response(
             {
                 "id": "msg_ravi_1",
-                "threadId": "thr_ravi_1",
+                "threadId": current_thread,
                 "internalDate": "1760000001000",
                 "labelIds": list(current_labels),
                 "payload": {
@@ -336,6 +337,11 @@ async def test_open_gmail_reply_draft_real_crypto_seal_and_adversarial_tampering
     )
     ctx = _make_ctx(state)
 
+    changed = await chat_tools.open_gmail_reply_draft(
+        ordinal=1, body="Tuesday 3pm works great!", tool_context=ctx
+    )
+    assert changed["status"] != "draft_opened" and "source_mail_ref" not in changed
+    current_thread = "thr_ravi_1"
     out = await chat_tools.open_gmail_reply_draft(
         ordinal=1, body="Tuesday 3pm works great!", tool_context=ctx
     )
@@ -535,7 +541,31 @@ class _ScriptedLlm(BaseLlm):
         super().__init__(model="scripted-automation")
         self._steps = list(steps)
 
+    _dispatch_calls: int = PrivateAttr(default=0)
+
     async def generate_content_async(self, llm_request, stream=False):
+        from hushh_mcp.one_adk.turn_dispatch import Request
+
+        if llm_request.config.response_schema is Request:
+            assert not llm_request.tools_dict
+            self._dispatch_calls += 1
+            intent = Request.model_validate(
+                {
+                    "steps": [{"kind": "mail", "needs": []}, {"kind": "reply", "needs": [1]}],
+                    "public_link_quote": "",
+                    "archive_scope_quote": "",
+                    "draft_only": False,
+                    "reply_ordinal": 0,
+                    "from_shown_mail": False,
+                    "continues_pending_message": False,
+                }
+            )
+            yield LlmResponse(
+                content=types.Content(
+                    role="model", parts=[types.Part(text=intent.model_dump_json())]
+                )
+            )
+            return
         self._advertised.append(set(llm_request.tools_dict))
         yield LlmResponse(content=types.Content(role="model", parts=self._steps.pop(0)))
 
@@ -657,6 +687,7 @@ async def test_e2e_adk_runner_zero_match_retry_drilldown_reply_and_prompt_inject
 
     # Step 1..5: advertised tool declarations stay 100% prefix-cache-immutable across
     # every step of the turn while before_external_read_tool enforces CaMeL gates.
+    assert model._dispatch_calls == 1
     assert "gmail_search_mail" in model._advertised[0]
     assert "open_gmail_reply_draft" in model._advertised[0]
     assert "propose_app_action" not in model._advertised[0]

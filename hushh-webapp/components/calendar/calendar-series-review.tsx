@@ -121,7 +121,7 @@ function SignedReview({
   const [initial] = useState(() => new Map(events.map((event) => [event.review_ref, event])));
   const askedSet = new Set(review.asked ?? []);
   const asked = review.asked?.length ? review.rows.filter((row) => askedSet.has(row.ref)) : undefined;
-  const listed = asked ?? review.rows;
+  const listed = asked ?? (review.focus ? review.rows.filter((row) => row.ref === review.focus) : review.rows);
   const rows = listed.flatMap((row) => {
     const resolved = results[row.ref];
     const answer = answerOf(resolved);

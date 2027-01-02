@@ -18,7 +18,7 @@ export function readCalendarUndo(value: unknown, change: { accountId: string; ti
   const undo = value && typeof value === "object" ? value as Record<string, unknown> : {};
   const { proposal_id: proposalId, action, expires_at: expiresAt, tells_guests: tellsGuests } = undo;
   if (typeof proposalId !== "string" || !proposalId || typeof expiresAt !== "string" ||
-      !(Date.parse(expiresAt) > Date.now()) || typeof tellsGuests !== "boolean" ||
+      !(Date.parse(expiresAt) > Date.now()) || tellsGuests !== false ||
       (action !== "create" && action !== "reschedule" && action !== "cancel")) return null;
   return { proposalId, action, expiresAt, tellsGuests, ...change };
 }
@@ -30,6 +30,7 @@ const DONE: Record<CalendarUndo["action"], (title: string) => string> = {
 };
 
 export async function runCalendarUndo(undo: CalendarUndo, vaultOwnerToken: string, userId: string): Promise<string> {
+  if (undo.tellsGuests !== false) throw new Error("Guests were already notified. Review a new change instead.");
   await GoogleCalendarService.executeProposal({
     vaultOwnerToken, userId, proposalId: undo.proposalId, accountId: undo.accountId, reviewContract: 1,
   });

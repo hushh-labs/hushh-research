@@ -1337,6 +1337,7 @@ def test_replies_asked_for_together_survive_calls_that_finish_in_any_order(monke
     ("quotes", "on_card"),
     [
         (["accept standup", "", "decline the huddle"], {"1": "accepted", "3": "declined"}),
+        (["accept standup"] * 3, {"1": "accepted"}),  # Reused quote cannot authorize another.
         (["accept standup", "accept the review", ""], {"1": "accepted"}),  # Never said.
         (["", "", ""], {}),
     ],

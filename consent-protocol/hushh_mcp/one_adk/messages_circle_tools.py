@@ -685,6 +685,14 @@ def _exact_recipient(
     return matches
 
 
+def _needs_message_tap(context: Any) -> bool:
+    # An unavailable intent check can still open a review, but must not
+    # let standing permission or a typed answer deliver a possible draft.
+    from hushh_mcp.one_adk.turn_dispatch import current_plan
+
+    return bool((current_plan(context) or {}).get("unavailable"))
+
+
 async def propose_send_message(
     recipient_name: str,
     body: str,
@@ -707,6 +715,7 @@ async def propose_send_message(
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
     clean_recipient = _clean_text(recipient_name, limit=160)
     sharing = memory_items is not None
+    tap_only = sharing or _needs_message_tap(tool_context)
     if not sharing and _memory_read_this_turn(tool_context):
         return {
             "status": "blocked",
@@ -888,7 +897,9 @@ async def propose_send_message(
     else:
         content = {"body": clean_body}
         summary = f"Ready to send your One direct message to {resolved_name}."
-        if target is None and always_allowed(tool_context, "messages.send_direct"):
+        if tap_only:
+            content["trustedActivationRequired"] = True
+        elif target is None and always_allowed(tool_context, "messages.send_direct"):
             content["alwaysAllowed"] = True
 
     proposal_id = f"dm_send_{secrets.token_hex(10)}"
@@ -924,7 +935,7 @@ async def propose_send_message(
         "confirm_label": "Send message",
         "directive": directive,
         "message": (
-            f"{summary} {approval_note('messages.send_direct', 'Send message', tap_only=sharing)} "
+            f"{summary} {approval_note('messages.send_direct', 'Send message', tap_only=tap_only)} "
             "Nothing has been sent yet."
         ),
     }
@@ -939,6 +950,7 @@ async def propose_send_circle_message(
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
+    tap_only = _needs_message_tap(tool_context)
     clean_circle = _clean_text(circle_name, limit=80)
     clean_body = _clean_body(body, limit=2000)
     if not clean_circle:
@@ -1014,6 +1026,7 @@ async def propose_send_circle_message(
         "payload": {
             "actionId": "circle_chat.send",
             "type": "circle_chat.send_confirm",
+            **({"trustedActivationRequired": True} if tap_only else {}),
             "proposalId": proposal_id,
             "channel": "one_circle_chat",
             "circleId": resolved_circle_id,
@@ -1041,7 +1054,7 @@ async def propose_send_circle_message(
         "directive": directive,
         "message": (
             f"Ready to post your message to the {resolved_circle_name} circle. "
-            f"{approval_note('circle_chat.send', f'Send to {resolved_circle_name}')} "
+            f"{approval_note('circle_chat.send', f'Send to {resolved_circle_name}', tap_only=tap_only)} "
             "Nothing has been posted yet."
         ),
     }

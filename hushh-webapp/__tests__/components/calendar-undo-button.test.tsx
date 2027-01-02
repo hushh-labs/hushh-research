@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CalendarUndoButton } from "@/components/agent/calendar-undo-button";
+import { ArchiveUndoButton, CalendarUndoButton } from "@/components/agent/calendar-undo-button";
 import { readCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 
@@ -10,6 +10,19 @@ const undo = (change: Partial<CalendarUndo> = {}): CalendarUndo => ({
 });
 
 afterEach(() => { vi.useRealTimers(); });
+
+describe("ArchiveUndoButton", () => {
+  it("consumes a single reviewed reversal and never invites retry after an uncertain result", async () => {
+    const run = vi.fn().mockRejectedValue(new Error("confirmation lost"));
+    render(<ArchiveUndoButton undo={{ ...undo(), count: 2 }} onUndo={run} />);
+    const button = screen.getByRole("button", { name: "Undo: Archive 2 emails" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check Gmail");
+    expect(run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
 
 describe("CalendarUndoButton", () => {
   it("undoes once, however fast it is tapped", async () => {
@@ -25,10 +38,9 @@ describe("CalendarUndoButton", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says before the tap that guests will hear about it", () => {
+  it("hides guest-notifying actions from old receipts", () => {
     const { rerender } = render(<CalendarUndoButton undo={undo({ action: "create", tellsGuests: true })} onUndo={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Book again: Gym" })).toBeVisible();
-    expect(screen.getByText("Guests get an update.")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
     rerender(<CalendarUndoButton undo={undo()} onUndo={vi.fn()} />);
     expect(screen.queryByText("Guests get an update.")).toBeNull();
   });
@@ -58,7 +70,7 @@ it("offers nothing when the server sent no usable way back", () => {
   const change = { accountId: "default", title: "Gym" };
   const good = { proposal_id: "gcal_undo", action: "cancel", expires_at: "2099-01-01T00:00:00Z", tells_guests: false };
   expect(readCalendarUndo(good, change)).toMatchObject({ proposalId: "gcal_undo", title: "Gym" });
-  for (const bad of [undefined, {}, { ...good, action: "respond" }, { ...good, expires_at: "2001-01-01T00:00:00Z" }, { ...good, tells_guests: undefined }]) {
+  for (const bad of [undefined, {}, { ...good, action: "respond" }, { ...good, expires_at: "2001-01-01T00:00:00Z" }, { ...good, tells_guests: undefined }, { ...good, tells_guests: true }]) {
     expect(readCalendarUndo(bad, change)).toBeNull();
   }
 });

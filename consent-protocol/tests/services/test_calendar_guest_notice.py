@@ -55,7 +55,9 @@ async def test_a_booking_is_one_write_with_everything_in_it_and_repeats_add_none
         "attendees": ["ari@example.com"],
         "reminder_minutes": [10],
     }
-    review, _ = await change(calendar, "create", **asked)
+    review, created = await change(calendar, "create", **asked)
+    assert created["guests_notified"] is True and created["dispatch_state"] == "sent"
+    assert "undo" not in created and created["affordances"]["allow_undo"] is False
     assert told(sent) == [("POST", "all")]
     assert sent[0]["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
     body = sent[0]["body"]
@@ -69,6 +71,8 @@ async def test_a_booking_is_one_write_with_everything_in_it_and_repeats_add_none
         await run(calendar, review["proposal_id"])
     _, again = await change(calendar, "create", **asked)
     assert again["event"]["id"] == body["id"]
+    assert "guests_notified" not in again and again["dispatch_state"] != "sent"
+    assert "undo" not in again and again["affordances"]["allow_undo"] is False
     assert told(sent) == [("POST", "all")]
 
 
@@ -79,11 +83,11 @@ async def test_a_move_tells_guests_once_and_the_same_move_again_is_silent(calend
     assert sent[0]["body"].keys() == {"start", "end"}
     # Once Google accepts a guest-notifying write, Undo is no longer offered.
     assert "undo" not in moved
-    assert moved["dispatch_state"] == "sent"
+    assert moved["dispatch_state"] == "sent" and moved["guests_notified"] is True
     assert moved["affordances"]["allow_undo"] is False
     _, again = await change(calendar, "reschedule", **KEEP, **FIVE)
     assert again["status"] == "confirmed" and again["event"]["id"] == "gym"
-    assert "undo" not in again
+    assert "undo" not in again and "guests_notified" not in again
     assert told(sent) == [("PATCH", "all")]
 
 
@@ -155,12 +159,12 @@ async def test_the_first_guest_added_to_a_meeting_gets_the_invitation(calendar, 
     assert told(sent) == [("PATCH", "all")]
 
 
-async def test_a_cancel_and_its_undo_each_tell_guests_once(calendar, sent):
+async def test_a_cancel_notifies_guests_once_without_a_reverse(calendar, sent):
     gym(calendar, attendees=[ME, ARI])
     review, done = await change(calendar, "cancel", event_id="gym")
     assert "undoable" not in review
     assert "undo" not in done
-    assert done["dispatch_state"] == "sent"
+    assert done["dispatch_state"] == "sent" and done["guests_notified"] is True
     assert done["affordances"]["allow_undo"] is False
     assert told(sent) == [("DELETE", "all")]
 

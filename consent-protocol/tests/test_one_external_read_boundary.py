@@ -23,6 +23,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_model,
     before_external_read_tool,
 )
+from tests.turn_plan_fixture import turn_plan_response
 
 pytestmark = pytest.mark.usefixtures("calendar_participants")
 
@@ -38,6 +39,9 @@ class _Model(BaseLlm):
         self._steps = steps
 
     async def generate_content_async(self, llm_request, stream=False):
+        if (plan := turn_plan_response(llm_request)) is not None:
+            yield plan
+            return
         self._advertised.append(set(llm_request.tools_dict))
         self._instructions.append(str(llm_request.config.system_instruction))
         self._user_texts.append(
