@@ -116,9 +116,15 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
         require_access: RequireAccess,
         message_ids: Sequence[str] | None = None,
         expect_account: str | None = None,
+        spare: bool = False,
+        followups: Sequence[Any] | None = None,
+        all_followups: bool = False,
     ) -> dict[str, Any]:
         if action not in MAILBOX_ACTIONS or (action in LABEL_ACTIONS) != bool(label.strip()):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
+        if spare:
+            # Only the owner's own agent holds what is still open, so no email is picked here.
+            return {"status": "followups_unchecked"}
         await self._purge(user_id=user_id)
         await self.assert_modify_ready(user_id=user_id)
         if action == "archive" and not (message_ids or query.strip()):

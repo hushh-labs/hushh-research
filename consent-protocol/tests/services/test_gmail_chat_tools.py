@@ -497,6 +497,11 @@ async def test_mailbox_change_and_todo_resolve_offered_ordinals_without_searchin
     assert any(p.endswith("/messages/msg_a") for p in requested_paths)
     assert any(p.endswith("/messages/msg_c") for p in requested_paths)
 
+    # Only an owner's own agent knows what is still open, so here no email is picked for Trash.
+    res = await mailbox_tools.propose_gmail_mailbox_change(tool_context=ctx, action="trash")
+    assert res["status"] == "followups_unchecked"
+    assert len(fake_db.inserts) == 1
+
     # Jan 2: one that had left the inbox was reported as Gmail being unreachable.
     archived.add("msg_b")
     gone = await mailbox_tools.propose_gmail_mailbox_change(
