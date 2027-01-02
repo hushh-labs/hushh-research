@@ -210,12 +210,6 @@ function isPositiveMover(
 
 const savedMemoryCounts = new WeakMap<NonNullable<ReturnType<typeof peekMarkdownMemory>>, number>();
 
-function locationAgeUnit(ageMs: number) {
-  if (ageMs < 3_600_000) return { unit: 60_000, suffix: "m" };
-  if (ageMs < 86_400_000) return { unit: 3_600_000, suffix: "h" };
-  return { unit: 86_400_000, suffix: "d" };
-}
-
 /**
  * Read-only cache metrics for the One roster. These never trigger a fetch and
  * only expose existing, non-sensitive workspace summaries.
@@ -285,14 +279,11 @@ export function resolveCachedAgentMetrics(
   const location = !readsPaused && owner?.userId === userId
     ? cache.peek<OneLocationState>(CACHE_KEYS.ONE_LOCATION_STATE(userId))
     : null;
-  if (location && Array.isArray(location.data?.ownerGrants) &&
-      Number.isFinite(location.ageMs) && location.timestamp > 0 && location.timestamp <= Date.now()) {
+  if (location && Array.isArray(location.data?.ownerGrants)) {
     const count = countLiveOutboundLocationShares(location.data, userId);
-    const { unit, suffix } = locationAgeUnit(location.ageMs);
-    const age = Math.floor(location.ageMs / unit);
     metrics.location = {
       value: String(count),
-      label: `${count === 1 ? "share" : "shares"} ${age || "<1"}${suffix} ago`,
+      label: count === 1 ? "share" : "shares",
     };
   }
 
@@ -343,7 +334,7 @@ function useCachedAgentMetrics(
   userId: string | null | undefined,
   readsPaused: boolean,
 ): Record<string, AgentMetric> {
-  const [revision, setRevision] = useState(0);
+  const [, setRevision] = useState(0);
 
   useEffect(() => {
     if (!userId) return;
@@ -371,25 +362,7 @@ function useCachedAgentMetrics(
     };
   }, [userId]);
 
-  const metrics = resolveCachedAgentMetrics(userId, readsPaused);
-  const label = metrics.location?.label;
-  useEffect(() => {
-    if (!userId || !label) return;
-    const entry = CacheService.getInstance().peek(CACHE_KEYS.ONE_LOCATION_STATE(userId));
-    if (!entry) return;
-    const { unit } = locationAgeUnit(entry.ageMs);
-    const next = entry.timestamp + (Math.floor(entry.ageMs / unit) + 1) * unit;
-    const refresh = () => {
-      if (!document.hidden && Date.now() >= next) setRevision((current) => current + 1);
-    };
-    const timer = setTimeout(refresh, next - Date.now());
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [userId, label, revision]);
-  return metrics;
+  return resolveCachedAgentMetrics(userId, readsPaused);
 }
 
 // AgentSectionIcon mounts the descriptor's component directly. Keep its type
@@ -495,7 +468,7 @@ function resolvePrimaryMetric({
   capabilityId: string;
   status?: CapabilityStatus;
 }): OneAgentMode["primaryMetric"] {
-  if (capabilityId === "location") return { value: "", label: "No data" };
+  if (capabilityId === "location") return { value: "0", label: "shares" };
   if (capabilityId === "consent") {
     if (!status || status.state === "unknown") {
       return { value: "--", label: "checking" };
