@@ -192,24 +192,30 @@ export const MailInboxService = {
   /**
    * Change 1 to 50 whole conversations. The owner's tap is the approval: the agent prepares one
    * single-use change, and this confirms it once. An abort before the confirmation changes nothing.
-   * After it, the change is left to finish and is never sent again.
+   * After it, the change is left to finish and is never sent again. `undo` takes back only what the
+   * change before it moved, where a Restore brings back the whole conversation.
    */
   async act(
     box: FollowupMailbox,
     action: MailInboxAction,
     sources: readonly string[],
     signal: AbortSignal,
+    undo = false,
   ): Promise<MailInboxActionResult> {
     const chosen = [...new Set(sources)];
     if (!chosen.length || chosen.length > MAIL_PAGE_SIZE)
       throw new RangeError(`Choose 1 to ${MAIL_PAGE_SIZE} conversations.`);
     signal.throwIfAborted();
-    const prepared = await post(
+    const prepare = (terms: { undo?: true }) => post(
       "actions/gmail/mailbox",
-      { action, account: box.account, connection: box.connection, sources: chosen },
+      { action, account: box.account, connection: box.connection, sources: chosen, ...terms },
       signal,
       () => !signal.aborted,
     );
+    const exact = undo && (action === "trash" || action === "untrash");
+    let prepared = await prepare(exact ? { undo: true } : {});
+    // An older agent refuses the word it does not know. Nothing has changed yet, so it is asked its own way.
+    if (exact && prepared.status === 422) prepared = await prepare({});
     if (!prepared.ok) {
       if (prepared.status === 404)
         throw new MailInboxNotAvailableError("Your private agent needs an update to change mail here.");

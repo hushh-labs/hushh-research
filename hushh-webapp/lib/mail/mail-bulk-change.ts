@@ -2,15 +2,17 @@ import type { ChangeFailure, ChangeOutcome, ChangeTarget, MailInboxChanges } fro
 import { MAIL_PAGE_SIZE, type MailInboxAction } from "./mail-inbox-model";
 
 /**
- * What one conversation costs in Gmail's own units: finding it, then, for the two that take it out of the
- * Inbox, noting which of its messages were there, so Undo puts back exactly those, then the change.
+ * What one conversation costs in Gmail's own units: finding it, then, for the three that move it in or out of
+ * the Inbox or Trash, noting where its messages were, so Undo puts back exactly those, then the change.
  */
 const UNITS: Record<MailInboxAction, number> = {
-  archive: 70, unarchive: 70, trash: 80, untrash: 80, mark_read: 30, mark_unread: 30, star: 30, unstar: 30,
+  archive: 70, unarchive: 70, trash: 80, untrash: 120, mark_read: 30, mark_unread: 30, star: 30, unstar: 30,
 };
 /** Gmail allows 6,000 a minute for one mailbox. The rest is left for the owner to go on reading. */
 const UNITS_A_MINUTE = 5_000;
-const costMs = (action: MailInboxAction, count: number) => (count * UNITS[action] * 60_000) / UNITS_A_MINUTE;
+/** Undo of a Trash notes nothing: what it puts back was noted by the Trash itself. */
+const unitsOf = (action: MailInboxAction, undoing: boolean) => (undoing && action === "untrash" ? UNITS.trash : UNITS[action]);
+const costMs = (action: MailInboxAction, count: number, undoing = false) => (count * unitsOf(action, undoing) * 60_000) / UNITS_A_MINUTE;
 const boxOf = ({ box }: ChangeTarget) => JSON.stringify([box.account, box.connection]);
 
 /** The items in the groups they are sent in: up to 50 of one mailbox. */
@@ -51,7 +53,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
  * its way is always waited for, so what is reported is what happened.
  */
 export async function changeMany(
-  changes: MailInboxChanges, action: MailInboxAction, items: readonly ChangeTarget[], signal: AbortSignal, onProgress: (done: number, batch: ChangeOutcome) => void,
+  changes: MailInboxChanges, action: MailInboxAction, items: readonly ChangeTarget[], signal: AbortSignal, onProgress: (done: number, batch: ChangeOutcome) => void, undoing = false,
 ): Promise<BulkOutcome> {
   const outcome: BulkOutcome = { done: [], failed: [], left: [], why: null };
   const freeAt = new Map<string, number>();
@@ -61,9 +63,9 @@ export async function changeMany(
     const box = boxOf(batch[0]!);
     await pause((freeAt.get(box) ?? 0) - Date.now(), signal);
     if (signal.aborted) break;
-    freeAt.set(box, Date.now() + costMs(action, batch.length));
+    freeAt.set(box, Date.now() + costMs(action, batch.length, undoing));
     batches.shift();
-    const result = await changes.run(action, batch);
+    const result = await changes.run(action, batch, undefined, undoing);
     const { done, failed, why } = result;
     outcome.done.push(...done);
     outcome.failed.push(...failed);

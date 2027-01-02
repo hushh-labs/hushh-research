@@ -196,6 +196,9 @@ class ConversationChange(Selection):
     """One change to 1 to 50 conversations, each named by the sealed source of its newest message."""
 
     action: ConversationAction
+    # Undo of the change just made, not a change of its own: Restore brings back the whole
+    # conversation, and Undo leaves in Trash what was already there. An older app does not say.
+    undo: bool = False
     sources: list[Annotated[str, Field(pattern=SOURCE_ID_PATTERN)]] = Field(
         min_length=1, max_length=50
     )

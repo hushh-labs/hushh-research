@@ -147,8 +147,22 @@ def undo_steps(
     return [step for step in steps if step["ids"]]
 
 
-# An undo, and the change whose record says what was in the Inbox before.
-_UNDOES = {"unarchive": "archive", "untrash": "trash"}
+# A change, and the one before it that it takes back.
+_UNDOES = {"unarchive": "archive", "untrash": "trash", "trash": "untrash"}
+
+
+def _what_it_moves(action: str, labels: Mapping[str, list[str]]) -> dict[str, Any]:
+    """What one change to a whole conversation is about to do, so Undo takes back that and no more."""
+    record: dict[str, Any] = {}
+    if action in ("archive", "trash"):
+        record["inbox"] = [i for i, held in labels.items() if "INBOX" in held]
+    if action in ("trash", "untrash"):
+        moved = [i for i, held in labels.items() if ("TRASH" in held) is (action == "untrash")]
+        # Nearly always all of it, which Gmail moves back in one request.
+        record["moved"] = "all" if len(moved) == len(labels) else moved
+    if action == "trash" and (spam := [i for i, held in labels.items() if "SPAM" in held]):
+        record["spam"] = spam
+    return record
 
 
 class _SendExpired(GmailApiError):
@@ -1099,18 +1113,36 @@ class PodGmailMailboxActions(GmailMailboxActions):
         )
         held_mailbox(box)
         message_ids = list(dict.fromkeys(message_ids))
-        found = await reader.conversations_of(message_ids, inbox_state=action in _UNDOES.values())
+        undoing = change.undo and action in _UNDOES
+        found = await reader.conversations_of(
+            # Taking back a Trash needs no labels: its own record says what to put back.
+            message_ids,
+            with_labels=action in _UNDOES.values() and not (undoing and action == "untrash"),
+        )
         if not found:
             return {"status": "no_match", "action": action}
         store = self._proposals()
-        if action in _UNDOES:
-            # Put back in the Inbox only what this app took out of it.
-            taken = await store.taken_from_inbox(
-                owner_id=self._owner, mailbox=held.gmail_mailbox_id, action=_UNDOES[action]
+        for item in found.values():
+            if (labels := item.pop("labels", None)) is not None:
+                item.update(_what_it_moves(action, labels))
+        if undoing or action in ("unarchive", "untrash"):
+            # Put back only what this app moved.
+            last = await store.last_change(
+                owner_id=self._owner,
+                mailbox=held.gmail_mailbox_id,
+                action=_UNDOES[action],
+                undone_by=action,
             )
             for item in found.values():
-                if item["thread_id"] in taken:
-                    item["inbox"] = taken[item["thread_id"]]
+                if (before := last.get(item["thread_id"])) is None:
+                    continue
+                if action != "trash":
+                    item["inbox"] = before.get("inbox") or []
+                if undoing:
+                    item.update({k: before[k] for k in ("moved", "spam") if k in before})
+                if action == "trash" and (moved := before.get("moved", "all")) != "all":
+                    # What stays where it is does not leave the Inbox either.
+                    item["inbox"] = [i for i in item.get("inbox") or [] if i in moved]
         await require_access()
         held_mailbox(box)
         issued = await store.issue(
@@ -1120,6 +1152,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "action": action,
                 "conversations": list(found.values()),
                 "missing": [identity for identity in message_ids if identity not in found],
+                "undo": undoing,
                 **box,
                 "mailbox_lineage": held.gmail_mailbox_id,
                 "google_sub": held.account_subject,
@@ -1170,7 +1203,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         current()
         action = str(proposal["action"])
         outcomes = await change_conversations(
-            token, action, proposal["conversations"], transport=self._transport
+            token,
+            action,
+            proposal["conversations"],
+            undo=proposal.get("undo") is True,
+            transport=self._transport,
         )
         outcomes |= dict.fromkeys(proposal["missing"], "failed")
         result: dict[str, Any] = {"action": action, "done": [], "failed": [], "unknown": []}

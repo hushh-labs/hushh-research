@@ -62,7 +62,7 @@ export function useMailBulk(
     void changeMany(changes, action, items, controller.signal, (done, batch) => {
       onBatch(action, batch);
       if (here.current && isVaultUnlockGenerationCurrent(generation)) setBulk((now) => now && { ...now, done });
-    }).then((outcome) => {
+    }, undoing).then((outcome) => {
       release();
       job.current = null;
       if (!isVaultUnlockGenerationCurrent(generation)) {

@@ -1350,12 +1350,12 @@ class GmailMetadataReader:
         }
 
     async def conversations_of(
-        self, message_ids: Sequence[str], *, inbox_state: bool = False
+        self, message_ids: Sequence[str], *, with_labels: bool = False
     ) -> dict[str, dict[str, Any]]:
         """The conversation each message belongs to, for a change to the whole conversation.
 
         A message that is gone or unreadable is left out, so the rest can still be changed.
-        ``inbox_state`` also reads which of its messages are in the Inbox now.
+        ``with_labels`` also reads the labels each of its messages has now.
         """
         wanted = list(dict.fromkeys(message_ids))
         if not 1 <= len(wanted) <= CONVERSATION_PAGE_SIZE or any(
@@ -1381,7 +1381,7 @@ class GmailMetadataReader:
                     ):
                         raise GmailMetadataError("invalid_response")
                     found: dict[str, Any] = {"message_id": identity, "thread_id": thread_id}
-                    if inbox_state:
+                    if with_labels:
                         thread = await self._get(
                             client,
                             token,
@@ -1389,13 +1389,11 @@ class GmailMetadataReader:
                             {"format": "minimal", "fields": "id,messages(id,labelIds)"},
                             recheck=False,
                         )
-                        found["inbox"] = [
-                            entry["id"]
+                        found["labels"] = {
+                            entry["id"]: list(entry.get("labelIds") or [])
                             for entry in thread.get("messages") or []
-                            if isinstance(entry, dict)
-                            and "INBOX" in (entry.get("labelIds") or [])
-                            and _ID.fullmatch(str(entry.get("id")))
-                        ]
+                            if isinstance(entry, dict) and _ID.fullmatch(str(entry.get("id")))
+                        }
                     return found
                 except GmailMetadataError as exc:
                     if exc.code in _CONNECTION_ERROR_CODES:

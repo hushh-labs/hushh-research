@@ -164,7 +164,7 @@ class Gmail:
             return ({"id": identity, "messages": found} if kind == "threads" else found[0]), 200
         change = h.body(request) or {}
         if verb == "trash":
-            change = {"addLabelIds": ["TRASH"], "removeLabelIds": ["INBOX"]}
+            change = {"addLabelIds": ["TRASH"], "removeLabelIds": ["INBOX", "SPAM"]}
         if verb == "untrash":
             change = {"removeLabelIds": ["TRASH"]}
         for message in found:
@@ -1415,3 +1415,79 @@ def test_recent_people_are_names_and_addresses_from_headers_only(gmail, client):
     assert len(asked) == 6
     assert all(row.get("format", ["metadata"]) == ["metadata"] for row in asked)
     assert all(int(row.get("maxResults", ["50"])[0]) <= 50 for row in asked)
+
+
+def _undo(client, action: str, *sources: str) -> dict[str, Any]:
+    body = {"account": ACCOUNT, "connection": GRANT, "action": action, "sources": list(sources)}
+    prepared = client.post(CHANGE, headers=SESSION, json={**body, "undo": True})
+    answer = _confirm(client, prepared)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["result"]
+
+
+@pytest.mark.parametrize(
+    ("action", "before"),
+    [
+        # Thrown away one by one long ago, beside mail that is still in the Inbox.
+        ("trash", [{"TRASH"}, {"INBOX"}, {"SENT"}]),
+        ("trash", [{"INBOX"}, {"SENT"}]),
+        ("trash", [{"SPAM"}, {"SPAM"}]),
+        # The same the other way: what was never in Trash does not go there.
+        ("untrash", [{"TRASH"}, {"INBOX"}, {"SENT"}]),
+        ("untrash", [{"TRASH"}, {"SENT", "TRASH"}]),
+    ],
+)
+def test_undo_moves_back_only_what_the_change_moved(gmail, client, action, before):
+    gmail.add("t", *({"labelIds": sorted(labels)} for labels in before))
+    source = _source("tm2")
+    assert _change(client, action, source)["done"] == [source]
+    assert all(("TRASH" in labels) is (action == "trash") for labels in gmail.labels("t"))
+    back = "untrash" if action == "trash" else "trash"
+    assert _undo(client, back, source)["done"] == [source]
+    assert gmail.labels("t") == before
+
+
+def test_restore_brings_back_the_whole_conversation_and_its_inbox_again(gmail, client):
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["INBOX"]})
+    source = _source("tm2")
+    _change(client, "trash", source)
+    # Restore in the Trash folder is not an Undo: nothing of the conversation stays behind.
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [set(), {"INBOX"}]
+    _undo(client, "trash", source)
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [set(), {"INBOX"}]
+
+
+def test_undo_of_a_whole_conversation_is_one_request_and_of_a_part_names_each(gmail, client):
+    gmail.add("whole", {"labelIds": ["SENT"]}, {"labelIds": ["SENT"]})
+    gmail.add("part", {"labelIds": ["TRASH"]}, {"labelIds": ["SENT"]}, {"labelIds": ["SENT"]})
+    sources = [_source("wholem1"), _source("partm2")]
+    _change(client, "trash", *sources)
+    start = len(gmail.writes())
+    _undo(client, "untrash", *sources)
+    assert sorted(gmail.writes()[start:]) == [
+        "/messages/partm2/untrash",
+        "/messages/partm3/untrash",
+        "/threads/whole/untrash",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("faults", "status", "where"),
+    [
+        ({"tm2": 404}, "outcome_unknown", "unknown"),
+        ({"tm2": 404, "tm3": 404}, "executed", "failed"),
+        ({"tm3": httpx.ReadTimeout("lost")}, "outcome_unknown", "unknown"),
+    ],
+)
+def test_undo_of_a_part_never_claims_more_than_gmail_confirmed(
+    gmail, client, faults, status, where
+):
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["SENT"]}, {"labelIds": ["SENT"]})
+    source = _source("tm2")
+    _change(client, "trash", source)
+    for message, fault in faults.items():
+        gmail.broken["POST", f"/messages/{message}/untrash"] = fault
+    result = _undo(client, "untrash", source)
+    assert (result["status"], result[where]) == (status, [source])

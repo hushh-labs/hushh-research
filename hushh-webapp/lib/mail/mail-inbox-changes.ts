@@ -74,7 +74,7 @@ export class MailInboxChanges {
     return covers(change, item) && !(change.settledAt && change.settledAt + SETTLING_MS < (this.readAt.get(item) ?? 0));
   }
 
-  readonly run = (action: MailInboxAction, items: readonly ChangeTarget[], after?: Promise<ChangeOutcome>): Promise<ChangeOutcome> => {
+  readonly run = (action: MailInboxAction, items: readonly ChangeTarget[], after?: Promise<ChangeOutcome>, undoing = Boolean(after)): Promise<ChangeOutcome> => {
     const effect = effects[action];
     const over = (previous: Change | undefined, item: ChangeTarget, settledAt?: number): Change =>
       ({ ...(previous && this.applies(previous, item) ? previous : undefined), ...effect, source: item.source, at: at(item), settledAt });
@@ -86,7 +86,7 @@ export class MailInboxChanges {
     }
     this.emit();
 
-    const job = this.send(action, items, earlier, after).then((outcome) => {
+    const job = this.send(action, items, earlier, undoing, after).then((outcome) => {
       for (const item of items) {
         if (!outcome.failed.includes(item)) this.confirmed.set(item.thread_ref, over(this.confirmed.get(item.thread_ref), item, Date.now()));
         // A later change to the same conversation decides what it shows.
@@ -117,6 +117,7 @@ export class MailInboxChanges {
     action: MailInboxAction,
     items: readonly ChangeTarget[],
     earlier: readonly Promise<ChangeOutcome>[],
+    undoing: boolean,
     after?: Promise<ChangeOutcome>,
   ): Promise<ChangeOutcome> {
     await Promise.allSettled(earlier);
@@ -135,7 +136,7 @@ export class MailInboxChanges {
     try {
       await Promise.all(batches.map(async (batch) => {
         try {
-          const { failed } = await MailInboxService.act(batch[0]!.box, action, batch.map((item) => item.source), controller.signal);
+          const { failed } = await MailInboxService.act(batch[0]!.box, action, batch.map((item) => item.source), controller.signal, undoing);
           const refused = new Set(failed);
           for (const item of batch) (refused.has(item.source) ? outcome.failed : outcome.done).push(item);
           if (failed.length) outcome.why ??= "failed";

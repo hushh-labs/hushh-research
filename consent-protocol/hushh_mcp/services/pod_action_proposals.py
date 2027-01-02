@@ -750,15 +750,15 @@ class PodActionProposalStore:
             and held["proposal"].get("ownerId") == owner_id
         ]
 
-    async def taken_from_inbox(
-        self, *, owner_id: str, mailbox: str, action: str
-    ) -> dict[str, list[str]]:
-        """The messages the latest ``archive`` or ``trash`` of each conversation took out of the Inbox.
+    async def last_change(
+        self, *, owner_id: str, mailbox: str, action: str, undone_by: str
+    ) -> dict[str, dict[str, Any]]:
+        """What the latest ``action`` on each conversation changed, unless ``undone_by`` followed it.
 
-        Doing it again to one that already left the Inbox takes nothing out, so the first one counts.
+        Doing it again to one that already changed moves nothing, so the first one counts.
         """
         state, _ = await self._snapshot(self._log())
-        latest: dict[str, list[str]] = {}
+        latest: dict[str, dict[str, Any]] = {}
         for held in state.values():
             proposal = held["proposal"]
             payload = proposal.get("payload") or {}
@@ -766,15 +766,15 @@ class PodActionProposalStore:
                 held["status"] == STATUS_PENDING
                 or proposal.get("ownerId") != owner_id
                 or proposal.get("kind") != "gmail_mailbox"
-                or payload.get("action") not in (action, f"un{action}")
+                or payload.get("action") not in (action, undone_by)
                 or payload.get("mailbox_lineage") != mailbox
             ):
                 continue
             for item in payload["conversations"]:
                 if payload["action"] != action:
                     latest.pop(item["thread_id"], None)
-                elif item.get("inbox") or item["thread_id"] not in latest:
-                    latest[item["thread_id"]] = item.get("inbox") or []
+                elif item.get("inbox") or item.get("moved") or item["thread_id"] not in latest:
+                    latest[item["thread_id"]] = item
         return latest
 
     async def calendar_cancellations(
