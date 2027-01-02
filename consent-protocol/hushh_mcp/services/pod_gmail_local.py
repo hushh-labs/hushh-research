@@ -580,6 +580,9 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         require_access: Any,
         address: str = "",
         since: float | None = None,
+        before: float | None = None,
+        threads_by_connection: dict[str, list[str]] | None = None,
+        allowed_connections: frozenset[str] | None = None,
         wait: float | None = None,
     ) -> tuple[list[Any], bytes] | None:
         """What the Mail page found in every mailbox, and the key that opens its links."""
@@ -598,18 +601,48 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         brokered = await store.read_login(_brokered_gmail_accounts)
         logins = await store.read_login(store.mail_account_credentials)
         local = {held.account_id or "default" for held in logins}
-        if any((account.get("account_id") or "default") not in local for account in brokered):
-            return None  # This agent holds no saved findings for those mailboxes.
-        boxes = await saved_mailboxes(
-            self._owner,
-            check=check,
-            consent_token=consent_token,
-            model_factory=private_workspace_model,
-            address=address,
-            since=since,
-            **({} if wait is None else {"wait": wait}),
+        uncached = any(
+            (account.get("account_id") or "default") not in local for account in brokered
         )
-        return (boxes, await asyncio.to_thread(resolve_pod_log_key)) if boxes else None
+        boxes = (
+            None
+            if uncached
+            or before is not None
+            or threads_by_connection is not None
+            or allowed_connections is not None
+            else await saved_mailboxes(
+                self._owner,
+                check=check,
+                consent_token=consent_token,
+                model_factory=private_workspace_model,
+                address=address,
+                since=since,
+                **({} if wait is None else {"wait": wait}),
+            )
+        )
+        if boxes is None and since is None:
+            return None
+        key = await asyncio.to_thread(resolve_pod_log_key)
+        if boxes is None and since is not None:
+            # A new mailbox, broker-held login or one-off older read. No
+            # durable sync settings can be changed by an ordinary chat turn.
+            from hushh_mcp.services.pod_mail_saved_findings import live_mailboxes
+
+            boxes = await live_mailboxes(
+                self._owner,
+                check=check,
+                consent_token=consent_token,
+                model_factory=private_workspace_model,
+                address=address,
+                since=int(since),
+                before=int(before) if before else None,
+                key=key,
+                mailboxes=await self.mailboxes(),
+                threads_by_connection=threads_by_connection,
+                allowed_connections=allowed_connections,
+            )
+        await check()
+        return (boxes, key) if boxes else None
 
     def metadata_reader(
         self, *, gmail: Any, user_id: str, require_access: Any, expect_account: str = ""
@@ -625,8 +658,14 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         user_id: str,
         require_access: Any,
         expect_account: str = "",
+        *,
+        expected_credential_id: str | None = None,
     ) -> GmailMetadataReader:
-        """A reader held to the login this mailbox has now."""
+        """Bind at construction, before opening a specific offered message."""
+        if expected_credential_id is not None:
+            self.require_owner_session()
+            if user_id != self._owner or connection._owner != user_id:
+                raise PermissionError("Email owner mismatch")
         bound_ref: list[str | None] = [None]
         try:
             held = connection._credential()
@@ -635,6 +674,14 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                 held = None
             else:
                 raise
+        if expected_credential_id is not None and (
+            not expected_credential_id
+            or held is None
+            or held.credential_id != expected_credential_id
+            or store.effective_credential_status(held) != store.STATUS_CONNECTED
+            or not _satisfies(held, "read")
+        ):
+            raise GmailMetadataError("connection_changed")
         if expect_account and (held is None or held.account_subject != expect_account):
             raise GmailMetadataError("connection_changed")
         bound_ref[0] = held.credential_id if held else None

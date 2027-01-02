@@ -1589,6 +1589,7 @@ def verify_items(
     account: str,
     seal: Callable[..., str] = seal_source_id,
     others: dict[str, dict[str, Any]] | None = None,
+    resolved: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Every obligation and update whose every claim is in the packet, one card per conversation.
 
@@ -1652,6 +1653,24 @@ def verify_items(
     leads: dict[str, Message] = {}
     for thread, items in by_thread.items():
         card = _card(thread, items, owner_user_id=owner_user_id, account=account, seal=seal)
+        if card is None and resolved is not None:
+            # A follow-up asking what is done may use only the same verified
+            # closing quotation that retired every open ask in this thread.
+            lead = items[0]
+            if lead.get("resolution"):
+                resolved.append(
+                    {
+                        "id": "resolved_" + thread,
+                        "_thread": thread,
+                        "_settled": True,
+                        "kind": lead["kind"],
+                        "title": lead["title"],
+                        "person": lead["person"],
+                        "reason": "A later message answered the request.",
+                        "evidence": lead["evidence"],
+                        "resolution": lead["resolution"],
+                    }
+                )
         if card is not None:
             attention.append(card)
             leads[thread] = min(
