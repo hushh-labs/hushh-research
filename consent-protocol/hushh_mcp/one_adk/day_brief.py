@@ -205,7 +205,12 @@ async def _saved_mail(
     from hushh_mcp.agents.email.chat_tools import _make_require_access
     from hushh_mcp.one_adk.contacts_tool import mailbox_hint
     from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES
-    from hushh_mcp.services.mail_saved_brief import day_mail, owner_choices, reads_back_to
+    from hushh_mcp.services.mail_saved_brief import (
+        day_mail,
+        has_every_followup,
+        owner_choices,
+        reads_back_to,
+    )
     from hushh_mcp.services.pod_gmail_local import PodLocalEmailReadPort
     from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
     from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
@@ -235,7 +240,8 @@ async def _saved_mail(
         or (box.picture.get("coverage") or {}).get("may_be_partial")
         for box in usable
     )
-    incomplete = bool(unread or behind or (choices and choices.moreFollowups))
+    followups_known = has_every_followup(choices)
+    incomplete = bool(unread or behind or not followups_known)
     mine = [item for item in items if item["state"] == "needs the owner"]
     unlisted = max(0, needing - len({item.get("_email", id(item)) for item in mine}))
     offer = _numbered(items, usable)
@@ -250,6 +256,7 @@ async def _saved_mail(
         **({"more_that_need_the_owner_in_mail": unlisted} if unlisted else {}),
         **({"mailboxes_not_checked": unread} if unread else {}),
         **({"newest_mail_not_read_yet": True} if behind else {}),
+        **({} if followups_known else {"follow_ups_not_checked": True}),
         **({"coverage_incomplete": True} if incomplete else {}),
     }
     return answer, offer

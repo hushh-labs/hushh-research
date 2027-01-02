@@ -114,26 +114,26 @@ class OpenMail:
 
 
 async def open_mail(
-    owner: str, held: Any, followups: Iterable[Any] | None, *, more_followups: bool = False
+    owner: str, held: Any, followups: Iterable[Any] | None, *, all_followups: bool
 ) -> OpenMail:
     """What Mail and the owner's own follow-ups still list as open in this mailbox. Reads no mail.
 
     `followups` are what the device sent with this turn, or None when it sent nothing.
-    `more_followups` says it has others that it did not send, which can be of any mailbox.
+    `all_followups` says it has no others, since one it left out can be of any mailbox.
     """
     from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
     from hushh_mcp.services.mail_source_identity import open_source_id
 
     found = OpenMail((await _ledger(owner, held)).open_threads(time.time()), set(), True)
     here = [item for item in followups or () if item.connection == held.credential_id]
-    # An app from before follow-ups named their conversation also cannot say that it has more.
-    known = followups is not None and not more_followups and all(item.thread for item in followups)
+    known = followups is not None and all_followups
     key = await asyncio.to_thread(resolve_pod_log_key) if here else b""
     for item in here:
         for source, ids in ((item.source, found.messages), (item.thread, found.threads)):
             try:
                 opened = open_source_id(source, key=key, owner_user_id=owner)
             except ValueError:
+                # An app from before follow-ups named their conversation.
                 known = False
                 continue
             if opened.account == held.gmail_mailbox_id:

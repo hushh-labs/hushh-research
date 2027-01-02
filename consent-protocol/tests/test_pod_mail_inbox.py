@@ -1086,7 +1086,9 @@ def _followup(message_id: str, thread: str | None, **changes: Any) -> dict[str, 
         ("new app with more", 1, False),
         ("another mailbox with more", 3, False),
         ("older app", 2, False),
-        ("older app, another mailbox", 3, False),
+        # It sent every follow-up it has, and none of them is in this mailbox.
+        ("older app, another mailbox", 3, True),
+        ("older app, another mailbox, as many as fit", 3, False),
         ("nothing", 3, False),
     ],
 )
@@ -1109,6 +1111,8 @@ async def test_a_clean_up_leaves_out_the_owners_own_follow_ups(
             other = "66666666-2222-4333-8444-555555555555"
             item |= {"connection": other, "source": _source("trackedm1", other)}
         choices = {"hidden": [], "followed": [], "tracked": [], "followups": [item]}
+        if "as many" in sent:
+            choices["followups"] *= 200
         if "more" in sent:
             choices["moreFollowups"] = True
         context.state[STATE_MAIL_CHOICES] = admit_mail_choices({"mailChoices": choices})

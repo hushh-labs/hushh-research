@@ -37,6 +37,8 @@ from hushh_mcp.services.pod_mail_sync_state import conversation_ref, present
 
 # How much of a quote names a request. The device sends the same length.
 QUOTE_KEY = 80
+# How many of each choice one turn carries.
+_MAX_EACH = 200
 # An answer that numbers more emails than this cannot be opened by number at all.
 MAX_NUMBERED = 50
 _FOLLOWUPS = "[Follow-ups](/one/gmail?workspace=followups)"
@@ -83,12 +85,22 @@ class OpenFollowup(FollowedEmail):
 
 class OwnerChoices(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    hidden: list[HiddenItem] = Field(max_length=200)
-    followed: list[FollowedEmail] = Field(max_length=200)
-    tracked: list[TrackedAsk] = Field(max_length=200)
-    followups: list[OpenFollowup] = Field(max_length=200)
-    # There are more follow-ups than these. An app from before this field cannot say so.
-    moreFollowups: bool = False  # noqa: N815
+    hidden: list[HiddenItem] = Field(max_length=_MAX_EACH)
+    followed: list[FollowedEmail] = Field(max_length=_MAX_EACH)
+    tracked: list[TrackedAsk] = Field(max_length=_MAX_EACH)
+    followups: list[OpenFollowup] = Field(max_length=_MAX_EACH)
+    # Whether there are more follow-ups than these. An app from before this field does not say.
+    moreFollowups: bool | None = None  # noqa: N815
+
+
+def has_every_followup(choices: OwnerChoices | None) -> bool:
+    """Whether these are all the follow-ups the owner has. None came when the device sent nothing."""
+    if choices is None:
+        return False
+    if choices.moreFollowups is None:
+        # As many as fit, from an app that cannot say it left some out.
+        return len(choices.followups) < _MAX_EACH
+    return not choices.moreFollowups
 
 
 def owner_choices(raw: Any) -> OwnerChoices | None:
@@ -545,12 +557,14 @@ def _notes(
         elif not box.picture:
             notes.append(f"{name} is not included. Open Mail to start checking it.")
     if choices is None:
-        notes.append("I couldn't check what you already put away, so some of this may be done.")
-    cut = bool(choices and choices.moreFollowups)
-    if cut:
+        notes.append(
+            "I couldn't check your follow-ups or what you already put away, so some of this may be "
+            "done and something may be missing."
+        )
+    elif not has_every_followup(choices):
         notes.append(f"You have more follow-ups than I could check here. They are in {_FOLLOWUPS}.")
     unread = any(box.new for box in read)
-    behind = cut or first or late or unreconciled or unsure or unread
+    behind = not has_every_followup(choices) or first or late or unreconciled or unsure or unread
     return notes, not behind and len(read) == len(boxes)
 
 

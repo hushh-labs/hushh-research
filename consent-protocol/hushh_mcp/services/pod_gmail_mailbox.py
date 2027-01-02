@@ -248,7 +248,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
         expect_account: str | None = None,
         spare: bool = False,
         followups: Sequence[Any] | None = None,
-        more_followups: bool = False,
+        all_followups: bool = False,
     ) -> dict[str, Any]:
         """``spare`` leaves out emails in conversations that still need something: what Mail lists
         as open, and the owner's own ``followups``, which only their device can name. When not all
@@ -296,7 +296,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             if spare:
                 from hushh_mcp.services.pod_mail_saved_findings import open_mail
 
-                still = await open_mail(user_id, held, followups, more_followups=more_followups)
+                still = await open_mail(user_id, held, followups, all_followups=all_followups)
                 unchecked = not still.followups_known
                 if unchecked and action == "trash":
                     return {"status": "followups_unchecked"}

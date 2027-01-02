@@ -266,7 +266,7 @@ async def propose_gmail_mailbox_change(
     from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret
     from hushh_mcp.one_adk.workspace_mcp_tools import _owner
-    from hushh_mcp.services.mail_saved_brief import owner_choices
+    from hushh_mcp.services.mail_saved_brief import has_every_followup, owner_choices
 
     user_id = await _owner(tool_context, "gmail")
     if user_id is None:
@@ -401,7 +401,7 @@ async def propose_gmail_mailbox_change(
                 query=_SPARED,
                 spare=True,
                 followups=choices.followups if choices else None,
-                more_followups=bool(choices and choices.moreFollowups),
+                all_followups=has_every_followup(choices),
             )
         proposal = await get_gmail_mailbox_actions().propose(**propose_kwargs)
     except GmailApiError as exc:

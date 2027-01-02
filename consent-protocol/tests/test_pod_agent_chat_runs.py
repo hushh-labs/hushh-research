@@ -78,6 +78,8 @@ def test_receipt_tools_have_an_explicit_authenticated_protocol_advertisement():
         "plaid": 1,
         "wiki": payload["clientWikiRecallVersion"],
     }
+    # A pod that only takes the first of these refuses every choice sent with the second's field.
+    assert payload["mailFollowupThreadsVersion"] == payload["mailMoreFollowupsVersion"] == 1
     assert payload["podCommandCheckpointVersion"] == 1
     assert "route.profile" in payload["admittedActionIds"]
     assert "pkm.add" in payload["admittedActionIds"]

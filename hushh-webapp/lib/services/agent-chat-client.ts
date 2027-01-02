@@ -2961,7 +2961,7 @@ async function streamAgentChatAttempt(input: {
     let agentSupportsPendingEmailDraft = false;
     let agentTakesSeveralEmailDrafts = false;
     let agentTakesMailChoices = false;
-    let agentTakesMailThreads = false;
+    const agentMailChoices = { threads: false, moreFollowups: false };
     let agentReadsReceipts = false;
     let agentReadsAccount = false;
     let agentMessageMaxChars = 8_000;
@@ -2975,7 +2975,8 @@ async function streamAgentChatAttempt(input: {
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
           agentTakesSeveralEmailDrafts = capabilities.severalEmailDrafts;
           agentTakesMailChoices = capabilities.mailChoices;
-          agentTakesMailThreads = capabilities.mailThreads;
+          agentMailChoices.threads = capabilities.mailThreads;
+          agentMailChoices.moreFollowups = capabilities.moreMailFollowups;
           agentReadsReceipts = capabilities.receiptReads;
           agentReadsAccount = capabilities.accountReads;
           agentMessageMaxChars = capabilities.messageMaxChars;
@@ -3024,7 +3025,7 @@ async function streamAgentChatAttempt(input: {
         resolveTurnLocation(),
         nativeFinancialPromise,
         agentTakesMailChoices && !nativeResume && vaultKey && vaultOwnerToken
-          ? import("@/lib/chat/mail-choices").then(({ loadMailChoices }) => loadMailChoices({ userId, vaultKey, vaultOwnerToken }, agentTakesMailThreads)).catch(() => null)
+          ? import("@/lib/chat/mail-choices").then(({ loadMailChoices }) => loadMailChoices({ userId, vaultKey, vaultOwnerToken }, agentMailChoices)).catch(() => null)
           : null,
       ]);
       assertTurnSessionCurrent();

@@ -57,19 +57,24 @@ export function mailChoices(all: readonly TodoItem[], now: Date) {
     hidden: hidden.slice(0, MAX_EACH), followed: followed.slice(0, MAX_EACH),
     tracked: tracked.slice(0, MAX_EACH), followups: followups.slice(0, MAX_EACH),
     // The agent must not take a cut list for all of them.
-    ...(followups.length > MAX_EACH ? { moreFollowups: true } : {}),
+    moreFollowups: followups.length > MAX_EACH,
   };
 }
 
-/** An older agent refuses `thread` and `moreFollowups`, so `threads` says whether this one reads them. */
-export async function loadMailChoices(session: { userId: string; vaultKey: string; vaultOwnerToken: string }, threads = false) {
+/** An older agent refuses a field it does not know, so `reads` says which of the newer ones this one takes. */
+export async function loadMailChoices(
+  session: { userId: string; vaultKey: string; vaultOwnerToken: string },
+  reads: { threads?: boolean; moreFollowups?: boolean } = {},
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const read = PersonalKnowledgeModelService.loadDomainData({ ...session, domain: TODO_LIST_PKM_DOMAIN })
     .then((data) => {
-      const choices = mailChoices(readTodoListState(data).tasks, new Date());
-      if (threads) return choices;
-      const { moreFollowups: _more, ...older } = choices;
-      return { ...older, followups: older.followups.map(({ thread: _thread, ...item }) => item) };
+      const { moreFollowups, followups, ...choices } = mailChoices(readTodoListState(data).tasks, new Date());
+      return {
+        ...choices,
+        followups: reads.threads ? followups : followups.map(({ thread: _thread, ...item }) => item),
+        ...(reads.moreFollowups ? { moreFollowups } : {}),
+      };
     })
     .catch(() => null);
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LOAD_BUDGET_MS); });

@@ -725,13 +725,44 @@ def test_a_follow_up_found_in_the_email_of_the_card_is_not_listed_twice():
     assert text.startswith("1 thing needs you.") and "Look at the contract" not in text
 
 
+def _many(count):
+    return [followup(f"m{n}", f"Ask {n}", owed=False) for n in range(count)]
+
+
 @pytest.mark.parametrize("scope", ["brief", "needs_you", "followups"])
-def test_a_cut_list_of_follow_ups_is_not_taken_for_all_of_them(scope):
-    sent = {**NONE, "followups": [followup("m1", "Sign it")]}
-    assert brief([box([])], sent, scope=scope).complete
-    answer = brief([box([])], {**sent, "moreFollowups": True}, scope=scope)
-    assert "You have more follow-ups than I could check here." in answer.text
-    assert not answer.complete
+@pytest.mark.parametrize(
+    ("came", "whole"),
+    [
+        ("nothing", False),
+        ("an empty list", True),
+        ("a marked empty list", True),
+        ("a cut list", False),
+        # An app from before the mark sends the first 200 and says nothing.
+        ("199 unmarked", True),
+        ("200 unmarked", False),
+        ("200 marked as all", True),
+    ],
+)
+def test_nothing_needs_you_is_said_only_with_every_follow_up(scope, came, whole):
+    """Review of PR 12587: with no follow-ups sent, One said that nothing needed the owner."""
+    sent = {
+        "nothing": None,
+        "an empty list": NONE,
+        "a marked empty list": {**NONE, "moreFollowups": False},
+        "a cut list": {**NONE, "moreFollowups": True},
+        "199 unmarked": {**NONE, "followups": _many(199)},
+        "200 unmarked": {**NONE, "followups": _many(200)},
+        "200 marked as all": {**NONE, "followups": _many(200), "moreFollowups": False},
+    }[came]
+    answer = brief([box([])], sent, scope=scope)
+    assert answer.complete is whole
+    assert ("Nothing in your mail needs you right now." in answer.text) is whole
+    assert ("follow-ups" in answer.text.lower() and "couldn't" in answer.text) is (
+        came == "nothing"
+    )
+    assert ("You have more follow-ups than I could check here." in answer.text) is (
+        not whole and came != "nothing"
+    )
 
 
 def test_the_agent_still_reads_the_choices_it_passed_on():
@@ -739,15 +770,15 @@ def test_the_agent_still_reads_the_choices_it_passed_on():
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret
     from hushh_mcp.services.mail_saved_brief import owner_choices
 
-    for more in ({}, {"moreFollowups": True}):
+    for more in ({}, {"moreFollowups": True}, {"moreFollowups": False}):
         sent = {**NONE, "followups": [followup("m1", "Sign it")], **more}
         kept = owner_choices(resolve_request_secret(admit_mail_choices({"mailChoices": sent})))
-        assert kept is not None and kept.moreFollowups is bool(more)
+        assert kept is not None and kept.moreFollowups is more.get("moreFollowups")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("more", [False, True])
-async def test_the_days_brief_says_when_follow_ups_were_left_out(monkeypatch, more):
+@pytest.mark.parametrize(("came", "whole"), [("nothing", False), ("empty", True), ("cut", False)])
+async def test_the_days_brief_says_when_follow_ups_were_left_out(monkeypatch, came, whole):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -766,7 +797,10 @@ async def test_the_days_brief_says_when_follow_ups_were_left_out(monkeypatch, mo
     monkeypatch.setattr(
         "hushh_mcp.one_adk.workspace_mcp_tools._owner", AsyncMock(return_value=OWNER)
     )
-    sent = admit_mail_choices({"mailChoices": {**NONE, "moreFollowups": more}})
+    choices = {"nothing": {}, "empty": {"mailChoices": NONE}}.get(
+        came, {"mailChoices": {**NONE, "moreFollowups": True}}
+    )
+    sent = admit_mail_choices(choices)
     state = {
         "hussh:timezone": "UTC",
         "hussh:consent_token": store_request_secret(LOCAL_TOKEN_PREFIX + "tok"),
@@ -774,8 +808,9 @@ async def test_the_days_brief_says_when_follow_ups_were_left_out(monkeypatch, mo
     }
     found = await day_brief._saved_mail(SimpleNamespace(state=state), OWNER, NOW)
     assert found is not None
-    assert found[0]["status"] == ("partly_checked" if more else "checked")
-    assert ("needing_the_owner" in found[0]) is not more
+    assert found[0]["status"] == ("checked" if whole else "partly_checked")
+    assert ("needing_the_owner" in found[0]) is whole
+    assert ("follow_ups_not_checked" in found[0]) is not whole
 
 
 @pytest.mark.parametrize("urgent_is", ["a request", "waiting", "an update"])
