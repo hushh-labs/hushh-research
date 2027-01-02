@@ -77,6 +77,14 @@ describe("Stocks loading recovery", () => {
     expect(screen.queryByRole("button", { name: "Retry loading stocks" })).toBeNull();
     expect(screen.getByText("MSFT")).toBeVisible();
   });
+
+  it("shows an unavailable status and retry action when loading finishes with no payload and no error", () => {
+    render(<KaiStocksView history={<p>Saved entries</p>} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Stocks are temporarily unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading stocks" }));
+    expect(state.market.loadInsights).toHaveBeenCalledExactlyOnceWith({ manual: true });
+    expect(screen.getByRole("button", { name: "History" })).toBeVisible();
+  });
 });
 
 describe("Stocks history intent", () => {

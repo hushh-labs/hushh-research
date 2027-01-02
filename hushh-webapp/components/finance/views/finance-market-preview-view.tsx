@@ -34,6 +34,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import marketBriefingStyles from "@/components/finance/shared/market-briefing.module.css";
 import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
+import { MarketHomeLoadingSkeleton } from "@/components/finance/shared/finance-loading-skeletons";
 import { ConnectPortfolioCta } from "@/components/finance/cards/connect-portfolio-cta";
 import { FinanceMoneySummaryCard } from "@/components/finance/cards/finance-money-summary-card";
 import { SectorRotationChart, useSectorRotationModel, getMarketSectorPeriodVoiceInventory } from "@/components/finance/cards/sector-rotation-chart";
@@ -1253,16 +1254,9 @@ export function KaiMarketPreviewView() {
           </SurfaceCardContent>
           </SurfaceCard>
 
-          {displayLoading && !hasPayload ? (
-            <div className="mt-9 w-full">
-              <div className="flex flex-col items-center justify-center gap-2 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-4 text-center text-[14px] text-[color:var(--one-fg2)] shadow-[var(--app-card-shadow-standard)]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <p>Loading your market view.</p>
-              </div>
-            </div>
-          ) : null}
+          {displayLoading && !hasPayload ? <MarketHomeLoadingSkeleton /> : null}
 
-          {displayError && !hasPayload ? (
+          {!displayLoading && displayError && !hasPayload ? (
             <div className="mt-9 w-full">
               <div className="space-y-3 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-4 text-left shadow-[var(--app-card-shadow-standard)]">
                 <div className="flex items-center gap-2 text-[color:var(--one-down)]">
@@ -1278,6 +1272,26 @@ export function KaiMarketPreviewView() {
                   variant="none"
                   effect="fade"
                   size="sm"
+                  disabled={displayRefreshing}
+                  onClick={reloadMarket}
+                >
+                  Retry
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {!displayLoading && !displayError && !hasPayload ? (
+            <div className="mt-9 w-full">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-4 text-left shadow-[var(--app-card-shadow-standard)]">
+                <p role="status" className="text-[14px] text-[color:var(--one-fg2)]">
+                  Market data is temporarily unavailable.
+                </p>
+                <Button
+                  variant="none"
+                  effect="fade"
+                  size="sm"
+                  disabled={displayRefreshing}
                   onClick={reloadMarket}
                 >
                   Retry
@@ -1399,8 +1413,12 @@ export function KaiMarketPreviewView() {
     ...(metric.detailPanel ? { web: true, run: () => setSelectedOverviewMetricId(metric.id || metric.label) } : {}),
   })) });
   if (displayLoading && !hasPayload) sections.push({ key: "market-loading", rows: [{ key: "loading", label: "Loading your market view.", pending: true }] });
-  if (displayError) sections.push({ key: "market-error", rows: [
+  if (displayError && (!displayLoading || hasPayload)) sections.push({ key: "market-error", rows: [
     { key: "error", label: hasPayload ? "Showing saved data. Couldn't refresh just now." : "Failed to load market home", detail: hasPayload ? undefined : displayError },
+    { key: "retry", label: "Retry", enabled: !displayRefreshing, run: reloadMarket },
+  ] });
+  if (!displayLoading && !displayError && !hasPayload) sections.push({ key: "market-unavailable", rows: [
+    { key: "unavailable", label: "Market data is temporarily unavailable." },
     { key: "retry", label: "Retry", enabled: !displayRefreshing, run: reloadMarket },
   ] });
   if (hasPayload) {
