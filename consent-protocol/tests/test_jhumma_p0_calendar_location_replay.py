@@ -568,6 +568,33 @@ def test_p0_9_share_with_family_stays_private_and_blocks_implicit_public_link():
     assert loc.location_chat_proposal_from_result(explicit_public) is not None
 
 
+@pytest.mark.parametrize("plan", [None, {"unavailable": True, "steps": []}])
+def test_public_link_without_a_reader_still_requires_explicit_request_and_tap(monkeypatch, plan):
+    from hushh_mcp.one_adk import turn_dispatch
+
+    monkeypatch.setattr(turn_dispatch, "current_plan", lambda _ctx: plan)
+
+    def propose(**kwargs):
+        return loc.propose_location_action(
+            action="share_public",
+            duration_hours=1.0,
+            terms_check="as_requested",
+            tool_context=SimpleNamespace(
+                invocation_id="turn", state={loc.STATE_LOCATION_CHAT_CONVERSATION: True}
+            ),
+            **kwargs,
+        )
+
+    assert propose(intended_audience="Family")["status"] == "invalid_proposal"
+    assert propose(explicit_public_link_requested=False)["status"] == "invalid_proposal"
+    explicit = propose(explicit_public_link_requested=True)
+    assert explicit["action"] == "share_public"
+    assert explicit["explicitPublicLinkRequested"] is True
+    assert explicit["affordances"]["requires_explicit_tap"] is True
+    assert explicit["affordances"]["rendered_actions"] == ["create_public_link"]
+    assert not explicit.get("autoExecute")
+
+
 async def test_p0_9_voice_propose_location_action_share_public_fails_closed_without_explicit_flag():
     from hushh_mcp.one_voice.tools.base import EntityContext, ScreenContext, ToolContext
     from hushh_mcp.one_voice.tools.executor import ToolExecutor

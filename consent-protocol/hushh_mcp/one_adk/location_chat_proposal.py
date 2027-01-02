@@ -1168,6 +1168,24 @@ def propose_location_action(
         and tool_context.state.get(STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION) == invocation_id
     )
     has_intended_audience = bool(intended_audience and str(intended_audience).strip())
+    if (
+        conversational
+        and invocation_id
+        and action == "share_public"
+        and explicit_public_link_requested is True
+    ):
+        # An available reader can veto an ungrounded link. Without it the explicit
+        # flag still permits only a review that requires the owner's tap.
+        from hushh_mcp.one_adk.turn_dispatch import current_plan
+
+        plan = current_plan(tool_context)
+        if (
+            plan is not None
+            and plan.get("unavailable") is not True
+            and plan.get("public") is not True
+        ):
+            action = "share_private"
+            intended_audience = None
     is_private_checkin_terms = terms_check == "private_check_in"
     has_sibling_private_pin = action in {
         "check_in",
