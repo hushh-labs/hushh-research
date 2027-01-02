@@ -1,5 +1,9 @@
 "use client";
 
+import { phone, tick } from "@/components/one-ui/account-setup/icons";
+import { Screen } from "@/components/one-ui/account-setup/Screen";
+import { Key } from "@/components/one-ui/account-setup/Key";
+import s from "@/components/one-ui/account-setup/account-setup.module.css";
 import { performPhoneRecovery } from "./use-phone-recovery-handoff";
 import { usePhoneLinkedDeletion } from "./use-phone-linked-deletion";
 import type { LinkedDeletionInput } from "@/lib/auth/phone-linked-deletion";
@@ -1023,6 +1027,28 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
   if (model.conflict) return <PhoneConflictRecovery onboarding={codePresentation === "onboarding"} {...model} conflict={model.conflict}
     className={className} style={style} submissionBlocked={submissionBlocked} />;
   const justVerified = model.justVerified || Boolean(verifiedHandoff);
+  if (step === "linked" && !justVerified && codePresentation === "onboarding") {
+    return (
+      <Screen first="Verify your" word="phone number"
+        sub="This account already has a verified phone number."
+        action={<Key tone="black" disabled={busy || submissionBlocked}
+          onClick={() => void handleContinueExisting()}>Continue</Key>}>
+        <div className={s.rows}>
+          <div className={s.tall}>
+            {phone}
+            <span className={s.w}>
+              <span className={s.up}>
+                <span className={s.t}>Phone already linked</span>
+                <span className={s.state}>{tick(2.4)}Verified</span>
+              </span>
+              {maskedPhone && <span className={s.b}>{maskedPhone}</span>}
+            </span>
+          </div>
+        </div>
+        {operationError && <p role="alert">{operationError}</p>}
+      </Screen>
+    );
+  }
   if (step === "linked" || justVerified) {
     const Heading = codePresentation === "onboarding" ? "h1" : "h2";
     const retry = verifiedHandoff ? verifiedHandoff === "retry" : Boolean(operationError);

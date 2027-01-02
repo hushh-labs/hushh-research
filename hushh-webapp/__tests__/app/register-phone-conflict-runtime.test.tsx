@@ -168,6 +168,7 @@ describe("register-phone conflict runtime", () => {
     fireEvent.submit(code.closest("form")!);
     fireEvent.click(await screen.findByRole("button", { name: "Delete my previous account" }));
     await screen.findByRole("heading", { name: "Delete the account linked to ••01?" });
+    expect(screen.getByText("••01")).toBeVisible();
     // No code field is on this screen, so nothing may ask for a code.
     expect(screen.queryByText("Enter your code")).toBeNull();
     expect(screen.queryByText("One-time code")).toBeNull();

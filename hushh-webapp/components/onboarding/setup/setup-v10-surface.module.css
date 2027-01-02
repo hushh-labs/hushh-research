@@ -426,3 +426,16 @@
   scroll-padding-block: 24px;
   background: #faf6f0;
 }
+
+/* The vault must keep the same mounted owner when recovery replaces creation. */
+.surface:has([data-account-create]) {
+  padding: 0; background: #faf6f0; color-scheme: light;
+}
+.surface:has([data-account-create]) .art { display: none }
+.surface:has([data-account-create]) .layout,
+.surface:has([data-account-create]) .content { display: contents }
+.surface:has([data-account-create]) .chrome {
+  position: absolute; z-index: 8; top: max(12px, var(--app-safe-area-top-effective, 0px));
+  inset-inline: 16px; width: auto;
+}
+.surface:has([data-account-create]) .roundButton { background: none; color: #353432; border: 0; box-shadow: none }
