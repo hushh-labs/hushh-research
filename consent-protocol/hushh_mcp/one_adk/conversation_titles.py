@@ -23,30 +23,52 @@ GENERATED_TITLE = "hussh:thread_summary_title"
 TITLE_ATTEMPTS = "hussh:thread_title_attempts"
 NEW_CHAT_TITLE = "New chat"
 MAX_TITLE_TURNS = 3
-# These separators are allowed only inside a plain title word.
-_WORD_SEPARATORS = str.maketrans({"'": " ", "’": " ", "-": " "})
+MAX_GENERATED_TITLE_LENGTH = 48
+# Allowed inline punctuation inside a concise single-line title; rejects markdown, quotes, and ellipses.
+_ALLOWED_INLINE_PUNCTUATION = frozenset({"'", "’", "-", "&", "/", ",", ":", "+", "."})
+_DISALLOWED_CHARACTERS = frozenset(
+    {"`", '"', "*", "_", "#", "[", "]", "(", ")", "{", "}", "<", ">", "|", "\\"}
+)
 # Content-free, bounded process-local backoff; never cache prompts or keys.
 _retry_after: OrderedDict[str, float] = OrderedDict()
+
+
+def _is_valid_title_phrase(value: str) -> bool:
+    if not value or value != value.strip():
+        return False
+    if any(ch in value for ch in ("\n", "\r", "\t")) or "..." in value or "…" in value:
+        return False
+    if not value.isprintable() or any(ch in _DISALLOWED_CHARACTERS for ch in value):
+        return False
+    if value[0] in {"'", "’", "-", ":", ",", "."} or value[-1] in {"-", ",", ":", "."}:
+        return False
+    words = value.split(" ")
+    if not (2 <= len(words) <= 7) or any(not word for word in words):
+        return False
+    has_letter = False
+    for word in words:
+        for ch in word:
+            if ch.isalpha():
+                has_letter = True
+            elif ch.isdigit() or ch in _ALLOWED_INLINE_PUNCTUATION:
+                continue
+            else:
+                return False
+    return has_letter
 
 
 class ConversationTitle(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     ref: str
-    title: str | None = Field(max_length=32)
+    title: str | None = Field(max_length=MAX_GENERATED_TITLE_LENGTH)
 
     @field_validator("title")
     @classmethod
     def concise_complete_title(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        words = value.split(" ")
-        simple_phrase = 3 <= len(words) <= 6 and all(
-            part.isascii() and part.isalpha()
-            for word in words
-            for part in word.translate(_WORD_SEPARATORS).split(" ")
-        )
-        if not simple_phrase or clean_title_input(value) != value:
-            raise ValueError("Title must be a plain phrase of three to six words")
+        if not _is_valid_title_phrase(value) or clean_title_input(value) != value:
+            raise ValueError("Title must be a plain single-line phrase of two to seven words")
         return value
 
 
@@ -68,10 +90,13 @@ def clean_title_input(text: str) -> str:
 
 def title_copies_owner(title: str, user_lines: list[str]) -> bool:
     def words(value: str) -> str:
-        folded = "".join(letter if "a" <= letter <= "z" else " " for letter in value.casefold())
+        folded = "".join(ch if ch.isalpha() or ch.isdigit() else " " for ch in value.casefold())
         return " ".join(folded.split())
 
-    normalized = f" {words(title)} "
+    cleaned = words(title)
+    if not cleaned:
+        return False
+    normalized = f" {cleaned} "
     return any(normalized in f" {words(line)} " for line in user_lines)
 
 

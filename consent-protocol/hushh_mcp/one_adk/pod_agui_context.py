@@ -71,13 +71,12 @@ class PodChatContext:
 
         if not pod_chat_draining() and isinstance(getattr(input, "thread_id", None), str):
             native = isinstance(input, AdmittedNativePodTurn)
-            if not native or input.decision is None:
-                schedule_title(
-                    self,
-                    input.thread_id,
-                    run_id=input.run_id if native else None,
-                    model=getattr(self, "_title_model", None),
-                )
+            schedule_title(
+                self,
+                input.thread_id,
+                run_id=input.run_id if (native and input.decision is None) else None,
+                model=getattr(self, "_title_model", None),
+            )
         wrote = False
         if memory is not None:
             wrote = bool(await memory.commit(input))

@@ -177,12 +177,13 @@ def _forget_derived_state(session: Session, state: dict[str, Any], touched: list
     )
     if title_source:
         state.pop(GENERATED_TITLE, None)
-    if attempt:
+        state.pop(TITLE_ATTEMPTS, None)
+    elif attempt:
         # A pending evaluation also checks the visible sources before committing.
         state[TITLE_ATTEMPTS] = {
             **attempt,
             "active": None,
-            "source_ids": [] if title_source else source_ids,
+            "source_ids": source_ids,
         }
 
 

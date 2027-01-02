@@ -233,16 +233,33 @@ def _first_schema_failure(validator: Draft202012Validator, value: dict[str, Any]
     return {"keyword": str(error.validator), "path": path}
 
 
+def _strip_json_code_fence(text: str) -> str:
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    first_newline = stripped.find("\n")
+    if first_newline < 0 or not stripped.endswith("```"):
+        return stripped
+    inner = stripped[first_newline + 1 : -3].strip()
+    return inner if inner else stripped
+
+
 def _decode(text: str, schema: Any) -> Any:
     try:
         value = json.loads(text)
     except json.JSONDecodeError as error:
-        # An answer that stops mid-object was cut off, not mis-shaped.
-        raise SingleTurnInvalidJsonError(
-            "single-turn agent returned invalid JSON",
-            chars=len(text),
-            closed=text.rstrip().endswith(("}", "]")),
-        ) from error
+        unwrapped = _strip_json_code_fence(text)
+        try:
+            if unwrapped == text.strip():
+                raise error
+            value = json.loads(unwrapped)
+        except json.JSONDecodeError:
+            # An answer that stops mid-object was cut off, not mis-shaped.
+            raise SingleTurnInvalidJsonError(
+                "single-turn agent returned invalid JSON",
+                chars=len(text),
+                closed=text.rstrip().endswith(("}", "]")),
+            ) from error
     if isinstance(schema, type) and issubclass(schema, BaseModel):
         return schema.model_validate(value)
     if not isinstance(value, dict):

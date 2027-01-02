@@ -1666,25 +1666,50 @@ class EncryptedAdkSessionService(BaseSessionService):
         return session
 
     async def write_automatic_title(
-        self, session: Session, *, attempt: dict, title: str | None = None
+        self,
+        session: Session,
+        *,
+        attempt: dict | None,
+        title: str | None = None,
+        expected_attempts: dict | None = None,
+        check_expected: bool = False,
     ) -> bool:
         """Compare-and-swap encrypted title state without moving the chat."""
         if session.state.get(_TITLE) or main_chat_role(session) is not False:
             return False
         self._end_turn_reuse(session.app_name, session.user_id, session.id)
-        state = {**session.state, TITLE_ATTEMPTS: attempt}
-        if title is not None:
-            state[GENERATED_TITLE] = title
-        result = await self._repository.replace(
-            app=session.app_name,
-            user=session.user_id,
-            session=session.id,
-            revision=self._revision(session),
-            generated=True,
-            chat_marker=CHAT_CIPHERTEXT_LIKE,
-            **self._encode(session.model_copy(update={"state": state})),
-        )
-        return bool(result.data)
+        current: Session | None = session
+        for _retry in range(3):
+            if current is None or current.state.get(_TITLE) or main_chat_role(current) is not False:
+                return False
+            if check_expected and current.state.get(TITLE_ATTEMPTS) != expected_attempts:
+                return False
+            state = dict(current.state)
+            if attempt is None:
+                state.pop(TITLE_ATTEMPTS, None)
+            else:
+                state[TITLE_ATTEMPTS] = attempt
+            if title is not None:
+                state[GENERATED_TITLE] = title
+            result = await self._repository.replace(
+                app=current.app_name,
+                user=current.user_id,
+                session=current.id,
+                revision=self._revision(current),
+                generated=True,
+                chat_marker=CHAT_CIPHERTEXT_LIKE,
+                **self._encode(current.model_copy(update={"state": state})),
+            )
+            if result.data:
+                return True
+            # Concurrent memory or rolling-horizon writes can advance the revision
+            # while keeping manual title and attempt state unchanged; re-read and retry.
+            current = await self.get_session(
+                app_name=session.app_name,
+                user_id=session.user_id,
+                session_id=session.id,
+            )
+        return False
 
     async def update_conversation_metadata(
         self,
