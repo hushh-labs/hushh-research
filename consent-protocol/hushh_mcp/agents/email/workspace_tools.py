@@ -748,6 +748,7 @@ def is_revising_draft_only_compose_card(
         return False
     from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
         STATE_PENDING_EMAIL_DRAFT,
+        addresses,
         screen_draft_digest,
     )
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret  # noqa: PLC0415
@@ -766,11 +767,8 @@ def is_revising_draft_only_compose_card(
     if "\nSource mail reference: rs1." in head:
         return False
     match = re.search(r"(?m)^To: (.*)$", head)
-    card_to = match.group(1).strip().casefold() if match else ""
-    new_to = str(to or "").strip().casefold()
-    if card_to and new_to and card_to != new_to:
-        return False
-    return True
+    card_to, new_to = addresses(match.group(1) if match else ""), addresses(to)
+    return not (card_to and new_to and card_to.isdisjoint(new_to))
 
 
 def _is_draft_only_restricted(

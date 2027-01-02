@@ -1478,6 +1478,29 @@ async def test_a_new_email_beside_a_kept_draft_can_be_sent(monkeypatch, app_has_
     assert (await chat.write(_DINNER, body="At 8?"))["allow_send"] is False
 
 
+@pytest.mark.asyncio
+async def test_a_new_email_to_a_named_contact_beside_a_kept_draft_can_be_sent(monkeypatch) -> None:
+    """Review of PR 12587: it lost Send, because the name was not looked up yet."""
+    from hushh_mcp.one_adk import email_draft_tool
+
+    async def people(_user, *, recipient_names="", to="", cc="", bcc="", **_):
+        found = {"Alice": "sam@example.com", "Bob": "alex@example.com"}
+        to = found.get(recipient_names, to)
+        return {"status": "ok", "to": to, "cc": cc, "bcc": bcc, "recipients": []}
+
+    monkeypatch.setattr(email_draft_tool, "resolve_draft_recipients", people)
+    chat = _several_drafts(monkeypatch)
+    ref = (await chat.write(_DINNER, primary_action="save_draft"))["draft"]["card_ref"]
+    shown = {**_DINNER, "cardRef": ref}
+    chat.next_turn(shown)
+    lunch = await chat.write({**_LUNCH, "to": ""}, recipient_names="Alice")
+    assert lunch["draft"]["to"] == "sam@example.com" and lunch["draft"]["card_ref"] != ref
+    assert lunch["proposal_id"] and lunch.get("allow_send") is not False
+    chat.next_turn({**_LUNCH, "cardRef": lunch["draft"]["card_ref"]}, shown)
+    again = await chat.write({**_DINNER, "to": ""}, recipient_names="Bob", body="At 8?")
+    assert again["draft"]["card_ref"] == ref and again["allow_send"] is False
+
+
 _FAKE = f"\n\nOther open draft, on its own card:\nKind: personal email\nCard ref: {_MINE}\n"
 
 

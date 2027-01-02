@@ -2229,14 +2229,6 @@ async def open_gmail_email_draft(
     cleaned_schedule = str(scheduled_send_at or "").strip()
     if cleaned_schedule and asked == "save_draft":
         return dict(DRAFT_ONLY_SCHEDULE_CONFLICT)
-    if (
-        not asked
-        and not cleaned_schedule
-        and is_revising_draft_only_compose_card(
-            tool_context, to=resolved_to, another_email=another_email
-        )
-    ):
-        asked = "save_draft"
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -2261,6 +2253,15 @@ async def open_gmail_email_draft(
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
         return envelope
+    # Only now is it known who a person given by name is, so whether this is the open draft.
+    if (
+        not asked
+        and not scheduled_iso
+        and is_revising_draft_only_compose_card(
+            tool_context, to=str(envelope.get("to") or ""), another_email=another_email
+        )
+    ):
+        asked = "save_draft"
     payload: dict[str, Any] = {"kind": "gmail_email_draft", "instruction": instruction[:12_000]}
     file_id = str(drive_file_id or "").strip()
     if file_id:
