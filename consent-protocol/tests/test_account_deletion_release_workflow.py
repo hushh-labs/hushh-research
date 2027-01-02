@@ -410,6 +410,9 @@ def test_v201_rollout_keeps_deletion_available_only_for_safe_changes() -> None:
         assert "verify_release_boundary.sql" in qualifier["run"]
         assert "expected_fence_count=0" in qualifier["run"]
         assert "account-deletion-fence-decision.py" in qualifier["run"]
+        assert "--service-json" in qualifier["run"]
+        assert '--project "${GCP_PROJECT_ID}"' in qualifier["run"]
+        assert "gcloud run services describe" in qualifier["run"]
         fence = by_name["Install fail-closed account deletion release fence"]
         assert "steps.account-deletion-fence-decision.outputs.required == 'true'" in fence["if"]
         migration = by_name[
@@ -774,6 +777,328 @@ def test_reviewed_circle_migration_does_not_pause_deletion(tmp_path: Path, monke
     git("commit", "-qm", "unreviewed manifest edit")
     assert not decision.eligible_for_unfenced_release(
         v201, decision.changed_paths(base_sha, git("rev-parse", "HEAD"))
+    )
+
+
+def _live_prod_notice_revision(run_id: str, digest_hex: str) -> dict:
+    image = f"gcr.io/hushh-pda/maintenance-responder@sha256:{digest_hex}"
+    return {
+        "metadata": {
+            "name": f"consent-protocol-notice-{run_id}",
+            "labels": {
+                "maintenance-notice": run_id,
+                "managed-by": "hushh-github-actions",
+                "serving.knative.dev/service": "consent-protocol",
+            },
+        },
+        "spec": {
+            "serviceAccountName": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+            "containers": [
+                {
+                    "image": image,
+                    "env": [{"name": "MAINTENANCE_TARGET", "value": "production"}],
+                }
+            ],
+        },
+        "status": {
+            "imageDigest": image,
+            "conditions": [
+                {"type": "Ready", "status": "True", "reason": "Retired"},
+                {"type": "Active", "status": "False", "reason": "Retired"},
+            ],
+        },
+    }
+
+
+def _live_prod_fence_fixture():
+    serving = {
+        "metadata": {
+            "name": "consent-protocol-00515-vax",
+            "labels": {
+                "account-deletion-contract": "v201",
+                "deploy-sha": "a" * 40,
+                "serving.knative.dev/route": "consent-protocol",
+                "serving.knative.dev/service": "consent-protocol",
+            },
+        }
+    }
+    staged = {
+        "metadata": {
+            "name": "consent-protocol-00503-rap",
+            "labels": {
+                "account-deletion-contract": "v201",
+                "deploy-sha": "a" * 40,
+                "serving.knative.dev/route": "consent-protocol",
+                "serving.knative.dev/service": "consent-protocol",
+            },
+        }
+    }
+    notice_digest = "79fedf5baf2d654bce9aaddc2c723a3aef7e12bfb79fdff071faa4552be36b87"
+    notices = [
+        _live_prod_notice_revision("53180473492", notice_digest),
+        _live_prod_notice_revision("53129257477", notice_digest),
+    ]
+    service = {
+        "metadata": {"name": "consent-protocol"},
+        "spec": {
+            "traffic": [
+                {"revisionName": "consent-protocol-00515-vax", "percent": 100},
+                {"revisionName": "consent-protocol-00503-rap", "tag": "stage"},
+            ]
+        },
+        "status": {
+            "latestReadyRevisionName": "consent-protocol-00515-vax",
+            "latestCreatedRevisionName": "consent-protocol-00515-vax",
+            "traffic": [
+                {"revisionName": "consent-protocol-00503-rap", "tag": "stage"},
+                {"revisionName": "consent-protocol-00515-vax", "percent": 100},
+            ],
+        },
+    }
+    return [serving, staged, *notices], service
+
+
+def test_fence_decision_accepts_live_prod_shape_and_refuses_modified_retirement_tool(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    decision = _fence_decision_module()
+    git, write = _release_git_fixture(tmp_path, monkeypatch)
+    retirement_path = decision.ACTIVATION_RETIREMENT_TOOL
+    release_path = decision.ACTIVATION_RELEASE_TOOL
+    reviewed_retirement_bytes = (ROOT / retirement_path).read_bytes()
+    reviewed_release_bytes = (ROOT / release_path).read_bytes()
+    assert hashlib.sha256(reviewed_retirement_bytes).hexdigest() == (
+        decision.REVIEWED_ACTIVATION_RETIREMENT_SHA256
+    )
+    assert hashlib.sha256(reviewed_release_bytes).hexdigest() == (
+        decision.REVIEWED_ACTIVATION_RELEASE_SHA256
+    )
+
+    write(retirement_path, b"# prior activation retirement helper\n")
+    write(release_path, b"# prior activation release helper\n")
+    write("consent-protocol/hushh_mcp/services/feed_service.py", b"v = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "live base")
+    base_sha = git("rev-parse", "HEAD")
+
+    write(retirement_path, reviewed_retirement_bytes)
+    write(release_path, reviewed_release_bytes)
+    write("consent-protocol/hushh_mcp/services/feed_service.py", b"v = 2\n")
+    git("add", ".")
+    git("commit", "-qm", "target with reviewed activation helpers")
+    target_sha = git("rev-parse", "HEAD")
+
+    revisions, service = _live_prod_fence_fixture()
+    revisions_path = tmp_path / "revisions.json"
+    service_path = tmp_path / "service.json"
+    output_path = tmp_path / "github-output"
+    revisions_path.write_text(json.dumps(revisions), encoding="utf-8")
+    service_path.write_text(json.dumps(service), encoding="utf-8")
+
+    # (e) Exact live Production shape (strictly verified unrouted notices +
+    # reviewed activation_retirement.py SHA-256 + v201 serving revisions) is ACCEPTED.
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "decision",
+            "--revisions-json",
+            str(revisions_path),
+            "--service-json",
+            str(service_path),
+            "--project",
+            "hushh-pda",
+            "--backend-base-sha",
+            base_sha,
+            "--target-sha",
+            target_sha,
+            "--github-output",
+            str(output_path),
+        ],
+    )
+    decision.main()
+    assert capsys.readouterr().out.splitlines() == ["unfenced_candidate"]
+    assert output_path.read_text(encoding="utf-8").splitlines() == ["eligible_for_unfenced=true"]
+
+    # Without --service-json, notice revisions cannot prove zero traffic -> REFUSED.
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "decision",
+            "--revisions-json",
+            str(revisions_path),
+            "--project",
+            "hushh-pda",
+            "--backend-base-sha",
+            base_sha,
+            "--target-sha",
+            target_sha,
+            "--github-output",
+            str(output_path),
+        ],
+    )
+    decision.main()
+    assert capsys.readouterr().out.splitlines() == ["fence_required"]
+
+    # (d) Modified deploy/account-deletion/activation_retirement.py or activate_release.py
+    # (any edited byte changing SHA-256) is REFUSED.
+    for edited_path, original_bytes in (
+        (retirement_path, reviewed_retirement_bytes),
+        (release_path, reviewed_release_bytes),
+    ):
+        git("checkout", "-qf", target_sha)
+        write(edited_path, original_bytes + b"\n# unreviewed modification\n")
+        git("add", edited_path)
+        git("commit", "-qm", f"modified {edited_path}")
+        modified_sha = git("rev-parse", "HEAD")
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "decision",
+                "--revisions-json",
+                str(revisions_path),
+                "--service-json",
+                str(service_path),
+                "--project",
+                "hushh-pda",
+                "--backend-base-sha",
+                base_sha,
+                "--target-sha",
+                modified_sha,
+                "--github-output",
+                str(output_path),
+            ],
+        )
+        decision.main()
+        assert capsys.readouterr().out.splitlines() == ["fence_required"]
+        assert output_path.read_text(encoding="utf-8").splitlines()[-1] == (
+            "eligible_for_unfenced=false"
+        )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "routed_percent",
+        "routed_tag",
+        "routed_latest",
+        "spec_traffic_percent",
+        "spec_traffic_zero",
+        "spec_traffic_tag",
+        "spec_traffic_latest",
+        "invalid_spec_traffic",
+        "route_label",
+        "active_condition",
+        "missing_service",
+        "empty_traffic",
+        "wrong_image_digest",
+        "mismatched_container_image",
+        "wrong_service_account",
+        "extra_env",
+        "wrong_env_target",
+        "env_from",
+        "command",
+        "volumes",
+        "wrong_notice_label",
+        "deploy_sha_label",
+        "cross_project",
+        "unlabeled_normal_revision",
+        "notices_only_no_v201",
+    ],
+)
+def test_fence_decision_refuses_routed_unqualified_notices_and_unlabeled_app_revisions(
+    fault: str,
+) -> None:
+    decision = _fence_decision_module()
+    revisions, service = _live_prod_fence_fixture()
+    routine = ["consent-protocol/hushh_mcp/services/feed_service.py"]
+    assert decision.eligible_for_unfenced_release(
+        revisions, routine, service=service, project="hushh-pda"
+    )
+
+    notice = revisions[2]
+    project = "hushh-pda"
+    if fault == "routed_percent":
+        service["status"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 1}
+        )
+    elif fault == "routed_tag":
+        service["status"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 0, "tag": "notice"}
+        )
+    elif fault == "routed_latest":
+        service["status"]["latestReadyRevisionName"] = notice["metadata"]["name"]
+        service["status"]["traffic"].append({"latestRevision": True, "percent": 0, "tag": "latest"})
+    elif fault == "spec_traffic_percent":
+        service["spec"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 1}
+        )
+    elif fault == "spec_traffic_zero":
+        service["spec"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 0}
+        )
+    elif fault == "spec_traffic_tag":
+        service["spec"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 0, "tag": "notice"}
+        )
+    elif fault == "spec_traffic_latest":
+        service["status"]["latestCreatedRevisionName"] = notice["metadata"]["name"]
+        service["spec"]["traffic"].append({"latestRevision": True, "percent": 0, "tag": "latest"})
+    elif fault == "invalid_spec_traffic":
+        service["spec"]["traffic"] = "not-a-list"
+    elif fault == "route_label":
+        notice["metadata"]["labels"]["serving.knative.dev/route"] = "consent-protocol"
+    elif fault == "active_condition":
+        notice["status"]["conditions"][1]["status"] = "True"
+    elif fault == "missing_service":
+        service = None
+    elif fault == "empty_traffic":
+        service["status"]["traffic"] = []
+    elif fault == "wrong_image_digest":
+        bad = "gcr.io/hushh-pda/consent-protocol@sha256:" + "b" * 64
+        notice["status"]["imageDigest"] = bad
+        notice["spec"]["containers"][0]["image"] = bad
+    elif fault == "mismatched_container_image":
+        notice["spec"]["containers"][0]["image"] = (
+            "gcr.io/hushh-pda/maintenance-responder@sha256:" + "c" * 64
+        )
+    elif fault == "wrong_service_account":
+        notice["spec"]["serviceAccountName"] = (
+            "consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com"
+        )
+    elif fault == "extra_env":
+        notice["spec"]["containers"][0]["env"].append({"name": "EXTRA", "value": "1"})
+    elif fault == "wrong_env_target":
+        notice["spec"]["containers"][0]["env"] = [{"name": "MAINTENANCE_TARGET", "value": "uat"}]
+    elif fault == "env_from":
+        notice["spec"]["containers"][0]["envFrom"] = [{"secretRef": {"name": "s"}}]
+    elif fault == "command":
+        notice["spec"]["containers"][0]["command"] = ["/bin/sh"]
+    elif fault == "volumes":
+        notice["spec"]["volumes"] = [{"name": "data"}]
+    elif fault == "wrong_notice_label":
+        notice["metadata"]["labels"]["maintenance-notice"] = "999"
+    elif fault == "deploy_sha_label":
+        notice["metadata"]["labels"]["deploy-sha"] = "a" * 40
+    elif fault == "cross_project":
+        project = "hushh-pda-uat"
+    elif fault == "unlabeled_normal_revision":
+        revisions.append(
+            {
+                "metadata": {
+                    "name": "consent-protocol-00499-ver",
+                    "labels": {"deploy-sha": "b" * 40},
+                }
+            }
+        )
+    elif fault == "notices_only_no_v201":
+        revisions = revisions[2:]
+
+    assert not decision.eligible_for_unfenced_release(
+        revisions, routine, service=service, project=project
     )
 
 

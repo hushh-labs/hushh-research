@@ -10,11 +10,13 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 LIFECYCLE_PREFIXES = (
@@ -68,6 +70,26 @@ LIFECYCLE_FILES = {
 READ_ONLY_VERIFIER = "deploy/account-deletion/verify_release_boundary.sql"
 REVIEWED_VERIFIER_SHA256 = (
     "c9bfc21d6c6a93104c8dfa2f1599062bbe5e7ce7cffb640d81c50d1939a53bc1"
+)
+# These release helpers recognize strictly verified unrouted maintenance notices
+# from earlier stopped windows during ordinary activation and fence checks. Only
+# the exact reviewed versions may be exempted from the lifecycle diff; future
+# edits must take the fenced path.
+ACTIVATION_RELEASE_TOOL = "deploy/account-deletion/activate_release.py"
+REVIEWED_ACTIVATION_RELEASE_SHA256 = (
+    "cfef9ea14fbfa95f8f51589f7fc04ab523b838765646aa5d48a6de49b63b2346"
+)
+ACTIVATION_RETIREMENT_TOOL = "deploy/account-deletion/activation_retirement.py"
+REVIEWED_ACTIVATION_RETIREMENT_SHA256 = (
+    "dba5924ab4056699873924b3e573687860417ec4744033f4766700f8347f41db"
+)
+REVIEWED_ACTIVATION_RETIREMENT_SHA256S = frozenset(
+    {
+        # Reviewed commit on 3db1d9a01b (earlier stopped-window notices).
+        "05a0573db241ea40d1ff874cdec0292e3998a8f2f4247e38c9e3a9faa7d46fb8",
+        # Reviewed commit adding strict ordinary-run notice filtering.
+        REVIEWED_ACTIVATION_RETIREMENT_SHA256,
+    }
 )
 MIGRATION_MANIFEST = "consent-protocol/db/release_migration_manifest.json"
 SAFE_CIRCLE_MIGRATION = "350_circle_chat_full_emoji_reactions.sql"
@@ -135,9 +157,42 @@ REVIEWED_ACCOUNT_ROUTE_SHA256 = (
 )
 
 
-def revision_contracts_are_v201(revisions: object) -> bool:
+@lru_cache(maxsize=1)
+def _activation_retirement_module():
+    script = globals().get("__file__")
+    if not script:
+        return None
+    tool = Path(script).resolve().parents[2] / ACTIVATION_RETIREMENT_TOOL
+    if not tool.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "account_deletion_activation_retirement", tool
+    )
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def is_unrouted_maintenance_notice(
+    revision: object, service: object, *, project: str | None = None
+) -> bool:
+    """Match only strictly verified, zero-traffic, untagged maintenance notices."""
+    owner = _activation_retirement_module()
+    if owner is None:
+        return False
+    return bool(
+        owner.is_unrouted_maintenance_notice(revision, service, project=project)
+    )
+
+
+def revision_contracts_are_v201(
+    revisions: object, service: object = None, *, project: str | None = None
+) -> bool:
     if not isinstance(revisions, list) or not revisions:
         return False
+    has_v201 = False
     for revision in revisions:
         if not isinstance(revision, dict):
             return False
@@ -145,12 +200,13 @@ def revision_contracts_are_v201(revisions: object) -> bool:
         if not isinstance(metadata, dict):
             return False
         labels = metadata.get("labels")
-        if (
-            not isinstance(labels, dict)
-            or labels.get("account-deletion-contract") != "v201"
-        ):
+        if not isinstance(labels, dict):
             return False
-    return True
+        if labels.get("account-deletion-contract") == "v201":
+            has_v201 = True
+        elif not is_unrouted_maintenance_notice(revision, service, project=project):
+            return False
+    return has_v201
 
 
 def changes_lifecycle_boundary(path: str) -> bool:
@@ -177,6 +233,23 @@ def is_reviewed_verifier(target_sha: str) -> bool:
     return (
         contents is not None
         and hashlib.sha256(contents).hexdigest() == REVIEWED_VERIFIER_SHA256
+    )
+
+
+def is_reviewed_activation_release(target_sha: str) -> bool:
+    contents = git_file(target_sha, ACTIVATION_RELEASE_TOOL)
+    return (
+        contents is not None
+        and hashlib.sha256(contents).hexdigest() == REVIEWED_ACTIVATION_RELEASE_SHA256
+    )
+
+
+def is_reviewed_activation_retirement(target_sha: str) -> bool:
+    contents = git_file(target_sha, ACTIVATION_RETIREMENT_TOOL)
+    return (
+        contents is not None
+        and hashlib.sha256(contents).hexdigest()
+        in REVIEWED_ACTIVATION_RETIREMENT_SHA256S
     )
 
 
@@ -286,12 +359,17 @@ def dark_stage_508_digest(base_sha: str, target_sha: str) -> str | None:
 
 
 def eligible_for_dark_stage_508(
-    revisions: object, base_sha: str, target_sha: str
+    revisions: object,
+    base_sha: str,
+    target_sha: str,
+    service: object = None,
+    *,
+    project: str | None = None,
 ) -> bool:
     """Static candidate only. The protected workflow owns approval and live checks."""
     if (
         not REVIEWED_DARK_STAGE_508_SHA256
-        or not revision_contracts_are_v201(revisions)
+        or not revision_contracts_are_v201(revisions, service, project=project)
         or os.getenv("TRAFFIC_POSTURE") != "stage_dark"
         or os.getenv("PHONE_DEPLOY_PHASE") != "standard"
         or os.getenv("HELD_REVIEW") not in ("", "false")
@@ -331,14 +409,26 @@ def changed_paths(base_sha: str, target_sha: str) -> list[str] | None:
         return None
     if READ_ONLY_VERIFIER in paths and is_reviewed_verifier(target_sha):
         paths.remove(READ_ONLY_VERIFIER)
+    if ACTIVATION_RELEASE_TOOL in paths and is_reviewed_activation_release(target_sha):
+        paths.remove(ACTIVATION_RELEASE_TOOL)
+    if ACTIVATION_RETIREMENT_TOOL in paths and is_reviewed_activation_retirement(
+        target_sha
+    ):
+        paths.remove(ACTIVATION_RETIREMENT_TOOL)
     if is_reviewed_circle_migration_only(base_sha, target_sha, paths):
         return [path for path in paths if path not in SAFE_CIRCLE_CHANGE_SET]
     return paths
 
 
-def eligible_for_unfenced_release(revisions: object, paths: list[str] | None) -> bool:
+def eligible_for_unfenced_release(
+    revisions: object,
+    paths: list[str] | None,
+    service: object = None,
+    *,
+    project: str | None = None,
+) -> bool:
     return (
-        revision_contracts_are_v201(revisions)
+        revision_contracts_are_v201(revisions, service, project=project)
         and paths is not None
         and not any(changes_erasure_boundary(path) for path in paths)
     )
@@ -361,6 +451,8 @@ def main() -> None:
         return
     parser.add_argument("--dark-stage-508", action="store_true")
     parser.add_argument("--revisions-json", type=Path, required=True)
+    parser.add_argument("--service-json", type=Path)
+    parser.add_argument("--project")
     parser.add_argument("--backend-base-sha", required=True)
     parser.add_argument("--target-sha", required=True)
     parser.add_argument("--github-output", type=Path, required=True)
@@ -370,13 +462,25 @@ def main() -> None:
         revisions = json.loads(args.revisions_json.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         revisions = None
+    service = None
+    if args.service_json is not None:
+        try:
+            service = json.loads(args.service_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            service = None
     if args.dark_stage_508:
         eligible = eligible_for_dark_stage_508(
-            revisions, args.backend_base_sha, args.target_sha
+            revisions,
+            args.backend_base_sha,
+            args.target_sha,
+            service=service,
+            project=args.project,
         )
     else:
         paths = changed_paths(args.backend_base_sha, args.target_sha)
-        eligible = eligible_for_unfenced_release(revisions, paths)
+        eligible = eligible_for_unfenced_release(
+            revisions, paths, service=service, project=args.project
+        )
     with args.github_output.open("a", encoding="utf-8") as output:
         output.write(f"eligible_for_unfenced={'true' if eligible else 'false'}\n")
     print("unfenced_candidate" if eligible else "fence_required")
