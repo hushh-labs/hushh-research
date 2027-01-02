@@ -48,7 +48,7 @@ describe("/register-phone safe-area shell contract", () => {
     expect(source).not.toContain("Delete account");
   });
 
-  it("keeps one authoritative verification flow behind both v9 scenes", () => {
+  it("keeps one verification owner across both responsive forms", () => {
     const source = readFileSync(
       join(process.cwd(), "app/register-phone/page.tsx"),
       "utf8",
@@ -58,16 +58,12 @@ describe("/register-phone safe-area shell contract", () => {
       "utf8",
     );
 
-    expect(source).toContain("PhoneVerificationScene");
-    expect(source).not.toContain("🤫");
-    expect(source).not.toContain("one-quiet-emoji.png");
-    expect(source).toContain('sendCodeLabel="Continue"');
-    expect(source).toContain("primaryActionClassName={styles.primaryAction}");
+    expect(source).toContain('codePresentation="onboarding"');
+    expect(source).toContain('phonePresentation="compact"');
     expect(source).toContain("onBackStepChange={setCodeBackHandler}");
     expect(source.match(/<PhoneVerificationFlow\b/g)).toHaveLength(1);
     expect(source).toContain("key={user.uid}");
-    expect(styles).toContain("grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr)");
-    expect(styles).toContain("--font-app-display");
+    expect(styles).toContain("var(--phone-keyboard-inset)");
     expect(styles).not.toMatch(/\.recaptcha\s*\{[^}]*display:\s*none/);
     expect(styles).toContain(".recaptcha { height: 0; overflow: visible; }");
   });

@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, LogOut, MoreHorizontal } from "@/components/icons";
+import { LogOut } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -12,7 +12,7 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
 import { PhoneVerificationFlow, type VisiblePhoneStep } from "@/components/auth/phone-verification-flow";
 import { usePhoneRecoveryHandoff } from "@/components/auth/use-phone-recovery-handoff";
-import { PhoneVerificationScene } from "@/components/auth/phone-verification-scene";
+import { back, dots } from "@/components/one-ui/onboarding/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -246,6 +246,10 @@ export function PhoneMandatePageContent() {
   // The conflict screens replace the code form and own their heading and art.
   const onConflict = verificationStep === "conflict" || verificationStep === "delete";
   const pastPhoneForm = verificationStep === "code" || onConflict;
+  const shellRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (verificationStep === "conflict" && shellRef.current) shellRef.current.scrollTop = 0;
+  }, [verificationStep]);
   const codeBackRef = useRef<(() => boolean) | null>(null);
   const setCodeBackHandler = useCallback((handler: (() => boolean) | null) => {
     codeBackRef.current = handler;
@@ -423,7 +427,7 @@ export function PhoneMandatePageContent() {
   // and every page that does has its own gate. A gate around the form also took
   // it away on each session re-check, losing the code screen part-way through.
   return (
-    <main className={styles.shell} data-testid="phone-mandate-screen" data-phone-step={verificationStep}>
+    <main ref={shellRef} className={styles.shell} data-testid="phone-mandate-screen" data-phone-step={verificationStep}>
       <NativeRouteMarker
         routeId={ROUTES.PHONE_MANDATE}
         marker="native-route-register-phone"
@@ -440,8 +444,7 @@ export function PhoneMandatePageContent() {
         }}
         className={styles.backButton}
       >
-        <ChevronLeft className="h-[18px] w-[18px]" weight="bold" />
-        <span className={styles.backLabel}>Back</span>
+        {back}
       </button>
 
       <div className={styles.accountActions}>
@@ -452,7 +455,7 @@ export function PhoneMandatePageContent() {
               aria-label="Account actions"
               className={styles.accountButton}
             >
-              <MoreHorizontal className="h-[18px] w-[18px]" weight="bold" />
+              {dots}
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -464,56 +467,42 @@ export function PhoneMandatePageContent() {
         </DropdownMenu>
       </div>
 
-      <div className={styles.surface}>
-        <PhoneVerificationScene step={verificationStep === "linked" ? "phone" : verificationStep} />
-        <div className={styles.content}>
-          {onConflict ? null : <h1>
-            {verifiedHandoff ? "Phone verified"
-              : verificationStep === "code" ? "Enter your code"
-              : verificationStep === "phone" ? "Enter your phone number"
-              : "Verify your phone number"}
-          </h1>}
-          <div data-phone-mandate-input-region="true" className={styles.inputRegion}>
-            <PhoneVerificationFlow
-              key={user.uid}
-              mode="link"
-              currentPhoneNumber={phoneNumber}
-              startVerification={startOnboardingPhoneVerification}
-              confirmVerification={confirmPhoneVerification}
-              confirmTransfer={confirmPhoneTransfer}
-              confirmLinkedDeletion={confirmPhoneLinkedDeletion}
-              {...recoveryHandoff}
-              verifiedHandoff={verifiedHandoff}
-              onCompleted={completeVerification}
-              onContinueExisting={continueToNextRoute}
-              onStepChange={setVerificationStep}
-              onBackStepChange={setCodeBackHandler}
-              sendCodeLabel="Continue"
-              phonePresentation="compact"
-              confirmLabel="Confirm"
-              codePresentation="onboarding"
-              primaryActionClassName={styles.primaryAction}
-              className={styles.phoneForm}
-              helperText={
-                <>
-                  We may send SMS notifications.{" "}
-                  <Dialog modal>
-                    <DialogTrigger asChild>
-                      <button type="button" className={styles.learnMore}>
-                        Learn more
-                      </button>
-                    </DialogTrigger>
-                    <DialogContent srDescription="How your mobile number is used">
-                      <DialogTitle>Text messages</DialogTitle>
-                      <p>We’ll text you a verification code. We may also send notifications.</p>
-                    </DialogContent>
-                  </Dialog>
-                </>
-              }
-            />
-            <div id="recaptcha-container" className={cn("min-h-0", styles.recaptcha)} />
-          </div>
-        </div>
+      <div data-phone-mandate-input-region="true" className={styles.inputRegion}>
+        <PhoneVerificationFlow
+          key={user.uid}
+          mode="link"
+          currentPhoneNumber={phoneNumber}
+          startVerification={startOnboardingPhoneVerification}
+          confirmVerification={confirmPhoneVerification}
+          confirmTransfer={confirmPhoneTransfer}
+          confirmLinkedDeletion={confirmPhoneLinkedDeletion}
+          {...recoveryHandoff}
+          verifiedHandoff={verifiedHandoff}
+          onCompleted={completeVerification}
+          onContinueExisting={continueToNextRoute}
+          onStepChange={setVerificationStep}
+          onBackStepChange={setCodeBackHandler}
+          phonePresentation="compact"
+          codePresentation="onboarding"
+          className={styles.fallback}
+          helperText={
+            <>
+              We may send SMS notifications.{" "}
+              <Dialog modal>
+                <DialogTrigger asChild>
+                  <button type="button" className={styles.learnMore}>
+                    Learn more
+                  </button>
+                </DialogTrigger>
+                <DialogContent srDescription="How your mobile number is used">
+                  <DialogTitle>Text messages</DialogTitle>
+                  <p>We’ll text you a verification code. We may also send notifications.</p>
+                </DialogContent>
+              </Dialog>
+            </>
+          }
+        />
+        <div id="recaptcha-container" className={cn("min-h-0", styles.recaptcha)} />
       </div>
     </main>
   );

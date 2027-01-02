@@ -62,6 +62,7 @@ import { CountryPicker, InlineCountryPickerPanel } from "@/components/auth/count
 import { cn } from "@/lib/utils";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
+import { OnboardingPhone } from "./onboarding-phone";
 import { PhoneConflictRecovery } from "@/components/auth/phone-conflict-recovery";
 import { startJourneyTrace } from "@/lib/observability/journey-trace";
 
@@ -1019,16 +1020,17 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
     setCountryQuery("");
     setCountryComboboxOpen(true);
   };
-  if (model.conflict) return <PhoneConflictRecovery {...model} conflict={model.conflict}
+  if (model.conflict) return <PhoneConflictRecovery onboarding={codePresentation === "onboarding"} {...model} conflict={model.conflict}
     className={className} style={style} submissionBlocked={submissionBlocked} />;
   const justVerified = model.justVerified || Boolean(verifiedHandoff);
   if (step === "linked" || justVerified) {
+    const Heading = codePresentation === "onboarding" ? "h1" : "h2";
     const retry = verifiedHandoff ? verifiedHandoff === "retry" : Boolean(operationError);
     return (
       <div className={className} style={style}>
         {justVerified ? (
           <>
-            {!verifiedHandoff && <h2 className={kaiAppCardTitleClassName}>Phone verified</h2>}
+            <Heading className={kaiAppCardTitleClassName}>Phone verified</Heading>
             <p role={retry ? "alert" : "status"} className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}>
               {retry
                 ? operationError ?? CONTINUATION_ERROR
@@ -1043,9 +1045,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
             <h2 className={cn(kaiAppCardTitleClassName, "mt-4 text-foreground")}>
               Phone already linked
             </h2>
-            <p
-              className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}
-            >
+            <p className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}>
               This account already has a verified phone number:{" "}
               {maskedPhone || "already on this account"}.
             </p>
@@ -1059,17 +1059,17 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
             effect="fill"
             size="default"
             fullWidth
-            className={cn(
-              "type-headline mt-6",
-              FLOW_CTA_CLASS_NAME,
-              primaryActionClassName,
-            )}
+            className={cn("type-headline mt-6", FLOW_CTA_CLASS_NAME, primaryActionClassName)}
           >
             Continue
           </Button>
         )}
       </div>
     );
+  }
+
+  if (codePresentation === "onboarding" && phonePresentation === "compact") {
+    return <OnboardingPhone model={model} helperText={helperText} submissionBlocked={submissionBlocked} />;
   }
 
   return (

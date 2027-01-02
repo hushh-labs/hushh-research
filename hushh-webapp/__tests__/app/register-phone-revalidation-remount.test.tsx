@@ -39,6 +39,7 @@ let mountCount = 0;
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
+  usePathname: () => "/register-phone",
   useSearchParams: () => new URLSearchParams(authState.search),
 }));
 vi.mock("@/components/app-ui/hushh-loader", () => ({
@@ -59,34 +60,41 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 
 // Stands in for the real flow. It counts mounts and keeps a piece of local
 // state, which is exactly what a remount destroys.
-vi.mock("@/components/auth/phone-verification-flow", () => ({
-  PhoneVerificationFlow: ({ onStepChange, onCompleted }: PhoneVerificationFlowProps) => {
-    const [step, setStep] = useState("phone");
-    useEffect(() => {
-      mountCount += 1;
-    }, []);
-    return (
-      <div>
-        <p>step: {step}</p>
-        <button type="button" onClick={() => {
-          setStep("code");
-          onStepChange?.("code");
-        }}>
-          Send code
-        </button>
-        {step === "code" && (
-          <button type="button" onClick={() => {
-            setStep("linked");
-            void onCompleted();
-            onStepChange?.("linked");
-          }}>
-            Confirm
-          </button>
+vi.mock("@/components/auth/phone-verification-flow", async importOriginal => {
+  const { PhoneVerificationFlow } = await importOriginal<typeof import("@/components/auth/phone-verification-flow")>();
+  return {
+    PhoneVerificationFlow: (props: PhoneVerificationFlowProps) => {
+      const { onStepChange, onCompleted } = props;
+      const [step, setStep] = useState("phone");
+      useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <div>
+          <p>step: {step}</p>
+          {props.verifiedHandoff && (
+          <PhoneVerificationFlow {...props} onStepChange={undefined} onBackStepChange={undefined} />
         )}
-      </div>
-    );
-  },
-}));
+          <button type="button" onClick={() => {
+            setStep("code");
+            onStepChange?.("code");
+          }}>
+            Send code
+          </button>
+          {step === "code" && (
+            <button type="button" onClick={() => {
+              setStep("linked");
+              void onCompleted();
+              onStepChange?.("linked");
+            }}>
+              Confirm
+            </button>
+          )}
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("@/lib/firebase/auth-context", () => ({
   useAuth: () => ({
@@ -175,7 +183,7 @@ describe("the phone mandate page survives an auth re-validation", () => {
     replace.mockClear();
     render(<PhoneMandatePageContent />);
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Enter your code");
+    await screen.findByText("step: code");
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(getIdToken).toHaveBeenCalledOnce());
     expect(replace).not.toHaveBeenCalled();
