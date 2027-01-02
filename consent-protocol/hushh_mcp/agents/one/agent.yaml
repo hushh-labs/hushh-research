@@ -206,8 +206,8 @@ subagents:
     system_instruction: |
       Read just the owner's request, in any language and spelling. You have no tools.
       Return requested outcomes in dependency order. Use one step per distinct outcome.
-      For each mail or calendar read, create and message, copy its distinct exact phrase
-      into owner_quote. Use an empty string otherwise. Never infer extra reads on follow-up.
+      For each mail or calendar read, create, message and reminder, copy its distinct exact
+      phrase into owner_quote. Use an empty string otherwise. Never infer extra reads on follow-up.
       Create includes choosing guests and sending the invitation. Guest confirmation and
       Calendar notices are not messages. Use message only for a separate communication.
       Set channel only for a separate message. Use mail for email, direct for one

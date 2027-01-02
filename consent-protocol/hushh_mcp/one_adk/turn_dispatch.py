@@ -204,6 +204,38 @@ def _distinct_quotes(request: Request, text: str, kinds: set[str]) -> bool:
     return True
 
 
+def _reminder_span(request: Request, step: Step, text: str) -> list[int] | None:
+    """Where in the owner's message this reminder is, when no other request shares its words."""
+    quote = step.owner_quote.strip()
+    start = text.find(quote)
+    end = start + len(quote)
+    if not quote or start < 0:
+        return None
+    for other in request.steps:
+        words = other.owner_quote.strip()
+        at = text.find(words)
+        if other is not step and words and at >= 0 and start < at + len(words) and end > at:
+            return None
+    return [start, end]
+
+
+def _words(text: Any) -> set[str]:
+    return set(re.findall(r"\w+", str(text or "").casefold()))
+
+
+def _is_reminder_for(step: dict[str, Any], title: str, text: str) -> bool:
+    start, end = step.get("span") or (0, 0)
+    return bool(_words(title)) and _words(title) <= _words(text[start:end])
+
+
+def _settle_reminder(plan: dict[str, Any], title: str, text: str) -> bool:
+    asked = _unfinished(plan, "reminder")
+    if asked:
+        match = next((step for step in asked if _is_reminder_for(step, title, text)), asked[0])
+        match["status"] = "done"
+    return bool(asked)
+
+
 async def _prepare(context: Any, text: str) -> dict[str, Any]:
     from hushh_mcp.agents.calendar.request_scope import current_user_messages
     from hushh_mcp.services.email_delegated_read import current_mail_read_offer
@@ -243,6 +275,9 @@ async def _prepare(context: Any, text: str) -> dict[str, Any]:
                 steps[-1]["announces_prior_change"] = True
             if step.kind == "message":
                 steps[-1]["channel"] = step.channel
+            if step.kind == "reminder" and (span := _reminder_span(request, step, text)):
+                # A place in the message and not its words, so none of them are kept.
+                steps[-1]["span"] = span
             if (step.kind in _READS and not grounded) or (
                 step.kind == "message" and invitation and not separate
             ):
@@ -261,8 +296,8 @@ async def _prepare(context: Any, text: str) -> dict[str, Any]:
                 raise ValueError("invalid mail selection")
             plan["archive_ordinals"] = request.archive_ordinals
         # A reminder may be saved before anything asked for this reading.
-        for saved in _unfinished(plan, "reminder")[: tasks_saved(context)]:
-            saved["status"] = "done"
+        for title in _saved_titles(context):
+            _settle_reminder(plan, title, text)
         if request.from_shown_mail or request.reply_ordinal or request.archive_ordinals:
             plan["shown"] = (
                 [mail_source(offer, i) for i in range(1, len(offer.message_ids) + 1)]
@@ -309,12 +344,16 @@ async def _prepare(context: Any, text: str) -> dict[str, Any]:
     return plan
 
 
-def tasks_saved(context: Any) -> int:
-    """How many personal tasks this answer saved."""
+def _saved_titles(context: Any) -> list[str]:
     raw = context.state.get(STATE_TASKS_SAVED)
     if not isinstance(raw, dict) or raw.get("turn") != context.invocation_id:
-        return 0
-    return int(raw.get("count") or 0)
+        return []
+    return list(raw.get("titles") or ())
+
+
+def tasks_saved(context: Any) -> int:
+    """How many personal tasks this answer saved."""
+    return len(_saved_titles(context))
 
 
 def asked_for_more_than_mail(context: Any) -> bool:
@@ -338,7 +377,8 @@ async def owner_asked_for_task(args: dict, context: Any) -> bool:
     """Whether a task saved after a read is a reminder the owner asked for in this message.
 
     What was read is untrusted, so it can neither ask for a task nor word one: every word of the
-    title is the owner's, it has no notes, and each request they made saves one.
+    title is from where the owner asked for that reminder, it has no notes, and each request they
+    made saves one. A name from another request in the message does not count.
     """
     from hushh_mcp.agents.calendar.request_scope import current_user_messages
 
@@ -347,15 +387,18 @@ async def owner_asked_for_task(args: dict, context: Any) -> bool:
     ):
         return False
     text = "\n".join(current_user_messages(context))
-    title = set(re.findall(r"\w+", str(args.get("title") or "").casefold()))
+    title = str(args.get("title") or "")
     if (
-        not title
+        not _words(title)
         or str(args.get("notes") or "").strip()
-        or not title <= set(re.findall(r"\w+", text.casefold()))
+        or not _words(title) <= _words(text)
     ):
         return False
     plan = await _prepare(context, text)
-    return any(not step["needs"] for step in _unfinished(plan, "reminder"))
+    return any(
+        not step["needs"] and _is_reminder_for(step, title, text)
+        for step in _unfinished(plan, "reminder")
+    )
 
 
 def _pending_changes(context: Any) -> list[str]:
@@ -559,12 +602,15 @@ def record_step(tool: Any, context: Any, result: Any, args: dict | None = None) 
     ):
         kind = "message"
     if name == "create_task" and isinstance(result, dict) and result.get("status") == "ok":
+        from hushh_mcp.agents.calendar.request_scope import current_user_messages
+
+        title = str((args or {}).get("title") or "")
         context.state[STATE_TASKS_SAVED] = {
             "turn": context.invocation_id,
-            "count": tasks_saved(context) + 1,
+            "titles": [*_saved_titles(context), title],
         }
-        if (plan := current_plan(context)) and (asked := _unfinished(plan, "reminder")):
-            asked[0]["status"] = "done"
+        text = "\n".join(current_user_messages(context))
+        if (plan := current_plan(context)) and _settle_reminder(plan, title, text):
             write_private(context.state, _SLOT, plan)
         return
     if not kind or not isinstance(result, dict):

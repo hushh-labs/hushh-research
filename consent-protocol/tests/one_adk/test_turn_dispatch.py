@@ -774,6 +774,73 @@ async def test_out_of_order_announcements_cannot_use_an_unrelated_mail_step(monk
 BRIEF_AND_REMIND = "Brief me on my mail and remind me to call home tomorrow."
 
 
+def quoted(reading, *quotes):
+    for step, quote in zip(reading.steps, quotes, strict=True):
+        step.owner_quote = quote
+    return reading
+
+
+_ALEX = "Brief me on mail from Alex"
+_SAM = "remind me to call Sam"
+
+
+@pytest.mark.parametrize(
+    ("text", "quotes", "title", "saved"),
+    [
+        (f"{_ALEX} and {_SAM}", (_ALEX, _SAM), "Call Sam", True),
+        (f"{_ALEX} and {_SAM}", (_ALEX, _SAM), "Call Alex", False),
+        (f"{_SAM} and {_ALEX}", (_ALEX, _SAM), "Call Alex", False),
+        # A reading that does not say which words are the reminder allows none.
+        (f"{_ALEX} and {_SAM}", (_ALEX, f"{_ALEX} and {_SAM}"), "Call Alex", False),
+        (f"{_ALEX} and {_SAM}", (_ALEX, "call Alex"), "Call Alex", False),
+        (f"{_ALEX} and {_SAM}", (_ALEX, ""), "Call Sam", False),
+    ],
+)
+async def test_a_reminder_after_a_read_is_worded_by_the_reminder_alone(
+    monkeypatch, text, quotes, title, saved
+):
+    """Review of PR 12587: a name from the mail request could take the place of who to call."""
+    reading = quoted(request(("mail", []), ("reminder", [])), *quotes)
+    monkeypatch.setattr(dispatch, "_read", AsyncMock(return_value=reading))
+    ctx = context(text)
+    ctx.user_id = "tester"
+    mail = FunctionTool(agent_tree.ask_email_agent)
+    assert await agent_tree._admit_one_tool(mail, {"request": "brief"}, ctx) is None
+    refused = await agent_tree._admit_one_tool(NS(name="create_task"), {"title": title}, ctx)
+    assert (refused is None) is saved
+    assert _SAM not in json.dumps(dispatch.current_plan(ctx)), "no words of theirs are kept"
+
+
+@pytest.mark.parametrize("first_before_the_read", [True, False])
+async def test_two_reminders_are_saved_in_either_order(monkeypatch, first_before_the_read):
+    text = "Brief me on my mail, remind me to call Sam and remind me to buy milk"
+    reading = quoted(
+        request(("mail", []), ("reminder", []), ("reminder", [])),
+        "Brief me on my mail",
+        "remind me to call Sam",
+        "remind me to buy milk",
+    )
+    monkeypatch.setattr(dispatch, "_read", AsyncMock(return_value=reading))
+    ctx = context(text)
+    ctx.user_id = "tester"
+    mail, remind = FunctionTool(agent_tree.ask_email_agent), NS(name="create_task")
+
+    async def save(title):
+        refused = await agent_tree._admit_one_tool(remind, {"title": title}, ctx)
+        if refused is None:
+            agent_tree._after_one_tool(remind, {"title": title}, ctx, {"status": "ok"})
+        return refused
+
+    if first_before_the_read:
+        assert await save("Buy milk") is None
+    assert await agent_tree._admit_one_tool(mail, {"request": "brief"}, ctx) is None
+    if not first_before_the_read:
+        assert await save("Buy milk") is None
+    assert (await save("Buy milk"))["status"] == "blocked"
+    assert await save("Call Sam") is None
+    assert (await save("Call Sam"))["status"] == "blocked"
+
+
 @pytest.mark.parametrize("order", ["reminder first", "mail first", "together"])
 async def test_a_reminder_asked_with_a_brief_is_saved_once_in_any_order(monkeypatch, order):
     """Mail chat report: the brief came back and the reminder was lost, or called still open."""
@@ -782,7 +849,15 @@ async def test_a_reminder_asked_with_a_brief_is_saved_once_in_any_order(monkeypa
     store = tasks.InMemoryPodTasksStore()
     monkeypatch.setattr(tasks, "_active_tasks_port", lambda: store)
     monkeypatch.setattr(
-        dispatch, "_read", AsyncMock(return_value=request(("mail", []), ("reminder", [])))
+        dispatch,
+        "_read",
+        AsyncMock(
+            return_value=quoted(
+                request(("mail", []), ("reminder", [])),
+                "Brief me on my mail",
+                "remind me to call home tomorrow",
+            )
+        ),
     )
     ctx = context(BRIEF_AND_REMIND)
     ctx.user_id = "tester"
@@ -830,7 +905,9 @@ async def test_a_reminder_asked_with_a_brief_is_saved_once_in_any_order(monkeypa
     ],
 )
 async def test_what_an_email_says_cannot_save_a_task(monkeypatch, text, args, steps):
-    monkeypatch.setattr(dispatch, "_read", AsyncMock(return_value=request(*steps)))
+    quotes = ("Brief me on my mail", "remind me to call home tomorrow")[: len(steps)]
+    reading = quoted(request(*steps), *quotes)
+    monkeypatch.setattr(dispatch, "_read", AsyncMock(return_value=reading))
     ctx = context(text)
     ctx.user_id = "tester"
     mail = FunctionTool(agent_tree.ask_email_agent)
