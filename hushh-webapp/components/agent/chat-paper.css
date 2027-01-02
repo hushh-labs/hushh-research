@@ -39,6 +39,7 @@
 @media (min-width: 760px) {
   :is([data-chat-paper], [data-agent-dock-chat], [data-agent-history-drawer]) {
     --paper-size: 1.125rem;
+    --paper-history-start: 184px;
     --paper-small: 1rem;
   }
 }
@@ -150,6 +151,10 @@
 }
 [data-chat-paper] [data-one-chat-split-section][data-agent-surface-mode="one"][data-chat-header-layout="portrait"] [data-one-transcript-viewport] > .agent-chat-transcript-scroll {
   padding-top: calc(117px + var(--agent-chat-header-safe-top, 0px));
+}
+/* Keep the first message below the existing Undo action and its touch area. */
+[data-chat-paper] [data-one-chat-split-section][data-agent-surface-mode="one"][data-chat-header-layout="portrait"] [data-one-transcript-viewport] > .agent-chat-transcript-scroll:not(:has(.one-chat-welcome)) {
+  padding-top: calc(var(--paper-history-start, 144px) + var(--agent-chat-header-safe-top, 0px));
 }
 [data-chat-paper] .agent-chat-transcript-column {
   max-width: var(--paper-width);
