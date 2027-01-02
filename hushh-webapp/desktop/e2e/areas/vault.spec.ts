@@ -8,7 +8,7 @@ area("no", () => {
   test("locking hides everything, and only the password opens it again", async ({ one, page, metric }) => {
     await one.call("agent", "saveFile", "identity.md", "Ada, in Oslo", await versionOf(one, "identity.md"));
     const locking = Date.now();
-    await one.button("Lock").click();
+    await one.menu("Lock");
     const password = page.getByLabel("Password", { exact: true });
     await password.waitFor();
     metric("Lock", Date.now() - locking, "ms");
@@ -28,7 +28,7 @@ area("no", () => {
   });
 
   test("a wrong recovery key opens nothing", async ({ one, page }) => {
-    await one.button("Lock").click();
+    await one.menu("Lock");
     await one.button("I forgot my password").click();
     await page.getByLabel("Recovery key").fill("HRK-0000-0000-0000-0000");
     await page.getByLabel("New password").fill("another password");

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { AgentFollowUpSuggestions, visibleFollowUps } from "@/components/agent/agent-follow-up-suggestions";
 import { chatMessageWidth, OneChatBubble } from "@/components/agent/chat-message-styles";
+import { OneThinkingIndicator, OneThinkingMascot } from "@/components/agent/one-thinking-indicator";
 import { PuppyThinkingTrail } from "@/components/agent/puppy-thinking-trail";
 import { ChatListExportBar } from "@/components/agent/workspace/chat-list-export-bar";
 import { MessageActionBar } from "@/components/agent/workspace/message-action-bar";
@@ -176,6 +177,11 @@ export function LocalMessage({
             onReplyMessage={onReply}
             onDeleteMessage={remove}
             onTouchHold={running ? undefined : hold}
+            footer={
+              onAsk && followUps.length ? (
+                <AgentFollowUpSuggestions suggestions={followUps} onSelect={onAsk} />
+              ) : undefined
+            }
           />
         </div>
       ) : null}
@@ -184,9 +190,16 @@ export function LocalMessage({
       ))}
       {message.searches ? <LocalSources searches={message.searches} /> : null}
       {running && (activity || !text) ? (
-        <p role="status" className="text-sm text-muted-foreground motion-safe:animate-pulse">
-          {activity ?? "Thinking"}
-        </p>
+        <div className="flex items-center gap-2">
+          <OneThinkingMascot phase={activity ? "working" : "thinking"} />
+          {activity ? (
+            <p role="status" className="text-sm text-muted-foreground motion-safe:animate-pulse">
+              {activity}
+            </p>
+          ) : (
+            <OneThinkingIndicator />
+          )}
+        </div>
       ) : null}
       {ended ? (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
@@ -199,7 +212,7 @@ export function LocalMessage({
         </p>
       ) : null}
       {status === "done" ? <ChatListExportBar text={text} besideCard={cards.length > 0} /> : null}
-      {onAsk && followUps.length ? (
+      {!text && onAsk && followUps.length ? (
         <AgentFollowUpSuggestions suggestions={followUps} onSelect={onAsk} />
       ) : null}
       {row}
@@ -221,7 +234,7 @@ export function Attachment({
   return (
     <li className="flex max-w-full items-center gap-2 rounded-xl border border-border/60 bg-foreground/5 px-3 py-2 text-sm">
       <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate">{file.name}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{file.name}</span>
       {file.cut ? <span className="shrink-0 text-muted-foreground">first part only</span> : null}
       {onRemove ? (
         <button

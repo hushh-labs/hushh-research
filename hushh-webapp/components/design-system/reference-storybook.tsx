@@ -297,7 +297,7 @@ html.dark [data-storybook-surface="light"] .agent-markdown blockquote,
 
 html.dark [data-storybook-surface="light"] [data-agent-table-scroll],
 [data-storybook-surface="light"] [data-agent-table-scroll] {
-  background: color-mix(in oklab, #1d1d1f 6%, #ffffff) !important;
+  background: #ffffff !important;
   box-shadow: none !important;
 }
 
@@ -310,7 +310,7 @@ html.dark [data-storybook-surface="light"] .agent-md-table thead th,
 html.dark [data-storybook-surface="light"] .agent-md-table thead tr > :first-child,
 [data-storybook-surface="light"] .agent-md-table thead th,
 [data-storybook-surface="light"] .agent-md-table thead tr > :first-child {
-  background: color-mix(in oklab, #1d1d1f 10%, #ffffff) !important;
+  background: #f4f5f8 !important;
   color: color-mix(in oklab, #1d1d1f 66%, #ffffff) !important;
 }
 
@@ -318,13 +318,13 @@ html.dark [data-storybook-surface="light"] .agent-md-table tbody td,
 html.dark [data-storybook-surface="light"] .agent-md-table tbody tr > :first-child,
 [data-storybook-surface="light"] .agent-md-table tbody td,
 [data-storybook-surface="light"] .agent-md-table tbody tr > :first-child {
-  background: transparent !important;
+  background: #ffffff !important;
   color: #1d1d1f !important;
 }
 
-html.dark [data-storybook-surface="light"] .agent-md-table tbody tr:hover,
-[data-storybook-surface="light"] .agent-md-table tbody tr:hover {
-  background: rgba(29, 29, 31, 0.035);
+html.dark [data-storybook-surface="light"] .agent-md-table tbody tr:hover > td,
+[data-storybook-surface="light"] .agent-md-table tbody tr:hover > td {
+  background: #f4f5f8 !important;
 }
 
 html.dark [data-storybook-surface="light"] [data-agent-code-block],

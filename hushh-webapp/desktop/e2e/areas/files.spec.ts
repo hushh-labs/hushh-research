@@ -8,7 +8,7 @@ import type { One } from "../harness/one";
 import { ANSWERS, area, expect, test } from "../harness/test";
 
 async function openFiles(one: One, page: Page, tab: "Files" | "About you") {
-  await one.button("Your files").click();
+  await one.menu("Your files");
   await page.getByRole("heading", { name: "Files" }).first().waitFor();
   await page.getByRole("tab", { name: tab, exact: true }).click();
 }

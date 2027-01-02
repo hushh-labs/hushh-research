@@ -7,7 +7,7 @@ import type { One } from "../harness/one";
 import { ANSWERS, area, expect, test } from "../harness/test";
 
 async function openTasks(one: One, page: Page) {
-  await one.button("Tasks").click();
+  await one.menu("Tasks");
   return page.getByRole("dialog", { name: "Tasks" });
 }
 

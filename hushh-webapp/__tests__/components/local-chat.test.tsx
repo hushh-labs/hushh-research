@@ -166,16 +166,18 @@ describe("the offline chat", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /new chat/i })[0]!);
     expect(field().value).toBe("");
     fireEvent.change(field(), { target: { value: "Something new" } });
-    fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+    fireEvent.click(screen.getByTestId("local-sidebar-profile-trigger"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Lock" }));
     await waitFor(() => expect(onLock).toHaveBeenCalled());
     expect(agent.saveDraft).toHaveBeenCalledWith(null, "Something new");
   });
 
   it("gives the keyboard back to the sidebar after Search and voice", async () => {
     await show();
-    const row = screen.getByRole("button", { name: "Search and voice" });
+    const row = screen.getByTestId("local-sidebar-profile-trigger");
     row.focus();
     fireEvent.click(row);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Search and voice" }));
     const sheet = await screen.findByRole("dialog", { name: "Search and voice" });
     await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });

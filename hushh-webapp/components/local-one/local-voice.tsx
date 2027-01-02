@@ -29,13 +29,13 @@ export function LocalVoiceButton({
   return (
     <ShellActionSurface
       type="button"
-      className="size-11"
+      className="size-9"
       aria-label="Talk to One"
       onClick={() =>
         void bridge.getStatus().then(({ state }) => (state === "ready" ? onStart() : onSetUp()))
       }
     >
-      <AudioLines aria-hidden className="size-5" />
+      <AudioLines aria-hidden className="size-4" />
     </ShellActionSurface>
   );
 }

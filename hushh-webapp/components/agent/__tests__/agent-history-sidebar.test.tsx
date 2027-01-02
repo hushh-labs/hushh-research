@@ -45,6 +45,22 @@ function renderSidebar(extra: Partial<Parameters<typeof AgentHistorySidebar>[0]>
 }
 
 describe("AgentHistorySidebar", () => {
+  it("focuses the desktop search with the shortcut it shows, and never cuts a title", () => {
+    const view = renderSidebar({ mode: "desktop", compactRows: true });
+    const search = screen.getByRole("searchbox", { name: "Search chats" });
+    expect(screen.getByText("⌘K")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "k" });
+    expect(search).not.toHaveFocus();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(search).toHaveFocus();
+    expect(screen.getByText("What needs a reply today?").className).not.toMatch(/truncate/);
+    view.unmount();
+
+    renderSidebar({ mode: "desktop" });
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.getByRole("searchbox", { name: "Search chats" })).not.toHaveFocus();
+  });
+
   it("keeps saved Puppy conversations selectable without write controls when offline", () => {
     const props = { surface: "puppy" as const, conversations, readOnly: true };
     renderSidebar({ ...props, createNewDisabled: true });
@@ -1183,6 +1199,20 @@ describe("Puppy chats sidebar visual parity", () => {
     expect(originRow?.textContent).not.toContain("...");
     expect(within(originRow!).getByText("This computer")).toBeInTheDocument();
     expect(within(originRow!).getByText("Saved on this computer")).toBeInTheDocument();
+  });
+
+  it("names a compact row's place only when it differs from the list", () => {
+    renderSidebar({
+      conversations: [
+        { ...conversations[0], id: "local_1", title: "Local chat", chat_origin: "local" },
+        { ...conversations[0], id: "cloud_1", title: "Cloud chat", chat_origin: "cloud" },
+      ],
+      ownedOrigin: "local",
+      showOriginLabels: true,
+      compactRows: true,
+    });
+    expect(document.querySelector("[data-agent-history-row-origin='local']")).toBeNull();
+    expect(document.querySelector("[data-agent-history-row-origin='cloud']")).not.toBeNull();
   });
 
   it("shows a compact Local chats locked notice with an Unlock button on desktop", () => {

@@ -64,7 +64,7 @@ export function LocalChat({
     if (page !== "files") openLocalPage("files");
   }
 
-  const sidebar = (close?: () => void) => {
+  const sidebar = (close?: () => void, toggle?: () => void) => {
     const go = (work: () => void) => () => {
       work();
       close?.();
@@ -76,6 +76,7 @@ export function LocalChat({
         chatId={chatId}
         page={page}
         onPage={(name) => go(() => openLocalPage(name))()}
+        onToggleSidebar={close ?? toggle}
         onNewChat={() => {
           conversation.current?.newChat();
           openLocalPage("chat");
@@ -110,6 +111,7 @@ export function LocalChat({
           active={page === "chat"}
           onChat={setChatId}
           onChanged={refresh}
+          onChangeModel={onChangeModel}
           onVoiceSetUp={() => setToolsOpen(true)}
         />
         {page === "chat" ? null : (

@@ -23,8 +23,9 @@ area("no", () => {
     try {
       await one.button("Menu").click();
       const menu = page.getByRole("dialog", { name: "Menu" });
-      await expect(menu.getByRole("button", { name: "Tasks" })).toBeVisible();
-      await menu.getByRole("button", { name: "Create new chat" }).click();
+      await menu.getByTestId("local-sidebar-profile-trigger").click();
+      await expect(menu.getByRole("menuitem", { name: "Tasks" })).toBeVisible();
+      await menu.getByRole("button", { name: "New chat" }).click();
       await expect(menu).toBeHidden();
       await expect(one.composer).toBeInViewport();
       const tooWide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);

@@ -7,11 +7,11 @@ import type { ClipboardEvent, Ref } from "react";
 
 import { AgentPromptSuggestions } from "@/components/agent/agent-welcome-panel";
 import { AgentQueuedStack } from "@/components/agent/agent-queued-stack";
+import { OnePresenceAvatar } from "@/components/agent/one-presence-avatar";
 import { CHAT_JUMP_CLASSNAME, OneChatTimeSeparator } from "@/components/agent/chat-message-styles";
 import type { OneChatReplyMessageDetail } from "@/components/agent/workspace/message-action-bar";
 import { useExchangeDeleteReview } from "@/components/agent/workspace/use-exchange-delete-review";
 import { ConversationComposer } from "@/components/app-ui/conversation-composer";
-import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ArrowBendUpLeft, ChevronDown, Plus, StopSquare, X } from "@/components/icons";
 import { Attachment, LocalMessage } from "@/components/local-one/local-message";
 import { modelInUse, VisionDownload } from "@/components/local-one/local-pictures";
@@ -83,6 +83,7 @@ export function LocalConversation({
   ref,
   onChat,
   onChanged,
+  onChangeModel,
   onVoiceSetUp,
 }: {
   agent: LocalAgentBridge;
@@ -92,6 +93,7 @@ export function LocalConversation({
   onChat: (id: string | undefined) => void;
   /** The list of chats is different now. */
   onChanged: () => Promise<void>;
+  onChangeModel?: () => void;
   /** Voice needs its download first. */
   onVoiceSetUp: () => void;
 }) {
@@ -440,7 +442,8 @@ export function LocalConversation({
             );
           })}
           {messages.length ? null : (
-            <div className="space-y-2 py-16">
+            <div className="space-y-2 py-10 text-center">
+              <OnePresenceAvatar state="connected" presentation="profile" className="mx-auto mb-5 size-44" />
               <h1 className="text-2xl font-semibold tracking-tight">What can I do for you?</h1>
               <p className="text-[15px] leading-6 text-muted-foreground">
                 I run on this computer, without the internet. I can remember things, keep your
@@ -540,6 +543,7 @@ export function LocalConversation({
         ) : null}
         {voice.phase === "idle" ? null : <LocalVoiceBar voice={voice} />}
         <ConversationComposer
+          variant="pill"
           value={draft}
           onChange={(text) => setDraft(chatId, text)}
           onSend={sendDraft}
@@ -550,31 +554,43 @@ export function LocalConversation({
           placeholder="Message One"
           sendDisabled={!hasDraft || reading || Boolean(needsVision)}
           leadingAction={
-            <ShellActionSurface
+            <button
               type="button"
-              className="size-11"
               aria-label="Add files"
               onClick={() => picker.current?.click()}
+              className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
             >
-              <Plus aria-hidden className="size-5" />
-            </ShellActionSurface>
+              <Plus aria-hidden className="size-4" />
+            </button>
           }
           trailingAction={
-            voiceBridge && voice.phase === "idle" ? (
-              <LocalVoiceButton bridge={voiceBridge} onStart={voice.start} onSetUp={onVoiceSetUp} />
-            ) : undefined
+            <>
+              {onChangeModel ? (
+                <button
+                  type="button"
+                  data-testid="local-composer-model-switcher"
+                  onClick={onChangeModel}
+                  className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                >
+                  <span className="max-w-[9rem] text-left leading-4 [overflow-wrap:anywhere]">{model?.displayName ?? "Model"}</span>
+                  <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+                </button>
+              ) : null}
+              {voiceBridge && voice.phase === "idle" ? (
+                <LocalVoiceButton bridge={voiceBridge} onStart={voice.start} onSetUp={onVoiceSetUp} />
+              ) : null}
+            </>
           }
           showSend={!running || hasDraft}
           emptyAction={
-            <ShellActionSurface
+            <button
               type="button"
-              variant="accent"
-              className="size-11"
               aria-label="Stop"
               onClick={() => void agent.stop()}
+              className="grid size-9 shrink-0 place-items-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
             >
-              <StopSquare aria-hidden className="size-5" />
-            </ShellActionSurface>
+              <StopSquare aria-hidden className="size-4" />
+            </button>
           }
         />
       </div>

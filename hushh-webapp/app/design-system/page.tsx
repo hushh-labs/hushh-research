@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ReferenceStorybook } from "@/components/design-system/reference-storybook";
+import { DesignSystemView } from "@/components/design-system/design-system-view";
 
 export const metadata: Metadata = {
   title: "Reference Design System | Hussh One",
@@ -12,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function ReferenceDesignSystemPage() {
-  return <ReferenceStorybook />;
+  return <DesignSystemView />;
 }

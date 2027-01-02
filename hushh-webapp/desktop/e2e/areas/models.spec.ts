@@ -4,10 +4,10 @@
 import { area, expect, test } from "../harness/test";
 
 area("no", () => {
-  test("Change model shows what fits this computer, and goes back to the chat", async ({ one, page, metric }) => {
+  test("the model button shows what fits this computer, and goes back to the chat", async ({ one, page, metric }) => {
     const { selectedId } = await one.call("models", "getStatus");
     const started = Date.now();
-    await one.button("Change model").click();
+    await page.getByTestId("local-composer-model-switcher").click();
     await page.getByRole("heading", { name: "Choose a model" }).waitFor();
     metric("Open the models", Date.now() - started, "ms");
     await expect(page.getByText("Gemma 4 E4B")).toBeVisible();

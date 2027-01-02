@@ -84,8 +84,14 @@ export class One {
     await this.call("vault", "confirmRecoveryKey");
   }
 
+  /** Opens something from the Profile menu at the bottom of the sidebar. */
+  async menu(name: string) {
+    await this.page.getByTestId("local-sidebar-profile-trigger").click();
+    await this.page.getByRole("menuitem", { name, exact: true }).click();
+  }
+
   async newChat(timeout?: number) {
-    await this.button("Create new chat").click({ timeout });
+    await this.button("New chat").click({ timeout });
     await expect(this.page.getByRole("heading", { name: "What can I do for you?" })).toBeVisible();
   }
 
