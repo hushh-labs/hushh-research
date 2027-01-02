@@ -1530,6 +1530,7 @@ tests/services/test_calendar_invitation_decision.py
 tests/services/test_calendar_invitation_reply.py
 tests/services/test_calendar_board_booking.py
 tests/services/test_calendar_rsvp_service.py
+tests/services/test_calendar_series_reply.py
 
 tests/test_personal_agent_notification_checkpoint.py
 tests/test_personal_agent_notification_account_limit.py
@@ -1854,6 +1855,8 @@ tests/services/test_document_delivery_background_source.py
 tests/services/test_document_delivery_background_exports.py
 # The owner's review decides whether the production Allow route accepts a One copy.
 tests/services/test_document_delivery_owner_allow.py
+tests/test_document_delivery_both_channel_guard.py
+tests/services/test_document_delivery_both_channel_guard.py
 
 # Managed provider switch and complete synthetic Vertex qualification.
 tests/services/test_managed_chat_provider_switch.py
@@ -2115,3 +2118,10 @@ tests/test_vault.py
 tests/test_superintelligence_memory_wiki_kpis.py
 tests/one_adk/test_superintelligence_memory_goals_telemetry_e2e.py
 tests/test_kgp_memory_core_pr7_hardening.py
+
+# Core Capability Contract & deterministic card affordance resolver (fail-closed defaults,
+# 3-state dispatch status, executed=False undo guard, zero undeclared live-object name borrowing).
+tests/test_capability_contract.py
+tests/test_jhumma_p0_harness_replay.py
+tests/test_jhumma_p0_mail_replay.py
+tests/test_jhumma_p0_calendar_location_replay.py

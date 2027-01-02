@@ -3,7 +3,7 @@ import { WeekStrip } from "@/components/calendar/calendar-schedule-periods";
 import { CalendarFollowupRow } from "@/components/calendar/calendar-followup-row";
 import { measureCalendarPager, swipeCalendar } from "./calendar-swipe";
 import { cloneElement, useEffect, useState } from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as replies from "@/lib/calendar/calendar-meeting-reply";
 import { clearConfirmedChanges } from "@/lib/calendar/calendar-confirmed-changes";
@@ -239,50 +239,43 @@ describe("three-account Calendar board", () => {
     }
   });
 
-  it("offers Add account in the top-right account menu only while fewer than three accounts are connected and the runtime admits another", async () => {
+  describe("Add account in the top-right account menu", () => {
     // Like Mail's mailbox menu. Three is a menu rule, not the capacity: the backend keeps five, nothing
     // already connected is hidden, and a runtime that admits fewer (an agent that cannot list its Calendar
     // logins reports one) is never offered a second.
-    const openAccounts = async () => { openMenu(/Show schedule for/); await screen.findByRole("menuitem", { name: "Manage calendars" }); };
-    const close = async () => { fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" }); await waitFor(() => expect(screen.queryByRole("menu")).toBeNull()); };
     const withAccounts = (count: number, limit?: number): GoogleCalendarStatus => ({
       ...status, ...(limit === undefined ? {} : { account_limit: limit }),
       accounts: Array.from({ length: count }, (_, index) => status.accounts[index] ?? { account_id: `extra${index}`, google_email: `extra${index}@example.com`, google_email_verified: false, status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true }),
     });
-    const view = render(page(withAccounts(1)));
-    await screen.findByRole("heading", { name: "Oct 2026" });
-    const openOnly = async () => {
+    const open = async (count: number, limit?: number) => {
+      render(page(withAccounts(count, limit)));
+      await screen.findByRole("heading", { name: "Oct 2026" });
+      if (count > 1) { openMenu(/Show schedule for/); return screen.findByRole("menuitem", { name: "Manage calendars" }); }
+      // One account has nothing to choose between: no menu, straight to it.
       fireEvent.click(screen.getByRole("button", { name: "Your calendar, default@example.com" }));
-      return screen.findByRole("dialog", { name: "Your calendars" });
+      const mine = await screen.findByRole("dialog", { name: "Your calendars" });
+      expect(screen.queryByRole("menu")).toBeNull();
+      return mine;
     };
-    const closeOnly = async () => {
-      fireEvent.keyDown(screen.getByRole("dialog", { name: "Your calendars" }), { key: "Escape" });
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Your calendars" })).toBeNull());
-    };
-    // One account has nothing to choose between: no menu, straight to it.
-    const mine = await openOnly();
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(within(mine).getByRole("button", { name: "Add account" })).toBeInTheDocument();
-    await closeOnly();
-    view.rerender(page(withAccounts(2)));
-    await openAccounts();
-    expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toBeInTheDocument();
-    // Order: the accounts, then Add account, then Manage calendars at the bottom.
-    const order = screen.getAllByRole("menuitem").map(item => item.textContent ?? "");
-    expect(order.at(-1)).toBe("Manage calendars");
-    // The row also shows how many of the three accounts are connected, as a small count after its name.
-    expect(order.at(-2)).toBe("Add account2/3");
-    await close();
-    for (const connected of [3, 4, 5]) {
-      view.rerender(page(withAccounts(connected)));
-      await openAccounts();
+
+    it("is offered with one account, unless the runtime admits no other", async () => {
+      expect(within(await open(1)).getByRole("button", { name: "Add account" })).toBeInTheDocument();
+      cleanup();
+      expect(within(await open(1, 1)).queryByRole("button", { name: "Add account" })).toBeNull();
+    });
+
+    it("sits above Manage calendars and counts how many of the three are connected", async () => {
+      await open(2);
+      expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toBeInTheDocument();
+      const order = screen.getAllByRole("menuitem").map(item => item.textContent ?? "");
+      expect(order.slice(-2)).toEqual(["Add account2/3", "Manage calendars"]);
+    });
+
+    it.each([3, 4, 5])("is gone with %i accounts, and none of them is hidden", async connected => {
+      await open(connected);
       expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
       expect(screen.getAllByRole("menuitemradio").length).toBeGreaterThanOrEqual(connected);
-      expect(screen.getByRole("menuitem", { name: "Manage calendars" })).toBeInTheDocument();
-      await close();
-    }
-    view.rerender(page(withAccounts(1, 1)));
-    expect(within(await openOnly()).queryByRole("button", { name: "Add account" })).toBeNull();
+    });
   });
 
   it("lists the accounts under \"Show schedule for\" and manages them in \"Your calendars\"", async () => {

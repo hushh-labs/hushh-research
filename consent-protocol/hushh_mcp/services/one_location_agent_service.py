@@ -3326,9 +3326,7 @@ class OneLocationAgentService:
                 tier = "setup_needed"
                 trust_level = "high"
                 category_label = "Trusted Circle"
-                summary = (
-                    "They are connected on One and need to open One before private sharing."
-                )
+                summary = "They are connected on One and need to open One before private sharing."
             elif not can_receive and signal.get("professional"):
                 category = "professional_network"
                 tier = "setup_needed"

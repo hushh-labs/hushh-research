@@ -17,6 +17,7 @@ const CODES = new Set([
   "recipient_google_identity_required", "recipient_verified_email_required", "date_range_required",
   "provider_unavailable", "search_in_progress", "search_incomplete", "search_not_found",
   "request_already_accessible", "package_existing_access_requires_review", "payment_unavailable",
+  "drive_delivery_unavailable",
   "package_changed", "package_not_ready", "price_changed", "source_changed", "recipient_changed",
 ]);
 const REASONS = new Set(["owner_copy_consent_missing", "owner_copy_consent_unexpected"]);

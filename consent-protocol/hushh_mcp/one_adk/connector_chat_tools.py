@@ -17,6 +17,16 @@ from urllib.parse import urlsplit
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
+from hushh_mcp.one_adk.capability_contract import (
+    READ_ONLY_PRIVATE_CAPABILITY,
+    REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+    ConfirmationPolicy,
+    ExternalDispatchClass,
+    PrivacyScope,
+    ReversibleUntil,
+    ToolCapability,
+    tool_capability,
+)
 from hushh_mcp.one_adk.drive_offer import note_card_shown
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.follow_up_suggestions import ends_turn_on_connect_card
@@ -405,6 +415,38 @@ def _calendar_access_message(accounts: list[dict[str, Any]]) -> str:
     )
 
 
+_CONNECTOR_CONNECT_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_CONNECTOR_DISCONNECT_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+
+
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("provider",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+    action_overrides={
+        "status": READ_ONLY_PRIVATE_CAPABILITY,
+        "sync_now": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "connect": _CONNECTOR_CONNECT_CAPABILITY,
+        "add_account": _CONNECTOR_CONNECT_CAPABILITY,
+        "refresh": _CONNECTOR_CONNECT_CAPABILITY,
+        "disconnect": _CONNECTOR_DISCONNECT_CAPABILITY,
+        "remove_account": _CONNECTOR_DISCONNECT_CAPABILITY,
+    },
+)
 async def manage_connector(
     provider: ConnectorProvider,
     tool_context: ToolContext,
@@ -462,11 +504,25 @@ async def manage_connector(
     screen_state = _screen_state(tool_context)
 
     def _finish(payload: dict[str, Any]) -> dict[str, Any]:
-        if (
+        asks_owner = (
             normalized_op in {"connect", "add_account"}
             and payload.get("connected") is not True
             and payload.get("status") in _CARD_ASKS_THE_OWNER
-        ):
+        )
+        # A model may ask again after a silent first call. Keep both posture
+        # checks, but only offer the same action once in this invocation.
+        # Only provider, operation and status enums enter temporary state.
+        state = getattr(tool_context, "state", None)
+        if state is not None and state.get(STATE_EXECUTION_SURFACE) == "typed_chat":
+            key = f"temp:one_connector_offer:{normalized_provider}"
+            if asks_owner and not account_id and not payload.get("accounts"):
+                offer = f"{normalized_op}:{payload['status']}"
+                if state.get(key) == offer:
+                    payload = {**payload, "card_already_shown": True}
+                state[key] = offer
+            elif state.get(key):
+                state[key] = None
+        if asks_owner:
             if normalized_provider == "drive":
                 note_card_shown(tool_context, connecting=normalized_op == "connect")
             if ends_turn_on_connect_card(tool_context):

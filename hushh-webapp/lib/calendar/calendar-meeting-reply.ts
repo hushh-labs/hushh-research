@@ -6,6 +6,8 @@ import { ApiService } from "@/lib/services/api-service";
 import { EmailDeliveryError, EmailDeliveryService, type EmailDraft } from "@/lib/services/email-delivery-service";
 import { GoogleCalendarService, type CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import { calendarError } from "@/lib/services/google-calendar-transport";
+import type { Scope } from "./invitation-review";
+import { seriesOutcome } from "./invitation-series";
 
 export type MeetingAnswer = "accepted" | "declined" | "tentative";
 
@@ -64,8 +66,11 @@ export function ownsMeeting(event: CalendarEventSummary, accountEmail: string): 
   return Boolean(accountEmail && event.organizer?.email?.toLowerCase() === accountEmail.toLowerCase());
 }
 
-/** Write the owner's Yes, No or Maybe on a meeting they were invited to. Sends no email. */
-export async function answerMeeting(target: MeetingTarget, answer: MeetingAnswer): Promise<void> {
+/**
+ * Write the owner's Yes, No or Maybe on a meeting they were invited to. Sends no email.
+ * A repeating meeting can be answered for more than this date; then what happened comes back in words.
+ */
+export async function answerMeeting(target: MeetingTarget, answer: MeetingAnswer, scope: Scope = "instance"): Promise<{ ok: boolean; text: string } | null> {
   const { event, accountId, accountEmail, zone, date, userId } = target;
   if (!event.id || event.status === "cancelled" || ownsMeeting(event, accountEmail)) throw new Error("This meeting can't be answered here.");
   const previous = mergeMeetingResponse(calendarResponse(event, accountEmail), target.answered);
@@ -75,28 +80,33 @@ export async function answerMeeting(target: MeetingTarget, answer: MeetingAnswer
   const eventId = event.id;
   let calendar: string;
   let problem: string | null = null;
+  let series: unknown;
   if (await ownerUsesPrivateConnectorCustody(userId)) {
     const response = await write(stillReady => ApiService.ownerPodRequest("actions/calendar/meeting-response", {
       method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ account_id: accountId, time_zone: zone, event_ref: eventId, date, response_status: answer }),
+      body: JSON.stringify({ account_id: accountId, time_zone: zone, event_ref: eventId, date, response_status: answer, ...(scope !== "instance" ? { scope } : {}) }),
     }, false, undefined, undefined, stillReady));
     if (!response.ok) throw await calendarError(response, "Your reply couldn't be saved.");
-    const value = await response.json() as { calendar?: string; calendar_error?: string | null };
+    const value = await response.json() as { calendar?: string; calendar_error?: string | null; series?: unknown };
     calendar = String(value.calendar);
+    series = value.series;
     problem = value.calendar_error ?? null;
   } else {
     const firebaseIdToken = await target.getIdToken();
     const review = await write(stillReady => GoogleCalendarService.reviewRsvp({
       firebaseIdToken, eventId, calendarId: event.source_calendar_id || event.calendar_id || "primary",
-      accountId, expectedAccountEmail: accountEmail || undefined, responseStatus: answer, timeZone: zone,
+      accountId, expectedAccountEmail: accountEmail || undefined, responseStatus: answer, timeZone: zone, scope,
       allowChange: previous === "tentative", isEffectCurrent: stillReady,
     }));
     const result = await write(stillReady => GoogleCalendarService.confirmRsvp({
       firebaseIdToken, accountId, reviewId: review.review_id, reviewToken: review.review_token, isEffectCurrent: stillReady,
     }));
     calendar = result.calendar;
+    problem = result.calendar_error ?? null;
+    series = result.series;
   }
   if (calendar !== answer) throw new Error(problem || "Calendar didn't confirm your reply. Check before trying again.");
+  return scope === "instance" ? null : seriesOutcome(answer, series, zone);
 }
 
 /**

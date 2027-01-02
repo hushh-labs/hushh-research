@@ -9,6 +9,10 @@ from typing import Any
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
+from hushh_mcp.one_adk.capability_contract import (
+    READ_ONLY_PRIVATE_CAPABILITY,
+    attach_tool_capability,
+)
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services.external_connector_google_oauth import DriveOAuthError
@@ -263,3 +267,6 @@ async def read_google_drive(
         "truncated": result.truncated or cut,
         **({"how_to_answer": how_to_answer} if how_to_answer else {}),
     }
+
+
+attach_tool_capability(read_google_drive, READ_ONLY_PRIVATE_CAPABILITY)

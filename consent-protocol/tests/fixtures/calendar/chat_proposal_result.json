@@ -76,5 +76,5 @@
     }
   },
   "confirm_label": "Add to Calendar",
-  "message": "The app is showing the meeting details for owner confirmation. Tap \"Add to Calendar\" to confirm. Google will be asked to create a Meet link after confirmation. No link is available yet. Say who is invited by name: the card already shows the address."
+  "message": "Draft only. Nothing has changed or been sent. Use two short lines: draft, day and time. Tap \"Add to Calendar\" to confirm. Name the guests. Leave other details on the card. Mention a new Meet link only if asked. It needs confirmation."
 }

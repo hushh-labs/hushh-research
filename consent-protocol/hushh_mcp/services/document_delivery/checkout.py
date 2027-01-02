@@ -9,6 +9,7 @@ from hushh_mcp.services.document_delivery.contracts import (
 )
 from hushh_mcp.services.stripe_mode import configured_stripe_mode
 
+from .intake import require_drive_delivery_available
 from .state import has_contract
 
 
@@ -147,6 +148,12 @@ async def accept_checkout(self, *, request_id, actor, acceptance):
             return False
         if acceptance is None:
             raise DeliveryError("checkout_terms_acceptance_required")
+        _, contract = self._locked(connection, request_id=request_id, actor=actor)
+        require_drive_delivery_available(
+            owner=contract["owner_user_id"],
+            recipient=contract["recipient_user_id"],
+            receive_through=contract["receive_through"],
+        )
         self.checkout_authority(
             connection, request_id=request_id, requester=actor, acceptance=acceptance
         )

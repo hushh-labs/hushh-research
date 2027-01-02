@@ -908,7 +908,7 @@ async def execute_create(
     payload = calendar._event_payload(plan)
     event_id = link_booking_id or payload.get("id") or booking_event_id(user_id, plan)
 
-    async def insert(payload: dict[str, Any]) -> dict[str, Any]:
+    async def insert(effective_payload: dict[str, Any]) -> dict[str, Any]:
         return await calendar._request(
             user_id=user_id,
             method="POST",
@@ -916,14 +916,14 @@ async def execute_create(
             access="manage",
             expected_binding=binding,
             params={
-                "sendUpdates": guest_notice.send_updates(plan["send_updates"], payload),
+                "sendUpdates": guest_notice.send_updates(plan["send_updates"], effective_payload),
                 **(
                     {"conferenceDataVersion": 1}
                     if plan.get("meeting_type", "google_meet") == "google_meet"
                     else {}
                 ),
             },
-            payload=payload,
+            payload=effective_payload,
             **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
         )
 

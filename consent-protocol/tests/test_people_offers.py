@@ -7,7 +7,7 @@ import base64
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -180,6 +180,58 @@ async def test_one_person_gets_a_card_with_public_facts_only(chat, ask):
     # The model reads names and public hints. No account, address or reference reaches it.
     assert result["profile_card"]["shown_for"] == ["Menasri Vale"]
     assert not private(result)
+
+
+@pytest.mark.parametrize("route", ["question", "connect", "share"])
+async def test_an_invited_guest_is_not_proof_of_an_active_connection(chat, route):
+    """A task address must not suppress a verified Connect card or reach the model."""
+    from hushh_mcp.one_adk.people_context import remember_person
+
+    remember_person(chat.context("meet Menasri"), "owner", "Menasri", "guest@private.example")
+    if route == "share":
+        result = await people_offers.offer_connection(
+            chat.context("share with Menasri"),
+            "owner",
+            "Menasri",
+            {"status": "connection_required"},
+        )
+    else:
+        text = "give connect to Menasri" if route == "connect" else "is Menasri connected?"
+        result = await action_tools.list_my_connections(
+            chat.context(text), query="Menasri", request_connection=route == "connect"
+        )
+    assert result["people"][0]["status"] == "discoverable_unconnected"
+    assert cards(chat)["people"][0]["name"] == "Menasri Vale"
+    assert not private(result)
+
+
+@pytest.mark.parametrize("available", [True, False])
+async def test_availability_preserves_whether_the_owner_can_see_a_card(
+    chat, monkeypatch, available
+):
+    """The availability tool must distinguish a sealed card from a failed card."""
+    from hushh_mcp.agents.calendar import tools
+
+    if not available:
+        monkeypatch.setattr(
+            pod_command_reads, "seal_connect_person", Mock(side_effect=ConnectRefError("no key"))
+        )
+    chat.service.freebusy = AsyncMock(return_value={"busy": []})
+    monkeypatch.setattr(tools, "_read_service", AsyncMock(return_value=(chat.service, "default")))
+    result = await tools.calendar_availability(
+        chat.context("can I meet Menasri at 5?"),
+        start_at="2099-11-06T17:00:00Z",
+        end_at="2099-11-06T17:30:00Z",
+        attendee_names=["Menasri"],
+    )
+    assert result["status"] == "ok" and result["busy"] == []
+    assert not private(result)
+    if available:
+        assert result["profile_card"]["shown_for"] == ["Menasri Vale"]
+        assert cards(chat)["resume"] is True
+    else:
+        assert result["no_card_for"]["names"] == ["Menasri Vale"] and "profile_card" not in result
+    chat.service.propose.assert_not_awaited()
 
 
 async def test_a_card_that_could_not_be_made_is_never_claimed(chat, monkeypatch):
@@ -382,7 +434,7 @@ async def test_always_allow_covers_only_people_the_owner_asked_to_connect_with(c
 
 async def test_no_card_where_the_owner_limited_the_search_or_spoke(chat):
     limited = chat.context("only in my connections, do you know Menasri")
-    await action_tools.list_my_connections(limited, query="Menasri")
+    await action_tools.list_my_connections(limited, query="Menasri", people_scope="connections")
     assert cards(chat) is None
     chat.state["temp:one_execution_surface"] = "live_voice"
     await action_tools.list_my_connections(chat.context("find Menasri"), query="Menasri")
@@ -643,6 +695,11 @@ async def test_address_review_is_private_grant_bound_and_replica_safe(chat, monk
         return await review.reveal(context, snapshot, owner, chat_id, handle)
 
     assert await read() == person["email"]
+    # An old review cannot read meetings again after the owner excludes them.
+    person_lookup.apply_people_scope(chat.context("only in my connections"), "connections")
+    reader.reset_mock()
+    assert await review.reveal(context, chat.state, "owner", "chat", token) is None
+    reader.assert_not_awaited()
     assert await read(owner="other") is None
     assert await read(chat_id="other") is None
     assert await read(handle="0" * 32) is None
@@ -667,3 +724,52 @@ async def test_a_prior_name_cannot_trigger_a_new_standing_send(chat):
     )
     directive = chat.state.get(people_offers.CONNECT_DIRECTIVE, {})
     assert not directive.get("payload", {}).get("alwaysAllowed")
+
+
+async def test_address_review_clears_stale_directive_and_never_hallucinates_tap_button(
+    chat, monkeypatch
+):
+    from hushh_mcp.one_adk import address_review as review
+    from hushh_mcp.one_adk import person_history as history
+
+    person = {"name": "Neelesh", "email": "neelesh@team.example", "source": history.PAST_MEETING}
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.people_context.past_addresses",
+        AsyncMock(return_value={"Neelesh": [person]}),
+    )
+    # Turn 1: valid grant -> Review address directive emitted.
+    monkeypatch.setattr(review, "grant", AsyncMock(return_value=("acct", "grant")))
+    first = await action_tools.list_my_connections(chat.context("Find Neelesh"), query="Neelesh")
+    assert first["address_review_emitted"] is True
+    assert "Tap Review address." in first["next_step"]
+    assert chat.state[review.DIRECTIVE] is not None
+
+    # Turn 2: grant unavailable -> offer() clears stale DIRECTIVE and returns False!
+    monkeypatch.setattr(review, "grant", AsyncMock(return_value=()))
+    second = await action_tools.list_my_connections(
+        chat.context("Connect with Neelesh"), query="Neelesh", request_connection=True
+    )
+    assert second["address_review_emitted"] is False
+    assert chat.state[review.DIRECTIVE] is None
+    assert "Tap Review address." not in second["next_step"]
+    assert second.get("next_steps")
+
+
+async def test_request_connection_lifts_stale_sticky_connections_scope_on_later_turn(chat):
+    # Turn 1 narrows people_scope to connections only.
+    await action_tools.list_my_connections(
+        chat.context("only in my connections, do you know Menasri"),
+        query="Menasri",
+        people_scope="connections",
+    )
+    assert cards(chat) is None
+    assert person_lookup.search_scope(chat.context("check")) == "connections"
+
+    # Turn 2 explicitly requests a connection -> stale sticky scope must not wedge it.
+    result = await action_tools.list_my_connections(
+        chat.context("Connect with Menasri"),
+        query="Menasri",
+        request_connection=True,
+    )
+    assert result["people"][0]["status"] == "discoverable_unconnected"
+    assert [p["name"] for p in cards(chat)["people"]] == ["Menasri Vale"]

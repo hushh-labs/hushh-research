@@ -21,6 +21,7 @@ loaded into this runtime.
 from __future__ import annotations
 
 import contextvars
+import inspect
 import json
 import logging
 import os
@@ -142,6 +143,18 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     timed_one_before_agent,
     timed_one_before_model,
 )
+from hushh_mcp.one_adk.capability_contract import (
+    READ_ONLY_PRIVATE_CAPABILITY,
+    REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+    ConfirmationPolicy,
+    ExternalDispatchClass,
+    PrivacyScope,
+    ReversibleUntil,
+    ToolCapability,
+    attach_tool_capability,
+    get_attached_capability,
+    tool_capability,
+)
 from hushh_mcp.one_adk.card_answer import answer_waiting_card
 from hushh_mcp.one_adk.connector_continuation import record_hidden_continuation_turn
 from hushh_mcp.one_adk.consent_continuation import (
@@ -219,6 +232,7 @@ from hushh_mcp.one_adk.message_reactions import react_to_message, reaction_instr
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT
 from hushh_mcp.one_adk.one_persona import build_one_persona_grounding
 from hushh_mcp.one_adk.owner_style import propose_style_settings
+from hushh_mcp.one_adk.person_lookup import PeopleScope, apply_people_scope
 from hushh_mcp.one_adk.pod_connector_tools import (
     owner_cloud_agent,
     pod_connector_roster,
@@ -285,7 +299,13 @@ from hushh_mcp.one_adk.workspace_mcp_tools import (
 from hushh_mcp.one_adk.workspace_mcp_tools import (
     STATE_DRIVE_SEARCH_SELECTION as STATE_DRIVE_SEARCH_SELECTION,
 )
-from hushh_mcp.one_adk.workspace_toolsets import settle_pod_workspace_providers
+from hushh_mcp.one_adk.workspace_toolsets import (
+    CalendarToolset,
+    ContactsToolset,
+    DriveToolset,
+    GmailToolset,
+    settle_pod_workspace_providers,
+)
 from hushh_mcp.operons.voice.live_plugins import (
     LiveConsentBoundaryPlugin as _PrivateLiveAccessPlugin,
 )
@@ -1021,6 +1041,261 @@ def _compose_one_instruction_parts(
     return blocks.stable + blocks.context, blocks.legacy_draft, blocks.volatile
 
 
+_LOCATION_PRIVATE_SHARE_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_LIVE_SHARE_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope", "duration"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_PUBLIC_LINK_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PUBLIC_EXPLICIT_ONLY,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_ASK_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
+_LOCATION_SOS_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
+_LOCATION_PRIVATE_REVIEW_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=(),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
+_LOCATION_CHAT_CAPABILITY = ToolCapability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+    action_overrides={
+        "share_options": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+            required_clarifications=("audience_scope",),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "share_private": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "share_pin": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "share_live": _LOCATION_LIVE_SHARE_CAPABILITY,
+        "share_public": _LOCATION_PUBLIC_LINK_CAPABILITY,
+        "nearby_check_in": _LOCATION_PUBLIC_LINK_CAPABILITY,
+        "check_in": _LOCATION_PUBLIC_LINK_CAPABILITY,
+        "ask": _LOCATION_ASK_CAPABILITY,
+        "ask_extension": _LOCATION_ASK_CAPABILITY,
+        "approve": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "extend": _LOCATION_LIVE_SHARE_CAPABILITY,
+        "set_duration": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+            required_clarifications=("duration",),
+            confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+        ),
+        "refer_location_share": _LOCATION_PRIVATE_SHARE_CAPABILITY,
+        "invite_to_one": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=("recipient",),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "sos_review": _LOCATION_SOS_CAPABILITY,
+        "emergency_share": _LOCATION_SOS_CAPABILITY,
+        "sos_stop": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.ALWAYS,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=(),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "sos_test": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "stop": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "decline": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "withdraw_request": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "disable_auto_approve": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "pause_updates": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "checkout_nearby": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "stop_viewing": REVERSIBLE_PRIVATE_SAVE_CAPABILITY,
+        "view": READ_ONLY_PRIVATE_CAPABILITY,
+        "view_self": READ_ONLY_PRIVATE_CAPABILITY,
+        "list_shares": READ_ONLY_PRIVATE_CAPABILITY,
+        "list_requests": READ_ONLY_PRIVATE_CAPABILITY,
+        "sharing_history": READ_ONLY_PRIVATE_CAPABILITY,
+        "setup_location": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "enable_location": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "enable_device_location": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "resume_updates": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "sms_contacts": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_circles": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_places": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_ratings": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_contacts": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_settings": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_links": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "set_geofence": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "manage_geofences": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "block_location_peer": _LOCATION_PRIVATE_REVIEW_CAPABILITY,
+        "enable_auto_approve": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+            reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+            default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+            required_clarifications=(),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+        "forget_location_history": ToolCapability(
+            external_dispatch_class=ExternalDispatchClass.NONE,
+            reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+            default_privacy_scope=PrivacyScope.PRIVATE,
+            required_clarifications=(),
+            confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+        ),
+    },
+)
+
+# Attach capability metadata directly onto existing root-registered tools without
+# creating a parallel shadow registry or mutating connector implementation files.
+attach_tool_capability(propose_location_action, _LOCATION_CHAT_CAPABILITY)
+for _read_tool in (
+    get_my_location,
+    read_my_day,
+    open_screen,
+    suggest_follow_ups,
+    offer_file_download,
+    react_to_message,
+    get_market_quotes,
+    get_ticker_news,
+    get_cached_stock_verdict,
+    inspect_private_connectors,
+    show_save_login_card,
+    show_stock_preview,
+    show_portfolio_card,
+    show_portfolio_upload,
+    show_market_gainers,
+    discover_workspace_tools,
+    POD_DRIVE_DISCOVERY_TOOL,
+    READ_WORKSPACE_TOOL,
+):
+    attach_tool_capability(_read_tool, READ_ONLY_PRIVATE_CAPABILITY)
+for _ws_cap_map, _ws_tools in (
+    (
+        CalendarToolset.TOOL_CAPABILITIES,
+        (
+            calendar_summary,
+            calendar_insights,
+            calendar_changes,
+            calendar_invitations,
+            open_calendar_invitation,
+            calendar_calendars,
+            calendar_events,
+            calendar_event_detail,
+            calendar_availability,
+            calendar_schedules,
+            calendar_booking_links,
+            propose_calendar_schedule,
+            propose_calendar_booking_link,
+            calendar_free_slots,
+            calendar_shared_free_slots,
+            calendar_opening_detail,
+            calendar_meeting_notes,
+            calendar_evidence_check,
+            propose_calendar_event,
+            propose_calendar_reschedule,
+            propose_calendar_cancellation,
+            confirm_prepared_calendar_proposal,
+        ),
+    ),
+    (
+        GmailToolset.TOOL_CAPABILITIES,
+        (
+            *GMAIL_CHAT_TOOLS,
+            *GMAIL_WORKSPACE_TOOLS,
+            propose_gmail_mailbox_change,
+            propose_gmail_todo,
+        ),
+    ),
+    (
+        DriveToolset.TOOL_CAPABILITIES,
+        (
+            inspect_selected_drive_files,
+            read_selected_drive_search_result,
+            create_drive_file,
+            copy_drive_file,
+            move_drive_file,
+            comment_on_drive_file,
+            propose_drive_file_share,
+            propose_drive_share,
+            propose_drive_bulk_share,
+            propose_drive_file_trash,
+        ),
+    ),
+):
+    for _ws_tool in _ws_tools:
+        if get_attached_capability(_ws_tool) is not None:
+            continue
+        _ws_name = str(getattr(_ws_tool, "name", None) or getattr(_ws_tool, "__name__", ""))
+        if _ws_name in _ws_cap_map:
+            attach_tool_capability(_ws_tool, _ws_cap_map[_ws_name], name=_ws_name)
+attach_tool_capability(
+    show_share_login_card,
+    ToolCapability(
+        external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+        reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+        default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+        required_clarifications=("recipient",),
+        confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+    ),
+)
+attach_tool_capability(
+    probe_private_connector,
+    ToolCapability(
+        external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+        reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+        default_privacy_scope=PrivacyScope.PRIVATE,
+        required_clarifications=("endpoint",),
+        confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+    ),
+)
+attach_tool_capability(
+    propose_style_settings,
+    ToolCapability(
+        external_dispatch_class=ExternalDispatchClass.NONE,
+        reversible_until=ReversibleUntil.ALWAYS,
+        default_privacy_scope=PrivacyScope.PRIVATE,
+        required_clarifications=(),
+        confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+    ),
+)
+
+
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def resolve_onboarding_goal(
     tool_context: ToolContext,
     intent: Literal[
@@ -1821,6 +2096,13 @@ async def _specialist_turn(
     return payload
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("recipient", "subject_or_body"),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def open_gmail_email_draft(
     request: str,
     tool_context: ToolContext,
@@ -1837,6 +2119,11 @@ async def open_gmail_email_draft(
     primary_action: str = "send",
     scheduled_send_at: str = "",
     another_email: bool | None = None,
+    people_scope: PeopleScope = "inherit",
+    draft_only: bool | None = None,
+    allow_send: bool | None = None,
+    offer_revision: int | str | None = None,
+    draft_revision: int | str | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -1867,6 +2154,7 @@ async def open_gmail_email_draft(
     recipients, subject and body never enter persisted state, and only the owner's
     explicit tap sends, saves, or schedules.
     """
+    apply_people_scope(tool_context, people_scope)
 
     removable = {"cc": cc, "bcc": bcc, "drive_file_id": drive_file_id}
     emptied = {k for k, value in removable.items() if isinstance(value, str) and not value.strip()}
@@ -1916,7 +2204,30 @@ async def open_gmail_email_draft(
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
         action_mode = "send"
+    effective_draft_only = draft_only is True or allow_send is False
     cleaned_schedule = str(scheduled_send_at or "").strip()
+    if draft_only is None and allow_send is not True:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            is_revising_draft_only_compose_card,
+        )
+
+        if is_revising_draft_only_compose_card(
+            tool_context,
+            to=resolved_to,
+            another_email=another_email,
+        ):
+            effective_draft_only = True
+    if effective_draft_only and cleaned_schedule:
+        return {
+            "status": "clarification_required",
+            "code": "draft_only_schedule_conflict",
+            "message": (
+                "Clarify whether you want an unsent draft only or a scheduled send "
+                "before opening the email card."
+            ),
+        }
+    if effective_draft_only:
+        action_mode = "save_draft"
     scheduled_iso = ""
     scheduled_display = ""
     if cleaned_schedule:
@@ -1949,6 +2260,14 @@ async def open_gmail_email_draft(
         payload["drive_file_id"] = file_id
     if action_mode != "send":
         payload["primary_action"] = action_mode
+    if effective_draft_only:
+        payload["draft_only"] = True
+        payload["allow_send"] = False
+    else:
+        if isinstance(draft_only, bool):
+            payload["draft_only"] = draft_only
+        if isinstance(allow_send, bool):
+            payload["allow_send"] = allow_send
     if scheduled_iso:
         payload["scheduled_send_at"] = scheduled_iso
         payload["scheduled_send_display"] = scheduled_display
@@ -1956,7 +2275,10 @@ async def open_gmail_email_draft(
         "kind": "prompt",
         "payload": payload,
     }
-    result = await draft_opened_result(user_id, envelope, prefilled=bool(body.strip()))
+    draft_result_kwargs: dict[str, Any] = {"prefilled": bool(body.strip())}
+    if "draft_only" in inspect.signature(draft_opened_result).parameters:
+        draft_result_kwargs["draft_only"] = effective_draft_only
+    result = await draft_opened_result(user_id, envelope, **draft_result_kwargs)
     # Transient live-only draft fields for the native SSE editable card;
     # external_read_projection replaces the entire tool response with a
     # redaction marker before durable session persistence.
@@ -1973,7 +2295,7 @@ async def open_gmail_email_draft(
     }
     if action_mode != "send":
         result["primary_action"] = action_mode
-        if action_mode == "save_draft":
+        if action_mode == "save_draft" and not effective_draft_only:
             result["message"] = (
                 "An editable draft is open. It is saved only when the person reviews it "
                 "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
@@ -1988,6 +2310,7 @@ async def open_gmail_email_draft(
         )
     if (
         not file_id
+        and not effective_draft_only
         and action_mode in {"send", "save_draft"}
         and not scheduled_iso
         and result.get("gmail_send") in {"ready", "unknown"}
@@ -2025,6 +2348,23 @@ async def open_gmail_email_draft(
                     "An editable draft is open. The person can tap Send on the card, or "
                     "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
                 )
+    elif effective_draft_only:
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            _safe_envelope_digest,
+            record_draft_only_restriction,
+        )
+
+        restricted_digest = _safe_envelope_digest(
+            to=result["draft"]["to"],
+            cc=result["draft"]["cc"],
+            bcc=result["draft"]["bcc"],
+            subject=result["draft"]["subject"],
+            body=result["draft"]["body"],
+        )
+        record_draft_only_restriction(
+            tool_context,
+            envelope_digest=restricted_digest,
+        )
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
         result["cleared"] = cleared
@@ -2037,6 +2377,30 @@ async def open_gmail_email_draft(
             "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
             "empty To or Subject on the card."
         )
+    if effective_draft_only:
+        result["draft_only"] = True
+        result["allow_send"] = False
+    else:
+        if isinstance(draft_only, bool):
+            result["draft_only"] = draft_only
+        if isinstance(allow_send, bool):
+            result["allow_send"] = allow_send
+    if (
+        isinstance(offer_revision, int)
+        and not isinstance(offer_revision, bool)
+        and offer_revision >= 0
+    ):
+        result["offer_revision"] = offer_revision
+    elif isinstance(offer_revision, str) and offer_revision.strip():
+        result["offer_revision"] = offer_revision.strip()[:128]
+    if (
+        isinstance(draft_revision, int)
+        and not isinstance(draft_revision, bool)
+        and draft_revision >= 0
+    ):
+        result["draft_revision"] = draft_revision
+    elif isinstance(draft_revision, str) and draft_revision.strip():
+        result["draft_revision"] = draft_revision.strip()[:128]
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
@@ -2044,6 +2408,13 @@ async def open_gmail_email_draft(
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    required_clarifications=("body",),
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def open_gmail_information_request_reply(
     body: str,
     tool_context: ToolContext,
@@ -2156,6 +2527,12 @@ _MAIL_READ_NOT_COUNTED = (
 )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -2252,6 +2629,13 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     return result
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    required_clarifications=("audience_scope",),
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Outside inline Location review, call first for public links or help fixing device permissions.
 
@@ -2292,6 +2676,12 @@ async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[st
     return await _specialist_turn("agent_location", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Answer about the owner's authorized Drive files; never share or mutate them."""
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
@@ -2319,6 +2709,12 @@ async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[s
     return await _specialist_turn("agent_documents", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Ask the Data Marketplace specialist strictly about published data slices, marketplace pricing, seller earnings, buyer access requests, and marketplace refunds.
     NEVER call this tool for personal savings, bills, receipts, subscriptions, or restaurant/grocery/occasion order memory: use get_savings_ledger, record_savings_entry, list_bill_rules, upsert_bill_rule, lookup_order_preferences, record_order_preference, prepare_bill_payment, or saved receipt tools instead.
@@ -2328,11 +2724,23 @@ async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str,
     return await _specialist_turn("agent_personal_information", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.EXTERNAL,
+    reversible_until=ReversibleUntil.NOT_REVERSIBLE,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.EXPLICIT_USER_TAP_ONLY,
+)
 async def ask_connected_systems_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Ask the Connected Systems specialist about CRM records and external system workflows."""
     return await _specialist_turn("agent_connected_systems", request, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.INTERNAL_CIRCLE,
+    reversible_until=ReversibleUntil.BEFORE_DISPATCH,
+    default_privacy_scope=PrivacyScope.SCOPED_CIRCLE,
+    confirmation_policy=ConfirmationPolicy.ASKS_BEFORE_ACTING,
+)
 async def ask_consent_agent(
     request: str,
     tool_context: ToolContext,
@@ -2445,6 +2853,12 @@ def _intro_navigable(entry: dict[str, Any] | None, action_id: str) -> bool:
     )
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def run_intro_navigation_action(action_id: str, tool_context: ToolContext) -> dict[str, Any]:
     """Offer one low-risk route action from One's anonymous, pre-vault surface.
 
@@ -2462,6 +2876,12 @@ async def run_intro_navigation_action(action_id: str, tool_context: ToolContext)
     return await run_app_action(clean_id, {}, tool_context)
 
 
+@tool_capability(
+    external_dispatch_class=ExternalDispatchClass.NONE,
+    reversible_until=ReversibleUntil.ALWAYS,
+    default_privacy_scope=PrivacyScope.PRIVATE,
+    confirmation_policy=ConfirmationPolicy.AUTO,
+)
 async def list_intro_navigation_actions() -> dict[str, Any]:
     """List the generated, directly-wired routes available before vault unlock.
 
@@ -2745,13 +3165,6 @@ def _one_roster_tools(
         # The one memory.md has its own page lookup, below.
         memory_available = False
     memory_tools = memory_recall_tools(memory_available)
-
-    from hushh_mcp.one_adk.workspace_toolsets import (
-        CalendarToolset,
-        ContactsToolset,
-        DriveToolset,
-        GmailToolset,
-    )
 
     # Full roster below. Workspace domains are wrapped inside connection-gated
     # ADK 2.15 BaseToolsets so disconnected owners and legacy hosted pods pay
@@ -3171,7 +3584,7 @@ def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any
 
     if getattr(tool, "name", None) == "get_cached_stock_verdict":
         _reconcile_cached_verdict_with_owner_analysis(tool_context, tool_response)
-    record_chat_task_facts(tool, tool_context, tool_response)
+    record_chat_task_facts(tool, tool_context, tool_response, args=args)
     if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
         note_direct_mail_read(tool_context, tool_response)
     return after_external_read_tool(tool, args, tool_context, tool_response)
@@ -3230,6 +3643,11 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     # Presentation metadata reads nothing; consent/feed blocks still apply.
     if blocked or follow_ups or reaction:
         return blocked
+    from hushh_mcp.one_adk.chat_task_state import check_prerequisite_gate
+
+    prereq_guard = check_prerequisite_gate(tool, args, tool_context)
+    if prereq_guard:
+        return prereq_guard
     boundary = before_external_read_tool(tool, args, tool_context)
     if boundary:
         return boundary

@@ -29,7 +29,7 @@ import hashlib
 import re
 from typing import Any, Callable, Iterable
 
-from hushh_mcp.services.mail_priority import tier_of
+from hushh_mcp.services.mail_priority import owner_acts, tier_of
 
 # A quote shorter than this says too little to tell one ask from another.
 MIN_QUOTE_CHARS = 20
@@ -69,6 +69,41 @@ _SIGN_OFF_LINE = re.compile(
     r"^\s*(?:thanks|thank you|many thanks|regards|best regards|kind regards|warm regards|best|cheers|sincerely)\s*[,!.]*\s*$",
     re.I,
 )
+_MONEY_PATTERN = re.compile(
+    r"(?:(?P<sym>[$€£¥₹])|(?P<iso>\b(?:usd|eur|gbp|inr|cad|aud|jpy|rs\.?))\s*)"
+    r"\s*(?P<val>\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)",
+    re.I,
+)
+_TRAILING_MONEY_PATTERN = re.compile(
+    r"(?P<val>\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)\s*"
+    r"(?P<iso>\b(?:usd|eur|gbp|inr|cad|aud|jpy|dollars?|euros?|pounds?|rupees?)\b)",
+    re.I,
+)
+_NUMBER_TOKEN = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+_CURRENCY_ALIASES = {
+    "$": "usd",
+    "usd": "usd",
+    "dollar": "usd",
+    "dollars": "usd",
+    "€": "eur",
+    "eur": "eur",
+    "euro": "eur",
+    "euros": "eur",
+    "£": "gbp",
+    "gbp": "gbp",
+    "pound": "gbp",
+    "pounds": "gbp",
+    "¥": "jpy",
+    "jpy": "jpy",
+    "₹": "inr",
+    "inr": "inr",
+    "rs": "inr",
+    "rs.": "inr",
+    "rupee": "inr",
+    "rupees": "inr",
+    "cad": "cad",
+    "aud": "aud",
+}
 
 
 def _words(text: Any) -> str:
@@ -84,6 +119,137 @@ def _quote_of(card: dict[str, Any]) -> str:
 def _due_of(card: dict[str, Any]) -> str:
     due = card.get("due")
     return str(due.get("date") or "") if isinstance(due, dict) else ""
+
+
+def _mailbox_key(card: dict[str, Any]) -> tuple[str, str]:
+    origin = card.get("origin")
+    if isinstance(origin, dict):
+        return (
+            str(origin.get("account") or "").strip(),
+            str(origin.get("connection") or "").strip(),
+        )
+    if origin is None:
+        return ("", "")
+    return (str(origin).strip(), "")
+
+
+def _actor_of(card: dict[str, Any]) -> tuple[bool, str, str]:
+    obligations = card.get("obligations")
+    only_ask = (
+        obligations[0]
+        if isinstance(obligations, list)
+        and len(obligations) == 1
+        and isinstance(obligations[0], dict)
+        else {}
+    )
+    actor = str(only_ask.get("actor") or card.get("actor") or "").strip().casefold()
+    waiting_on = str(only_ask.get("waiting_on") or card.get("waiting_on") or "").strip().casefold()
+    return (owner_acts(card), actor, waiting_on)
+
+
+def _primary_source_id(card: dict[str, Any]) -> str:
+    evidence = card.get("evidence")
+    first = evidence[0] if isinstance(evidence, list) and evidence else None
+    if isinstance(first, dict) and first.get("source_id"):
+        return str(first["source_id"]).strip()
+    action = card.get("action")
+    if isinstance(action, dict) and action.get("source_id"):
+        return str(action["source_id"]).strip()
+    return ""
+
+
+def _obligation_identity(card: dict[str, Any]) -> str:
+    explicit = str(card.get("obligation_key") or "").strip()
+    if explicit:
+        return explicit
+    obligations = card.get("obligations")
+    if isinstance(obligations, list) and len(obligations) == 1 and isinstance(obligations[0], dict):
+        key = str(obligations[0].get("obligation_key") or obligations[0].get("key") or "").strip()
+        if key:
+            return key
+    return ""
+
+
+def _norm_decimal(raw: Any) -> str:
+    cleaned = str(raw or "").replace(",", "").strip()
+    if not cleaned:
+        return ""
+    if "." in cleaned:
+        whole, frac = cleaned.split(".", 1)
+        frac = frac.rstrip("0")
+        return f"{int(whole)}.{frac}" if frac else str(int(whole))
+    return str(int(cleaned)) if cleaned.isdigit() else cleaned
+
+
+def _extract_amounts(text: str) -> tuple[tuple[str, str], ...]:
+    if not text:
+        return ()
+    found: list[tuple[str, str]] = []
+    for match in _MONEY_PATTERN.finditer(text):
+        raw_cur = (match.group("sym") or match.group("iso") or "").strip().casefold()
+        cur = _CURRENCY_ALIASES.get(raw_cur, raw_cur)
+        val = _norm_decimal(match.group("val"))
+        if val:
+            found.append((cur, val))
+    for match in _TRAILING_MONEY_PATTERN.finditer(text):
+        raw_cur = (match.group("iso") or "").strip().casefold()
+        cur = _CURRENCY_ALIASES.get(raw_cur, raw_cur)
+        val = _norm_decimal(match.group("val"))
+        if val and (cur, val) not in found:
+            found.append((cur, val))
+    return tuple(sorted(set(found)))
+
+
+def _card_amounts(card: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    explicit: list[tuple[str, str]] = []
+    obligations = card.get("obligations")
+    only_ask = (
+        obligations[0]
+        if isinstance(obligations, list)
+        and len(obligations) == 1
+        and isinstance(obligations[0], dict)
+        else {}
+    )
+    for holder in (card, only_ask):
+        amt = holder.get("amount")
+        if amt is not None and amt != "":
+            cur = str(holder.get("currency") or "").strip().casefold()
+            explicit.append((_CURRENCY_ALIASES.get(cur, cur), _norm_decimal(amt)))
+    parts: list[str] = [
+        str(card.get("title") or ""),
+        str(card.get("reason") or ""),
+        str(card.get("summary") or ""),
+        _quote_of(card),
+        str(only_ask.get("title") or ""),
+        str(only_ask.get("reason") or ""),
+    ]
+    for proof in only_ask.get("evidence") or ():
+        if isinstance(proof, dict) and proof.get("quote"):
+            parts.append(str(proof["quote"]))
+    return tuple(sorted(set([*explicit, *_extract_amounts(" ".join(parts))])))
+
+
+def _numbers_of(text: str) -> tuple[str, ...]:
+    return tuple(_norm_decimal(m.group(0)) for m in _NUMBER_TOKEN.finditer(text or ""))
+
+
+def _legacy_numbers_of(card: dict[str, Any]) -> tuple[str, ...]:
+    obligations = card.get("obligations")
+    only_ask = (
+        obligations[0]
+        if isinstance(obligations, list)
+        and len(obligations) == 1
+        and isinstance(obligations[0], dict)
+        else {}
+    )
+    text = " ".join(
+        [
+            str(card.get("title") or ""),
+            _quote_of(card),
+            str(only_ask.get("title") or ""),
+        ]
+    )
+    return _numbers_of(text)
 
 
 # --- what a message asks, from its own words ----------------------------------------------------
@@ -184,13 +350,41 @@ def _mergeable(card: dict[str, Any]) -> bool:
 
 
 def _same_ask(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Whether two cards that share a key still ask for the same thing: the same kind of request, the
-    same stated date (or none on both), and the same mailbox."""
-    return (
-        a.get("kind") == b.get("kind")
-        and _due_of(a) == _due_of(b)
-        and str(a.get("origin")) == str(b.get("origin"))
-    )
+    """Whether two cards that share a verified key still represent the exact same obligation.
+
+    Requires matching mailbox, actor, kind, due date, and amounts. Distinct asks from the same
+    message or cards carrying different amounts or obligation identities never merge.
+    """
+    if (
+        a.get("kind") != b.get("kind")
+        or _due_of(a) != _due_of(b)
+        or _mailbox_key(a) != _mailbox_key(b)
+        or _actor_of(a) != _actor_of(b)
+    ):
+        return False
+    # Two distinct asks extracted from the same message share its body digest; keep them separate
+    # unless their verified quote is identical.
+    src_a, src_b = _primary_source_id(a), _primary_source_id(b)
+    if src_a and src_a == src_b and _quote_of(a) != _quote_of(b):
+        return False
+    # Explicit verified obligation identities must agree when both are present.
+    ob_a, ob_b = _obligation_identity(a), _obligation_identity(b)
+    if ob_a and ob_b and ob_a != ob_b:
+        return False
+    # Different currency/monetary amounts never merge.
+    amt_a, amt_b = _card_amounts(a), _card_amounts(b)
+    if amt_a != amt_b:
+        return False
+    # Legacy cards without a verified message body digest must also match on all numbers.
+    if not (
+        isinstance(a.get("_body"), str)
+        and a["_body"]
+        and isinstance(b.get("_body"), str)
+        and b["_body"]
+    ):
+        if _legacy_numbers_of(a) != _legacy_numbers_of(b):
+            return False
+    return True
 
 
 def _newest(card: dict[str, Any]) -> str:
@@ -359,16 +553,22 @@ def merge_update_repeats(updates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The updates with every repeat of one notice folded into one row, in the order of the first.
 
     A notice that arrives again (a security alert sent twice, five near-identical "access granted"
-    mails) is the same news: same title and same line, said by the same person. The row keeps the
-    oldest one's id, so anything the owner already did to it holds, and the newest one's message, so a
-    thank-you answers the latest. It gains ``repeat_count`` (how many came, at least two). Two updates
-    whose words differ at all stay two rows, and the input is never modified.
+    mails) is the same news: same mailbox, same kind, same title and same line, said by the same
+    person. The row keeps the oldest one's id, so anything the owner already did to it holds, the
+    newest one's message, the strongest priority, signals, and unioned evidence. Two updates whose
+    words, numbers, kind, or mailbox differ stay two rows, and the input is never modified.
     """
-    groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    order: list[tuple[str, str, str]] = []
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    order: list[tuple[Any, ...]] = []
     for index, item in enumerate(updates):
         title, line = _words(item.get("title")), _words(item.get("line"))
-        key = (_words(item.get("person")), title, line) if title and line else ("", "", str(index))
+        mailbox = _mailbox_key(item)
+        kind = str(item.get("kind") or "").strip().casefold()
+        key: tuple[Any, ...] = (
+            (mailbox, kind, _words(item.get("person")), title, line)
+            if title and line
+            else ("unique", index)
+        )
         if key not in groups:
             groups[key] = []
             order.append(key)
@@ -379,12 +579,43 @@ def merge_update_repeats(updates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if len(group) == 1:
             merged.append(group[0])
             continue
-        by_age = sorted(group, key=lambda item: str(item.get("on") or ""))
+        by_age = sorted(
+            group,
+            key=lambda item: (str(item.get("on") or ""), str(item.get("id") or "")),
+        )
         row = dict(by_age[-1])
         row["id"] = by_age[0]["id"]
         row["repeat_count"] = sum(_count(item) for item in group)
         strongest = min(group, key=tier_of)
         if "priority" in strongest:
             row["priority"] = strongest["priority"]
+        evidence: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for item in reversed(by_age):
+            for proof in item.get("evidence") or []:
+                if not isinstance(proof, dict):
+                    continue
+                identity = (str(proof.get("source_id")), _words(proof.get("quote")))
+                if identity not in seen:
+                    seen.add(identity)
+                    evidence.append(proof)
+        if evidence:
+            row["evidence"] = evidence[:MAX_EVIDENCE]
+        marks: dict[str, Any] = {}
+        for item in group:
+            signals = item.get("signals")
+            if isinstance(signals, dict):
+                for name in ("starred", "important"):
+                    if signals.get(name):
+                        marks[name] = True
+        reactions = [
+            c["signals"]["reaction"]
+            for c in reversed(by_age)
+            if isinstance(c.get("signals"), dict) and c["signals"].get("reaction")
+        ]
+        if reactions:
+            marks["reaction"] = reactions[0]
+        if marks:
+            row["signals"] = marks
         merged.append(row)
     return merged

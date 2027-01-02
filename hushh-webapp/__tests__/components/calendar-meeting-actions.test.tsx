@@ -5,10 +5,10 @@ const mocks = vi.hoisted(() => ({
   privateOwner: false,
   reviewRsvp: vi.fn(), confirmRsvp: vi.fn(), executeProposal: vi.fn(), reviewBoardBooking: vi.fn(),
   prepare: vi.fn(), send: vi.fn(), sendStatus: vi.fn(), podRequest: vi.fn(), mailAccounts: vi.fn(), mailbox: vi.fn(),
-  unlocked: true,
+  unlocked: true, userId: "owner" as string | null,
 }));
 
-vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: mocks.userId }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: mocks.unlocked }) }));
 
 vi.mock("@/lib/one/connector-custody", () => ({ ownerUsesPrivateConnectorCustody: async () => mocks.privateOwner }));
@@ -30,6 +30,7 @@ import { EmailDeliveryError } from "@/lib/services/email-delivery-service";
 import { CalendarMeetingReply } from "@/components/calendar/calendar-meeting-reply";
 import { CalendarOverlapCard, overlapClusters } from "@/components/calendar/calendar-overlap-cards";
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
+import { isChangeConfirmed, recordConfirmedChange } from "@/lib/calendar/calendar-confirmed-changes";
 import { dedupeOccurrences } from "@/lib/calendar/calendar-schedule-model";
 import { noteState, removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
 import { attendPlan, isAttendingAll, setAttendingAll } from "@/lib/calendar/calendar-attend-both";
@@ -61,6 +62,7 @@ beforeEach(() => {
   mocks.prepare.mockResolvedValue({ actionId: "action", senderToken: "sender" });
   mocks.send.mockResolvedValue({ outcomeUnknown: false });
   mocks.unlocked = true;
+  mocks.userId = "owner";
 });
 afterEach(cleanup);
 
@@ -130,6 +132,81 @@ describe("Yes, No or Maybe", () => {
     for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
     expect(mocks.confirmRsvp).toHaveBeenCalledTimes(2);
     expect(mocks.executeProposal).not.toHaveBeenCalled();
+  });
+
+  describe("on a repeating meeting", () => {
+    const weekly = () => ({ target: target({ ...invite, recurring_event_id: "weekly", series_reply: true }) });
+
+    it.each([
+      ["shared", "This and following", "following", { scope: "following", saved: 12, failed: 0, through: "2027-03-15" }, "Yes saved for 12 dates, up to Mar 15, 2027."],
+      ["shared", "All events", "series", { scope: "series", settled: true }, "Yes saved for all events."],
+      ["private", "This and following", "following", { scope: "following", saved: 10, failed: 2, through: "2027-03-01" }, "Yes saved for 10 dates. 2 dates couldn't be saved."],
+      ["private", "All events", "series", { scope: "series", settled: true }, "Yes saved for all events."],
+    ] as const)("sends the %s owner's choice of %s only on Send and says what was saved", async (owner, label, scope, series, words) => {
+      mocks.privateOwner = owner === "private";
+      mocks.confirmRsvp.mockResolvedValue({ calendar: "accepted", series });
+      mocks.podRequest.mockResolvedValue(new Response(JSON.stringify({ calendar: "accepted", series })));
+      render(reply({ ...weekly(), organizerEmail: null }));
+      expect(screen.queryByRole("radio", { name: "All events" })).toBeNull();
+      pick("Yes");
+      expect(screen.getByRole("radio", { name: "This event" })).toBeChecked();
+      pick(label);
+      expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+      expect(mocks.podRequest).not.toHaveBeenCalled();
+      send();
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      if (owner === "private") expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).toMatchObject({ scope, response_status: "accepted" });
+      else expect(mocks.reviewRsvp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope }));
+      expect(screen.queryByRole("radio", { name: "All events" })).toBeNull();
+      expect(screen.getByRole("radio", { name: "No" })).toBeDisabled();
+    });
+
+    it("needs only Yes and Send for one date, and Not now changes nothing", async () => {
+      mocks.privateOwner = true;
+      mocks.podRequest.mockResolvedValue(new Response(JSON.stringify({ calendar: "accepted" })));
+      render(reply({ ...weekly(), organizerEmail: null }));
+      pick("Yes");
+      pick("All events");
+      fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+      expect(mocks.podRequest).not.toHaveBeenCalled();
+      pick("Yes");
+      expect(screen.getByRole("radio", { name: "This event" })).toBeChecked();
+      send();
+      await waitFor(() => expect(mocks.podRequest).toHaveBeenCalledOnce());
+      // An agent that has not been updated refuses a field it does not know, so one date never sends it.
+      expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).not.toHaveProperty("scope");
+    });
+
+    it("drops an All events pick when one date turns out to be answered, and sends no write and no note", async () => {
+      const view = render(reply(weekly()));
+      pick("Yes");
+      pick("All events");
+      view.rerender(reply({ ...weekly(), current: "accepted" }));
+      expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+      expect(screen.getByRole("alert")).toHaveTextContent("Calendar already has your reply: Yes. Nothing was sent.");
+      await act(async () => {});
+      expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+      expect(mocks.prepare).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing and sends no note when the chosen date could not be confirmed after All events", async () => {
+      const said = "All events was saved, but this date couldn't be confirmed. Check your calendar.";
+      mocks.confirmRsvp.mockResolvedValue({ calendar: "unknown", calendar_error: said, series: { scope: "series", settled: false } });
+      const answered = vi.fn();
+      render(reply({ ...weekly(), onAnswered: answered }));
+      pick("Yes");
+      pick("All events");
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(said);
+      expect(answered).not.toHaveBeenCalled();
+      expect(mocks.prepare).not.toHaveBeenCalled();
+    });
+
+    it("does not ask on a server that answers one date only", () => {
+      render(reply({ target: target({ ...invite, recurring_event_id: "weekly" }) }));
+      pick("Yes");
+      expect(screen.queryByRole("radio", { name: "This event" })).toBeNull();
+    });
   });
 
   it.each(["accepted", "declined"] as const)("drops a pick when the guest list says %s, and sends nothing", async final => {
@@ -634,3 +711,15 @@ describe("meeting reminders", () => {
     expect(dueReminder("owner", start - 1 * 60_000)).toBeNull();
   });
 });
+
+it.each([["the vault locks", true], ["a private agent's owner signs out with the vault locked", false]] as const)(
+  "forgets which meetings were just changed when %s, even if Calendar is closed", (_when, unlocked) => {
+    mocks.unlocked = unlocked;
+    const view = render(<CalendarReminderHost />);
+    recordConfirmedChange("session", invite, "decline");
+    view.rerender(<CalendarReminderHost />);
+    expect(isChangeConfirmed("session", invite)).toBe(true);
+    if (unlocked) mocks.unlocked = false; else mocks.userId = null;
+    view.rerender(<CalendarReminderHost />);
+    expect(isChangeConfirmed("session", invite)).toBe(false);
+  });

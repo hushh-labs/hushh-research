@@ -54,6 +54,7 @@ CONNECTIONS = "connections"
 DIRECTORY = "people_on_hussh"
 THIS_CHAT = "this_chat"
 SearchScope = Literal["anywhere", "connections", "mutuals", "no_directory"]
+PeopleScope = Literal[SearchScope, "inherit"]
 # Reads the owner's own accounts for the names nobody else settled.
 History = Callable[[list[str]], Awaitable[dict[str, list[dict[str, str]]]]]
 
@@ -391,8 +392,11 @@ async def lookup_people(
     if not wanted:
         return []
     held = {name: (settled or {}).get(normalize_spoken_name(name)) for name in wanted}
-    if rows is _UNREAD and not all(one and not one["connection"] for one in held.values()):
-        rows = await active_connections(owner)
+    if rows is _UNREAD:
+        # Owner-supplied task recipients need no roster. A previously connected
+        # person, on the other hand, must still be an active connection.
+        needs_roster = any(not one or one["connection"] for one in held.values())
+        rows = await active_connections(owner) if needs_roster else []
     connected = {str(row.get("email") or "").casefold() for row in rows or () if row}
     kept = {
         name: PersonLookup(
@@ -401,6 +405,7 @@ async def lookup_people(
             matched_name=one["name"],
             address=one["email"],
             origin="" if one["connection"] else THIS_CHAT,
+            searched=(CONNECTIONS,) if one["connection"] else (THIS_CHAT,),
         )
         for name, one in held.items()
         if one and (not one["connection"] or one["email"].casefold() in connected)
@@ -454,14 +459,16 @@ async def lookup_people(
     return results
 
 
-# An owner's limit is honoured in code, like an explicit "do not book", and every surface
-# asks ``connections_only`` for it. Each clause that mentions anywhere past the owner's own
-# people counts as a limit unless it plainly asks to look there with no negation before it.
+# One reads the owner's request in context; the typed decision and a fail-closed
+# narrowing floor from the owner's own words both feed ``search_scope``. The word
+# floor can only narrow a search and can never lift an active restriction.
+_SCOPE = "people_search_scope"
+_SCOPE_LIFT = "people_search_scope_lift"
 _OWN_PEOPLE = r"(?:connections?|connected|mutuals?|my network)"
 _CLAUSE = re.compile(r"[.,;!?\n]+|\bbut\b", re.IGNORECASE)
 _PAST_THEM = rf"(?:outside|beyond|other than)\b.{{0,12}}\b{_OWN_PEOPLE}\b"
 _ELSEWHERE = re.compile(
-    rf"\b(?:directory|{_PAST_THEM}|outside|beyond|(?:all of|everyone on|(?:on|in|across) all) hussh\b)",
+    rf"\b(?:directory|{_PAST_THEM}|(?:all of|everyone on|(?:on|in|across) all) hussh\b)",
     re.IGNORECASE,
 )
 _NEGATED = re.compile(
@@ -481,57 +488,247 @@ _ONLY_THERE = re.compile(
     rf"|\b{_OWN_PEOPLE}\b.{{0,12}}\b(?:only|alone|hi)\b",
     re.IGNORECASE,
 )
-_ON_HUSSH = re.compile(
-    r"\b(?:search|check|look|try|find|include)\b.{0,40}\b(?:on|in|all of|across) hussh\b",
-    re.IGNORECASE,
-)
-
-
 _MUTUAL = re.compile(r"\bmutuals?\b", re.IGNORECASE)
-# The strictest limit in one message wins.
-_STRICTEST: tuple[SearchScope, ...] = ("connections", "mutuals", "no_directory", "anywhere")
+_NARROW_SCOPES: tuple[SearchScope, ...] = ("connections", "mutuals", "no_directory")
+_MAX_LIFTED_IDS = 32
 
 
-def _clause_scope(clause: str) -> SearchScope | None:
-    """What one clause says about looking past the owner's connections, if anything."""
+def _scope_binding(context: Any) -> list[str]:
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+
+    return [str(context.state.get(key) or "") for key in (STATE_USER_ID, "hussh:conversation_id")]
+
+
+def _held_record(context: Any, key: str) -> dict[str, Any]:
+    from hushh_mcp.one_adk.private_chat_state import read_private
+
+    if context is None:
+        return {}
+    held = read_private(context.state.get, key)
+    return held if isinstance(held, dict) and held.get("binding") == _scope_binding(context) else {}
+
+
+def _held_scope(context: Any) -> dict[str, Any]:
+    return _held_record(context, _SCOPE)
+
+
+def _held_lift(context: Any) -> dict[str, Any]:
+    return _held_record(context, _SCOPE_LIFT)
+
+
+def _stored_scope(held: dict[str, Any]) -> SearchScope:
+    if not held:
+        return "anywhere"
+    scope = held.get("scope")
+    if scope == "mutuals":
+        return "mutuals"
+    if scope == "no_directory":
+        return "no_directory"
+    # An unknown stored limit must never expand the owner's search.
+    return "connections"
+
+
+def _intersect_scopes(first: SearchScope, second: SearchScope) -> SearchScope:
+    """Combine two search limits fail-closed. Distinct limits intersect to active connections."""
+    if first == "anywhere":
+        return second
+    if second == "anywhere" or first == second:
+        return first
+    # Mutuals need the directory, while no_directory allows private history.
+    # The safe intersection of distinct restrictions is the active roster.
+    return "connections"
+
+
+def _clause_narrowing(clause: str) -> SearchScope | None:
+    """Fail-closed narrowing floor for one owner clause. Only narrows; never lifts."""
     rest = _NOT_ONLY.sub(" ", clause)
     if elsewhere := _ELSEWHERE.search(rest):
         ruled_out = _NEGATED.search(rest[: elsewhere.start()])
         if _LOOK_THERE.search(rest) and not ruled_out:
-            return "anywhere"
+            return None
         # "No directory" rules out other people on Hussh, not the owner's own past meetings.
         directory_only = elsewhere.group().casefold() == "directory"
         return "no_directory" if directory_only and not _ONLY_THERE.search(rest) else "connections"
     if _ONLY_THERE.search(rest):
         return "mutuals" if _MUTUAL.search(rest) else "connections"
-    asked = rest != clause or _ON_HUSSH.search(rest)
-    return "anywhere" if asked and not _NEGATED.search(rest) else None
+    return None
 
 
-def _owner_messages(context: Any) -> list[str]:
+def _text_narrowing(text: str) -> SearchScope | None:
+    scope: SearchScope = "anywhere"
+    for clause in _CLAUSE.split(text):
+        clause_scope = _clause_narrowing(clause)
+        if clause_scope is not None:
+            scope = _intersect_scopes(scope, clause_scope)
+    return None if scope == "anywhere" else scope
+
+
+def _messages_narrowing(messages: Collection[str]) -> SearchScope | None:
+    scope: SearchScope = "anywhere"
+    for text in messages:
+        narrowed = _text_narrowing(text)
+        if narrowed is not None:
+            scope = _intersect_scopes(scope, narrowed)
+    return None if scope == "anywhere" else scope
+
+
+def _owner_turns(context: Any) -> list[tuple[str | None, str]]:
     from hushh_mcp.agents.calendar.request_scope import (
         _extract_user_content_text,
         current_user_messages,
     )
 
+    if context is None:
+        return []
     invocation = getattr(context, "invocation_id", None)
-    earlier = [
-        _extract_user_content_text(getattr(event, "content", None))
-        for event in getattr(getattr(context, "session", None), "events", None) or []
-        if getattr(event, "author", None) == "user"
-        and getattr(event, "invocation_id", None) != invocation
+    current = current_user_messages(context)
+    turns: list[tuple[str | None, str]] = []
+    for event in getattr(getattr(context, "session", None), "events", None) or []:
+        if getattr(event, "author", None) != "user":
+            continue
+        event_turn = getattr(event, "invocation_id", None)
+        if current and invocation is not None and event_turn == invocation:
+            continue
+        text = _extract_user_content_text(getattr(event, "content", None))
+        if text:
+            turns.append((event_turn, text))
+    for text in current:
+        turns.append((invocation, text))
+    return turns
+
+
+def _prior_turn_ids(context: Any, lift: dict[str, Any]) -> list[str]:
+    turn = getattr(context, "invocation_id", None)
+    seen: list[str] = [
+        tid for tid in lift.get("lifted_ids") or () if isinstance(tid, str) and tid and tid != turn
     ]
-    return [*(text for text in earlier if text), *current_user_messages(context)]
+    for event in getattr(getattr(context, "session", None), "events", None) or []:
+        if getattr(event, "author", None) != "user":
+            continue
+        event_turn = getattr(event, "invocation_id", None)
+        if (
+            isinstance(event_turn, str)
+            and event_turn
+            and event_turn != turn
+            and event_turn not in seen
+        ):
+            seen.append(event_turn)
+    return seen[-_MAX_LIFTED_IDS:]
+
+
+def _word_floor(context: Any) -> tuple[SearchScope, str | None]:
+    turns = _owner_turns(context)
+    if not turns:
+        return "anywhere", None
+    lift = _held_lift(context)
+    lifted_turn = lift.get("turn")
+    if isinstance(lifted_turn, str) and lifted_turn:
+        for index, (turn_id, _text) in enumerate(turns):
+            if turn_id == lifted_turn:
+                turns = turns[index:]
+                break
+        else:
+            lifted_ids = {
+                tid for tid in lift.get("lifted_ids") or () if isinstance(tid, str) and tid
+            }
+            turns = [(tid, txt) for tid, txt in turns if tid is None or tid not in lifted_ids]
+    scope: SearchScope = "anywhere"
+    narrow_turn: str | None = None
+    for turn_id, text in turns:
+        narrowed = _text_narrowing(text)
+        if narrowed is not None:
+            scope = _intersect_scopes(scope, narrowed)
+            narrow_turn = turn_id
+    return scope, narrow_turn
+
+
+def _store_narrow_scope(context: Any, scope: SearchScope, turn: Any) -> None:
+    from hushh_mcp.one_adk.private_chat_state import write_private
+
+    if scope in ("connections", "mutuals"):
+        # Retire earlier review links before they can trigger another history read.
+        from hushh_mcp.one_adk.address_review import ACTION
+
+        write_private(context.state, ACTION, None)
+    write_private(
+        context.state,
+        _SCOPE,
+        {"binding": _scope_binding(context), "scope": scope, "turn": turn},
+    )
 
 
 def search_scope(context: Any) -> SearchScope:
-    """The owner's latest word on where to look for people."""
-    for text in reversed(_owner_messages(context)):
-        scopes = {_clause_scope(clause) for clause in _CLAUSE.split(text)}
-        for scope in _STRICTEST:
-            if scope in scopes:
-                return scope
-    return "anywhere"
+    """The owner's search limit for this conversation, independent of the active tool."""
+    stored = _stored_scope(_held_scope(context))
+    floor, _ = _word_floor(context)
+    return _intersect_scopes(stored, floor)
+
+
+def apply_people_scope(
+    context: Any,
+    people_scope: PeopleScope,
+    *,
+    request_connection: bool = False,
+) -> None:
+    """Narrow on any surface before lookup. Only a later untainted typed owner turn may lift."""
+    if context is None:
+        return
+    held = _held_scope(context)
+    stored = _stored_scope(held)
+    floor, floor_turn = _word_floor(context)
+    turn = getattr(context, "invocation_id", None)
+    effective = _intersect_scopes(stored, floor)
+    if (
+        people_scope == "inherit"
+        and request_connection
+        and effective == "connections"
+        and held.get("turn") != turn
+        and floor_turn != turn
+    ):
+        # A later request to connect may lift an older limit, under every guard below.
+        people_scope = "anywhere"
+    if people_scope == "inherit":
+        if effective != stored:
+            _store_narrow_scope(context, effective, floor_turn or turn)
+        return
+    if people_scope == "anywhere":
+        from hushh_mcp.agents.calendar.request_scope import current_user_messages
+        from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
+        from hushh_mcp.one_adk.external_read_boundary import (
+            STATE_EXECUTION_SURFACE,
+            owner_typed_turn_untainted,
+        )
+        from hushh_mcp.one_adk.private_chat_state import write_private
+
+        if effective == "anywhere":
+            return
+        current = current_user_messages(context)
+        if (
+            context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
+            or not owner_typed_turn_untainted(context)
+            or context.state.get(STATE_CONNECTOR_CONTINUATION)
+            or not current
+            or _messages_narrowing(current) is not None
+            or (stored != "anywhere" and held.get("turn") == turn)
+            or (floor != "anywhere" and floor_turn == turn)
+        ):
+            if effective != stored:
+                _store_narrow_scope(context, effective, floor_turn or turn)
+            return
+        lifted_ids = _prior_turn_ids(context, _held_lift(context))
+        write_private(context.state, _SCOPE, None)
+        write_private(
+            context.state,
+            _SCOPE_LIFT,
+            {
+                "binding": _scope_binding(context),
+                "turn": turn,
+                **({"lifted_ids": lifted_ids} if lifted_ids else {}),
+            },
+        )
+        return
+    narrowed: SearchScope = people_scope if people_scope in _NARROW_SCOPES else "connections"
+    _store_narrow_scope(context, _intersect_scopes(effective, narrowed), turn)
 
 
 def connections_only(context: Any) -> bool:
@@ -585,7 +782,9 @@ __all__ = [
     "CONNECTIONS",
     "DIRECTORY",
     "THIS_CHAT",
+    "PeopleScope",
     "SearchScope",
+    "apply_people_scope",
     "PersonLookup",
     "PersonStatus",
     "active_connections",

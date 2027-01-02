@@ -13,7 +13,7 @@ function invitations(page: Page, answers: Record<string, unknown>[]) {
     await page.route("**/api/one/calendar/invitations", route => route.fulfill({ json: {
       events: [
         { ...first, title: "QA Standup", response_status: "needsAction", can_respond: true, conflicts: [], organizer: organizer("Priya Mehta", 0), attendees: [],
-          recurring_event_id: "series", series_available: true, review_ref: ref("a"), review_revision: ref("b"),
+          recurring_event_id: "series", series_available: true, following_available: true, review_ref: ref("a"), review_revision: ref("b"),
           recurrence_summary: "Weekdays", instance_count: 65, next_time: "Wed, Oct 14 · 10:00 AM - 10:30 AM IST", conflict_summary: "No conflicts" },
         { ...first, id: "all-day", title: "QA Offsite", start: { date: "2026-10-14" }, end: { date: "2026-10-15" }, conference_url: null, conference_name: null,
           response_status: "needsAction", can_respond: true, conflicts: [], organizer: organizer("Rohan Kapoor", 1), attendees: [] },
@@ -22,6 +22,7 @@ function invitations(page: Page, answers: Record<string, unknown>[]) {
       people: {}, pending_count: 2, unreadable_calendars: [], time_zone: "Asia/Kolkata", complete: true, account_email: "qa-owner@example.com",
       start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
     } }));
+    await page.route("**/api/kai/gmail/status/*", route => route.fulfill({ json: { connected: true, google_email: "qa-owner@example.com", send_permission_granted: true } }));
     await page.route("**/api/one/calendar/attendance/rsvp/batch", route => {
       const body = route.request().postDataJSON() as { items: Record<string, unknown>[] };
       answers.push(...body.items);
@@ -65,7 +66,7 @@ async function measured(dialog: Locator, width: number) {
   return found.controls;
 }
 
-for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as const) {
+for (const width of [320, 390, 768, 1280]) for (const theme of ["light", "dark"] as const) {
   test(`a repeating and an all-day invitation read and answer cleanly at ${width}px ${theme}`, async ({ page }) => {
     const answers: Record<string, unknown>[] = [];
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, false, { beforeOpen: invitations(page, answers) });
@@ -90,10 +91,23 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
 
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const accept = page.getByRole("dialog");
-    await expect(accept.getByRole("button", { name: "Accept whole series", exact: true })).toBeEnabled();
+    await expect(accept.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await expect(accept.getByRole("radio", { name: "This event", exact: true })).toBeChecked();
+    await expect(accept.getByLabel("Message", { exact: true })).toHaveValue(/Yes, I’ll be there for “QA Standup” on Wed 14 Oct/);
+    await accept.getByRole("radio", { name: "All events", exact: true }).click();
+    await expect(accept.getByLabel("Message", { exact: true })).toHaveValue(/Yes, I’ll be there for all the “QA Standup” meetings\./);
     await shot("series-accept");
     await measured(accept, width);
-    await accept.getByRole("button", { name: "Cancel", exact: true }).click();
+    await accept.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // Maybe asks the same question in the same place.
+    await card.getByRole("button", { name: "Maybe QA Standup", exact: true }).click();
+    const maybe = page.getByRole("dialog", { name: "Reply Maybe" });
+    await expect(maybe.getByRole("radio", { name: "This event", exact: true })).toBeChecked();
+    await shot("series-maybe");
+    await measured(maybe, width);
+    await maybe.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Offer another day", exact: true }).click();
@@ -107,18 +121,19 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
 
     await page.getByRole("button", { name: "Decline QA Standup", exact: true }).click();
     const decline = page.getByRole("dialog", { name: "Decline invitation" });
-    await expect(decline.getByRole("radio", { name: "Whole series", exact: true })).toBeChecked();
-    await shot("series-decline");
+    await expect(decline.getByRole("radio", { name: "This event", exact: true })).toBeChecked();
+    await expect(decline.getByLabel("Message", { exact: true })).toHaveValue(/Sorry, I can’t make “QA Standup” on Wed 14 Oct/);
+    await shot("single-decline");
     const controls = await measured(decline, width);
     const before = (await decline.boundingBox())!;
-    const [series, single] = controls;
-    expect(Math.abs(series!.left - single!.right)).toBeLessThanOrEqual(1);
-    await decline.getByRole("radio", { name: "Only Wed, Oct 14", exact: true }).click();
-    await expect(decline.getByRole("button", { name: "Draft email", exact: true })).toBeVisible();
-    await shot("single-decline");
+    const [single, following, series] = controls;
+    expect(Math.abs(single!.left - series!.right)).toBeLessThanOrEqual(1);
+    expect(following!.name).toBe("This and following");
+    await decline.getByRole("radio", { name: "All events", exact: true }).click();
+    await expect(decline.getByLabel("Message", { exact: true })).toHaveValue(/Sorry, I can’t make all the “QA Standup” meetings\./);
+    await shot("series-decline");
     expect((await decline.boundingBox())!.width).toBe(before.width);
-    await decline.getByRole("radio", { name: "Whole series", exact: true }).click();
-    await decline.getByRole("button", { name: "Decline whole series", exact: true }).click();
+    await decline.getByRole("button", { name: "Reply without email", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(answers).toHaveLength(1);
     expect(answers[0]).toMatchObject({ response: "declined", scope: "series", note: "", ref: ref("a"), proof: ref("d") });

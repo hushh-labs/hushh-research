@@ -37,6 +37,8 @@ export function fileRequestError(
     case "delivery_unavailable":
     case "delivery_schema_unavailable":
       return "Secure One links are unavailable. Try again later.";
+    case "drive_delivery_unavailable":
+      return "Google Drive delivery is currently unavailable. Choose One in-app delivery instead.";
     case "server_readable_copy_retired":
       return "Legacy background copies are retired. Approve this request using zero-knowledge sealed sharing inside One instead.";
     case "information_exchange_disabled":

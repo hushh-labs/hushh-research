@@ -34,7 +34,7 @@ async def calendar_shared_free_slots(
     """
     from hushh_mcp.agents.calendar import tools
 
-    tool_context.state[STATE_OPENING_OFFER] = None
+    search = tools._OpeningSearch(tool_context)
 
     async def call(user_id: str, board: Any, _account_id: str) -> dict[str, Any]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
@@ -111,9 +111,12 @@ async def calendar_shared_free_slots(
                 "slots": slots,
             }
         )
-        tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
+        current = search.current(tool_context)
+        if current:
+            tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
         formatted_openings = [
-            dict(ordinal=index, **slot.model_dump()) for index, slot in enumerate(offer.slots, 1)
+            {**({"ordinal": index} if current else {}), **slot.model_dump()}
+            for index, slot in enumerate(offer.slots, 1)
         ]
         rollover = tools._opening_rollover_context(
             query_start=result["time_min"],
