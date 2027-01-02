@@ -1068,25 +1068,30 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
 
 - The tool-free `one_conversation_title` gene in
   `hushh_mcp/agents/one/agent.yaml` owns the subject. A null title keeps the
-  current subject. Output is three to six plain English words, at most 32
+  current subject. Output is two to seven plain single-line words, at most 48
   characters. Format, private-value and verbatim-copy checks reject unsafe
   output. The default display label is `New chat`.
 - After an encrypted typed reply settles, the Private Pod may evaluate the
-  first three turns using the model already admitted for that turn. Existing
-  older unnamed chats can receive one repair when the owner next completes a
-  reply there. The job uses a bounded chat-key lease, a six-second model
-  deadline, and a per-owner budget of 12 evaluations per minute shared by Pod
-  replicas. Revocation cancels the job. The title job has no tools and does not
-  change Tier 0.
+  first three turns using the model already admitted for that turn (binding
+  invocation authority for managed text models). Existing older unnamed chats
+  receive bounded background repair on history listing or when the owner next
+  completes a reply there. The job uses a bounded chat-key lease, a 12-second
+  model deadline, and a per-owner budget of 12 evaluations per minute shared by
+  Pod replicas. Transient failures roll back their attempt claim so a chat is
+  never permanently stuck at `New chat`. Revocation cancels the job. The title
+  job has no tools and does not change Tier 0.
 - Input consists of scrubbed owner messages and unlinked replies. When a turn
-  reads from a connector, only approved built-in activity names contribute
-  context. Arguments, results, grounded replies, hidden continuations,
-  consent-tagged turns and thoughts stay out of the title input.
+  reads from a connector or owner information tool, only approved built-in
+  activity names contribute context. Arguments, results, grounded replies, hidden
+  continuations, consent-tagged turns and thoughts stay out of the title input.
 - Encrypted title metadata records attempts and source IDs. Compare-and-swap
-  prevents duplicate or stale writes. Rename and Undo supersede outstanding
-  results and deletion drops titles derived from a removed exchange. Automatic
-  writes preserve history order. The owner stream sends only the conversation
-  ID. The unlocked history and search routes return the committed title.
+  retries across concurrent memory writes while preventing duplicate or stale
+  writes. Rename and Undo supersede outstanding results, emit
+  `conversation_title_changed`, and deletion drops titles derived from a
+  removed exchange while clearing exhausted attempts so remaining turns can
+  re-title cleanly. Automatic writes preserve history order. The owner stream
+  sends only the conversation ID. The unlocked history and search routes return
+  the committed title.
 - Model failure leaves the existing title in place. The
   `ONE_CHAT_TITLE_SUMMARIES_ENABLED=false` switch disables generation. The
   older Hub listing retains its legacy opening-only repair for compatible
