@@ -4214,12 +4214,14 @@ async def _propose(
     else:
         confirmation_message = (
             "Draft only. Nothing has changed or been sent. "
-            f'Use two short lines: draft, day and time. Tap "{confirm_label}" to confirm.'
+            "Give one short summary with the day and time. "
+            f'The card already shows the change and "{confirm_label}". '
+            "Skip comparison tables and tap instructions."
         )
         if event_fields["attendees"] and not personal:
-            confirmation_message += " Name the guests. Leave other details on the card."
+            confirmation_message += " Leave the guest list and notification details on the card."
         if conflicts:
-            confirmation_message += " Explain the overlap before asking for confirmation."
+            confirmation_message += " Give the overlapping event title and time."
         if action == "cancel":
             confirmation_message += (
                 " Use the title, date and time in event_now. Earlier chat may have an old time."
@@ -4476,6 +4478,10 @@ def _proposal_summary(
     count = _resulting_attendee_count(action=action, plan=plan)
     if not plan.get("send_updates"):
         attendee_note = " without sending updates" if count else ""
+    elif action == "reschedule" and "reminders" in plan:
+        # A reminder is private. Only the final patch can establish whether
+        # there is also a change visible to guests.
+        attendee_note = f" with {_attendees(count)}" if count else ""
     else:
         attendee_note = f" and notify {_attendees(count)}" if count else ""
     change_note = _attendee_change_note(plan) if action == "reschedule" else ""
