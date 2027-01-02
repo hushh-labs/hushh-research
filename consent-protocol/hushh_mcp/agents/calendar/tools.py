@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import logging
 import re
@@ -2766,7 +2767,12 @@ def _drop_pending_card(context: Any, proposal_id: str) -> None:
 
 
 async def _retire_earlier_review(
-    tool_context: ToolContext, action: str, *, target: str = "", new_meeting: bool = False
+    tool_context: ToolContext,
+    action: str,
+    *,
+    target: str = "",
+    new_meeting: bool = False,
+    cancel_scope: dict[str, Any] | None = None,
 ) -> None:
     """A change to a meeting under review makes that meeting's earlier card unusable first.
 
@@ -2776,21 +2782,36 @@ async def _retire_earlier_review(
     booking starts clean.
     """
     from hushh_mcp.agents.calendar.guest_review import forget_open_review, open_review
+    from hushh_mcp.agents.calendar.request_scope import scope_receipt
 
     review = open_review(tool_context, action, target)
     if review is None or (
         action == "create" and review["turn"] == getattr(tool_context, "invocation_id", None)
     ):
-        return
+        return None
     status = await _forget_settled_review(tool_context, review)
+    if cancel_scope is not None:
+        if status in {"executing", "executed", "confirmed", "unknown", "uncertain"} or (
+            scope_receipt(tool_context) != cancel_scope
+        ):
+            raise GoogleConnectionError(
+                "Check the earlier cancellation before preparing another.", status_code=422
+            )
     if status != "pending" or new_meeting:
-        return
+        return None
     from hushh_mcp.one_adk.chat_task_state import settle_held_task_prerequisite
 
     service = _calendar_service(str(review.get("account_id") or "default"))
-    await service.proposals.supersede(
+    terminal = await service.proposals.supersede(
         user_id=_user_id(tool_context), proposal_id=review["proposal_id"]
     )
+    if cancel_scope is not None and (
+        terminal != "expired" or scope_receipt(tool_context) != cancel_scope
+    ):
+        # A tap can win between reading the status and retiring the proposal.
+        raise GoogleConnectionError(
+            "Check the earlier cancellation before preparing another.", status_code=422
+        )
     forget_open_review(tool_context, review["proposal_id"])
     _drop_pending_card(tool_context, review["proposal_id"])
     settle_held_task_prerequisite(
@@ -3829,11 +3850,35 @@ async def _propose(
                 "reason_code": "calendar_opening_list_changed",
                 "message": "The available times changed. Check the exact time before continuing.",
             }
+        if action == "cancel" and is_typed_chat(tool_context) and source_binding:
+            # Event IDs alone cannot distinguish copies on other calendars.
+            # Only the server-resolved target and grant can replace a review.
+            selection = (
+                user_id,
+                _conversation_id(tool_context),
+                payload.get("account_id"),
+                payload.get("calendar_id"),
+                payload["event_id"],
+                source_binding,
+            )
+            event_target = hashlib.sha256(json.dumps(selection).encode()).hexdigest()
+            await _retire_earlier_review(
+                tool_context, action, target=event_target, cancel_scope=proof
+            )
+            if scope_receipt(tool_context) != proof:
+                return scope_refusal(action, tool_context)
+        from hushh_mcp.agents.calendar.request_scope import current_user_messages
+
         proposal = await service.propose(
             user_id=user_id,
             action=action,
             payload=payload,
             offer_undo=True,
+            **(
+                {"owner_cancel_messages": current_user_messages(tool_context)}
+                if action == "cancel"
+                else {}
+            ),
             **({"agent_initiated": True} if action in {"reschedule", "cancel"} else {}),
             **({"expected_binding": source_binding} if source_binding else {}),
             **({"contact_selection": contact_selection} if contact_selection is not None else {}),
@@ -3949,7 +3994,11 @@ async def _propose(
     elif action == "reschedule":
         confirm_label = "Confirm reschedule"
     elif action == "cancel":
-        confirm_label = "Confirm cancellation"
+        confirm_label = (
+            "Cancel meeting in progress"
+            if plan.get("active_cancel_reviewed")
+            else "Confirm cancellation"
+        )
     else:
         confirm_label = verb
     reply_preview = (plan.get("linked_gmail_reply") or {}).get("draft")
@@ -3980,6 +4029,8 @@ async def _propose(
         conflicts=conflicts,
         display_time_zone=display_zone,
     )
+    if plan.get("active_cancel_reviewed"):
+        summary = f"This meeting is in progress. {summary}"
     event_fields = _directive_event_fields(action=action, plan=plan)
     local_display = _local_proposal_display(
         action=action,
@@ -4003,6 +4054,7 @@ async def _propose(
     # An overlap or a moved time is something the owner has not seen yet, so it still asks.
     runs_now = (
         personal
+        and not plan.get("active_cancel_reviewed")
         and not conflicts
         and not move_note
         and proposal.get("undoable") is True
