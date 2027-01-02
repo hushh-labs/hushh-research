@@ -235,7 +235,7 @@ async def _saved_mail(
         or (box.picture.get("coverage") or {}).get("may_be_partial")
         for box in usable
     )
-    incomplete = bool(unread or behind)
+    incomplete = bool(unread or behind or (choices and choices.moreFollowups))
     mine = [item for item in items if item["state"] == "needs the owner"]
     unlisted = max(0, needing - len({item.get("_email", id(item)) for item in mine}))
     offer = _numbered(items, usable)

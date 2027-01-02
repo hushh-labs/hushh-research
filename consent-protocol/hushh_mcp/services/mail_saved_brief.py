@@ -9,7 +9,7 @@ with the turn. They can only hide a row or list a follow-up. They grant no acces
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -37,6 +37,8 @@ from hushh_mcp.services.pod_mail_sync_state import conversation_ref, present
 
 # How much of a quote names a request. The device sends the same length.
 QUOTE_KEY = 80
+# An answer that numbers more emails than this cannot be opened by number at all.
+MAX_NUMBERED = 50
 _FOLLOWUPS = "[Follow-ups](/one/gmail?workspace=followups)"
 _Source = Field(min_length=1, max_length=2100)
 
@@ -85,6 +87,8 @@ class OwnerChoices(BaseModel):
     followed: list[FollowedEmail] = Field(max_length=200)
     tracked: list[TrackedAsk] = Field(max_length=200)
     followups: list[OpenFollowup] = Field(max_length=200)
+    # There are more follow-ups than these. An app from before this field cannot say so.
+    moreFollowups: bool = False  # noqa: N815
 
 
 def owner_choices(raw: Any) -> OwnerChoices | None:
@@ -154,6 +158,18 @@ def _came(card: dict[str, Any], now: datetime) -> date | None:
         except (KeyError, ValueError):
             days.append(_day(proof.get("on")))
     return max(filter(None, days), default=_day(card.get("on")))
+
+
+def _when(proof: dict[str, Any]) -> tuple[datetime, datetime] | None:
+    """The earliest and the latest one email can have come. Without its time, its UTC day is known."""
+    try:
+        at = datetime.fromisoformat(str(proof["at"])).astimezone(timezone.utc)
+    except (KeyError, ValueError):
+        if (day := _day(proof.get("on"))) is None:
+            return None
+        start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+        return start, start + timedelta(days=1)
+    return at, at
 
 
 def _day_label(day: date, today: date) -> str:
@@ -234,6 +250,8 @@ def _rows(
         if row.get("conversation")
     }
     came: dict[tuple[str, str], date] = {}
+    # The latest each email can have come.
+    sent: dict[tuple[str, str], datetime] = {}
     # What One judged of each email, by the request in it that matters most.
     graded: dict[tuple[str, str], dict[str, Any]] = {}
     asked: list[tuple[SavedMailbox, list[dict[str, Any]], dict[str, Any]]] = []
@@ -249,6 +267,10 @@ def _rows(
                 for proof in ({"source_id": _source(card)}, *(card.get("evidence") or ())):
                     mail = (box.connection, str(proof.get("source_id")))
                     came[mail] = max(day, came.get(mail, day))
+            for proof in card.get("evidence") or ():
+                if span := _when(proof):
+                    mail = (box.connection, str(proof.get("source_id")))
+                    sent[mail] = min(span[1], sent.get(mail, span[1]))
 
     asked.sort(key=lambda found: attention_key(found[2], today))
     for box, group, whole in asked:
@@ -397,21 +419,26 @@ def _rows(
     # That is only known once this check has read the conversation to its newest email. Before that
     # the card may be the older of the two. What the owner tracked by hand, or keeps a file or a
     # draft in, always stays.
-    reread: dict[tuple[str, str], date] = {}
+    # The earliest the newest email of each such conversation can have come.
+    reread: dict[tuple[str, str], datetime] = {}
+    read_in: dict[tuple[str, str], set[str]] = {}
     for box, card, _ in mine:
         talk = (box.connection, str(card.get("conversation") or ""))
         if talk[1] and talk not in unread and not card.get("provisional") and _all_read(box):
-            on = _came(card, now) or date.min
-            reread[talk] = max(on, reread.get(talk, on))
+            never = datetime.min.replace(tzinfo=timezone.utc)
+            spans = map(_when, (*(card.get("evidence") or ()), card))
+            reread[talk] = max(reread.get(talk, never), *(span[0] for span in spans if span), never)
+            read_in.setdefault(talk, set()).update({_source(card), *_proof_sources(card)})
 
     def replaced(item: OpenFollowup) -> bool:
         by_hand = (item.connection, item.quotes[0][0]) in followed
-        read_to = reread.get((item.connection, talks.get(item.thread, "")))
-        return (
-            not by_hand
-            and read_to is not None
-            and came.get((item.connection, item.source), read_to) <= read_to
-        )
+        talk = (item.connection, talks.get(item.thread, ""))
+        if by_hand or talk not in reread:
+            return False
+        # An email One kept nothing else of was read with the rest of its conversation. Of one it
+        # did, the time says which is newer. When two times may be either way round, both stay.
+        its = sent.get((item.connection, item.source))
+        return its is None or item.source in read_in[talk] or its <= reread[talk]
 
     needs = [
         followup(i) for i in owed if i.holds or not (_followup_asks(i) & listed or replaced(i))
@@ -519,8 +546,11 @@ def _notes(
             notes.append(f"{name} is not included. Open Mail to start checking it.")
     if choices is None:
         notes.append("I couldn't check what you already put away, so some of this may be done.")
+    cut = bool(choices and choices.moreFollowups)
+    if cut:
+        notes.append(f"You have more follow-ups than I could check here. They are in {_FOLLOWUPS}.")
     unread = any(box.new for box in read)
-    behind = first or late or unreconciled or unsure or unread
+    behind = cut or first or late or unreconciled or unsure or unread
     return notes, not behind and len(read) == len(boxes)
 
 
@@ -549,9 +579,14 @@ def saved_brief(
         conversations=_conversations(boxes, choices, key=key, owner_user_id=owner_user_id),
     )
     if scope == "can_wait":
-        calm = [row for row in needs if row.calm]
-        sooner, needs = len(_emails([row for row in needs if not row.calm])), calm
-        waiting, news = ([row for row in rows if not row.pressing] for rows in (waiting, news))
+        # An email can wait only when all it holds can.
+        urgent = _emails([row for row in needs if not row.calm])
+        urgent |= _emails([row for row in (*waiting, *news) if row.pressing])
+        sooner = len(_emails(needs).keys() & urgent.keys())
+        needs, waiting, news = (
+            [row for row in rows if (row.box.connection, row.message_id) not in urgent]
+            for rows in (needs, waiting, news)
+        )
     owed = len(_emails(needs))
     if since:
         needs, waiting, news = (
@@ -675,13 +710,24 @@ def _new_lines(
     came = [(row, box) for box in boxes for row in box.new or ()]
     came.sort(key=lambda found: str(found[0].get("received_at") or ""), reverse=True)
     lines = []
+    left = set()
     for row, box in came:
         if row["message_id"] in numbers or row["message_id"] in exclude:
+            continue
+        if len(numbers) >= MAX_NUMBERED:
+            left.add(row["message_id"])
             continue
         number = numbers[row["message_id"]] = len(numbers) + 1
         slots.append(box.slot)
         lines.append(f"{number}. {email_line(row, number, now.tzinfo, here=True)}")
-    if any(box.more_new for box in boxes):
+    unlisted = any(box.more_new for box in boxes)
+    if left:
+        least = "At least " if unlisted else ""
+        lines.append(
+            f"\n{least}{_count(len(left), 'more new email is', 'more new emails are')} in your "
+            "[Inbox](/one/gmail?workspace=inbox)."
+        )
+    elif unlisted:
         lines.append("\nMore new mail is in your [Inbox](/one/gmail?workspace=inbox).")
     return lines
 

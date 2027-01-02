@@ -1076,40 +1076,58 @@ def _followup(message_id: str, thread: str | None, **changes: Any) -> dict[str, 
     }
 
 
-@pytest.mark.parametrize("sent", ["new app", "older app", "another mailbox", "nothing"])
-async def test_a_clean_up_leaves_out_the_owners_own_follow_ups(gmail, client, sent):
+@pytest.mark.parametrize("action", ["trash", "archive"])
+@pytest.mark.parametrize(
+    ("sent", "left", "known"),
+    [
+        ("new app", 1, True),
+        ("another mailbox", 3, True),
+        # The one this app could not send may be about any email here.
+        ("new app with more", 1, False),
+        ("another mailbox with more", 3, False),
+        ("older app", 2, False),
+        ("older app, another mailbox", 3, False),
+        ("nothing", 3, False),
+    ],
+)
+async def test_a_clean_up_leaves_out_the_owners_own_follow_ups(
+    gmail, client, action, sent, left, known
+):
     """Review of PR 12587: a request the owner tracks by hand was put up for Trash."""
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
     from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
-    from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES
-    from hushh_mcp.one_adk.request_secrets import store_request_secret
+    from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES, admit_mail_choices
 
     credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
     gmail.add("tracked", {}, {})
     gmail.add("other")
-    other = "66666666-2222-4333-8444-555555555555"
-    followups = {
-        # Its newer email is in the same conversation, so that one stays too.
-        "new app": [_followup("trackedm1", "tracked")],
-        "older app": [_followup("trackedm1", None)],
-        "another mailbox": [
-            _followup("trackedm1", "tracked", connection=other, source=_source("trackedm1", other))
-        ],
-    }.get(sent)
     context = h.tool_context()
-    if followups is not None:
-        choices = {"hidden": [], "followed": [], "tracked": [], "followups": followups}
-        context.state[STATE_MAIL_CHOICES] = store_request_secret(json.dumps(choices))
-    answer = await propose_gmail_mailbox_change(context, action="trash", limit=10)
-    card = context.state["hussh:pending_directive:gmail_mailbox"]["payload"]
-    left = {"new app": 1, "older app": 2, "another mailbox": 3, "nothing": 3}[sent]
-    assert answer["count"] == len(card["messages"]) == left
-    # When some could not be looked up, the owner is told before they confirm.
-    unchecked = sent in {"older app", "nothing"}
-    assert ("couldn’t check all your follow-ups" in card["summary"]) is unchecked
-    assert answer.get("follow_ups_not_checked", False) is unchecked
-    assert valid_gmail_review(card)
+    if sent != "nothing":
+        # Its newer email is in the same conversation, so that one stays too.
+        item = _followup("trackedm1", None if "older" in sent else "tracked")
+        if "another" in sent:
+            other = "66666666-2222-4333-8444-555555555555"
+            item |= {"connection": other, "source": _source("trackedm1", other)}
+        choices = {"hidden": [], "followed": [], "tracked": [], "followups": [item]}
+        if "more" in sent:
+            choices["moreFollowups"] = True
+        context.state[STATE_MAIL_CHOICES] = admit_mail_choices({"mailChoices": choices})
+    answer = await propose_gmail_mailbox_change(context, action=action, limit=10)
+    proposed = context.state.get("hussh:pending_directive:gmail_mailbox")
     assert gmail.writes() == []
+    if action == "trash" and not known:
+        assert answer["status"] == "followups_unchecked" and proposed is None
+        assert "couldn’t check all your follow-ups" in answer["message"]
+        # Emails the owner names are theirs to choose.
+        named = await propose_gmail_mailbox_change(context, action="trash", query="from:ada")
+        assert named["status"] == "confirmation_required"
+        return
+    card = proposed["payload"]
+    assert answer["count"] == len(card["messages"]) == left
+    # An archived email is still there, so the owner is told before they confirm.
+    assert ("couldn’t check all your follow-ups" in card["summary"]) is not known
+    assert answer.get("follow_ups_not_checked", False) is not known
+    assert valid_gmail_review(card)
 
 
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):

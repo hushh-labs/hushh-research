@@ -398,7 +398,10 @@ async def propose_gmail_mailbox_change(
                 resolve_request_secret(tool_context.state.get(STATE_MAIL_CHOICES))
             )
             propose_kwargs.update(
-                query=_SPARED, spare=True, followups=choices.followups if choices else None
+                query=_SPARED,
+                spare=True,
+                followups=choices.followups if choices else None,
+                more_followups=bool(choices and choices.moreFollowups),
             )
         proposal = await get_gmail_mailbox_actions().propose(**propose_kwargs)
     except GmailApiError as exc:
@@ -413,6 +416,14 @@ async def propose_gmail_mailbox_change(
     except Exception:  # noqa: BLE001 - the model is told something failed, not why internally
         logger.exception("one_adk_gmail_mailbox_propose_failed reason=unexpected")
         return {"status": "failed", "message": _UNAVAILABLE}
+    if proposal["status"] == "followups_unchecked":
+        return {
+            "status": "followups_unchecked",
+            "message": (
+                "I couldn’t check all your follow-ups, so I didn’t pick any emails for Trash."
+                " Name a sender or a topic, or ask me to archive instead."
+            ),
+        }
     preview = proposal["preview"]
     if proposal["status"] == "no_match":
         return {

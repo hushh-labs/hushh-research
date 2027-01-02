@@ -683,3 +683,147 @@ def test_one_email_is_one_thing_that_can_wait():
     low = {**card("m1", "Pick a logo"), "priority": {"level": "low"}}
     text = brief([box([low], [told])], choices, scope="can_wait").text
     assert text.startswith("1 thing can wait.") and text.count("Waiting on them.") == 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "followed_up", "kept"),
+    [
+        ({"at": "2026-12-23T08:00:00+00:00"}, {"at": "2026-12-23T18:00:00+00:00"}, True),
+        ({"at": "2026-12-23T18:00:00+00:00"}, {"at": "2026-12-23T08:00:00+00:00"}, False),
+        # The same moment told from two places.
+        ({"at": "2026-12-23T08:00:00+00:00"}, {"at": "2026-12-23T13:30:00+05:30"}, False),
+        # Only the day is known, so either may be the newer one.
+        ({}, {}, True),
+        ({"at": "2026-12-23T18:00:00+00:00"}, {}, True),
+        ({}, {"at": "2026-12-23T08:00:00+00:00"}, True),
+        ({"at": "2026-12-24T00:30:00+00:00", "on": "2026-12-24"}, {}, False),
+        ({"on": "2026-12-22"}, {}, True),
+        ({"on": "2026-12-24"}, {}, False),
+    ],
+)
+def test_the_time_says_which_of_two_requests_of_one_day_is_newer(asked, followed_up, kept):
+    """Review of PR 12587: a card of 8 AM hid the follow-up of 6 PM."""
+    held = {
+        **card("m2", "Check contract v1", quote="check v1"),
+        "conversation": conversation_ref("t1"),
+    }
+    held["evidence"][0].update(asked)
+    told = {"id": "u9", "title": "Signed", "line": "Signed.", "on": "2026-12-23"}
+    told["evidence"] = [{"source_id": sid("m9"), "on": "2026-12-23", **followed_up}]
+    late = {**followup("m9", "Send the signed copy"), "thread": sid("t1")}
+    text = brief([box([held], [told])], {**NONE, "followups": [late]}).text
+    assert ("Send the signed copy" in text) is kept and "Check contract v1" in text
+
+
+def test_a_follow_up_found_in_the_email_of_the_card_is_not_listed_twice():
+    held = {
+        **card("m2", "Check contract v1", quote="check v1"),
+        "conversation": conversation_ref("t1"),
+    }
+    same = {**followup("m2", "Look at the contract"), "thread": sid("t1")}
+    text = brief([box([held])], {**NONE, "followups": [same]}).text
+    assert text.startswith("1 thing needs you.") and "Look at the contract" not in text
+
+
+@pytest.mark.parametrize("scope", ["brief", "needs_you", "followups"])
+def test_a_cut_list_of_follow_ups_is_not_taken_for_all_of_them(scope):
+    sent = {**NONE, "followups": [followup("m1", "Sign it")]}
+    assert brief([box([])], sent, scope=scope).complete
+    answer = brief([box([])], {**sent, "moreFollowups": True}, scope=scope)
+    assert "You have more follow-ups than I could check here." in answer.text
+    assert not answer.complete
+
+
+def test_the_agent_still_reads_the_choices_it_passed_on():
+    from hushh_mcp.one_adk.email_specialist_context import admit_mail_choices
+    from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+    from hushh_mcp.services.mail_saved_brief import owner_choices
+
+    for more in ({}, {"moreFollowups": True}):
+        sent = {**NONE, "followups": [followup("m1", "Sign it")], **more}
+        kept = owner_choices(resolve_request_secret(admit_mail_choices({"mailChoices": sent})))
+        assert kept is not None and kept.moreFollowups is bool(more)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("more", [False, True])
+async def test_the_days_brief_says_when_follow_ups_were_left_out(monkeypatch, more):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import day_brief
+    from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES, admit_mail_choices
+    from hushh_mcp.one_adk.request_secrets import store_request_secret
+    from hushh_mcp.services import pod_gmail_local, pod_owner_cloud
+    from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
+
+    monkeypatch.setattr(
+        pod_gmail_local.PodLocalEmailReadPort,
+        "saved_mailboxes",
+        AsyncMock(return_value=([box([])], KEY)),
+    )
+    monkeypatch.setattr(pod_owner_cloud, "personal_sandbox_workspace_runtime", lambda: True)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.workspace_mcp_tools._owner", AsyncMock(return_value=OWNER)
+    )
+    sent = admit_mail_choices({"mailChoices": {**NONE, "moreFollowups": more}})
+    state = {
+        "hussh:timezone": "UTC",
+        "hussh:consent_token": store_request_secret(LOCAL_TOKEN_PREFIX + "tok"),
+        STATE_MAIL_CHOICES: sent,
+    }
+    found = await day_brief._saved_mail(SimpleNamespace(state=state), OWNER, NOW)
+    assert found is not None
+    assert found[0]["status"] == ("partly_checked" if more else "checked")
+    assert ("needing_the_owner" in found[0]) is not more
+
+
+@pytest.mark.parametrize("urgent_is", ["a request", "waiting", "an update"])
+def test_an_email_that_holds_something_urgent_cannot_wait(urgent_is):
+    """Review of PR 12587: one email was both urgent and fine to leave."""
+    low = {**card("m1", "Pick a logo", quote="pick one"), "priority": {"level": "low"}}
+    pay = {"id": "card-pay", "title": "Pay the invoice", "priority": {"level": "urgent"}}
+    attention, updates, choices = [low], [], NONE
+    if urgent_is == "a request":
+        attention.append({**card("m1", "", quote="pay it"), **pay})
+    elif urgent_is == "waiting":
+        attention.append({**card("m1", "", quote="pay it", kind="follow_up"), **pay})
+    else:
+        updates.append({**card("m1", ""), **pay, "line": "Due now."})
+    calm = {**card("m2", "Book the hall"), "priority": {"level": "low"}}
+    answer = brief([box([*attention, calm], updates)], choices, scope="can_wait")
+    assert answer.text.startswith("1 thing can wait."), answer.text
+    assert answer.message_ids == ["m2"]
+    assert "Pick a logo" not in answer.text and "Pay the invoice" not in answer.text
+    assert "1 other thing still needs you" in answer.text
+
+
+@pytest.mark.parametrize("more_new", [False, True])
+@pytest.mark.parametrize(("arrived", "left"), [(50, 0), (51, 1), (55, 5)])
+def test_an_answer_numbers_at_most_fifty_emails(arrived, left, more_new):
+    """Review of PR 12587: with 55, none of them could be opened by number."""
+    boxes = [
+        box(
+            connection=f"login-{b}",
+            mailbox=f"box-{b}",
+            current=False,
+            new=[
+                new(f"n{b}-{n}", f"Subject {b}-{n}", f"1{n}:{b:02}:00")
+                for n in range(5)
+                if b * 5 + n < arrived
+            ],
+            more_new=more_new and b == 0,
+        )
+        for b in range(11)
+    ]
+    answer = brief(boxes)
+    assert len(answer.message_ids) == len(answer.slots) == 50
+    assert "50. **" in answer.text and "51. **" not in answer.text
+    at_least = "At least " if more_new else ""
+    said = {
+        0: "More new mail is in your [Inbox]" if more_new else "",
+        1: f"\n{at_least}1 more new email is in your [Inbox]",
+        5: f"\n{at_least}5 more new emails are in your [Inbox]",
+    }[left]
+    assert said in answer.text
+    assert answer.text.count("in your [Inbox]") == (1 if left or more_new else 0)

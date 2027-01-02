@@ -248,9 +248,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         expect_account: str | None = None,
         spare: bool = False,
         followups: Sequence[Any] | None = None,
+        more_followups: bool = False,
     ) -> dict[str, Any]:
         """``spare`` leaves out emails in conversations that still need something: what Mail lists
-        as open, and the owner's own ``followups``, which only their device can name."""
+        as open, and the owner's own ``followups``, which only their device can name. When not all
+        of those are known, no email is picked for Trash."""
         if user_id != self._owner:
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
         if action not in MAILBOX_ACTIONS or (action in LABEL_ACTIONS) != bool(label.strip()):
@@ -294,9 +296,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
             if spare:
                 from hushh_mcp.services.pod_mail_saved_findings import open_mail
 
-                still = await open_mail(user_id, held, followups)
-                targets = targets.without(still.threads, limit, still.messages)
+                still = await open_mail(user_id, held, followups, more_followups=more_followups)
                 unchecked = not still.followups_known
+                if unchecked and action == "trash":
+                    return {"status": "followups_unchecked"}
+                targets = targets.without(still.threads, limit, still.messages)
         if not targets.message_ids:
             return {"status": "no_match", "preview": targets.preview}
         await credentials.read_login(self._credential, bound)
