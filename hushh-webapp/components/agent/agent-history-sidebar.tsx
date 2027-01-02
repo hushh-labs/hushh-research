@@ -922,6 +922,7 @@ export function AgentHistorySidebar({
   const searchControls = railMode ? null : (
     <div
       data-agent-history-search-controls
+      data-stacked={isMobileMode || undefined}
       className={cn(
         "flex shrink-0 items-center gap-2 pt-3",
         !searchFirst && "border-t border-[color:var(--one-chat-divider)]",
@@ -935,6 +936,7 @@ export function AgentHistorySidebar({
         className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
         onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
         <Pencil className="size-[19px]" aria-hidden="true" />
+        {isMobileMode ? <span>New chat</span> : null}
       </Button>
     </div>
   );

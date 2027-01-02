@@ -1,4 +1,5 @@
 "use client";
+import "./chat-paper.css";
 import { googleAccessNeedsRecheck, googleAccessRecheckMessage } from "@/lib/connections/google-access-receipt";
 import { OwnerPodEnrollmentError, userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { MemoryShareReview } from "@/components/agent/memory-share-review";
@@ -299,11 +300,11 @@ import { FEED_ATTENTION_LABEL } from "@/lib/agent/feed-attention";
 import { useFeedAttentionTurn } from "@/lib/agent/use-feed-attention-turn";
 import {
   ArrowBendUpLeft,
+  ArrowUp,
   ChevronDown,
   ChevronLeft,
   KeyRound,
   LogIn,
-  Send,
   StopSquare,
   User,
   X,
@@ -509,6 +510,7 @@ import {
   AgentDockPortal,
   useAgentDockFrame,
   useAgentDockHost,
+  useAgentDockState,
 } from "@/components/agent/agent-dock";
 import { useNativeDockFrame, useNativeDockPort } from "@/components/agent/native-dock-port";
 import { NativeHistoryClose, NativeHistoryOpener, type NativeChatChromeHandle } from "@/components/app-ui/native-chat-chrome";
@@ -2053,6 +2055,7 @@ export function AgentChatWorkspace({
   const isCanonicalChatActive = pathname === ROUTES.HOME;
   const isCanonicalChatRoute = retainedCanonicalRoot || isCanonicalChatActive;
   const agentDockHost = useAgentDockHost();
+  const voiceSeat = useAgentDockState()?.chatVoiceHost;
   const agentDockFrame = useAgentDockFrame();
   const nativeDockPorts = useNativeDockFrame();
   const agentDockOccluder = useMemo(() => ({
@@ -4936,7 +4939,9 @@ export function AgentChatWorkspace({
     };
   }, [applicationOwnerId, vaultKey, getVaultOwnerToken]);
 
-  const composerPlaceholder = "Ask One anything...";
+  const paperChat = isCanonicalChatRoute && !isPuppySurface;
+  const showPaperMark = paperChat && !nativeCompact && oneDisplayName === "One";
+  const composerPlaceholder = paperChat && voiceSeat ? `Message ${oneDisplayName}` : "Ask One anything...";
   const editorVisible = !showVoiceBar && !isPuppySurface;
   useComposerFieldSize(composerTextareaRef, agentDockHost, editorVisible, input, composerPlaceholder);
   useComposerExpansion(composerTextareaRef, agentDockHost, editorVisible, input, composerExpanded, setComposerExpanded,
@@ -19317,9 +19322,9 @@ export function AgentChatWorkspace({
     : composerHasDraft || activeDriveSearchSelection || replyTarget ? "draft" : "idle";
   // An empty box offers voice first. Stop takes the accent while One works.
   const micLeads = composerState === "idle" && !composerShowsStop && !micUnavailableVisual;
-  // The microphone keeps the seat it has in the bar on every other screen, so
-  // opening Chat or typing never moves it. Only its colour changes.
-  const composerMic = agentVoiceEnabled ? (
+  // Keep one microphone and the same consent flow for both dock layouts.
+  const navVoiceHost = paperChat && !nativeDockPorts?.owned ? voiceSeat : null;
+  const microphoneButton = agentVoiceEnabled ? (
     <div
       className="agent-chat-composer-actions one-editor-mic flex shrink-0 items-center"
       onMouseDown={keepComposerFocus}
@@ -19353,6 +19358,9 @@ export function AgentChatWorkspace({
       </ShellActionSurface>
     </div>
   ) : null;
+  const composerMic = navVoiceHost
+    ? isCanonicalChatActive && !showVoiceBar && microphoneButton && createPortal(microphoneButton, navVoiceHost)
+    : microphoneButton;
   const actionUnavailable = !composerShowsStop && !canSend;
   const composerActionRail = (
     <>
@@ -19408,7 +19416,7 @@ export function AgentChatWorkspace({
           void sendComposer(undefined, event.nativeEvent.isTrusted);
         }}
       >
-        {composerShowsStop ? <StopSquare className="h-3.5 w-3.5" /> : <Send className="h-4 w-4" />}
+        {composerShowsStop ? <StopSquare className="h-3.5 w-3.5" /> : <ArrowUp className="size-5" />}
       </ShellActionSurface>
     </>
   );
@@ -20078,6 +20086,7 @@ export function AgentChatWorkspace({
           : "h-[calc(100dvh-var(--app-top-content-offset,0px)-var(--app-bottom-shell-height,calc(var(--app-bottom-fixed-ui,0px)+var(--app-safe-area-bottom-effective,0px))))]",
         className,
       )}
+      data-chat-paper={paperChat || undefined}
       data-agent-chat-workspace="page"
       data-profile-type-scale="chat"
       data-agent-chat-route={isCanonicalChatRoute ? "root" : "embedded"}
@@ -20149,6 +20158,7 @@ export function AgentChatWorkspace({
         <AgentChatSplitSection surface={agentSurface} nativeCompact={nativeCompact}>
           <div
             data-one-centered-header={!nativeCompact ? "true" : undefined}
+            data-one-brand={showPaperMark ? "default" : undefined}
             data-agent-header-layout={nativeCompact ? "compact" : "portrait"}
             className={cn(
               "agent-chat-header relative z-[540] flex shrink-0 touch-pan-y items-center justify-between gap-3 bg-transparent px-[var(--agent-chat-header-inline-gutter)] pt-[var(--agent-chat-header-safe-top)]",
@@ -20189,7 +20199,11 @@ export function AgentChatWorkspace({
                   onClick={() => setIsOneProfileOpen(true)}
                   className="!size-[var(--one-header-artwork-size,44px)] !rounded-none !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
                 >
-                  <OnePresenceAvatar state={displayedPresence} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
+                  {showPaperMark && (displayedPresence === "connected" || displayedPresence === "connecting") ? (
+                    <span aria-hidden="true" data-one-presence-state={displayedPresence} className="one-chat-resting-mark" />
+                  ) : (
+                    <OnePresenceAvatar state={displayedPresence} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
+                  )}
                 </ShellActionSurface>
               </div>
               {/* The name in the header is the reader's only guarantee about
@@ -20217,7 +20231,11 @@ export function AgentChatWorkspace({
                 }}
                 className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
-              <div data-profile-role="label" data-agent-chat-name="" className="truncate text-base font-semibold leading-5 text-foreground">
+                <div
+                  data-profile-role={!paperChat || nativeCompact ? "label" : undefined}
+                  data-agent-chat-name=""
+                  className="truncate text-base font-semibold leading-5 text-foreground"
+                >
                   {isPuppySurface ? "Puppy One" : oneDisplayName}
                 </div>
                 {isPuppySurface ? (
@@ -22792,6 +22810,7 @@ export function AgentChatWorkspace({
                         handleSelectLocalFiles(dropped, "device");
                       }
                     }}
+                    data-one-composer={navVoiceHost ? true : undefined}
                     data-one-editor={composerState}
                     className={cn(
                       "agent-chat-composer-surface relative flex min-w-0 overflow-hidden",
@@ -22821,7 +22840,9 @@ export function AgentChatWorkspace({
                           if (
                             event.key !== "Enter" ||
                             event.shiftKey ||
-                            event.nativeEvent.isComposing
+                            event.nativeEvent.isComposing ||
+                            (paperChat && !event.metaKey && !event.ctrlKey &&
+                              window.matchMedia?.("(pointer: coarse)")?.matches)
                           ) {
                             return;
                           }
