@@ -96,6 +96,7 @@ REMEDIATED_ASYMMETRIC_MERGES: frozenset[str] = frozenset(
     {
         "e5632061bf0082605c89c8a000a0c262d836fa5d",
         "02068e8520bb55696aab3965463e99ed5e65eb9c",  # 26.12.4 dev superset of cherry-picked main slice, converged at e45f2316ab
+        "e166c0a5bc17877db9d6dca9867699efd310aa18",  # 27.1.1 dev version kept; overlap summary count line removed on purpose in f19f7a45dc; agent-bubble.tsx only moved a type; muse-reply-blocks.test.tsx only renamed a test; zero dropped upstream fixes
     }
 )
 
