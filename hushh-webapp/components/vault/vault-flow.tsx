@@ -1418,7 +1418,6 @@ function OwnerVaultFlow({
     }
 
     setCopied(true);
-    toast.success("Recovery key copied to clipboard");
     setTimeout(() => setCopied(false), 2000);
   };
 

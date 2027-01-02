@@ -56,7 +56,6 @@ export function WalletSavedCardDetails({ card, name, pan, numberFailed = false, 
         await navigator.clipboard.writeText(row.copyValue);
       }
       setCopied(row.label);
-      morphyToast.success("Copied.");
     } catch {
       morphyToast.error("Could not copy. Try again.");
     } finally {
