@@ -158,4 +158,20 @@ describe("Market owner opening refresh", () => {
     await act(async () => { finish({ token: "obsolete-fixture-token", expiresAt: Date.now() + 3_600_000 }); });
     expect(mocks.personalized).not.toHaveBeenCalled();
   });
+
+  it("stays in loading state when baseline resolves empty while personalized is still in flight", async () => {
+    CacheService.getInstance().clear();
+    let resolvePersonalized!: (value: typeof payload) => void;
+    mocks.baseline.mockResolvedValue(null);
+    mocks.personalized.mockImplementation(
+      () => new Promise((resolve) => { resolvePersonalized = resolve; }),
+    );
+    const { result } = renderHook(useKaiMarketHome, { wrapper });
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.payload).toBeNull();
+    expect(result.current.loading).toBe(true);
+    await act(async () => { resolvePersonalized(payload); });
+    expect(result.current.payload).toEqual(payload);
+    expect(result.current.loading).toBe(false);
+  });
 });
