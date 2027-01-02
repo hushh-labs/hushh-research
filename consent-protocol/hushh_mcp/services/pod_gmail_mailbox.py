@@ -228,6 +228,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
         bound = (await credentials.read_login(self._credential)).credential_id
         await self.assert_modify_ready(user_id=user_id)
+        if action == "archive" and not (message_ids or query.strip()):
+            raise _error("GMAIL_MAILBOX_INVALID", "Choose the messages to archive first.", 422)
         target_mailbox = "inbox" if action == "archive" else mailbox
         label_name = label.strip() if action in LABEL_ACTIONS else None
         if message_ids:
@@ -278,6 +280,28 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "action": action,
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
             "preview": targets.preview,
+        }
+
+    async def _restore_proposal(
+        self, user_id: str, proposal: dict[str, Any], message_ids: list[str]
+    ) -> dict[str, Any]:
+        # Restore only the exact messages from this successful operation, in
+        # the same owner's original login. The normal claim is single use.
+        issued = await self._proposals().issue(
+            kind=KIND,
+            owner_id=user_id,
+            ttl_s=120,
+            payload={
+                "action": "add_label",
+                "message_ids": message_ids,
+                "label_id": "INBOX",
+                "google_sub": proposal["google_sub"],
+                "credential_id": proposal["credential_id"],
+            },
+        )
+        return {
+            "proposal_id": issued["proposal_id"],
+            "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
         }
 
     async def propose_email(
@@ -1322,6 +1346,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
             return result
         message_ids = [str(item) for item in proposal.get("message_ids") or []]
+        inverse = None
         try:
             box = proposal.get("mailbox")
             context = None
@@ -1382,6 +1407,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
             elif box and proposal["action"] == "delete_draft" and require_access:
                 result = await self._delete_draft(token, proposal, require_access)
             else:
+                inverse = await self._reserve_archive_undo(user_id, proposal, message_ids)
+                if inverse:
+                    await credentials.read_login(self._credential, bound.credential_id)
                 outcome = await self._apply(
                     token, str(proposal["action"]), message_ids, proposal.get("label_id")
                 )
@@ -1408,7 +1436,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             await self._proposals().settle(
                 proposal_id=proposal_id, status="executed", **receipt(result)
             )
-        return result
+        return self._with_archive_undo(result, message_ids, inverse)
 
     async def linked_calendar_token(self, *, credential_id: str, account: str) -> str:
         await credentials.read_login(self._credential, credential_id)

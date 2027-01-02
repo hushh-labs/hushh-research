@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CalendarUndoButton } from "@/components/agent/calendar-undo-button";
+import { ArchiveUndoButton, CalendarUndoButton } from "@/components/agent/calendar-undo-button";
 import { readCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 
@@ -10,6 +10,19 @@ const undo = (change: Partial<CalendarUndo> = {}): CalendarUndo => ({
 });
 
 afterEach(() => { vi.useRealTimers(); });
+
+describe("ArchiveUndoButton", () => {
+  it("consumes a single reviewed reversal and never invites retry after an uncertain result", async () => {
+    const run = vi.fn().mockRejectedValue(new Error("confirmation lost"));
+    render(<ArchiveUndoButton undo={{ ...undo(), count: 2 }} onUndo={run} />);
+    const button = screen.getByRole("button", { name: "Undo: Archive 2 emails" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check Gmail");
+    expect(run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
 
 describe("CalendarUndoButton", () => {
   it("undoes once, however fast it is tapped", async () => {

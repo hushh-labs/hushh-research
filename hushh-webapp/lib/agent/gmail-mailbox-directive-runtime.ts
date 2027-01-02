@@ -34,7 +34,18 @@ export const GMAIL_MAILBOX_ACTION_COPY: Record<
 
 export function gmailMailboxAction(payload: Record<string, unknown>): GmailMailboxAction | null {
   const action = String(payload.action ?? "");
-  return action in GMAIL_MAILBOX_ACTION_COPY ? (action as GmailMailboxAction) : null;
+  return Object.hasOwn(GMAIL_MAILBOX_ACTION_COPY, action) ? (action as GmailMailboxAction) : null;
+}
+
+export function isMailboxReview(payload: Record<string, unknown>): boolean {
+  return payload.type === "gmail.execute_mailbox_proposal" &&
+    typeof payload.proposalId === "string" && /^gmod_[A-Za-z0-9_-]{8,128}$/.test(payload.proposalId) &&
+    !!gmailMailboxAction(payload) &&
+    typeof payload.expiresAt === "string" && Date.parse(payload.expiresAt) > Date.now() &&
+    Array.isArray(payload.messages) && payload.messages.length > 0 && payload.messages.length <= 25 &&
+    payload.messages.every(row => row && typeof row === "object" &&
+      (row.sender == null || typeof row.sender === "string") &&
+      (row.subject == null || typeof row.subject === "string"));
 }
 
 /** One review line per exact message the change touches. */
@@ -56,11 +67,15 @@ export async function runGmailMailboxDirective(
   const payload = directive.payload as Record<string, unknown>;
   const proposalId = String(payload.proposalId ?? "");
   const action = gmailMailboxAction(payload);
-  if (payload.type !== "gmail.execute_mailbox_proposal" || !proposalId || !action) {
+  if (directive.kind !== "action" || !isMailboxReview(payload) || !action) {
     throw new Error("Mailbox confirmation is invalid.");
   }
   const result = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId });
+  if (result.action !== action || !Array.isArray(payload.messages) || result.count !== payload.messages.length) {
+    throw new Error("Check Gmail before trying again. The result didn’t match the review.");
+  }
   return {
+    ...(action === "archive" && result.undo ? { mailboxUndo: result.undo } : {}),
     delegate_agent_id: "agent_email",
     kind: "action",
     id: proposalId,

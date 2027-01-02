@@ -295,6 +295,7 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    mailbox = payload.get("type") == "gmail.execute_mailbox_proposal"
     raw_type = payload.get("type")
     calendar_state_type = (
         raw_type
@@ -302,7 +303,17 @@ def _validate_client_directive(
         else None
     )
     action_key: str | None = None
-    if mail_review:
+    if mailbox:
+        from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
+
+        if (
+            state_key != f"{STATE_PENDING_DIRECTIVE}:gmail_mailbox"
+            or kind != "action"
+            or raw.get("delegateAgentId") != "agent_email"
+            or not valid_gmail_review(payload)
+        ):
+            return None
+    elif mail_review:
         if (
             state_key != STATE_GMAIL_TODO_REVIEW
             or raw.get("delegateAgentId") != "agent_email"
@@ -358,7 +369,7 @@ def _validate_client_directive(
     except ValueError:
         return None
     if not isinstance(sanitized, dict) or (
-        not mail_review and _extract_directive_action_key(sanitized) is None
+        not (mail_review or mailbox) and _extract_directive_action_key(sanitized) is None
     ):
         return None
     return kind, sanitized

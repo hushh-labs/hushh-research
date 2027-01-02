@@ -299,6 +299,26 @@ async def propose_gmail_mailbox_change(
     else:
         resolved_action, resolved_label = raw_action, raw_label
 
+    if resolved_action == "remove_label" and resolved_label.upper() == "INBOX":
+        resolved_action, resolved_label = "archive", ""
+    if resolved_action == "archive":
+        from hushh_mcp.one_adk.turn_dispatch import archive_matches, current_plan
+
+        plan = current_plan(tool_context)
+        offer = current_mail_read_offer(
+            tool_context.state.get(_STATE_MAIL_READ_OFFER),
+            owner_id=user_id,
+            conversation_id=str(tool_context.state.get(_STATE_CONVERSATION_ID) or "").strip()
+            or "chat",
+        )
+        if (not ordinals and not query.strip()) or (
+            plan and (not plan.get("scoped") or not archive_matches(plan, offer, ordinals, query))
+        ):
+            return {
+                "status": "input_required",
+                "reason_code": "archive_scope_required",
+                "message": "Which emails should I archive? Choose messages or specify a sender, subject or date range.",
+            }
     if resolved_action not in MAILBOX_ACTIONS:
         return {"status": "invalid_action", "message": "Choose one mailbox change."}
     if (resolved_action in LABEL_ACTIONS) != bool(resolved_label):

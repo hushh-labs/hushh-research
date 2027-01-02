@@ -1334,9 +1334,10 @@ async def test_mailbox_change_runs_only_after_review_with_exact_labels(
 ):
     # Opaque random proposals can legitimately contain a short provider-ID
     # substring. Reproduce that collision without making privacy depend on luck.
+    ids = iter(("synthetic_m-1_m-2_confirmation", "synthetic_inverse"))
     monkeypatch.setattr(
         "hushh_mcp.services.gmail_mailbox_actions.secrets.token_urlsafe",
-        lambda _: "synthetic_m-1_m-2_confirmation",
+        lambda _: next(ids),
     )
     writes = []
     labels = [
@@ -1372,6 +1373,12 @@ async def test_mailbox_change_runs_only_after_review_with_exact_labels(
         assert_private_targets_absent(leaked)
 
     result = await service.execute(user_id="owner", proposal_id=proposal["proposal_id"])
+    if action == "archive":
+        undo = result.pop("undo")
+        assert undo["proposal_id"] != proposal["proposal_id"]
+        reverse = db.rows[undo["proposal_id"]]
+        assert reverse["action"] == "add_label" and reverse["label_id"] == "INBOX"
+        assert json.loads(reverse["message_ids"]) == ["m-1", "m-2"]
     assert result == {"status": "executed", "action": action, "count": 2}
     assert db.executed_receipts == [proposal["proposal_id"]]
     assert len(writes) == 1
@@ -1458,7 +1465,7 @@ async def test_batch_modify_503_is_unknown_and_cannot_be_replayed():
     proposal = await service.propose(
         user_id="owner",
         action="archive",
-        query="",
+        query="from:alice",
         mailbox="inbox",
         limit=2,
         label="",
@@ -1562,6 +1569,31 @@ async def test_mailbox_receipt_outage_preserves_provider_success_and_prevents_re
     assert len(writes) == 1
 
 
+async def test_archive_fails_before_provider_write_if_undo_cannot_be_reserved(monkeypatch):
+    from hushh_mcp.services.gmail_mailbox_actions import GmailApiError
+
+    writes = []
+    service = _mailbox(_ModifyGmail(), _ProposalDb(), _mailbox_provider(writes))
+    review = await service.propose(
+        user_id="owner",
+        action="archive",
+        query="from:alice",
+        mailbox="inbox",
+        limit=2,
+        label="",
+        require_access=_allowed,
+    )
+
+    async def unavailable(*args, **kwargs):
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(service, "_restore_proposal", unavailable)
+    with pytest.raises(GmailApiError) as error:
+        await service.execute(user_id="owner", proposal_id=review["proposal_id"])
+    assert error.value.code == "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE"
+    assert not writes
+
+
 async def test_mailbox_change_without_modify_grant_asks_for_it_before_any_read(monkeypatch):
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
     from hushh_mcp.services import gmail_mailbox_actions
@@ -1661,7 +1693,7 @@ async def test_mailbox_execution_rechecks_account_after_token_refresh(monkeypatc
     proposal = await service.propose(
         user_id="owner",
         action="archive",
-        query="",
+        query="from:alice",
         mailbox="inbox",
         limit=2,
         label="",
@@ -1705,7 +1737,7 @@ async def test_mailbox_never_retries_an_ambiguous_or_completed_write(failure):
     proposal = await service.propose(
         user_id="owner",
         action="trash" if failure == "partial_trash" else "archive",
-        query="",
+        query="from:alice",
         mailbox="inbox",
         limit=2,
         label="",
