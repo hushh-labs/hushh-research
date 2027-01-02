@@ -7,6 +7,7 @@
  */
 export type CalendarCard = {
   delegateAgentId: string;
+  sourceAssistantMessageId?: string;
   directive: { payload: Record<string, unknown> };
 };
 
@@ -20,8 +21,18 @@ const idOf = (card: CalendarCard) => String(card.directive.payload.proposalId ??
 export const isCalendarReview = (card: CalendarCard | null | undefined): boolean =>
   card?.delegateAgentId === "agent_calendar" && card.directive.payload.type === "calendar.execute_proposal";
 
+function isInvitation(card: CalendarCard): boolean {
+  return card.delegateAgentId === "agent_calendar" && card.directive.payload.type === "calendar.invitations";
+}
+
+/** An invitation arriving second must not replace another review from this same turn. */
+export function queueCalendarInvitation<T extends CalendarCard>(current: Queued<T> | null, invitation: T): Queued<T> | null {
+  if (!current || current.sourceAssistantMessageId !== invitation.sourceAssistantMessageId) return invitation;
+  return show([...chain(current).filter(isCalendarReview), invitation]);
+}
+
 function chain<T extends CalendarCard>(card: Queued<T> | null): T[] {
-  if (!card || !isCalendarReview(card)) return [];
+  if (!card || !(isCalendarReview(card) || isInvitation(card))) return [];
   const { queue, ...first } = card;
   return [first as unknown as T, ...(queue?.rest ?? [])];
 }
@@ -56,7 +67,9 @@ export function queueCalendarCards<T extends CalendarCard>(
   stillOpen: readonly string[],
 ): Queued<T> | null {
   const fresh = new Set(cards.map(idOf));
-  const earlier = chain(current).filter((card) => stillOpen.includes(idOf(card)) && !fresh.has(idOf(card)));
+  const earlier = chain(current).filter((card) => isInvitation(card)
+    ? (!cards.length || card.sourceAssistantMessageId === cards[0]?.sourceAssistantMessageId)
+    : stillOpen.includes(idOf(card)) && !fresh.has(idOf(card)));
   return show([...cards, ...earlier]);
 }
 
