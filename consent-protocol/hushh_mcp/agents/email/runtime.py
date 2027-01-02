@@ -570,7 +570,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                             "date_text": _S,
                             "role": {
                                 "type": "STRING",
-                                "enum": ["promised", "needed_by", "due"],
+                                "enum": ["promised", "needed_by", "due", "event"],
                             },
                         },
                         "required": ["date", "date_text", "role"],

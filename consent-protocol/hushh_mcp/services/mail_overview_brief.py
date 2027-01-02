@@ -909,7 +909,7 @@ def _authored_text(body: str) -> str:
 def _quoted_clocks(quote: str, zone: str) -> list[str]:
     # Verify the zone before splitting ranges. UTC-5 must never attest to UTC.
     tokens = quote.translate(str.maketrans(dict.fromkeys("(),;", " "))).split()
-    positions = [i for i, token in enumerate(tokens) if token.rstrip(".") == zone]
+    positions = [i for i, token in enumerate(tokens) if token.rstrip(".!?。！？") == zone]
     if len(positions) != 1:
         return []
     after = tokens[positions[0] + 1 :]
@@ -920,8 +920,8 @@ def _quoted_clocks(quote: str, zone: str) -> list[str]:
     for i, word in enumerate(words):
         if ":" not in word or not word[0].isdigit():
             continue
-        clock = word.rstrip(".")
-        following = words[i + 1].rstrip(".") if i + 1 < len(words) else ""
+        clock = word.rstrip(".!?。！？")
+        following = words[i + 1].rstrip(".!?。！？") if i + 1 < len(words) else ""
         for literal, pattern in (
             (clock + following, "%I:%M%p"),
             (clock, "%I:%M%p"),
@@ -1086,6 +1086,7 @@ def _verify_obligation(
         context = None
 
     due_out = None
+    meeting_day = None
     due = raw.get("due")
     if isinstance(due, dict):
         text = " ".join(str(due.get("date_text") or "").split())
@@ -1095,14 +1096,25 @@ def _verify_obligation(
         except ValueError:
             claimed = None
         role = due.get("role")
+        event_date = (
+            role == "event"
+            and raw.get("request_type") == "meeting_request"
+            and not raw.get("reschedule_missed")
+            and norm(text) in norm(first_quote)
+        )
         if (
             text
             and norm(text) in evidence_text
             and stated is not None
             and stated == claimed
-            and role in _DUE_LABEL
+            and (role in _DUE_LABEL or event_date)
             and abs((stated - primary.at.date()).days) <= 400
         ):
+            if event_date:
+                # Preserve the public due-role contract. Only the obligation
+                # knows whether the date names a meeting or a reply deadline.
+                meeting_day = stated.isoformat()
+                role = "due"
             due_out = {
                 "date": stated.isoformat(),
                 "role": role,
@@ -1221,6 +1233,8 @@ def _verify_obligation(
         "reason": reason,
         "summary": summary,
         "auto_track": eligible,
+        "meeting_day": meeting_day,
+        "proposed_interval": bool(raw.get("meeting_proposal")),
         "meeting_proposal": _verified_meeting_proposal(raw, first_quote, primary.at.date())
         if status == "open" and not delegated
         else None,
@@ -1278,6 +1292,12 @@ def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -
         "summary": item["summary"],
         **({"auto_track": True} if item.get("auto_track") else {}),
         **({"meeting_proposal": item["meeting_proposal"]} if item.get("meeting_proposal") else {}),
+        **({"meeting_day": item["meeting_day"]} if item.get("meeting_day") else {}),
+        **(
+            {"unverified_interval": True}
+            if item.get("proposed_interval") and not item.get("meeting_proposal")
+            else {}
+        ),
         **({"request_type": item["request_type"]} if item.get("request_type") else {}),
         **({"reschedule_missed": True} if item.get("reschedule_missed") else {}),
         "priority": item["priority"],
