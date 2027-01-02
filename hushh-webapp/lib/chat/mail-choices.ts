@@ -18,10 +18,16 @@ const quoteKey = (quote: string) => [...quote].slice(0, QUOTE_KEY).join("");
  */
 export function mailChoices(all: readonly TodoItem[], now: Date) {
   const tasks = all.filter((task) => task.sourceAgent === "gmail").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  // One mailbox's decisions are read once, not again for each of its items.
+  const allowed = new Map<string, ReturnType<typeof attentionAllowed>>();
+  const attention = (meta: Parameters<typeof attentionAllowed>[1]) => {
+    const key = `${meta.account} ${meta.connection}`;
+    return allowed.get(key) ?? allowed.set(key, attentionAllowed(tasks, meta, now)).get(key)!;
+  };
   const hidden = tasks.flatMap(({ mailReminder: meta, status }) => {
     if (!meta?.stamp || meta.manual || meta.subject === "reminder") return [];
     const away = meta.subject === "attention"
-      ? !attentionAllowed(tasks, meta, now)(meta.item, meta.stamp)
+      ? !attention(meta)(meta.item, meta.stamp)
       : meta.state === "dismissed" && status === "deleted";
     return away ? [{ connection: meta.connection, item: meta.item, stamp: meta.stamp }] : [];
   });
