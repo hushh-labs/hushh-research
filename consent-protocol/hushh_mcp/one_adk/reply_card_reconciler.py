@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
+from types import SimpleNamespace
 from typing import Any
 
 from hushh_mcp.one_adk.capability_contract import CardAffordances
@@ -139,6 +140,28 @@ def _state_as_mapping(state: Any) -> Mapping[str, Any]:
     return {}
 
 
+def _mail_draft_limit(payload: Mapping[str, Any]) -> set[str] | None:
+    """A waiting draft has no card. A restricted draft can only offer Save."""
+    draft = payload.get("draft")
+    rows = (payload, draft) if isinstance(draft, Mapping) else (payload,)
+    if any(row.get("pending_confirmation") or row.get("depends_on") for row in rows):
+        return set()
+    if any(
+        row.get("draft_only_requested") is True
+        or row.get("draft_only") is True
+        or row.get("allow_send") is False
+        or str(row.get("primary_action") or "").strip().lower() == "save_draft"
+        for row in rows
+    ):
+        affordances = payload.get("card_affordances") or payload.get("affordances")
+        if isinstance(affordances, CardAffordances) and not affordances.allow_save_draft:
+            return set()
+        if isinstance(affordances, Mapping) and affordances.get("allow_save_draft") is False:
+            return set()
+        return {"save_draft"}
+    return None
+
+
 def _actions_from_directive_payload(payload: Mapping[str, Any]) -> set[str]:
     actions: set[str] = set()
     action_id = str(payload.get("actionId") or payload.get("type") or "").strip()
@@ -159,12 +182,10 @@ def _actions_from_directive_payload(payload: Mapping[str, Any]) -> set[str]:
         actions.update({"confirm", "create_public_link"})
     elif kind in _GMAIL_DRAFT_DIRECTIVE_KINDS:
         primary = str(payload.get("primary_action") or "").strip().lower()
-        if payload.get("draft_only") is True or payload.get("allow_send") is False:
-            actions.add("save_draft")
-        elif primary == "schedule" or payload.get("scheduled_send_at"):
+        if (limit := _mail_draft_limit(payload)) is not None:
+            return limit
+        if primary == "schedule" or payload.get("scheduled_send_at"):
             actions.update({"schedule", "send", "save_draft"})
-        elif primary == "save_draft":
-            actions.update({"save_draft", "send"})
         else:
             actions.update({"send", "save_draft"})
     elif payload.get("needsConfirmation") is True and action_id:
@@ -202,6 +223,10 @@ def _actions_and_blocking_from_tool_response(
     blocking = False
     status = str(payload.get("status") or "").strip().lower()
 
+    mail_draft = tool_name in _MAIL_DRAFT_TOOLS and status == "draft_opened"
+    if mail_draft and (limit := _mail_draft_limit(payload)) is not None:
+        return limit, bool(limit)
+
     raw_aff = payload.get("card_affordances")
     if isinstance(raw_aff, CardAffordances):
         actions.update(raw_aff.rendered_actions)
@@ -219,17 +244,10 @@ def _actions_and_blocking_from_tool_response(
     if tool_name == "adk_request_confirmation":
         return {"confirm"}, True
 
-    if tool_name in _MAIL_DRAFT_TOOLS and status == "draft_opened":
+    if mail_draft:
         blocking = True
         primary = str(payload.get("primary_action") or "").strip().lower()
-        if (
-            primary == "save_draft"
-            or payload.get("draft_only_requested") is True
-            or payload.get("draft_only") is True
-            or payload.get("allow_send") is False
-        ):
-            actions.add("save_draft")
-        elif primary == "schedule" or payload.get("scheduled_send_at"):
+        if primary == "schedule" or payload.get("scheduled_send_at"):
             actions.update({"schedule", "send", "save_draft"})
         else:
             actions.update({"send", "save_draft"})
@@ -313,7 +331,22 @@ def collect_waiting_state_actions(state: Any) -> frozenset[str]:
 
     pending_draft_ref = state_map.get(_STATE_PENDING_EMAIL_DRAFT)
     if isinstance(pending_draft_ref, str) and pending_draft_ref.strip():
-        actions.update({"send", "save_draft", "schedule"})
+        from hushh_mcp.agents.email.workspace_tools import (
+            _is_screen_draft_restricted,
+            _screen_reply_thread_id,
+        )
+        from hushh_mcp.one_adk.pending_email_draft import screen_draft_digest
+
+        # A carried card is still subject to its own compose or reply restriction.
+        # Another eligible card can independently contribute its actions below.
+        context: Any = SimpleNamespace(state=state_map)
+        actions.add("save_draft")
+        if not _is_screen_draft_restricted(
+            context,
+            screen_reply_thread=_screen_reply_thread_id(context),
+            screen_digest=screen_draft_digest(state_map.get),
+        ):
+            actions.update({"send", "schedule"})
 
     prepared_drafts = state_map.get(_STATE_PREPARED_DRAFT_PROPOSALS)
     if isinstance(prepared_drafts, Mapping) and prepared_drafts:

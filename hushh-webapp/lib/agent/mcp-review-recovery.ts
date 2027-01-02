@@ -5,7 +5,8 @@ import { ApiService } from "@/lib/services/api-service";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
-import { serverNow } from "./server-clock";
+import { activeChatReviews, type ActiveChatReviews } from "./active-chat-reviews";
+import { observeServerDate, serverNow } from "./server-clock";
 
 type ChatInput = Parameters<typeof streamAgentChat>[0];
 type Review = Parameters<NonNullable<AgentChatStreamHandlers["onMcpReview"]>>[0];
@@ -14,17 +15,20 @@ export async function recoverMcpReviews(input: Pick<ChatInput,
   "userId" | "vaultOwnerToken" | "vaultKey" | "loadConnectorConfigurations"
 > & { conversationId: string; transport?: "native-adk-v1";
   isCurrent: () => boolean; handlers: AgentChatStreamHandlers;
+  onActiveReviews?: (reviews: ActiveChatReviews, current: () => boolean) => void;
   /** Optional internal continuation hook so an in-page interrupt shares its original attempt. */
   resumeTurn?: (resumeInput: ChatInput) => Promise<unknown> }): Promise<Review[]> {
-  const { resumeTurn, ...chatInput } = input;
+  const { resumeTurn, onActiveReviews, ...chatInput } = input;
   const owner = snapshotValidatedAuthSessionOwner();
   const epoch = snapshotVaultSessionEpoch();
   const current = () => Boolean(owner?.userId === input.userId &&
     isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && input.isCurrent());
   if (!current()) return [];
-  const response = await ApiService.getAgentChatHistory({ ...chatInput, limit: 1 });
+  const response = await ApiService.getAgentChatHistory({ ...chatInput, limit: 1, ...(onActiveReviews ? { restoreReviews: true } : {}) });
   if (!response.ok) throw new Error("Reconnect to restore the connector review.");
+  if (onActiveReviews && current()) observeServerDate(response.headers?.get("date"));
   const payload = await response.json() as { mcpReviews?: unknown };
+  if (current()) onActiveReviews?.(activeChatReviews(payload, input.conversationId), current);
   if (!current() || !Array.isArray(payload.mcpReviews) || payload.mcpReviews.length > 32) return [];
   const chatKey = Object.values(await oneChatKeyHeaders(input.vaultKey))[0] ?? "";
   if (!current()) return [];

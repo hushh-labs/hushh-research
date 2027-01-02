@@ -235,3 +235,116 @@ def test_unbacked_button_reference_is_stripped_when_card_not_emitted():
     )
     assert _words(response) == "I found Neelesh in a past meeting."
     assert "Review address" not in _words(response)
+
+
+def _private_connection_context():
+    from google.adk.events import Event
+
+    state = {
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        "hussh:user_id": "owner",
+        "hussh:conversation_id": "one",
+    }
+    result = types.Part.from_function_response(
+        name="list_my_connections",
+        response={"status": "ok", "people": [{"name": "Ankit", "status": "address_from_history"}]},
+    )
+    prior = Event(author="one", invocation_id="request", content=types.Content(parts=[result]))
+    return SimpleNamespace(
+        state=state, invocation_id="request", session=SimpleNamespace(events=[prior])
+    )
+
+
+def test_a_private_connection_answer_cannot_stream_an_unsupported_control():
+    """Claims about actions cannot outlive the receipt that allowed them."""
+    ctx = _private_connection_context()
+    for chunk in ("Tap Re", "view address", " to reveal it."):
+        response = _response(types.Part(text=chunk), partial=True)
+        closing_line_after_model(ctx, response)
+        assert not _words(response)
+    response = _response(types.Part(text="Tap Review address to reveal it."))
+    closing_line_after_model(ctx, response)
+    assert "Ankit" in _words(response) and "Review address" not in _words(response)
+    ctx.invocation_id = "other"
+    different = _response(types.Part(text="A new topic."))
+    closing_line_after_model(ctx, different)
+    assert _words(different) == "A new topic."
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_projected_answer_only_suppresses_choices_beside_a_live_review(live):
+    """A live private review owns the choice even on a server-projected answer."""
+    from hushh_mcp.one_adk import address_review, people_reply
+
+    ctx = _private_connection_context()
+    slots = {
+        "choices": [{"id": "a" * 32, "hint": "Private mailbox"}],
+        "expires": int(address_review.now()) + (90 if live else -90),
+    }
+    ctx.state[address_review.DIRECTIVE] = {
+        "kind": "action",
+        "payload": {"actionId": address_review.ACTION, "needsConfirmation": True, "slots": slots},
+    }
+    response = _response(
+        types.Part(text=f"Tap Review address.\n{LINE}"),
+        _call("suggest_follow_ups", suggestions=CHOICES),
+    )
+    closing_line_after_model(ctx, response)
+    assert "Ankit" in _words(response) and "Tap Review address" not in _words(response)
+    assert people_reply.was_projected(response, _words(response))
+    assert _calls(response) == ([] if live else [("suggest_follow_ups", {"suggestions": CHOICES})])
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected"),
+    [
+        (["gmail"], ("manage_connector", {"provider": "gmail"})),
+        ([], ("suggest_follow_ups", {"suggestions": CHOICES})),
+    ],
+)
+def test_projected_answer_keeps_the_verified_closing_prompt(missing, expected):
+    """Only a verified missing account can replace the requested follow-ups."""
+    from google.adk.utils.content_utils import SKIP_THOUGHT_SIGNATURE_VALIDATOR
+
+    from hushh_mcp.one_adk import people_reply
+
+    ctx = _private_connection_context()
+    ctx.state[STATE_MISSING_WORKSPACE_PROVIDERS] = missing
+    response = _response(
+        types.Part(text=f"Tap Review address.\n[[connect: gmail|calendar]]\n{LINE}")
+    )
+    closing_line_after_model(ctx, response)
+    assert "Ankit" in _words(response) and "[[" not in _words(response)
+    assert people_reply.was_projected(response, _words(response))
+    assert _calls(response) == [expected]
+    assert response.content.parts[-1].thought_signature == SKIP_THOUGHT_SIGNATURE_VALIDATOR
+
+
+@pytest.mark.parametrize(
+    ("payload", "allowed"),
+    [
+        ({"draft": {"allow_send": False}, "allow_send": True}, {"save_draft"}),
+        ({"draft_only": True, "draft": {"allow_send": True}}, {"save_draft"}),
+        ({"pending_confirmation": True}, set()),
+        ({"draft": {"depends_on": "pending"}}, set()),
+        ({"allow_send": True}, {"save_draft", "send"}),
+    ],
+)
+def test_draft_guidance_cannot_expand_a_pending_or_restricted_action(payload, allowed):
+    """Keep the same access limit across ADK output and a restored directive."""
+    from google.adk.events import Event
+
+    from hushh_mcp.one_adk import reply_card_reconciler as cards
+
+    part = types.Part.from_function_response(
+        name="open_gmail_email_draft", response={"status": "draft_opened", **payload}
+    )
+    event = Event(author="one", invocation_id="request", content=types.Content(parts=[part]))
+    state = {
+        "hussh:pending_directive:gmail_email_draft": {
+            "payload": {"kind": "gmail_email_draft", **payload}
+        }
+    }
+    assert cards.collect_event_emitted_actions(event) == allowed
+    assert cards.collect_waiting_state_actions(state) == allowed
+    assert cards.has_blocking_review_card_in_event(event, []) is bool(allowed)

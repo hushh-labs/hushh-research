@@ -4290,11 +4290,13 @@ export class ApiService {
     vaultKey: string;
     limit?: number;
     before?: string;
+    restoreReviews?: boolean;
     transport?: "native-adk-v1";
   }): Promise<Response> {
     const query = new URLSearchParams();
     if (data.limit) query.set("limit", String(data.limit));
     if (data.before) query.set("before", data.before);
+    if (data.restoreReviews) query.set("restore_reviews", "true");
     if (data.transport) query.set("transport", data.transport);
     const suffix = query.toString() ? `?${query.toString()}` : "";
     return ApiService.agentChatRequest(

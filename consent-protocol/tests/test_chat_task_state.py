@@ -455,3 +455,174 @@ def test_completion_matching_requires_proposal_or_event_match_never_bare_connect
         {"status": "confirmed", "already_confirmed": True, "proposal_id": "gcal_waiting_1"},
     )
     assert chat_task_state.get_held_task(state.get) is None
+
+
+def _mail_state():
+    from hushh_mcp.services.email_delegated_read import make_mail_read_offer
+
+    state = _state()
+    state["hussh:mail_read_offer"] = make_mail_read_offer(
+        {
+            "account": "default",
+            "mailbox": "inbox",
+            "message_ids": ["ma", "mb"],
+            "thread_ids": ["private_a", "private_b"],
+            "ordinal_accounts": ["default", "work"],
+            "pod_credential_id": "credential_one",
+        },
+        owner_id="owner",
+        conversation_id="conversation-1",
+    )
+    return state
+
+
+@pytest.mark.parametrize("model", ["gemini-4-hydrogen", "gemini-helium"])
+def test_held_mail_targets_survive_reopen_only_for_the_current_owner_and_offer(model):
+    """A Mail follow-up keeps its exact selection without putting IDs in the prompt or card."""
+    from google.adk.sessions import Session
+    from google.genai import types
+
+    from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.services.email_delegated_read import current_mail_read_offer
+
+    state = _mail_state()
+    _record(state, name="ask_email_agent", status="ok")
+    saved = durable_external_read_projection(
+        Session(app_name="one", user_id="owner", id="conversation-1", state=state)
+    )
+    restored = json.loads(json.dumps(saved.state))
+    restored["temp:one_execution_surface"] = "typed_chat"
+    raw = restored["hussh:mail_read_offer"]
+    offer = current_mail_read_offer(raw, owner_id="owner", conversation_id="conversation-1")
+    assert offer is not None
+    assert (offer.message_id_at(2), offer.thread_id_at(2), offer.account_id_at(2)) == (
+        "mb",
+        "private_b",
+        "work",
+    )
+    assert _facts(restored)["active_task"]["mail_count"] == 2
+    blocks = build_one_instruction_blocks(
+        SimpleNamespace(state=restored),
+        base_text_identity="root",
+        base_voice_identity="voice",
+        model_name=model,
+    )
+    assert "mail_brief" in blocks.volatile and "mail_brief" not in blocks.stable
+    restored["temp:hussh:split_dynamic_context"] = True
+    request = SimpleNamespace(
+        contents=[types.Content(role="user", parts=[types.Part(text="Which can wait?")])],
+        model=model,
+    )
+    agent_tree.inject_dynamic_turn_context_before_model(SimpleNamespace(state=restored), request)
+    text = request.contents[-1].parts[-1].text
+    assert "mail_brief" in text
+    for secret in ("private_b", "credential_one"):
+        assert secret not in text + blocks.volatile + json.dumps(_public_state(restored))
+        assert secret not in json.dumps(read_private(restored.get, "held_task"))
+    for change in (
+        {"hussh:conversation_id": "other"},
+        {"hussh:user_id": "other"},
+        {"temp:one_execution_surface": "voice"},
+        {"hussh:mail_read_offer": None},
+        {"hussh:mail_read_offer": {**raw, "message_ids": ["mb", "ma"]}},
+        {"hussh:mail_read_offer": {**raw, "ordinal_accounts": ["work", "default"]}},
+        {"hussh:mail_read_offer": {**raw, "pod_credential_id": "credential_two"}},
+    ):
+        assert "mail_brief" not in chat_task_state.chat_task_instruction({**restored, **change}.get)
+    assert chat_task_state.get_held_task(restored.get, now=time.time() + 3601) is None
+
+
+def test_mixed_day_clears_mail_selection_without_replacing_the_pending_move():
+    """One current approval survives read-only turns and only its own receipt can settle it."""
+    state = _mail_state()
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="propose_calendar_reschedule"),
+        SimpleNamespace(state=state, invocation_id="move"),
+        {
+            "status": "confirmation_required",
+            "proposal_id": "gcal_current",
+            "plan": {"start_at": "2099-11-06T22:00:00Z"},
+        },
+        args={"start_at": "2099-11-06T17:00:00Z", "proposal_id": "gcal_unverified"},
+    )
+    original = chat_task_state.get_held_task(state.get)
+    assert original.event["start_at"] == "2099-11-06T22:00:00Z"
+    assert original.pending_prerequisite["proposal_id"] == "gcal_current"
+    _record(state, name="ask_email_agent", status="ok")
+    restored = json.loads(json.dumps(state))
+    assert _facts(restored)["active_task"]["active_domain"] == "mail_brief"
+    _record(restored, name="read_my_day", status="ok")
+    assert restored["hussh:mail_read_offer"] is None
+    assert _facts(restored)["active_task"]["active_domain"] == "day_brief"
+    assert "mail_count" not in _facts(restored)["active_task"]
+    task = chat_task_state.get_held_task(restored.get)
+    assert task.connector == "calendar" and task.expires_at == original.expires_at
+    assert task.pending_prerequisites == original.pending_prerequisites
+    # A rollback to a strict earlier reader must still see the proposal.
+    old = read_private(restored.get, "held_task")["task"]
+    assert "brief" not in old
+    assert (
+        chat_task_state.HeldTask.model_validate(old).pending_prerequisites
+        == task.pending_prerequisites
+    )
+    chat_task_state.record_chat_task_facts(
+        SimpleNamespace(name="confirm_prepared_calendar_proposal"),
+        SimpleNamespace(state=restored, invocation_id="confirmation"),
+        {"status": "confirmed", "proposal_id": "gcal_other"},
+        args={"proposal_id": "gcal_current"},
+    )
+    assert (
+        chat_task_state.get_held_task(restored.get).pending_prerequisites
+        == task.pending_prerequisites
+    )
+    assert (
+        chat_task_state.settle_held_task_prerequisite(
+            restored, proposal_id="gcal_current", outcome="cancelled"
+        )
+        is None
+    )
+
+
+def test_unbound_brief_and_legacy_pointer_cannot_restore_or_replace_review_authority():
+    """Old flat task state and an empty thread never give a Mail hint or an approval."""
+    state = _mail_state()
+    write_private(
+        state,
+        "held_task",
+        {
+            "binding": ["owner", "conversation-1"],
+            "active_domain": "mail_brief",
+            "expires_at": time.time() + 10,
+        },
+    )
+    assert chat_task_state.get_held_task(state.get) is None
+    state["hussh:conversation_id"] = ""
+    assert (
+        chat_task_state.save_held_task(state, chat_task_state.HeldTask(connector="gmail")) is None
+    )
+    _record(state, name="read_my_day", status="ok")
+    assert chat_task_state.get_held_task(state.get) is None
+    assert state["hussh:mail_read_offer"]
+
+
+def test_brief_loss_never_drops_a_calendar_receipt_or_revives_an_old_ordinal():
+    """An invalid hint or revoked Mail offer must leave the held proposal intact."""
+    state = _mail_state()
+    _record(
+        state,
+        name="propose_calendar_event",
+        status="confirmation_required",
+        proposal_id="gcal_held",
+    )
+    _record(state, name="ask_email_agent", status="ok")
+    assert _facts(state)["active_task"]["mail_count"] == 2
+    restored = json.loads(json.dumps(state))
+    read_private(restored.get, "held_task")["brief"] = {"domain": "unknown"}
+    for status in ("connection_changed", "no_match"):
+        _record(state, name="ask_email_agent", status=status)
+        assert state["hussh:mail_read_offer"] is None
+    for candidate in (state, restored):
+        task = _facts(candidate)["active_task"]
+        assert task["pending_prerequisite"]["proposal_id"] == "gcal_held"
+        assert "mail_count" not in task and "active_domain" not in task
