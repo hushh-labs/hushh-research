@@ -7,6 +7,7 @@ was asked and what the owner is told.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -1471,6 +1472,35 @@ def test_undo_of_a_whole_conversation_is_one_request_and_of_a_part_names_each(gm
         "/messages/partm3/untrash",
         "/threads/whole/untrash",
     ]
+
+
+def test_a_restore_that_did_not_go_through_can_be_tried_again_in_full(gmail, client):
+    gmail.add("t")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    gmail.broken["POST", "/threads/t/untrash"] = 404
+    assert _change(client, "untrash", source)["failed"] == [source]
+    gmail.broken.clear()
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [{"INBOX"}]
+
+
+async def test_running_out_of_time_leaves_no_more_half_made_than_are_open_at_once(monkeypatch):
+    from hushh_mcp.services import gmail_conversation_changes as changes
+
+    monkeypatch.setattr(changes, "_SECONDS", 0.25)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.04)
+        return httpx.Response(200, json={})
+
+    items = [{"message_id": f"m{n}", "thread_id": f"t{n}", "inbox": [f"m{n}"]} for n in range(50)]
+    made = await changes.change_conversations(
+        "token", "untrash", items, transport=httpx.MockTransport(slow)
+    )
+    states = list(made.values())
+    assert states.count("unknown") <= changes._CONCURRENCY
+    assert states.count("done") and states.count("failed"), "the rest were never asked for"
 
 
 @pytest.mark.parametrize(

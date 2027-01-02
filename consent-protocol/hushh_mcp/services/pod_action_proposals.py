@@ -772,7 +772,9 @@ class PodActionProposalStore:
                 continue
             for item in payload["conversations"]:
                 if payload["action"] != action:
-                    latest.pop(item["thread_id"], None)
+                    # One that did not go through took nothing back, and may be tried again.
+                    if held["status"] == "executed":
+                        latest.pop(item["thread_id"], None)
                 elif item.get("inbox") or item.get("moved") or item["thread_id"] not in latest:
                     latest[item["thread_id"]] = item
         return latest

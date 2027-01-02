@@ -76,11 +76,13 @@ async def change_conversations(
     threads = {item["thread_id"]: item for item in conversations}
     outcome = dict.fromkeys(threads, "failed")
     refusals: set[int] = set()
+    # A conversation keeps its slot until it is finished, so running out of time leaves few half made.
     slots = asyncio.Semaphore(_CONCURRENCY)
+    asks = asyncio.Semaphore(_CONCURRENCY)
 
     async def ask(client: httpx.AsyncClient, thread_id: str, request: _Request) -> str:
         path, body = request
-        async with slots:
+        async with asks:
             # Unknown from the moment Gmail is asked until it answers.
             outcome[thread_id] = "unknown"
             try:
@@ -98,14 +100,15 @@ async def change_conversations(
 
     async def change(client: httpx.AsyncClient, item: dict[str, Any]) -> None:
         thread_id = item["thread_id"]
-        for step, stage in enumerate(_stages(action, item, undo)):
-            answers = set(await asyncio.gather(*(ask(client, thread_id, one) for one in stage)))
-            if answers - {"done"}:
-                # After a first step, or with a part of this one done, the change is half made.
-                if step == 0 and answers == {"failed"}:
-                    outcome[thread_id] = "failed"
-                return
-        outcome[thread_id] = "done"
+        async with slots:
+            for step, stage in enumerate(_stages(action, item, undo)):
+                answers = set(await asyncio.gather(*(ask(client, thread_id, one) for one in stage)))
+                if answers - {"done"}:
+                    # After a first step, or with a part of this one done, the change is half made.
+                    if step == 0 and answers == {"failed"}:
+                        outcome[thread_id] = "failed"
+                    return
+            outcome[thread_id] = "done"
 
     # HTTPX spans would otherwise record provider IDs from the URL.
     with suppress_instrumentation():
