@@ -9,6 +9,7 @@
  * shared right edge, the note block and the footer keep the row's 16 px side
  * inset, and the surfaces are flat.
  */
+import account from "@/components/one-ui/account-setup/account-setup.module.css";
 import { SettingsGroup, SettingsRow } from "@/components/profile/settings-ui";
 import {
   LanguageRowIcon,
@@ -116,7 +117,7 @@ export function CommunicationPreferencesGroup({
   const note = value.owner_style_note ?? "";
   const disabled = saving || loading;
   return (
-    <div className={`profile-preferences-content space-y-4 ${paneStyles.paneTypography}`} data-testid="style-settings" aria-busy={loading}>
+    <div className={`profile-preferences-content space-y-4 ${account.styles} ${paneStyles.paneTypography}`} data-testid="style-settings" aria-busy={loading}>
       <SettingsGroup
         title="How One writes to you"
         testId="style-settings-group"

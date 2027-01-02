@@ -1,4 +1,5 @@
 "use client";
+import setup from "@/components/one-ui/account-setup/account-setup.module.css";
 import { oneWebOrigin } from "@/lib/desktop/account";
 import { ConnectorRow } from "./connector-list-row";
 import { GOOGLE_APPS_CLEARANCE_NOTE, isProductionVisitorPostureEnabled } from "@/lib/agent/production-visitor-posture";
@@ -2956,7 +2957,7 @@ function OwnerConnectorsPanel({
                 {googleClearanceBanner}
                 {listSections.map(([heading, items]) =>
                   items.length === 0 ? null : (
-                    <SettingsGroup key={heading} title={heading} testId={`profile-connectors-${heading.toLowerCase()}`}>
+                    <SettingsGroup key={heading} title={heading} className={setup.connections} testId={`profile-connectors-${heading.toLowerCase()}`}>
                       {items.map((entry) => (
                         <ProfileConnectorRow
                           key={entry.id}
