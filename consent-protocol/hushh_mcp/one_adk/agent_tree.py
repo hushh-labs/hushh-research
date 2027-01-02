@@ -2264,6 +2264,7 @@ async def open_gmail_email_draft(
         subject=subject,
         whole=bool(body.strip()),
         another=another_email,
+        body=body,
     )
     is_draft_only = placed.unsent
     if asked or scheduled_iso:

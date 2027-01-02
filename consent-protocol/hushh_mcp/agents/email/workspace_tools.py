@@ -390,40 +390,49 @@ def _safe_envelope_digest(
         return ""
 
 
-def _screen_reply_thread_id(tool_context: ToolContext, *, user_id: str = "") -> str:
-    """Return the verified thread_id of a source-bound reply card currently on screen, if any."""
+def _screen_reply(tool_context: ToolContext, *, user_id: str = "") -> tuple[str, str]:
+    """The verified conversation and email of a source-bound reply card on screen, if any."""
     from hushh_mcp.one_adk.pending_email_draft import STATE_PENDING_EMAIL_DRAFT  # noqa: PLC0415
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret  # noqa: PLC0415
 
     raw = tool_context.state.get(STATE_PENDING_EMAIL_DRAFT)
     if not raw:
-        return ""
+        return "", ""
     draft = resolve_request_secret(raw)
     if not isinstance(draft, str) or not draft.strip():
-        return ""
+        return "", ""
     head = draft.partition("\nBody:\n")[0]
     match = re.search(r"(?m)^Source mail reference: (rs1\.[A-Za-z0-9_-]{16,2044})$", head)
     if not match:
-        return ""
+        return "", ""
     owner_id = str(user_id or tool_context.state.get("hussh:user_id") or "").strip()
     if not owner_id:
-        return ""
+        return "", ""
     try:
         from hushh_mcp.services.gmail_reply_source_service import (  # noqa: PLC0415
             open_reply_source_ref,
         )
 
         ref = open_reply_source_ref(match.group(1), owner_user_id=owner_id, allow_expired=True)
-        return str(ref.thread_id or "").strip()
+        return str(ref.thread_id or "").strip(), str(ref.message_id or "").strip()
     except Exception:  # noqa: BLE001
-        return ""
+        return "", ""
 
 
-def _reply_binding_restricts_thread(tool_context: ToolContext, thread_id: str) -> bool:
+def _reply_binding_restricts_thread(
+    tool_context: ToolContext, thread_id: str, message_id: str = ""
+) -> bool:
+    """Whether the last reply opened in this conversation was kept unsent.
+
+    ``message_id`` is the email a reply answers: another reply there is judged by its own record.
+    """
     clean_thread = str(thread_id or "").strip()
     if not clean_thread:
         return False
     binding = tool_context.state.get(_STATE_REPLY_DRAFT_BINDING)
+    if message_id and isinstance(binding, dict):
+        if str(binding.get("message_id") or message_id) != message_id:
+            return False
     if (
         isinstance(binding, dict)
         and str(binding.get("thread_id") or "").strip() == clean_thread
@@ -505,9 +514,12 @@ def _is_named(item: dict[str, Any], names: dict[str, str]) -> bool:
     """Whether a record goes by any of these names. ``proposal`` is a send it took back.
 
     One conversation can hold several saved drafts, so two drafts are told apart by their own ids.
+    ``released`` are the other drafts and replies there that the owner has since asked to send.
     """
     if item.get("draft") and names.get("draft"):
         return bool(item["draft"] == names["draft"])
+    if {names.get("draft"), names.get("message")} & set(item.get("released", ())):
+        return False
     return any(
         value
         and (value in item.get("proposals", ()) if kind == "proposal" else item.get(kind) == value)
@@ -543,13 +555,14 @@ def _has_any_draft_only_restriction(tool_context: ToolContext) -> bool:
 def _is_screen_draft_restricted(
     tool_context: ToolContext,
     *,
-    screen_reply_thread: str,
+    screen_reply: tuple[str, str],
     screen_digest: str | None,
 ) -> bool:
-    if screen_reply_thread:
-        if _is_kept(tool_context, thread=screen_reply_thread):
+    thread, message = screen_reply
+    if thread:
+        if _is_kept(tool_context, thread=thread, message=message):
             return True
-        if _reply_binding_restricts_thread(tool_context, screen_reply_thread):
+        if _reply_binding_restricts_thread(tool_context, thread, message):
             return True
     if screen_digest:
         if _is_kept(tool_context, envelope=screen_digest):
@@ -565,9 +578,10 @@ def record_draft_only_restriction(
     draft_id: str = "",
     card_id: str = "",
     thread_id: str = "",
+    message_id: str = "",
     envelope_digest: str = "",
 ) -> None:
-    """Remember that the owner said not to send this saved draft, or this reply.
+    """Remember that the owner said not to send this saved draft, or this reply to ``message_id``.
 
     One record for each, as it is now: a new version takes the place of the one before. An email
     that is only on its card is remembered with the card (`place_draft`), not here.
@@ -606,25 +620,34 @@ def record_draft_only_restriction(
         for name, value in {
             "draft": clean_draft_id,
             "thread": clean_thread_id,
+            "message": str(message_id or "").strip(),
             "envelope": clean_digest,
         }.items()
         if value
     }
+    released: list[str] = []
     proposals = [clean_card_id] if clean_card_id else []
     proposals += [pid for pid in revoked_pids if pid not in proposals]
     if not (clean_draft_id or clean_thread_id or proposals):
         return
-    # A saved draft is known by its id, and a reply that is only on its card by its conversation.
-    name = "draft" if clean_draft_id else "thread" if clean_thread_id else "envelope"
+    # A saved draft is known by its id, and a reply that is only on its card by what it answers.
+    same = ("draft",) if clean_draft_id else ("draft", "thread", "message")
+    if not clean_draft_id and not clean_thread_id:
+        same = ("draft", "envelope")
     kept_drafts = []
     for item in _kept_drafts(tool_context):
-        if item.get("draft") == record.get("draft") and item.get(name) == record.get(name):
+        if all(item.get(name) == record.get(name) for name in same):
             proposals += [pid for pid in item.get("proposals", ()) if pid not in proposals]
+            released += item.get("released", ())
         else:
             kept_drafts.append(item)
     tool_context.state[_STATE_DRAFT_ONLY_RESTRICTIONS] = [
         *kept_drafts,
-        {**record, **({"proposals": proposals} if proposals else {})},
+        {
+            **record,
+            **({"proposals": proposals} if proposals else {}),
+            **({"released": released} if released else {}),
+        },
     ]
 
 
@@ -634,9 +657,14 @@ def clear_draft_only_restriction(
     draft_id: str = "",
     card_id: str = "",
     thread_id: str = "",
+    message_id: str = "",
     envelope_digest: str = "",
 ) -> None:
-    """Clear only draft-only restrictions matching the explicitly authorized target."""
+    """Clear only draft-only restrictions matching the explicitly authorized target.
+
+    ``message_id`` is the email a reply answers. A yes to one draft or reply leaves every other
+    one in its conversation unsent.
+    """
     clean_draft_id = str(draft_id or "").strip()
     clean_card_id = str(card_id or "").strip()
     clean_thread_id = str(thread_id or "").strip()
@@ -645,23 +673,21 @@ def clear_draft_only_restriction(
     if tool_context.state.get(_STATE_DRAFT_ONLY_RESTRICTIONS):
         names = {
             "draft": clean_draft_id,
+            "message": str(message_id or "").strip(),
             "proposal": clean_card_id,
             "thread": clean_thread_id,
             "envelope": clean_digest,
         }
+        allowed = clean_draft_id or names["message"]
         kept_drafts = []
-        for item in _kept_drafts(tool_context):
-            if item and not _is_named(item, names):
+        for item in filter(None, _kept_drafts(tool_context)):
+            if not _is_named(item, names):
                 kept_drafts.append(item)
-            elif item.get("draft") and not clean_draft_id:
-                # A yes to send the reply in this conversation is not one for a draft saved in it.
-                kept_drafts.append(
-                    {
-                        name: held
-                        for name, held in item.items()
-                        if name not in {"thread", "envelope"}
-                    }
-                )
+            elif allowed and allowed not in (item.get("draft"), item.get("message")):
+                kept_drafts.append({**item, "released": [*item.get("released", ()), allowed]})
+            elif item.get("draft") and not allowed:
+                # A yes to an email with the same words is not one for a draft saved in Gmail.
+                kept_drafts.append({key: held for key, held in item.items() if key != "envelope"})
         tool_context.state[_STATE_DRAFT_ONLY_RESTRICTIONS] = kept_drafts
 
     if clean_thread_id:
@@ -696,16 +722,19 @@ def _is_target_draft_only_restricted(
     *,
     draft_id: str = "",
     thread_id: str = "",
+    message_id: str = "",
     card_id: str = "",
 ) -> bool:
     """True when the specific draft, thread, or card already carries a draft-only restriction."""
     clean_thread = str(thread_id or "").strip()
+    clean_message = str(message_id or "").strip()
     return _is_kept(
         tool_context,
         draft=str(draft_id or "").strip(),
         proposal=str(card_id or "").strip(),
         thread=clean_thread,
-    ) or _reply_binding_restricts_thread(tool_context, clean_thread)
+        message=clean_message,
+    ) or _reply_binding_restricts_thread(tool_context, clean_thread, clean_message)
 
 
 def is_revising_draft_only_compose_card(
@@ -1222,7 +1251,7 @@ async def gmail_manage_drafts(
             stored_map = tool_context.state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
             prepared_entries = stored_map if isinstance(stored_map, dict) else {}
             on_screen = screen_draft_digest(tool_context.state.get)
-            screen_reply_thread = _screen_reply_thread_id(tool_context, user_id=user_id)
+            screen_reply = _screen_reply(tool_context, user_id=user_id)
             # A card kept unsent stays so, even when it was edited to match another draft. So does
             # one an older app sends with nothing to say which draft it is, if it may be that one.
             kept_on_screen = any(
@@ -1262,7 +1291,7 @@ async def gmail_manage_drafts(
             else:
                 if kept_on_screen or _is_screen_draft_restricted(
                     tool_context,
-                    screen_reply_thread=screen_reply_thread,
+                    screen_reply=screen_reply,
                     screen_digest=on_screen,
                 ):
                     return _draft_only_blocked_response()
@@ -1272,7 +1301,7 @@ async def gmail_manage_drafts(
                         proposal_id="",
                         entry=None,
                         explicit_draft_only=bool(draft_only),
-                        thread_id=screen_reply_thread,
+                        thread_id=screen_reply[0],
                         screen_digest=on_screen,
                     ):
                         return _draft_only_blocked_response()

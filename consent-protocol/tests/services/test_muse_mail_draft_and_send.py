@@ -1797,12 +1797,66 @@ async def test_a_yes_to_one_saved_draft_is_not_one_for_another_in_its_conversati
 def test_a_yes_to_a_reply_leaves_the_drafts_saved_in_its_conversation_unsent() -> None:
     chat = SimpleNamespace(state={})
     workspace_tools.record_draft_only_restriction(chat, draft_id="d1", thread_id="t")
-    workspace_tools.record_draft_only_restriction(chat, thread_id="t")
+    workspace_tools.record_draft_only_restriction(chat, thread_id="t", message_id="m1")
     kept = workspace_tools._is_target_draft_only_restricted
-    workspace_tools.clear_draft_only_restriction(chat, thread_id="t")
+    # One that answers another email of the conversation may be the same answer, so it is kept too.
+    assert kept(chat, thread_id="t", message_id="m2")
+    workspace_tools.clear_draft_only_restriction(chat, thread_id="t", message_id="m2")
     assert kept(chat, draft_id="d1", thread_id="t")
-    # The reply itself can be revised and still be sent.
-    assert not kept(chat, thread_id="t")
+    assert kept(chat, thread_id="t", message_id="m1")
+    # The reply itself can be revised and still be sent, also after the other one is changed.
+    workspace_tools.record_draft_only_restriction(chat, thread_id="t", message_id="m1")
+    assert not kept(chat, thread_id="t", message_id="m2")
+    # Until they say not to send it after all.
+    workspace_tools.record_draft_only_restriction(chat, thread_id="t", message_id="m2")
+    assert kept(chat, thread_id="t", message_id="m2")
+    workspace_tools.clear_draft_only_restriction(chat, thread_id="t", message_id="m1")
+    assert not kept(chat, thread_id="t", message_id="m1")
+    assert kept(chat, draft_id="d1", thread_id="t")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_has_ids", [True, False])
+@pytest.mark.parametrize("left_out", [(), ("to",)])
+@pytest.mark.parametrize("another", [None, False])
+async def test_new_words_for_a_kept_draft_never_take_another_cards_send(
+    monkeypatch, app_has_ids, left_out, another
+) -> None:
+    """Review of PR 12587: a renamed kept draft went onto the newer card, which could be sent."""
+    chat = _several_drafts(monkeypatch)
+    kept = {"to": "alex@example.com", "subject": "Project A", "body": "About A"}
+    other = {"to": "alex@example.com", "subject": "Project B", "body": "About B"}
+    mine = (await chat.write(kept, primary_action="save_draft"))["draft"]["card_ref"]
+    chat.next_turn({**kept, "cardRef": mine}, app_has_ids=app_has_ids)
+    theirs = (await chat.write(other, another_email=True))["draft"]["card_ref"]
+    cards = ({**other, "cardRef": theirs}, {**kept, "cardRef": mine})
+
+    async def ask(fields):
+        chat.next_turn(*cards, app_has_ids=app_has_ids)
+        fields = {key: value for key, value in fields.items() if key not in left_out}
+        return await chat.write(fields, **({} if another is None else {"another_email": another}))
+
+    renamed = await ask({**kept, "subject": "Q1 update"})
+    reworded = await ask({**kept, "subject": "Q1 update", "body": "All about A"})
+    for opened in (renamed, reworded):
+        assert opened["allow_send"] is False and "proposal_id" not in opened
+        assert opened["draft"]["card_ref"] != theirs
+    if app_has_ids:
+        # With its words unchanged it is plainly the kept one, so it stays on its own card.
+        assert renamed["draft"]["card_ref"] == mine
+
+
+@pytest.mark.asyncio
+async def test_renaming_the_other_draft_still_lets_it_be_sent(monkeypatch) -> None:
+    chat = _several_drafts(monkeypatch)
+    kept = {"to": "alex@example.com", "subject": "Project A", "body": "About A"}
+    other = {"to": "alex@example.com", "subject": "Project B", "body": "About B"}
+    mine = (await chat.write(kept, primary_action="save_draft"))["draft"]["card_ref"]
+    chat.next_turn({**kept, "cardRef": mine})
+    theirs = (await chat.write(other, another_email=True))["draft"]["card_ref"]
+    chat.next_turn({**other, "cardRef": theirs}, {**kept, "cardRef": mine})
+    renamed = await chat.write(other, subject="Project C")
+    assert renamed["proposal_id"] and renamed["draft"]["card_ref"] == theirs
 
 
 @pytest.mark.asyncio

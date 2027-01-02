@@ -466,12 +466,14 @@ def place_draft(
     whole: bool,
     another: bool | None = None,
     source: str = "",
+    body: str = "",
 ) -> PlacedDraft:
     """Decide which card a personal email goes on, and whether it may be sent.
 
     Only the draft it takes the place of passes on "do not send", and only asking to send lifts
     it. ``whole`` is an email with words of its own, ``another`` one more beside the rest, and
-    ``source`` the email a forward is about: a forward revises nothing but itself.
+    ``source`` the email a forward is about: a forward revises nothing but itself. ``body`` tells
+    which card was only given another subject.
     """
     known = personal_drafts(state.get)
     drafts = open_drafts(state.get, turn)
@@ -517,14 +519,22 @@ def place_draft(
                 draft.unsent for draft in theirs or (drafts[:1] if another is False else [])
             )
         else:
-            target = next(iter(same or theirs or drafts))
+            words = body.strip()
+            renamed = [draft for draft in theirs or drafts if words and draft.body == words]
+            may_be = same or renamed or theirs or drafts
+            target = may_be[0]
             # A whole email to somebody else opens beside the card, which stays as it was.
             if whole and another is None and target.people and people and not theirs:
-                # Written to who the card was for before the owner edited it: still not to send.
-                held |= target.unsent and any(
-                    people.intersection(item.get("people") or ()) for item in target.records
+                # Written to who a card was for before the owner edited it: still not to send.
+                held |= any(
+                    draft.unsent
+                    and any(people.intersection(item.get("people") or ()) for item in draft.records)
+                    for draft in drafts
                 )
                 target = None
+            elif whole and not target.unsent and any(draft.unsent for draft in may_be):
+                # It may be new words for the one kept unsent, so it takes no other card's Send.
+                held, target = True, None
     unsent = asked == "save_draft" or (
         asked not in {"send", "schedule"} and (target.unsent if target else held)
     )

@@ -3615,7 +3615,9 @@ async def open_gmail_reply_draft(
 
     if scheduled_iso:
         asked = "schedule"
-    elif not asked and _is_target_draft_only_restricted(tool_context, thread_id=source.thread_id):
+    elif not asked and _is_target_draft_only_restricted(
+        tool_context, thread_id=source.thread_id, message_id=source.message_id
+    ):
         asked = "save_draft"
     is_draft_only = keep_unsent(tool_context, asked, card=message_id)
     affordances = resolve_card_affordances(
@@ -3643,10 +3645,9 @@ async def open_gmail_reply_draft(
         if current_offer_rev or not allow_send
         else ""
     )
-    if allow_send:
-        clear_draft_only_restriction(tool_context, thread_id=source.thread_id)
-    else:
-        record_draft_only_restriction(tool_context, thread_id=source.thread_id)
+    # One conversation can have several replies open, each answering its own email.
+    mark = clear_draft_only_restriction if allow_send else record_draft_only_restriction
+    mark(tool_context, thread_id=source.thread_id, message_id=source.message_id)
     tool_context.state[_STATE_REPLY_DRAFT_BINDING] = {
         "offer_revision": current_offer_rev,
         "draft_revision": draft_rev,
