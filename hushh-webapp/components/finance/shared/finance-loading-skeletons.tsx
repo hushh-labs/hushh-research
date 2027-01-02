@@ -29,13 +29,22 @@ export function StocksBrowserSkeleton({
   toolbarActions,
   statusLabel = "Loading stocks",
   retryAction,
+  reserveBottomChrome = false,
 }: {
   toolbarActions?: ReactNode;
   statusLabel?: string;
   retryAction?: ReactNode;
+  reserveBottomChrome?: boolean;
 }) {
   return (
-    <div className={cn(financeStyles.detail, "space-y-4")} data-testid="kai-stocks-loading-skeleton">
+    <div
+      className={cn(
+        financeStyles.detail,
+        "space-y-4",
+        reserveBottomChrome && "pb-[calc(var(--bottom-chrome-stack-height,148px)+40px)]",
+      )}
+      data-testid="kai-stocks-loading-skeleton"
+    >
       <div className="space-y-3 pb-1">
         <div className={financeStyles.toolbar}>
           <div className="relative min-w-0 flex-1">
