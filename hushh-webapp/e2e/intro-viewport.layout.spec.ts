@@ -64,6 +64,29 @@ for (const dark of [false, true]) {
   }
 }
 
+test("browser Back consumes each story and then leaves the welcome screen", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/login");
+  await page.goto("/?invite=one");
+  const preview = page.getByTestId("guest-preview");
+  const key = (name: string) => preview.getByRole("link", { name, exact: true });
+  await key("Create your One").click({ timeout: 30000 });
+  await key("Next").click();
+  await key("Back").click();
+  await expect(preview).toHaveAttribute("data-preview-step", "2");
+  await key("Next").click();
+  await expect(preview).toHaveAttribute("data-preview-step", "3");
+  await key("Next").click();
+  await key("Next").click();
+  await expect(preview).toHaveAttribute("data-preview-step", "5");
+  for (const step of [4, 3, 2, 1]) {
+    await page.goBack({ waitUntil: "commit" });
+    await expect(preview).toHaveAttribute("data-preview-step", String(step));
+  }
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(/\/login\/?$/);
+});
+
 test("Back cancels Get started and a retry keeps the invite on the login route", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
