@@ -3,6 +3,7 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmailDraftCard } from "@/components/agent/email-draft-card";
+import { getGmailEmailDraftPayload } from "@/components/agent/workspace/agent-message-transforms";
 import {
   EmailDeliveryError,
   EmailDeliveryService,
@@ -47,6 +48,27 @@ describe("EmailDraftCard", () => {
       vaultOwnerToken: "vault-owner-token",
     });
     vi.spyOn(ConnectionsService, "listConnections").mockResolvedValue([]);
+  });
+
+  it("uses draft-only instructions for a reply in a verified thread", () => {
+    render(<EmailDraftCard initialInstruction="Draft a reply" primaryAction="save_draft"
+      initialDraft={{ to: "pat@example.com", cc: "", bcc: "", subject: "Re: Launch", body: "Friday works.", sourceMailRef: "rs1." + "a".repeat(40) }}
+      sourceBoundReply={{ send: vi.fn() }} sourceBoundEnvelope={{ to: "pat@example.com", subject: "Re: Launch" }}
+      getAuth={getAuth} onRequireVault={vi.fn()} onDismiss={vi.fn()} onSent={vi.fn()} />);
+    expect(screen.getByRole("heading", { name: "Reply draft" })).toBeInTheDocument();
+    expect(screen.getByText(/Nothing will be sent/)).toBeInTheDocument();
+    expect(screen.queryByText(/Send reply/i)).toBeNull();
+    expect(screen.queryByTestId("one-email-draft-send")).toBeNull();
+  });
+
+  it("a save-only review never exposes send or schedule, even with a complete draft", () => {
+    render(<EmailDraftCard initialInstruction="Draft only" primaryAction="save_draft"
+      initialDraft={{ to: "pat@example.com", cc: "", bcc: "", subject: "Launch", body: "Friday works." }}
+      getAuth={getAuth} onRequireVault={vi.fn()} onDismiss={vi.fn()} onSent={vi.fn()} />);
+    expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+    expect(screen.queryByTestId("one-email-draft-send")).toBeNull();
+    expect(screen.queryByTestId("one-email-draft-schedule-toggle")).toBeNull();
+    expect(EmailDeliveryService.prepare).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1627,11 +1649,7 @@ describe("EmailDraftCard", () => {
       expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
     });
 
-    it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", async () => {
-      const { getGmailEmailDraftPayload } = await import(
-        "@/components/agent/workspace/agent-message-transforms"
-      );
-
+    it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", () => {
       const payload = getGmailEmailDraftPayload({
         callId: "call-draft-only",
         actionId: "gmail.draft",
@@ -1710,10 +1728,6 @@ describe("EmailDraftCard", () => {
     });
 
     it("keeps Send enabled across normal complete, missing-recipient, and missing-body cards", async () => {
-      const { getGmailEmailDraftPayload } = await import(
-        "@/components/agent/workspace/agent-message-transforms"
-      );
-
       // (a) Normal complete email renders Send enabled immediately.
       vi.mocked(EmailDeliveryService.prepare).mockResolvedValue({
         actionId: "action-complete",
