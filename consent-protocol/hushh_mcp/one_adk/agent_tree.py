@@ -3725,6 +3725,7 @@ def build_one_text_agent(
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.live_tool_behavior import LiveToolBehaviorToolset
+    from hushh_mcp.one_adk.mail_ordinals import mail_ordinals_after_model
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
     from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
@@ -3823,6 +3824,7 @@ def build_one_text_agent(
         after_model_callback=[
             # First, so every later step sees the answer without its closing line.
             closing_line_after_model,
+            mail_ordinals_after_model,
             finance_after_model,
             timed_one_after_model,
             receipt_after_model,

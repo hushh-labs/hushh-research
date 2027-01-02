@@ -1454,6 +1454,7 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
     invocation = getattr(callback_context, "invocation_id", None)
     state = getattr(callback_context, "state", {})
     if invocation and state.get(STATE_MAIL_ANSWER_FINAL) == invocation:
+        from hushh_mcp.one_adk.mail_ordinals import proof
         from hushh_mcp.one_adk.queued_input import current_run, registry
 
         answer = _finished_mail_answer(llm_request)
@@ -1465,6 +1466,7 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
             # Another model call would only add seconds and reword the evidence.
             return LlmResponse(
                 content=types.Content(role="model", parts=[types.Part(text=answer)]),
+                custom_metadata=proof(answer) or None,
                 turn_complete=True,
             )
     boundary_hits: list[tuple[str, str, dict[str, str], str]] = [
