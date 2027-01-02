@@ -129,6 +129,11 @@ def test_a_followup_and_its_own_email_are_one_request_whatever_they_are_called()
     choices = {**NONE, "followups": [followup("m1", "Send final guest count")]}
     text = brief([mail], choices).text
     assert text.startswith("1 thing needs you.") and text.count("#one-mail-read-1") == 1
+    # Two requests in one email can each have a follow-up, and the email adds nothing to them.
+    both = card("m1", "Send the guest count and sign the form", quote="send it")
+    both["obligations"] += card("m1", "", quote="sign it")["obligations"]
+    two = [followup("m1", "Send it"), followup("m1", "Sign the form", quote="sign it")]
+    assert brief([box([both])], {**NONE, "followups": two}).text.count("#one-mail-read-1") == 2
     # Another request in that email still shows.
     choices = {**NONE, "followups": [followup("m1", "Sign the form", quote="sign it")]}
     assert brief([mail], choices).text.count("#one-mail-read-1") == 2

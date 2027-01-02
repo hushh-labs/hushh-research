@@ -370,10 +370,8 @@ def _rows(
         if (
             lead.source == row.source
             and lead.state == row.state
-            and not any(
-                row.title == one.title or (row.asks and row.asks <= one.asks)
-                for one in (lead, *others)
-            )
+            and all(row.title != one.title for one in (lead, *others))
+            and not (row.asks and row.asks <= lead.asks.union(*(one.asks for one in others)))
         ):
             others.append(replace(row, reply=False, draft=""))
     return [
