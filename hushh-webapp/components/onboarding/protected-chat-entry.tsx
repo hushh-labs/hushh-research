@@ -175,8 +175,8 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
     </div>
   );
   if (create && user && !isVaultUnlocked) return (
-    <VaultUnlockDialog user={user} open dismissible={false} enableGeneratedDefault
-      title={VAULT_CREATE_TITLE} description={setupResearchDisclosure().summary} onOpenChange={() => undefined} onSuccess={() => undefined} />
+    <VaultUnlockDialog user={user} open setupPresentation dismissible={false} enableGeneratedDefault
+      title={VAULT_CREATE_TITLE} description={setupResearchDisclosure().summary} onSuccess={() => undefined} />
   );
   if (!ready || destination) return <HushhLoader stage="vault" label="Opening One" />;
   return <>{children}</>;

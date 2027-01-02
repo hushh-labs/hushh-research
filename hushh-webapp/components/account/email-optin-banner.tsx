@@ -3,15 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
-import { Mail } from "@/components/icons";
+import { Key } from "@/components/one-ui/account-setup/Key";
+import { Switch } from "@/components/one-ui/account-setup/Switch";
+import { bell, bulb, cross, mail, news, onward } from "@/components/one-ui/account-setup/icons";
+import s from "@/components/one-ui/account-setup/account-setup.module.css";
 import {
   AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
@@ -47,15 +46,7 @@ function writeDismissed(ownerId: string | null): void {
   }
 }
 
-/**
- * One-time Apple/Muse-style centered email alert permission dialog matching
- * One's `Allow notifications?` modal (`OneNotificationPermissionDialog`).
- *
- * Keeps the Dashboard 100% clean (zero persistent top/bottom banner or header
- * clutter), shares the single-prompt-per-visit gate with `OneNotificationPermissionDialog`
- * so prompts never stack, and persists both `Allow` and `Not now` on the server
- * so the dialog never returns after sign-out or on another device.
- */
+/** Offer optional email preferences once per eligible owner. */
 export function EmailOptInBanner() {
   const pathname = usePathname();
   const tabActive = useRetainedTabActive();
@@ -98,7 +89,10 @@ function EmailOffer({
 }) {
   const [isDismissed, setDismissed] = useState(() => readDismissed(activeOwnerId));
   const [visitDismissed, setVisitDismissed] = useState(false);
-  const [submittingAction, setSubmittingAction] = useState<"allow" | null>(null);
+
+  const [choices, setChoices] = useState({ reminders: false, tips: false, updates: false });
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const dismissRequestedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -110,7 +104,7 @@ function EmailOffer({
     };
   }, []);
 
-  // Keep queryOwnerId active while a background Not now PATCH finishes;
+  // Keep queryOwnerId active while a background push-only PATCH finishes;
   // visitDismissed closes the dialog immediately without aborting the save.
   const queryOwnerId = isDismissed ? null : activeOwnerId;
   const marketing = useMarketingPreference(queryOwnerId, "account");
@@ -118,7 +112,7 @@ function EmailOffer({
 
   // Fail closed: only offer once both preference reads succeed AND the owner
   // has never made an explicit choice yet (strictly OFF by default).
-  const shouldOffer =
+  const eligible =
     !isDismissed &&
     !visitDismissed &&
     Boolean(queryOwnerId) &&
@@ -126,19 +120,24 @@ function EmailOffer({
     !lifecycle.loading &&
     Boolean(marketing.value) &&
     Boolean(lifecycle.value) &&
-    (marketing.value?.revision ?? 1) === 0 &&
-    (lifecycle.value?.revision ?? 1) === 0 &&
-    !marketing.value?.enabled &&
-    !lifecycle.value?.enabled &&
     !lifecycle.value?.deliveryBlocked;
-
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // The two existing services acknowledge changes separately. Keep the sheet
+  // available during a save and let the owner retry only the outstanding part.
+  const untouched =
+    marketing.value?.revision === 0 &&
+    lifecycle.value?.revision === 0 &&
+    !marketing.value.enabled &&
+    !lifecycle.value.enabled;
+  const retrying = dialogOpen && (saving || Boolean(submitError)) && !lifecycle.value?.deliveryBlocked;
+  const shouldOffer = (eligible && untouched) || retrying;
+  const needsRefresh = !marketing.value || !lifecycle.value;
 
   useEffect(() => {
     if (!shouldOffer) {
-      setDialogOpen(false);
+      if (dialogOpen) setDialogOpen(false);
       return;
     }
+    if (dialogOpen) return;
     const attemptOpen = () => {
       const result = tryClaimOnePermissionPrompt("email", activeOwnerId, {
         ownTestId: "one-email-optin-banner",
@@ -163,12 +162,12 @@ function EmailOffer({
     return () => {
       window.clearInterval(interval);
     };
-  }, [shouldOffer, activeOwnerId]);
+  }, [shouldOffer, activeOwnerId, dialogOpen]);
 
-  const busy = submittingAction !== null || marketing.busy || lifecycle.busy;
+  const busy = saving || marketing.busy || lifecycle.busy;
 
-  const handleNotNow = () => {
-    if (busy || dismissRequestedRef.current) return;
+  const handlePushOnly = () => {
+    if (busy || dismissRequestedRef.current || !untouched) return;
     dismissRequestedRef.current = true;
     setSubmitError(null);
     // Close immediately so a slow or offline network never holds the modal open,
@@ -204,113 +203,105 @@ function EmailOffer({
       });
   };
 
+  const close = () => {
+    if (busy || dismissRequestedRef.current) return;
+    setVisitDismissed(true);
+    setDialogOpen(false);
+  };
+
   useBackLayer(normalizedPath, dialogOpen ? 100 : 0, () => {
-    if (!dialogOpen || busy) return false;
-    handleNotNow();
+    if (!dialogOpen) return false;
+    if (busy) return true;
+    close();
     return true;
   });
 
-  if (!shouldOffer || !dialogOpen) {
-    return null;
-  }
+  if (!shouldOffer || !dialogOpen) return null;
 
-  const handleAllowEmails = async () => {
-    if (busy) return;
-    setSubmittingAction("allow");
+  const selected = choices.reminders || choices.tips || choices.updates;
+  const save = async () => {
+    if (busy || (!selected && untouched) || dismissRequestedRef.current) return;
+    const owner = snapshotValidatedAuthSessionOwner();
+    if (!owner || owner.userId !== activeOwnerId || !isValidatedAuthSessionOwnerCurrent(owner)) return;
+    dismissRequestedRef.current = true;
+    setSaving(true);
     setSubmitError(null);
     try {
-      const saved = await lifecycle.save({
-        actionRemindersEnabled: true,
-        nudgesAndGuidesEnabled: false,
-        quietHoursEnabled: false,
-        timeZone: null,
-      });
-      if (!saved) {
-        setSubmitError(
-          "Could not save your email choice. Try again or review it in Account settings.",
-        );
+      // A failed marketing write can invalidate its revision. Read that
+      // preference back before asking the owner to confirm another write.
+      if (needsRefresh) {
+        if (!marketing.value) await marketing.refresh();
+        if (!lifecycle.value && isValidatedAuthSessionOwnerCurrent(owner)) await lifecycle.refresh();
+        if (mountedRef.current && isValidatedAuthSessionOwnerCurrent(owner)) {
+          setSubmitError("Review your choices, then save again.");
+        }
         return;
+      }
+      const needsReminders = choices.reminders !== lifecycle.value?.actionRemindersEnabled ||
+        choices.tips !== lifecycle.value?.nudgesAndGuidesEnabled;
+      if (needsReminders) {
+        const saved = await lifecycle.save({
+          actionRemindersEnabled: choices.reminders,
+          nudgesAndGuidesEnabled: choices.tips,
+          quietHoursEnabled: lifecycle.value?.quietHoursEnabled ?? false,
+          timeZone: lifecycle.value?.timeZone ?? null,
+        }, { silent: true });
+        if (!mountedRef.current || !isValidatedAuthSessionOwnerCurrent(owner)) return;
+        if (!saved) {
+          setSubmitError("Could not save email reminders and tips. Try again.");
+          return;
+        }
+      }
+      if (choices.updates !== marketing.value?.enabled) {
+        const saved = await marketing.save(choices.updates, marketing.frequencyToSave);
+        if (!mountedRef.current || !isValidatedAuthSessionOwnerCurrent(owner)) return;
+        if (!saved) {
+          setSubmitError("Could not save product updates. Check your choices and retry.");
+          return;
+        }
       }
       writeDismissed(activeOwnerId);
       setDismissed(true);
       setDialogOpen(false);
-    } catch (error) {
-      setSubmitError(
-        error instanceof Error && error.message
-          ? error.message
-          : "Could not save your email choice. Try again or update it in Account settings.",
-      );
+    } catch {
+      if (mountedRef.current) setSubmitError("Could not save all email choices. Try again.");
     } finally {
-      setSubmittingAction(null);
+      dismissRequestedRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   };
 
   return (
-    <AlertDialog
-      open={dialogOpen}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !busy) {
-          handleNotNow();
-        }
-      }}
-    >
-      <AlertDialogContent
-        size="sm"
-        data-testid="one-email-optin-banner"
-        className="w-[calc(100%-2rem)] max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
-      >
-        <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
-          <div
-            aria-hidden="true"
-            className="mx-auto mb-2 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
-          >
-            <Mail className="size-5" aria-hidden="true" />
+    <AlertDialog open={dialogOpen} onOpenChange={open => { if (!open) close(); }}>
+      <AlertDialogContent data-testid="one-email-optin-banner" className={s.offer}
+        overlayClassName={s.veil} onEscapeKeyDown={event => { event.preventDefault(); close(); }}>
+        <div className={`${s.screen} ${s.over}`}>
+          <div className={s.stage}>
+            <div className={s.sheet}>
+              <button className={`${s.tool} ${s.close}`} type="button" disabled={busy} aria-label="Close" onClick={close}>{cross}</button>
+              <div className={s.what}>
+                <AlertDialogTitle>Optional email backup</AlertDialogTitle>
+                <AlertDialogDescription className={s.s}>Choose which alerts you also want by email. Unsubscribe anytime.</AlertDialogDescription>
+              </div>
+              <div className={s.rows}>
+                <Switch icon={bell} name="Action and request reminders" disabled={busy} on={choices.reminders}
+                  onTurn={reminders => setChoices({ ...choices, reminders })} />
+                <Switch icon={bulb} name="Tips and follow-ups" disabled={busy} on={choices.tips}
+                  onTurn={tips => setChoices({ ...choices, tips })} />
+                <Switch icon={news} name="Product updates and digests" disabled={busy} on={choices.updates}
+                  onTurn={updates => setChoices({ ...choices, updates })} />
+                <a href={`${ROUTES.PROFILE_ACCOUNT}#email-updates`} aria-disabled={busy} onClick={event => busy ? event.preventDefault() : close()}>{mail}<span className={`${s.t} ${s.w}`}>Email settings</span>{onward}</a>
+              </div>
+              {(submitError || lifecycle.error || marketing.error) &&
+                <p role="alert">{submitError ?? lifecycle.error ?? marketing.error}</p>}
+              <div className={s.keys}>
+                <Key tone="gold" bare disabled={busy || !untouched} onClick={handlePushOnly}>Keep push only</Key>
+                <Key tone={selected || !untouched ? "black" : "pale"} disabled={busy || (!selected && untouched)} bare rises
+                  onClick={() => void save()}>{busy ? "Saving" : needsRefresh ? "Refresh choices" : "Save choices"}</Key>
+              </div>
+            </div>
           </div>
-          <AlertDialogTitle className="text-center tracking-[-0.5px] text-[color:var(--app-primary-label)]">
-            Allow email alerts?
-          </AlertDialogTitle>
-          <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
-            Get alerted for urgent requests and expiring shares. You can change this anytime in
-            Settings.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-
-        {submitError || lifecycle.error || marketing.error ? (
-          <p
-            role="alert"
-            className="-mt-2 text-center text-[12px] font-medium text-destructive"
-          >
-            {submitError ?? lifecycle.error ?? marketing.error}
-          </p>
-        ) : null}
-
-        <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
-          <AlertDialogCancel
-            variant="secondary"
-            size="action"
-            disabled={busy}
-            className="mt-0 w-full text-[14px] font-semibold"
-            onClick={(event) => {
-              event.preventDefault();
-              handleNotNow();
-            }}
-          >
-            Not now
-          </AlertDialogCancel>
-          <AlertDialogAction
-            variant="default"
-            size="action"
-            disabled={busy}
-            aria-label="Allow email alerts"
-            className="w-full text-[14px] font-semibold"
-            onClick={(event) => {
-              event.preventDefault();
-              void handleAllowEmails();
-            }}
-          >
-            {submittingAction === "allow" ? "Saving" : "Allow"}
-          </AlertDialogAction>
-        </AlertDialogFooter>
+        </div>
       </AlertDialogContent>
     </AlertDialog>
   );

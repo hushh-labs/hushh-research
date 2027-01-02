@@ -6,6 +6,7 @@ import { ConnectorsPanel, type ConnectorsPanelPresentation } from "@/components/
 import type { ProfileStackEntry } from "@/components/profile/profile-stack-navigator";
 import { useAuth } from "@/hooks/use-auth";
 import styles from "@/components/profile/profile-auxiliary-tabs.module.css";
+import setup from "@/components/one-ui/account-setup/account-setup.module.css";
 import type { ProfileDetail } from "@/lib/navigation/profile-routes";
 import { changeProfilePaneConnector } from "@/lib/navigation/profile-pane-back";
 import {
@@ -130,7 +131,8 @@ export function ProfileConnectorsSection({
       onPrepareRecovery={prepareSignInReturn}
       onClearRecovery={clearSignInReturn}
       render={presentation => {
-        const webBody = <div className={styles.connectors}>{presentation.webBody}</div>;
+        const className = connectorId ? styles.connectors : `${styles.connectors} ${setup.connections}`;
+        const webBody = <div className={className}>{presentation.webBody}</div>;
         return render ? render({ ...presentation, webBody }) : webBody;
       }}
     />

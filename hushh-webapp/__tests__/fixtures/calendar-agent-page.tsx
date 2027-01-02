@@ -1,6 +1,12 @@
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import type { CalendarAttendanceHandoff, CalendarInvitationHandoff } from "@/lib/calendar/calendar-invitation-handoff";
-import { vi } from "vitest";
+import { beforeAll, vi } from "vitest";
+
+// The first private-owner click imports this module on demand. Compile it before
+// the dialog wait starts, without resolving or caching any owner's custody.
+beforeAll(async () => {
+  await import("@/lib/services/pod-app-access");
+});
 
 const mocks = vi.hoisted(() => ({
   status: vi.fn(),
