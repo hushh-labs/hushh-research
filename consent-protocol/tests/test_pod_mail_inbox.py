@@ -1583,12 +1583,54 @@ def test_undo_of_a_restore_leaves_mail_that_came_since(gmail, client, gone):
     assert _undo(client, "trash", source)["done"] == [source]
     assert gmail.labels("t")[-1] == {"INBOX", "UNREAD"}
     assert all("TRASH" in labels for labels in gmail.labels("t")[:-1])
-    # Nothing new came to this one, so it still goes back in one request.
-    gmail.add("quiet", {}, {})
-    _change(client, "trash", _source("quietm1"))
-    _change(client, "untrash", _source("quietm1"))
-    _undo(client, "trash", _source("quietm1"))
-    assert gmail.writes()[-1] == "/threads/quiet/trash"
+    # A reply can also come while it runs, so Gmail is never asked to move the conversation.
+    assert gmail.writes().count("/threads/t/trash") == 1
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_undo_follows_the_change_gmail_made_not_one_it_refused(gmail, client, beside):
+    """Review of PR 12587: a refused Delete was noted over the one that did go through."""
+    gmail.add("t")
+    gmail.add("other")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    gmail.threads["t"].append({**gmail.threads["t"][0], "id": "tm2", "labelIds": ["INBOX"]})
+    gmail.broken["POST", "/threads/t/trash"] = 404
+    also = [_source("otherm1")] if beside else []
+    assert _change(client, "trash", source, *also)["failed"] == [source]
+    _undo(client, "untrash", source)
+    assert gmail.labels("t") == [{"INBOX"}, {"INBOX"}]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_restore_puts_back_the_inbox_of_every_delete_before_it(gmail, client, lost):
+    gmail.add("t")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    reply = {**gmail.threads["t"][0], "id": "tm2", "labelIds": ["INBOX"]}
+    gmail.threads["t"].append(reply)
+    if lost:
+
+        def made_but_unanswered(request):
+            reply["labelIds"] = ["TRASH"]
+            raise httpx.ReadTimeout("lost")
+
+        gmail.broken["POST", "/threads/t/trash"] = made_but_unanswered
+    _change(client, "trash", source)
+    gmail.broken.clear()
+    assert gmail.labels("t") == [{"TRASH"}, {"TRASH"}]
+    _change(client, "untrash", source)
+    assert gmail.labels("t") == [{"INBOX"}, {"INBOX"}]
+
+
+def test_undo_of_a_second_delete_leaves_the_first_one_deleted(gmail, client):
+    gmail.add("t")
+    source = _source("tm1")
+    _change(client, "trash", source)
+    gmail.threads["t"].append({**gmail.threads["t"][0], "id": "tm2", "labelIds": ["INBOX"]})
+    _change(client, "trash", source)
+    _undo(client, "untrash", source)
+    assert gmail.labels("t") == [{"TRASH"}, {"INBOX"}]
 
 
 @pytest.mark.parametrize(

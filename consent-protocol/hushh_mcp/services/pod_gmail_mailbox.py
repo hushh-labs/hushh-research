@@ -1144,13 +1144,12 @@ class PodGmailMailboxActions(GmailMailboxActions):
                     item["inbox"] = before.get("inbox") or []
                 if undoing:
                     item.update({k: before[k] for k in ("moved", "spam") if k in before})
-                if action == "trash" and (moved := before.get("moved", "all")) != "all":
-                    # What stays where it is does not leave the Inbox either.
+                if undoing and (moved := before.get("moved", "all")) != "all":
+                    # What stays where it is does not change its place in the Inbox either.
                     item["inbox"] = [i for i in item.get("inbox") or [] if i in moved]
-                    here = now[item["thread_id"]]
-                    item["moved"] = (
-                        "all" if here.keys() <= set(moved) else [i for i in moved if i in here]
-                    )
+                    if action == "trash":
+                        # Named one by one, so a reply that arrives meanwhile is never among them.
+                        item["moved"] = [i for i in moved if i in now[item["thread_id"]]]
         await require_access()
         held_mailbox(box)
         issued = await store.issue(

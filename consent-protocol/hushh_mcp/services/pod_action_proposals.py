@@ -757,7 +757,8 @@ class PodActionProposalStore:
     ) -> dict[str, dict[str, Any]]:
         """What the latest ``action`` on each conversation changed, unless ``undone_by`` followed it.
 
-        Doing it again to one that already changed moves nothing, so the first one counts.
+        Doing it again to one that already changed moves nothing, so the first one counts. So does
+        one Gmail refused. One it did not confirm adds only what may have to go back to the Inbox.
         """
         state, _ = await self._snapshot(self._log())
         latest: dict[str, dict[str, Any]] = {}
@@ -772,19 +773,28 @@ class PodActionProposalStore:
                 or payload.get("mailbox_lineage") != mailbox
             ):
                 continue
+            # A change from before each conversation was noted only says how all of it ended.
+            changed = held.get("changed_threads")
+            unsure = held["status"] in (STATUS_EXECUTING, STATUS_UNCERTAIN)
             for item in payload["conversations"]:
+                thread = item["thread_id"]
+                made = held["status"] == "executed" if changed is None else thread in changed
                 if payload["action"] != action:
-                    # One that did not go through took nothing back, and may be tried again. A
-                    # change from before each conversation was noted only says how all of it ended.
-                    changed = held.get("changed_threads")
-                    if (
-                        held["status"] == "executed"
-                        if changed is None
-                        else item["thread_id"] in changed
-                    ):
-                        latest.pop(item["thread_id"], None)
-                elif item.get("inbox") or item.get("moved") or item["thread_id"] not in latest:
-                    latest[item["thread_id"]] = item
+                    # One that did not go through took nothing back, and may be tried again.
+                    if made:
+                        latest.pop(thread, None)
+                    continue
+                if not made and not unsure:
+                    continue
+                before = latest.get(thread)
+                if before is None:
+                    latest[thread] = item
+                elif item.get("inbox") or item.get("moved"):
+                    latest[thread] = item if made else before
+                    if not made or isinstance(item.get("moved"), list):
+                        # What the earlier one took away is still there, so it goes back as well.
+                        inbox = [*(before.get("inbox") or []), *(item.get("inbox") or [])]
+                        latest[thread] = {**latest[thread], "inbox": list(dict.fromkeys(inbox))}
         return latest
 
     async def calendar_cancellations(
