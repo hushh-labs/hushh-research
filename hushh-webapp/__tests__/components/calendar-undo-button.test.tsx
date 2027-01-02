@@ -25,10 +25,9 @@ describe("CalendarUndoButton", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says before the tap that guests will hear about it", () => {
+  it("hides guest-notifying actions from old receipts", () => {
     const { rerender } = render(<CalendarUndoButton undo={undo({ action: "create", tellsGuests: true })} onUndo={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Book again: Gym" })).toBeVisible();
-    expect(screen.getByText("Guests get an update.")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
     rerender(<CalendarUndoButton undo={undo()} onUndo={vi.fn()} />);
     expect(screen.queryByText("Guests get an update.")).toBeNull();
   });
@@ -58,7 +57,7 @@ it("offers nothing when the server sent no usable way back", () => {
   const change = { accountId: "default", title: "Gym" };
   const good = { proposal_id: "gcal_undo", action: "cancel", expires_at: "2099-01-01T00:00:00Z", tells_guests: false };
   expect(readCalendarUndo(good, change)).toMatchObject({ proposalId: "gcal_undo", title: "Gym" });
-  for (const bad of [undefined, {}, { ...good, action: "respond" }, { ...good, expires_at: "2001-01-01T00:00:00Z" }, { ...good, tells_guests: undefined }]) {
+  for (const bad of [undefined, {}, { ...good, action: "respond" }, { ...good, expires_at: "2001-01-01T00:00:00Z" }, { ...good, tells_guests: undefined }, { ...good, tells_guests: true }]) {
     expect(readCalendarUndo(bad, change)).toBeNull();
   }
 });

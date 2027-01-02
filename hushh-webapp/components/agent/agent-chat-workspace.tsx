@@ -15533,6 +15533,7 @@ export function AgentChatWorkspace({
             actionReceipt: "completed" as const,
             actionArea: directiveArea(directive.delegateAgentId),
             ...(result.calendarUndo ? { calendarUndo: result.calendarUndo } : {}),
+            ...(result.guestChange ? { guestChange: result.guestChange } : {}),
           }));
         } catch (error) {
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
