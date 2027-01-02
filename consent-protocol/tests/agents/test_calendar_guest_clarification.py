@@ -26,6 +26,7 @@ from hushh_mcp.one_adk import agent_tree
 from tests.agents.calendar_participants import Reader
 from tests.agents.test_calendar_contract_matrix import port_with_event
 from tests.agents.test_calendar_request_scope import call
+from tests.turn_plan_fixture import turn_plan_response
 
 REQUEST = "Book a 30-minute Planning meeting tomorrow at 9 AM Asia/Kolkata."
 READ_ONLY = "Show tomorrow's meetings. Read only; do not prepare anything."
@@ -55,6 +56,9 @@ class GuestModel(BaseLlm):
         self._steps, self._scopes = steps, scopes
 
     async def generate_content_async(self, llm_request, stream=False):
+        if (plan := turn_plan_response(llm_request)) is not None:
+            yield plan
+            return
         if llm_request.config.response_schema:
             assert not llm_request.tools_dict
             request = json.loads(llm_request.contents[-1].parts[0].text)

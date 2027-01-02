@@ -14,6 +14,7 @@ export type CalendarExecution = {
     rendered_actions?: string[];
   };
   /** The way back, prepared by the server. Read it with `readCalendarUndo`. */
+  guests_notified?: boolean;
   undo?: unknown;
   event: {
     id?: string | null;

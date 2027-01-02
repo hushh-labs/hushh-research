@@ -1428,6 +1428,7 @@ def _prerequisite_overlaps_dispatch(
         "to",
         "cc",
         "bcc",
+        "recipient_name",
         "recipient_names",
         "cc_names",
         "recipients",
@@ -1649,6 +1650,7 @@ def check_prerequisite_gate(
     tool_context: Any,
     *,
     now: float | None = None,
+    referenced_proposals: frozenset[str] = frozenset(),
 ) -> dict[str, Any] | None:
     """Block dependent external dispatch/announcement drafts while an overlapping proposal is unsettled.
 
@@ -1704,7 +1706,9 @@ def check_prerequisite_gate(
         prereq_connector = str(candidate.get("connector") or "")
         if tool_name == prereq_tool or (prereq_connector and next_connector == prereq_connector):
             continue
-        if _prerequisite_overlaps_dispatch(
+        # A requested announcement may refer to the change without naming
+        # its guests. Accept only references resolved from this live task.
+        if candidate.get("proposal_id") in referenced_proposals or _prerequisite_overlaps_dispatch(
             candidate,
             args,
             owner_id=owner_id,
@@ -1721,6 +1725,7 @@ def check_prerequisite_gate(
     summary: dict[str, Any] = {}
     if isinstance(args, Mapping):
         for field_key in (
+            "recipient_name",
             "recipient_names",
             "recipients",
             "to",

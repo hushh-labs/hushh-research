@@ -935,11 +935,15 @@ function EmailDraftCardView({
           </div>
           <div>
             <h2 data-one-type-role="heading" className="text-one-heading font-semibold text-foreground">
-              {sourceBoundReply ? "Review reply" : "Review Mail Draft"}
+              {isDraftOnly
+                ? sourceBoundReply ? "Reply draft" : "Email draft"
+                : sourceBoundReply ? "Review reply" : "Review Mail Draft"}
             </h2>
             <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
               {isDraftOnly
-                ? "Draft only. Edit or save to Gmail Drafts without sending."
+                ? sourceBoundReply
+                  ? "This draft stays in the original thread. Nothing will be sent."
+                  : "Draft only. Edit or save to Gmail Drafts without sending."
                 : sourceBoundReply
                   ? "Goes in the original thread when you tap Send reply"
                   : "Verify recipients and content before sending"}
@@ -1000,7 +1004,7 @@ function EmailDraftCardView({
                 <Input
                   data-testid="one-email-draft-source-bound-to"
                   type="text"
-                  value={sourceBoundEnvelope?.to || "Recipient verified when you send"}
+                  value={sourceBoundEnvelope?.to || (isDraftOnly ? "Original recipient" : "Recipient verified when you send")}
                   readOnly
                   aria-label="Verified recipient"
                   className="h-9 rounded-none border-0 bg-transparent px-0 text-[15px] shadow-none focus-visible:ring-0"

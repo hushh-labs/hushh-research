@@ -111,6 +111,8 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
         await self._purge(user_id=user_id)
         await self.assert_modify_ready(user_id=user_id)
+        if action == "archive" and not (message_ids or query.strip()):
+            raise _error("GMAIL_MAILBOX_INVALID", "Choose the messages to archive first.", 422)
         target_mailbox = "inbox" if action == "archive" else mailbox
         label_name = label.strip() if action in LABEL_ACTIONS else None
         if message_ids:
@@ -143,22 +145,8 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
             targets = await reader.resolve_targets(arguments, label_name=label_name)
         if not targets.message_ids:
             return {"status": "no_match", "preview": targets.preview}
-        proposal_id = f"gmod_{secrets.token_urlsafe(24)}"
-        expires_at = datetime.now(UTC) + _TTL
-        await self._sql(
-            """INSERT INTO gmail_mailbox_action_proposals
-               (proposal_id, user_id, google_sub, action, message_ids, label_id, expires_at)
-               VALUES (:proposal_id, :user_id, :google_sub, :action,
-                       CAST(:message_ids AS jsonb), :label_id, :expires_at)""",
-            {
-                "proposal_id": proposal_id,
-                "user_id": user_id,
-                "google_sub": targets.account,
-                "action": action,
-                "message_ids": json.dumps(list(targets.message_ids)),
-                "label_id": targets.label_id,
-                "expires_at": expires_at,
-            },
+        proposal_id, expires_at = await self._issue(
+            user_id, action, targets.account, targets.message_ids, targets.label_id, _TTL
         )
         return {
             "status": "confirmation_required",
@@ -167,6 +155,79 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
             "expires_at": expires_at.isoformat(),
             "preview": targets.preview,
         }
+
+    async def _issue(
+        self,
+        user_id: str,
+        action: str,
+        account: str,
+        message_ids: Sequence[str],
+        label_id: str | None,
+        ttl: timedelta,
+    ) -> tuple[str, datetime]:
+        proposal_id = f"gmod_{secrets.token_urlsafe(24)}"
+        expires_at = datetime.now(UTC) + ttl
+        await self._sql(
+            """INSERT INTO gmail_mailbox_action_proposals
+               (proposal_id, user_id, google_sub, action, message_ids, label_id, expires_at)
+               VALUES (:proposal_id, :user_id, :google_sub, :action,
+                       CAST(:message_ids AS jsonb), :label_id, :expires_at)""",
+            {
+                "proposal_id": proposal_id,
+                "user_id": user_id,
+                "google_sub": account,
+                "action": action,
+                "message_ids": json.dumps(list(message_ids)),
+                "label_id": label_id,
+                "expires_at": expires_at,
+            },
+        )
+        return proposal_id, expires_at
+
+    async def _restore_proposal(
+        self, user_id: str, proposal: dict[str, Any], message_ids: list[str]
+    ) -> dict[str, Any]:
+        undo_id, expires = await self._issue(
+            user_id,
+            "add_label",
+            proposal["google_sub"],
+            message_ids,
+            "INBOX",
+            timedelta(seconds=120),
+        )
+        return {"proposal_id": undo_id, "expires_at": expires.isoformat()}
+
+    async def _reserve_archive_undo(
+        self, user_id: str, proposal: dict[str, Any], message_ids: list[str]
+    ) -> dict[str, Any] | None:
+        """Require a durable inverse before Gmail writes. Its opaque ID stays
+        private until every reviewed change is confirmed. Unused IDs expire.
+        """
+        if proposal.get("action") != "archive":
+            return None
+        if not 1 <= len(message_ids) <= 25 or len(set(message_ids)) != len(message_ids):
+            raise _error("GMAIL_MAILBOX_INVALID", "Review the exact messages to archive.", 422)
+        try:
+            return await self._restore_proposal(user_id, proposal, message_ids)
+        except Exception:
+            raise _error(
+                "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
+                "I couldn't prepare Undo. No emails were archived.",
+                409,
+            ) from None
+
+    @staticmethod
+    def _with_archive_undo(
+        result: dict[str, Any], message_ids: list[str], inverse: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        if (
+            result.get("action") != "archive"
+            or result.get("status") != "executed"
+            or result.get("count") != len(message_ids)
+            or inverse is None
+        ):
+            return result
+        return {**result, "undo": inverse}
 
     async def execute(self, *, user_id: str, proposal_id: str) -> dict[str, Any]:
         await self._purge(user_id=user_id)
@@ -196,6 +257,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
             token = await self._gmail.get_modify_access_token(
                 user_id=user_id, expected_google_sub=proposal["google_sub"]
             )
+            inverse = await self._reserve_archive_undo(user_id, proposal, message_ids)
             outcome = await self._apply(
                 token, proposal["action"], [str(i) for i in message_ids], proposal["label_id"]
             )
@@ -229,7 +291,11 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
             )
         except Exception:
             logger.warning("gmail_mailbox.completed_receipt_cleanup_pending")
-        return {"status": "executed", "action": proposal["action"], "count": len(message_ids)}
+        return self._with_archive_undo(
+            {"status": "executed", "action": proposal["action"], "count": len(message_ids)},
+            message_ids,
+            inverse,
+        )
 
     async def _mark_failed(self, user_id: str, proposal_id: str) -> None:
         await self._sql(

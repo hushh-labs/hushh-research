@@ -579,6 +579,7 @@ def _mail_sender_context(google):
             "account": grant.account_subject,
             "mailbox": "inbox",
             "message_ids": ["mail-1"],
+            "thread_ids": ["t-mail-1"],
             "pod_credential_id": grant.credential_id,
         },
         owner_id=h.OWNER_UID,
@@ -998,7 +999,10 @@ async def test_a_reviewed_gmail_change_is_applied_once(agent, outcome):
     }
     if outcome != "executed":
         expected["total"] = 2
-    assert first.json()["result"] == expected
+    result = first.json()["result"]
+    undo = result.pop("undo", None)
+    assert bool(undo) == (outcome == "executed" and action == "archive")
+    assert result == expected
     assert again.status_code == 409
     records = [r for r in await agent[0].replay() if r["kind"] == SETTLED_KIND]
     assert records[-1]["payload"]["status"] == (
@@ -1015,6 +1019,17 @@ async def test_a_reviewed_gmail_change_is_applied_once(agent, outcome):
             "removeLabelIds": ["INBOX"],
         }
     assert all(request.headers["authorization"] == "Bearer ya29.gmail.manage" for request in writes)
+    if undo:
+        path = f"/api/one/pod/actions/{undo['proposal_id']}/confirm"
+        assert client.post(path, headers=OWNER_SESSION).status_code == 200
+        assert client.post(path, headers=OWNER_SESSION).status_code == 409
+        batch = google.calls("POST", f"{h.GMAIL}/messages/batchModify")
+        assert len(batch) == 2
+        assert h.body(batch[1]) == {
+            "ids": ["m1", "m2"],
+            "addLabelIds": ["INBOX"],
+            "removeLabelIds": [],
+        }
 
 
 async def test_owner_email_prepare_keeps_exact_terms_until_one_confirmation(agent):

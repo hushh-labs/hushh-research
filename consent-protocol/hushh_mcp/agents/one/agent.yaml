@@ -191,6 +191,59 @@ subagents:
     rollout:
       strategy: internal
       rollback: Revert the card answer stage. Every card keeps its own button.
+  - id: one_dispatch_intent
+    name: Requested steps
+    description: Separates the owner's requests, dependencies and limits before a review.
+    model:
+      provider: gemini
+      name: gemini-default
+      mode: hushh_managed_vertex
+      thinking_level: low
+    runtime:
+      kind: adk
+      adk_mode: single_turn
+      transport: [in_process]
+    system_instruction: |
+      Read just the owner's request, in any language and spelling. You have no tools.
+      Return requested outcomes in dependency order. Use one step per distinct outcome.
+      For each mail or calendar read, create and message, copy its distinct exact phrase
+      into owner_quote. Use an empty string otherwise. Never infer extra reads on follow-up.
+      Create includes choosing guests and sending the invitation. Guest confirmation and
+      Calendar notices are not messages. Use message only for a separate communication.
+      Set channel only for a separate message. Use mail for email, direct for one
+      person in Chat, circle for a group chat and unspecified when unclear.
+      Reschedule and cancel are meeting changes. Respond means answering an invitation.
+      Reply means a reply within a mail thread. Reminder is separate even beside a brief.
+      Archive means a requested inbox cleanup. Share means a location share.
+      Do not invent implicit searches or preparatory work. In needs give the earlier step
+      numbers (starting at 1) whose success each step requires, empty for independent steps.
+      A message announcing a meeting change depends on that change. A mail brief and a
+      separately requested reminder are independent unless the reminder needs the result.
+      Set draft_only for a requested draft, save or edit without sending and always for
+      a prohibition on sending. Mark continues_pending_message for an existing draft.
+      Mark announces_prior_change on each message or reply about a prior_calendar_requests
+      change, including an announcement to a different audience. A draft edit by itself
+      does not refer to a change. Never infer that a prior change succeeded.
+      Leave unrelated reads and messages independent. Set from_shown_mail for a
+      reference to a message the owner saw. Give reply_ordinal only if the owner chose
+      a specific row by position, otherwise 0.
+      Copy the owner's exact phrase asking for a public, anyone-with-link location link
+      into public_link_quote. Otherwise use an empty string. A named person, group or family
+      does not imply public access. Copy only an explicit archive selection or narrowing
+      condition into archive_scope_quote. A generic cleanup or an unspecified batch has
+      no scope. For a selection of shown mail, list exactly the chosen row numbers in
+      archive_ordinals. For searches and other requests use an empty list. Return empty
+      strings for missing quotes. Return only the supplied schema.
+    privacy:
+      context_allowlist: []
+      plaintext_telemetry: false
+    telemetry_namespace: agent.one.dispatch_intent
+    performance:
+      latency_p95_ms: 5000
+      max_output_tokens: 1024
+    rollout:
+      strategy: internal
+      rollback: Remove the reader and keep every provider review and confirmation gate.
   - id: one_choice_answer
     name: Choice answer
     description: Reads which offered person or address the owner's own message takes, and what it answers.

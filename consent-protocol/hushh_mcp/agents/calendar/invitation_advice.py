@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hushh_mcp.agents.calendar.request_scope import _quote_matches
+from hushh_mcp.agents.calendar.request_scope import _normalize_quote_text, _quote_matches
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
@@ -29,10 +29,6 @@ class Suggestion(BaseModel):
 
 class Advice(BaseModel):
     suggestions: list[Suggestion]
-
-
-def _normalized_quote(text: str) -> str:
-    return " ".join(text.casefold().split())
 
 
 async def recommend(context, facts):
@@ -65,14 +61,21 @@ async def recommend(context, facts):
             for i in items
         ):
             return {}
+        # A named invitation cannot be reassigned to a different ordinal. Only count
+        # plausible bindings, so reusing the same name never selects other meetings.
+        titles = [_normalize_quote_text(str(f.get("title") or "")) for f in facts]
         matched_quotes: dict[int, str] = {}
         quote_counts: dict[str, int] = {}
         for item in items:
             if item.asked_quote and _quote_matches(item.asked_quote, request):
-                norm = _normalized_quote(item.asked_quote)
-                if norm:
-                    matched_quotes[item.ordinal] = norm
-                    quote_counts[norm] = quote_counts.get(norm, 0) + 1
+                norm = _normalize_quote_text(item.asked_quote)
+                if not norm:
+                    continue
+                named = [i for i, title in enumerate(titles, 1) if title and title in norm]
+                if named and named != [item.ordinal]:
+                    continue
+                matched_quotes[item.ordinal] = norm
+                quote_counts[norm] = quote_counts.get(norm, 0) + 1
         result: dict[int, dict[str, object]] = {}
         for item in items:
             norm = matched_quotes.get(item.ordinal)

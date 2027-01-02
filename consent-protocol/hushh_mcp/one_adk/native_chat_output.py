@@ -255,6 +255,31 @@ def _extract_directive_action_key(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def _visible_invitations(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Keep all ordinals in private state, send only the rows the owner is answering."""
+    review = payload.get("review")
+    if not isinstance(review, dict) or not isinstance(review.get("rows"), list):
+        return payload
+    rows = review["rows"]
+    asked = review.get("asked")
+    if asked:
+        if not isinstance(asked, list) or not all(isinstance(ref, str) for ref in asked):
+            return None
+        refs = set(asked)
+        rows = [row for row in rows if isinstance(row, dict) and row.get("ref") in refs]
+        if len(rows) != len(refs):
+            return None
+        review = {**review, "rows": rows, "total": len(rows)}
+    elif not review.get("focus"):
+        # Never turn advice into preselected decisions, including on older apps.
+        fields = ("ref", "revision", "proof", "suggested_decision", "suggested_scope", "reason")
+        rows = [
+            {key: row[key] for key in fields if key in row} for row in rows if isinstance(row, dict)
+        ]
+        review = {**review, "rows": rows}
+    return {**payload, "review": review}
+
+
 def _validate_client_directive(
     raw: Any, *, state_key: str | None = None
 ) -> tuple[str, dict[str, Any]] | None:
@@ -269,6 +294,7 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    mailbox = payload.get("type") == "gmail.execute_mailbox_proposal"
     raw_type = payload.get("type")
     calendar_state_type = (
         raw_type
@@ -276,7 +302,17 @@ def _validate_client_directive(
         else None
     )
     action_key: str | None = None
-    if mail_review:
+    if mailbox:
+        from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
+
+        if (
+            state_key != f"{STATE_PENDING_DIRECTIVE}:gmail_mailbox"
+            or kind != "action"
+            or raw.get("delegateAgentId") != "agent_email"
+            or not valid_gmail_review(payload)
+        ):
+            return None
+    elif mail_review:
         if (
             state_key != STATE_GMAIL_TODO_REVIEW
             or raw.get("delegateAgentId") != "agent_email"
@@ -295,6 +331,11 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
+        if calendar_state_type == "calendar.invitations":
+            visible = _visible_invitations(payload)
+            if visible is None:
+                return None
+            payload = visible
         action_key = calendar_state_type
     else:
         action_key = _extract_directive_action_key(payload)
@@ -327,7 +368,7 @@ def _validate_client_directive(
     except ValueError:
         return None
     if not isinstance(sanitized, dict) or (
-        not mail_review and _extract_directive_action_key(sanitized) is None
+        not (mail_review or mailbox) and _extract_directive_action_key(sanitized) is None
     ):
         return None
     return kind, sanitized
@@ -410,9 +451,30 @@ def _asks_owner(state_key: str | None, raw: Any) -> bool:
     return (
         state_key is not None
         and isinstance(payload, dict)
-        and payload.get("needsConfirmation") is True
-        and _extract_directive_action_key(payload) is not None
+        and (
+            payload.get("type") in ("gmail.execute_mailbox_proposal", "calendar.invitations")
+            or (
+                payload.get("needsConfirmation") is True
+                and _extract_directive_action_key(payload) is not None
+            )
+        )
     )
+
+
+def _encode_directive(
+    event_prefix: str, kind: str, payload: dict[str, Any]
+) -> tuple[str, dict[str, Any], str]:
+    canonical = json.dumps(
+        {"kind": kind, "payload": payload},
+        sort_keys=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
+    directive = {"id": directive_id, "kind": kind, "payload": payload}
+    encoded = json.dumps(directive, allow_nan=False, separators=(",", ":"))
+    return canonical, directive, encoded
 
 
 def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
@@ -463,21 +525,26 @@ def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
             lost = lost or _asks_owner(state_key, raw_candidate)
             continue
         kind, sanitized_payload = validated
-        canonical = json.dumps(
-            {"kind": kind, "payload": sanitized_payload},
-            sort_keys=True,
-            allow_nan=False,
-            separators=(",", ":"),
-        )
+        canonical, directive, encoded = _encode_directive(event_prefix, kind, sanitized_payload)
+        if (
+            len(encoded) > _MAX_CLIENT_DIRECTIVE_BYTES
+            and sanitized_payload.get("type") == "calendar.invitations"
+            and isinstance(review := sanitized_payload.get("review"), dict)
+            and not review.get("asked")
+            and not review.get("focus")
+            and isinstance(review.get("rows"), list)
+        ):
+            # Long escaped explanations can crowd out all 50 signed rows. Omit
+            # only those explanations on the sanitized copy, then recheck the cap.
+            for row in review["rows"]:
+                if isinstance(row, dict):
+                    row.pop("reason", None)
+            canonical, directive, encoded = _encode_directive(event_prefix, kind, sanitized_payload)
         if canonical in shown:
             # State keeps only the last call of a kind, so the results decide the order.
             if state_key is None:
                 shown[canonical] = shown.pop(canonical)
             continue
-        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
-        directive = {"id": directive_id, "kind": kind, "payload": sanitized_payload}
-        encoded = json.dumps(directive, allow_nan=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > _MAX_CLIENT_DIRECTIVE_BYTES or any(
             marker in encoded for marker in markers
         ):
@@ -2124,7 +2191,7 @@ _OPAQUE_MAIL_REV_CHARS = frozenset(
 )
 
 
-def _mail_revision_value(raw: Any) -> str | int | None:
+def mail_revision_value(raw: Any, *, prefix: str) -> str | int | None:
     if isinstance(raw, bool):
         return None
     if isinstance(raw, int) and raw >= 0:
@@ -2132,7 +2199,7 @@ def _mail_revision_value(raw: Any) -> str | int | None:
     if isinstance(raw, str):
         cleaned = raw.strip()
         if (
-            (cleaned.startswith("off_") or cleaned.startswith("drf_"))
+            cleaned.startswith(prefix)
             and 12 <= len(cleaned) <= 68
             and all(ch in _OPAQUE_MAIL_REV_CHARS for ch in cleaned)
         ):
@@ -2151,12 +2218,14 @@ def _attach_mail_draft_interop(
         or payload.get("allow_send") is False
         or draft_src.get("draft_only") is True
         or draft_src.get("allow_send") is False
+        or draft_src.get("primary_action") == "save_draft"
     )
-    if is_restricted:
+    if is_restricted or out.get("primary_action") == "save_draft":
         out["draft_only"] = True
         out["allow_send"] = False
         out["primary_action"] = "save_draft"
-        out.pop("gmail_send", None)
+        if is_restricted:
+            out.pop("gmail_send", None)
         out.pop("scheduled_send_at", None)
         out.pop("scheduled_send_display", None)
         if not is_reply and isinstance(out.get("draft"), dict):
@@ -2166,22 +2235,18 @@ def _attach_mail_draft_interop(
             out["affordances"] = {
                 "allow_send": False,
                 "allow_save_draft": bool(raw_aff.get("allow_save_draft", True)),
-                "rendered_actions": (
-                    [str(a) for a in raw_aff["rendered_actions"][:4] if isinstance(a, str)]
-                    if isinstance(raw_aff.get("rendered_actions"), list)
-                    else ["save_draft"]
-                ),
+                "rendered_actions": ["save_draft"] if raw_aff.get("allow_save_draft", True) else [],
             }
     raw_offer_rev = payload.get("offer_revision")
     if raw_offer_rev is None:
         raw_offer_rev = draft_src.get("offer_revision")
-    offer_rev = _mail_revision_value(raw_offer_rev)
+    offer_rev = mail_revision_value(raw_offer_rev, prefix="off_")
     if offer_rev is not None:
         out["offer_revision"] = offer_rev
     raw_draft_rev = payload.get("draft_revision")
     if raw_draft_rev is None:
         raw_draft_rev = draft_src.get("draft_revision")
-    draft_rev = _mail_revision_value(raw_draft_rev)
+    draft_rev = mail_revision_value(raw_draft_rev, prefix="drf_")
     if draft_rev is not None:
         out["draft_revision"] = draft_rev
 
@@ -2200,7 +2265,16 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         if not _MAIL_PROPOSAL_ID_RE.fullmatch(card):
             return None
         return {"status": payload["status"], "proposal_id": card}
-    if payload is None or payload.get("status") != "draft_opened":
+    if (
+        payload is None
+        or payload.get("status") != "draft_opened"
+        or payload.get("pending_confirmation")
+        or payload.get("depends_on")
+        or (
+            isinstance(payload.get("draft"), dict)
+            and (payload["draft"].get("depends_on") or payload["draft"].get("pending_confirmation"))
+        )
+    ):
         return None
 
     if tool_name == "open_gmail_reply_draft":

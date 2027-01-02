@@ -57,13 +57,19 @@ export function calendarFailureText(error: unknown): string {
   return "The Calendar change could not be completed.";
 }
 
+function guestDispatchConfirmed(result: CalendarExecution): boolean {
+  return result.dispatch_state === undefined
+    ? result.guests_notified === true
+    : result.dispatch_state === "sent";
+}
+
 function isUndoAllowedForExecution(result: CalendarExecution, undo: CalendarUndo | null): boolean {
   if (!undo) return false;
   // Once external guest mail leaves (or guest presence is unknown), Undo is never offered.
   if (undo.tellsGuests) return false;
   if (result.affordances?.allow_undo === false) return false;
   if (
-    result.dispatch_state === "sent" ||
+    guestDispatchConfirmed(result) ||
     result.dispatch_state === "unknown" ||
     result.dispatch_state === "not_attempted"
   ) {
@@ -140,7 +146,9 @@ export async function runCalendarDirective(
   }
 
   const eventTitle = result.event.title || "the event";
-  const replyDetail = linkedReply ? gmailReplyDetail(result.gmail_reply?.status) : "";
+  const guestsNotified = guestDispatchConfirmed(result);
+  const replyDetail = (guestsNotified ? " Guests notified." : "")
+    + (linkedReply ? gmailReplyDetail(result.gmail_reply?.status) : "");
   const bookingDetail =
     result.action === "cancel"
       ? payload.title ? `Cancelled ${String(payload.title)}.` : "The event was cancelled."
@@ -160,6 +168,7 @@ export async function runCalendarDirective(
 
   return {
     ...(calendarUndo ? { calendarUndo } : {}),
+    ...(guestsNotified && result.action !== "cancel" ? { guestChange: true } : {}),
     delegate_agent_id: "agent_calendar",
     kind: "action",
     id: proposalId,

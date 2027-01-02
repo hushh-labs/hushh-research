@@ -238,6 +238,21 @@ describe("EmailDeliveryService", () => {
     expect(pendingEmailSendActionIds("owner-1")).toEqual([]);
   });
 
+  it.each([false, true])("accepts only a distinct future archive reversal (private=%s)", async (privateOwner) => {
+    placement.mockResolvedValue(privateOwner);
+    const proposalId = "gmod_abcdefghijklmnop";
+    const transport = vi.mocked(privateOwner ? ApiService.ownerPodRequest : ApiService.apiFetch);
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const valid = { proposal_id: "gmod_reversal000", expires_at: expiresAt };
+    for (const undo of [valid, { ...valid, expires_at: "invalid" }, { ...valid, proposal_id: proposalId }]) {
+      const result = { status: "executed", action: "archive", count: 2, undo };
+      transport.mockResolvedValueOnce(new Response(JSON.stringify(privateOwner
+        ? { proposalId, kind: "gmail_mailbox", result } : result), { status: 200 }));
+      expect((await EmailDeliveryService.executeMailboxProposal({ ...AUTH, proposalId })).undo)
+        .toEqual(undo === valid ? { proposalId: valid.proposal_id, expiresAt, count: 2 } : undefined);
+    }
+  });
+
   it.each([false, true])("does not turn partial or uncertain mailbox changes into completed actions (private=%s)", async (privateOwner) => {
     placement.mockResolvedValue(privateOwner);
     const proposalId = "gmod_abcdefghijklmnop";

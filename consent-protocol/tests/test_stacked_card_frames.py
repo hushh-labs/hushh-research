@@ -66,7 +66,13 @@ def _prepared_the_same_way_every_time(monkeypatch):
         chat_tools,
         "current_mail_read_offer",
         lambda *_, **__: SimpleNamespace(
-            message_ids=("mail1", "mail2"), message_id_at=lambda ordinal: f"mail{ordinal}"
+            account="account",
+            pod_credential_id=None,
+            ordinal_accounts=("default", "default"),
+            message_ids=("mail1", "mail2"),
+            message_id_at=lambda ordinal: ("mail1", "mail2")[ordinal - 1],
+            thread_id_at=lambda ordinal: ("thread-mail1", "thread-mail2")[ordinal - 1],
+            account_id_at=lambda ordinal: ("default", "default")[ordinal - 1],
         ),
     )
     monkeypatch.setattr(reply_source, "read_reply_source", _received)
