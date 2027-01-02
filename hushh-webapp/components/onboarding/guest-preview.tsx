@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { to } from "@/components/one-ui/nav";
 import { AgentOneOnboardingFlow, type Handover } from "./agent-one-intro";
 import { IntroV2Carousel } from "./IntroV2Carousel";
 import { OneWelcomeStory } from "./OneWelcomeStory";
@@ -70,6 +71,12 @@ export function GuestPreview({
   const previousStepRef = useRef(step);
   const { reducedMotion, visible } = usePreviewMotionPreference();
   const motionEnabled = !reducedMotion && visible;
+
+  // A modified click opens the real first-story link in another tab.
+  // Normal taps and Back continue through the preview's local step owner.
+  useLayoutEffect(() => {
+    if (useAgentOneIntro && window.location.hash === to("Carousel1")) setStep(1);
+  }, [useAgentOneIntro]);
 
   useEffect(() => {
     onReadyChange?.(step === 4);
