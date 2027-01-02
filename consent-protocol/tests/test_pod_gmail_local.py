@@ -527,3 +527,125 @@ async def test_draft_edit_uses_listed_revision_and_original_mime(agent, monkeypa
     with pytest.raises(GmailApiError) as denied:
         await service.delete_draft(user_id=h.OWNER_UID, draft_id="d1")
     assert denied.value.status_code == 403
+
+
+@pytest.mark.parametrize("changed", ["generation", "subject", "missing_email"])
+async def test_named_login_rechecks_the_grant_after_access_before_tokens(agent, changed):
+    """Reusing a slot or credential id must not defeat the original named grant."""
+    from dataclasses import replace
+
+    _, tokens, google = agent
+    login = replace(h.credential("gmail", h.SCOPES["gmail"]), account_email=h.EMAIL)
+    store.set_active_connector_credentials({"gmail": login})
+    replacement = {
+        "generation": replace(login, generation=login.generation + 1),
+        "subject": replace(login, account_subject="another"),
+        "missing_email": replace(login, account_email=""),
+    }[changed]
+    port = PodLocalEmailReadPort(h.OWNER_UID, owner_session=True)
+
+    async def change_during_authorization():
+        store.set_active_connector_credentials({"gmail": replacement})
+
+    reader = port.all_mail_reader(
+        gmail=port,
+        user_id=h.OWNER_UID,
+        require_access=change_during_authorization,
+        mailbox=h.EMAIL,
+    )
+    with pytest.raises(GmailMetadataError, match="connection_changed"):
+        await reader.read("list_recent", {"limit": 1, "mailbox": "inbox"})
+    assert not tokens.asks and not google.requests
+
+
+@pytest.mark.parametrize("switch", ["before_token", "after_token", "wrong_profile", "same"])
+async def test_older_named_login_checks_identity_on_both_sides_of_token_fetch(
+    agent, monkeypatch, switch
+):
+    """An addressless grant must prove the listed address before any message request."""
+    _, tokens, google = agent
+    port = PodLocalEmailReadPort(h.OWNER_UID, owner_session=True)
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_gmail_local._brokered_gmail_accounts",
+        lambda *_: [{"account_id": "default", "google_email": h.EMAIL, "connected": True}],
+    )
+    if switch == "wrong_profile":
+        google.on("GET", f"{h.GMAIL}/profile", {"emailAddress": "other@example.test"})
+    replacement = h.credential(
+        "gmail", h.SCOPES["gmail"], credential_id="replacement", subject="other"
+    )
+    fetch = PodGmailConnection._token
+
+    async def changing(self, user_id, level):
+        if switch == "before_token":
+            store.set_active_connector_credentials({"gmail": replacement})
+        token = await fetch(self, user_id, level)
+        if switch == "after_token":
+            store.set_active_connector_credentials({"gmail": replacement})
+        return token
+
+    monkeypatch.setattr(PodGmailConnection, "_token", changing)
+
+    async def owner_ok():
+        return None
+
+    reader = port.all_mail_reader(
+        gmail=port, user_id=h.OWNER_UID, require_access=owner_ok, mailbox=h.EMAIL
+    )
+    if switch == "same":
+        page = await reader.read("list_recent", {"limit": 1, "mailbox": "inbox"})
+        assert len(page["untrusted_external_content"]) == 1
+        assert google.calls("GET", f"{h.GMAIL}/profile")
+    else:
+        with pytest.raises(GmailMetadataError, match="connection_changed"):
+            await reader.read("list_recent", {"limit": 1, "mailbox": "inbox"})
+        assert bool(tokens.asks) == (switch != "before_token")
+        assert [request.url.path.rsplit("/", 1)[-1] for request in google.requests] == (
+            ["profile"] if switch == "wrong_profile" else []
+        )
+
+
+@pytest.mark.parametrize("change", ["legacy", "changed_login", "wrong_address"])
+async def test_secondary_broker_listing_binds_the_first_grant_and_confirms_legacy_address(
+    agent, monkeypatch, change
+):
+    """A broker listing gives only an address, so pin its first matching grant before use."""
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_gmail_local as local
+
+    _, _, google = agent
+    login = h.credential("gmail", h.SCOPES["gmail"], account_id="work", credential_id="work")
+    if change == "wrong_address":
+        login = replace(login, account_email="other@example.test")
+    primary = local._held
+    monkeypatch.setattr(local, "_hosted_ace_brokered_gmail", lambda: True)
+    monkeypatch.setattr(
+        local,
+        "_brokered_gmail_accounts",
+        lambda *_: [{"account_id": "work", "google_email": h.EMAIL, "connected": True}],
+    )
+    monkeypatch.setattr(local, "_held", lambda key: login if key == "work" else primary(key))
+    broker = AsyncMock(return_value=("synthetic", 60))
+    monkeypatch.setattr(local, "brokered_access_token", broker)
+    port = PodLocalEmailReadPort(h.OWNER_UID, owner_session=True)
+
+    async def owner_ok():
+        nonlocal login
+        if change == "changed_login":
+            login = replace(login, credential_id="replacement")
+
+    reader = port.all_mail_reader(
+        gmail=port, user_id=h.OWNER_UID, require_access=owner_ok, mailbox=h.EMAIL
+    )
+    if change == "legacy":
+        page = await reader.read("list_recent", {"limit": 1, "mailbox": "inbox"})
+        assert len(page["untrusted_external_content"]) == 1
+        assert google.calls("GET", f"{h.GMAIL}/profile")
+        broker.assert_awaited_once_with(login, "read")
+    else:
+        with pytest.raises(GmailMetadataError, match="connection_changed"):
+            await reader.read("list_recent", {"limit": 1, "mailbox": "inbox"})
+        broker.assert_not_awaited()
+        assert not google.requests
