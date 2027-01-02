@@ -76,7 +76,7 @@ import {
   waitForCuratedPopup,
   type CuratedPopupAttempt,
 } from "@/lib/profile/curated-connector-popup";
-import { connectCalendarInPlace } from "@/lib/connections/google-connect-in-place";
+import { connectCalendarInPlace, inPlaceConnectCopy } from "@/lib/connections/google-connect-in-place";
 import { assertOAuthReturnOrigin, OAUTH_WINDOW_BLOCKED_COPY } from "@/lib/connections/oauth-window";
 import {
   ExternalConnectorService,
@@ -1841,8 +1841,8 @@ function OwnerConnectorsPanel({
         void gmail.refreshStatus({ force: true, reconcile: false });
       }
       setCalendarMessage(
-        outcome === "window_blocked"
-          ? OAUTH_WINDOW_BLOCKED_COPY
+        outcome === "window_blocked" || outcome === "scope_conflict"
+          ? inPlaceConnectCopy("calendar", outcome)
           : outcome === "phone_handoff"
             ? "Finish connecting Google Calendar on your phone, then check its connection here."
             : outcome === "connected"

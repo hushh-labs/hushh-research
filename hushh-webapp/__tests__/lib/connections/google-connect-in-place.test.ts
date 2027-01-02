@@ -389,6 +389,16 @@ describe("connectCalendarInPlace", () => {
     window.localStorage.clear();
   });
 
+  it("retains the scoped retry for private Calendar without accepting a cached account", async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: false, code: "GOOGLE_SCOPE_CONFLICT" });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage" });
+    await expect(start.result).resolves.toBe("scope_conflict");
+    expect(inPlaceConnectCopy("calendar", "scope_conflict")).toContain("just Calendar");
+    expect(mocks.calendarStatus).not.toHaveBeenCalled();
+    expect(mocks.calendarStartConnect).not.toHaveBeenCalled();
+  });
+
   it("reports a blocked private Calendar retry without checking for a grant", async () => {
     placement.mockResolvedValue(true);
     mocks.privateConnect.mockResolvedValue({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });

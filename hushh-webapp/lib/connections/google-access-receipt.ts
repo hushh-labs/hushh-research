@@ -19,6 +19,10 @@ export function googleAccessRecheckMessage(label: string): string {
   return `Sign in to ${label} again to verify your Google access.`;
 }
 
+export function googleScopeRetryMessage(label: string): string {
+  return `Try again to connect just ${label}. Your existing connections are unchanged.`;
+}
+
 /** A restored reconnect card needs a new verified login, not an OAuth scope check. */
 export function connectorNeedsReauthentication(status: unknown): boolean {
   return typeof status === "string" && [
