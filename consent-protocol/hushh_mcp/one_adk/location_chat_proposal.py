@@ -1168,6 +1168,19 @@ def propose_location_action(
         and tool_context.state.get(STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION) == invocation_id
     )
     has_intended_audience = bool(intended_audience and str(intended_audience).strip())
+    if (
+        conversational
+        and invocation_id
+        and action == "share_public"
+        and explicit_public_link_requested is True
+    ):
+        # Audience labels do not restrict a bearer link. A missing or ambiguous
+        # request always opens private audience selection, never public review.
+        from hushh_mcp.one_adk.turn_dispatch import current_plan
+
+        if not (current_plan(tool_context) or {}).get("public"):
+            action = "share_private"
+            intended_audience = None
     is_private_checkin_terms = terms_check == "private_check_in"
     has_sibling_private_pin = action in {
         "check_in",
