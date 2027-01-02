@@ -56,6 +56,8 @@ type SegmentedPillProps = {
   hapticFeedback?: boolean;
   /** Enables iOS Liquid-Glass C1 spring glide and horizontal scrub across segments. */
   liquidGlide?: boolean;
+  /** Read the rendered seats once when a scrub starts on a nonuniform rail. */
+  measureScrubSeats?: boolean;
   /**
    * Selects on touch-down instead of on release, for the options it accepts.
    * Needs `liquidGlide`. A touch the system takes over, or one lifted off the
@@ -132,6 +134,7 @@ export const SegmentedPill = React.forwardRef<
       ripple = true,
       hapticFeedback = true,
       liquidGlide = false,
+      measureScrubSeats = false,
       selectOnPress,
       className,
       ariaLabel = "Segmented selector",
@@ -161,6 +164,9 @@ export const SegmentedPill = React.forwardRef<
       startX: number;
       startY: number;
       startSlot: number;
+      centers?: number[];
+      firstSlot: number;
+      lastSlot: number;
       position: number;
       slotWidth: number;
       startTime: number;
@@ -276,6 +282,8 @@ export const SegmentedPill = React.forwardRef<
         startY: event.clientY,
         startTime: event.timeStamp,
         startSlot: 0,
+        firstSlot: 0,
+        lastSlot: options.length - 1,
         slotWidth: 0,
         position: activeIndex,
         velocityTracker: null,
@@ -301,6 +309,23 @@ export const SegmentedPill = React.forwardRef<
           return;
         }
         scrub.startSlot = (scrub.startX - rect.left - 4) / scrub.slotWidth - 0.5;
+        // The voice key can separate the route buttons. Use one geometry
+        // snapshot for the whole drag and leave taps free of layout reads.
+        if (measureScrubSeats && indicatorRef.current) {
+          const buttons = event.currentTarget.querySelectorAll('[role="radio"]');
+          const width = parseFloat(getComputedStyle(indicatorRef.current).width);
+          if (buttons.length === options.length && width > 8) {
+            scrub.centers = Array.from(buttons, button => {
+              const box = button.getBoundingClientRect();
+              return box.left + box.width / 2;
+            });
+            const origin = scrub.centers[activeIndex]!;
+            scrub.slotWidth = width;
+            scrub.startSlot = activeIndex + (scrub.startX - origin) / width;
+            scrub.firstSlot = activeIndex + (scrub.centers[0]! - origin) / width;
+            scrub.lastSlot = activeIndex + (scrub.centers[options.length - 1]! - origin) / width;
+          }
+        }
         scrub.velocityTracker = createPointerVelocityTracker();
         scrub.velocityTracker.reset(scrub.startX, scrub.startTime);
         clearPressedSegment();
@@ -315,12 +340,12 @@ export const SegmentedPill = React.forwardRef<
       }
       scrub.velocityTracker.push(event.clientX, event.timeStamp);
       const rawSlot = scrub.startSlot + dx / scrub.slotWidth;
-      const maxSlot = Math.max(0, options.length - 1);
+      const { firstSlot, lastSlot } = scrub;
       const clampedSlot =
-        rawSlot < 0
-          ? rawSlot * 0.18
-          : rawSlot > maxSlot
-            ? maxSlot + (rawSlot - maxSlot) * 0.18
+        rawSlot < firstSlot
+          ? firstSlot + (rawSlot - firstSlot) * 0.18
+          : rawSlot > lastSlot
+            ? lastSlot + (rawSlot - lastSlot) * 0.18
             : rawSlot;
       const slotVel = scrub.velocityTracker.velocityPxPerSec(event.timeStamp) / scrub.slotWidth;
       scrub.position = clampedSlot;
@@ -367,11 +392,13 @@ export const SegmentedPill = React.forwardRef<
       // Momentum animates the indicator. The release location selects the route.
       const releaseSlot = scrub.startSlot + (event.clientX - scrub.startX) / scrub.slotWidth;
       suppressScrubClickRef.current = !cancelled;
-      const nearestIndex = cancelled
-        ? activeIndex
+      if (cancelled) return;
+      const nearestIndex = scrub.centers
+        ? scrub.centers.reduce((nearest, center, index, seats) =>
+            Math.abs(event.clientX - center) < Math.abs(event.clientX - seats[nearest]!) ? index : nearest, 0)
         : Math.max(0, Math.min(options.length - 1, Math.round(releaseSlot)));
       const targetOption = options[nearestIndex];
-      if (!cancelled && targetOption && !targetOption.disabled && targetOption.value !== value) {
+      if (targetOption && !targetOption.disabled && targetOption.value !== value) {
         onValueChange(targetOption.value);
         if (hapticFeedback) appHaptic("selection");
       }

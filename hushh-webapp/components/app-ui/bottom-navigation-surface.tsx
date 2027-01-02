@@ -19,7 +19,7 @@ export function BottomNavigationSurface({ native, value, options, onValueChange,
   // their keyboard order intact, with one focusable command beside the group.
   const showVoiceSeat = composerVisible && !suppressed && value === "chat" && options.length === 4;
   return <div className="relative w-full min-w-0 pointer-events-auto">
-    <SegmentedPill hapticFeedback={false} liquidGlide size="compact" layout="stacked" hitArea="segment" ripple={false}
+    <SegmentedPill hapticFeedback={false} liquidGlide measureScrubSeats={Boolean(showVoiceSeat)} size="compact" layout="stacked" hitArea="segment" ripple={false}
       value={value} options={options} onValueChange={onValueChange} selectOnPress={selectOnPress} ariaLabel="Route navigation"
       className={cn(
         "kai-bottom-nav-pill relative z-10 w-full chrome-bottom-foreground",
