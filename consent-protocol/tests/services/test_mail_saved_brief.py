@@ -435,9 +435,9 @@ def test_only_the_final_verified_scoped_rows_are_offered():
     answer = brief([first, other])
     assert answer.message_ids == ["m1", "m3"]
     assert answer.text.startswith("2 things need you.")
-    assert brief([first, other], limit=1).text.startswith("1 thing needs you.")
+    assert brief([first, other], limit=1).text.startswith("Showing 1 of 2 emails that need you.")
     items, count = day_mail([first, other], None, NOW, 1, owner_user_id=OWNER, key=KEY)
-    assert count == len(items) == 1
+    assert (len(items), count) == (1, 2)
     raw = {
         "message_ids": answer.message_ids,
         "ordinal_accounts": answer.slots,
@@ -671,3 +671,65 @@ async def test_an_empty_brief_can_only_request_older_mail_from_the_same_login():
         result = await read(invalid, **older)
         assert result["structured"]["status"] == "input_required"
     port.saved_mailboxes.assert_not_called()
+
+
+def test_twelve_requests_are_counted_as_twelve_on_both_surfaces():
+    """Mail chat report: the Mail brief said 10 and the day brief said 9, for one inbox."""
+    from hushh_mcp.services.mail_saved_brief import day_mail
+
+    mine = box([card(f"m{n}", f"Request {n}") for n in range(12)])
+    answer = brief([mine])
+    assert answer.text.startswith("Showing 10 of 12 emails that need you.")
+    assert len(answer.message_ids) == 10 and "2 more in [Mail](/one/gmail)." in answer.text
+    assert brief([mine], limit=12).text.startswith("12 things need you.")
+    items, count = day_mail([mine], None, NOW, 9, owner_user_id=OWNER, key=KEY)
+    assert (len(items), count) == (9, 12)
+
+
+def test_an_older_request_due_today_is_in_both_briefs():
+    """Mail chat report: the day brief knew a request the Mail brief left out."""
+    from datetime import date
+
+    from hushh_mcp.services.mail_saved_brief import day_mail
+
+    def came(message, title, due=None):
+        old = card(message, title, due=due)
+        old["evidence"][0]["on"] = "2026-12-15"
+        return old
+
+    mine = box([came("m1", "Sign today", "2026-12-24"), came("m2", "Sign later", "2026-12-29")])
+    answer = brief([mine])
+    assert answer.message_ids == ["m1"] and answer.text.startswith("1 thing needs you.")
+    assert "1 other thing still needs you in [Mail](/one/gmail)." in answer.text
+    items, count = day_mail([mine], None, NOW, 9, owner_user_id=OWNER, key=KEY)
+    assert [item["subject"] for item in items] == ["Sign today"] and count == 1
+    # Dates the owner names are kept as they were named.
+    assert brief([mine], since=date(2026, 12, 22)).message_ids == []
+    assert brief([mine], since=date(2026, 12, 10)).message_ids == ["m1", "m2"]
+    assert brief([mine], scope="older", since=date(2026, 12, 10)).message_ids == ["m1", "m2"]
+
+
+def test_an_old_follow_up_never_hides_a_newer_request_in_its_conversation():
+    """Mail chat report: an email still to be answered was missing from the brief."""
+    mine = box([dict(card("m2", "Check contract v2", quote="check v2"), thread_id="t1")])
+    mine.targets[sid("m1")] = Target("t1", "m1", True)
+    old = followup("m1", "Check contract v1", quote="check v1")
+    answer = brief([mine], {**NONE, "tracked": [tracked("m1", "check v1")], "followups": [old]})
+    assert answer.message_ids == ["m2"] and "Check contract v2" in answer.text
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_follow_up_that_cannot_be_opened_gives_its_request_back(by_hand):
+    """Both were left out, and the brief said that nothing needed the owner."""
+    mine = box([card("m1", "Send it", quote="send it")])
+    moved = {**followup("m9", "Send it", holds=True), "quotes": [[sid("m1"), "send it"]]}
+    choices = {**NONE, "tracked": [tracked("m1", "send it")], "followups": [moved]}
+    if by_hand:
+        choices["followed"] = [{"connection": "login-1", "source": sid("m1")}]
+    assert brief([mine], choices).message_ids == ["m1"]
+    # Done is done, and one that does open still stands for it, once.
+    done = {**NONE, "tracked": [tracked("m1", "send it", settled=True)]}
+    assert brief([mine], done).message_ids == []
+    other = followup("m1", "Send the file", holds=True)
+    answer = brief([mine], {**choices, "followups": [moved, other]})
+    assert answer.message_ids == ["m1"] and "Send the file" in answer.text
