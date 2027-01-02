@@ -119,6 +119,7 @@ class _Row:
     reply: bool = False
     draft: str = ""
     state: str = "needs_owner"
+    pressing: bool = False
     additional: tuple[_Row, ...] = ()
 
     @property
@@ -185,6 +186,7 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
     given_back = {(ask[0], ask[1]) for ask in replies - stood_for}
     came: dict[tuple[str, str], date] = {}
     closed: set[tuple[str, str]] = set()
+    pressing: set[tuple[str, str]] = set()
     cards: list[tuple[SavedMailbox, dict[str, Any], str]] = []
     for box in boxes.values():
         projected = {
@@ -216,6 +218,9 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
                 if asks and asks <= settled:
                     closed.add(ref)
                     continue
+                starred = (card.get("signals") or {}).get("starred") is True
+                if starred or level_of(card) in {"urgent", "important"}:
+                    pressing.add((box.connection, target.thread))
                 # Keep an unrelated request on the same conversation, even
                 # when a dated meeting in it is over.
                 open_items = [
@@ -267,6 +272,7 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
                     due = _day((card.get("due") or {}).get("date"))
                     defer = (
                         card.get("priority")
+                        and not starred
                         and level_of(card) in {"low", "routine"}
                         and (due is None or due > today)
                     )
@@ -343,7 +349,14 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
         # Distinct requests on the same email keep a single number and reply action.
         if lead.source == row.source and lead.state == row.state and lead.title != row.title:
             extra.setdefault(row.identity, []).append(replace(row, reply=False, draft=""))
-    return [replace(row, additional=tuple(extra.get(row.identity, ()))) for row in unique.values()]
+    return [
+        replace(
+            row,
+            additional=tuple(extra.get(row.identity, ())),
+            pressing=row.identity in pressing or (row.due is not None and row.due <= today),
+        )
+        for row in unique.values()
+    ]
 
 
 def _notes(
@@ -480,6 +493,7 @@ def saved_brief(
         row
         for row in rows
         if row.on < end
+        and not (scope == "can_wait" and row.pressing)
         and (anchor is not None or (_is_current(row, now) if usual else row.on >= start))
     ]
     outside = sum(row.state == "needs_owner" and row.on < start for row in rows) - sum(

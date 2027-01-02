@@ -733,3 +733,26 @@ def test_a_follow_up_that_cannot_be_opened_gives_its_request_back(by_hand):
     other = followup("m1", "Send the file", holds=True)
     answer = brief([mine], {**choices, "followups": [moved, other]})
     assert answer.message_ids == ["m1"] and "Send the file" in answer.text
+
+
+@pytest.mark.parametrize(
+    ("mark", "due"),
+    [
+        ({"priority": {"level": "urgent"}}, None),
+        ({"priority": {"level": "low"}, "signals": {"starred": True}}, None),
+        ({"priority": {"level": "low"}}, "2026-12-24"),
+        ({"priority": {"level": "low"}}, None),
+    ],
+)
+def test_what_presses_in_progress_is_never_what_can_wait(mark, due):
+    """Mail chat report: "What can wait?" answered with what needs attention."""
+    held = {**card("m1", "Unblock the launch", quote="unblock it"), **mark}
+    followed = followup("m1", "Unblock the launch", owed=False, quote="unblock it")
+    if due:
+        followed["due"] = due
+    choices = {**NONE, "tracked": [tracked("m1", "unblock it")], "followups": [followed]}
+    calm = mark == {"priority": {"level": "low"}} and due is None
+    asked = brief([box([held])], choices, scope="can_wait")
+    assert ("Unblock the launch" in asked.text) is calm
+    # It is still shown with what is waiting on others.
+    assert "Unblock the launch" in brief([box([held])], choices, scope="followups").text
