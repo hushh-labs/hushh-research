@@ -209,6 +209,10 @@ def observe(args):
         service, revisions = retirement_owner().without_maintenance_notice(
             args, service, revisions
         )
+    else:
+        revisions = retirement_owner().without_unrouted_maintenance_notices(
+            service, revisions, project=args.project
+        )
     candidate = serving_candidate(
         service,
         revisions,
@@ -367,6 +371,10 @@ def verify_scheduler_delivery(args, evidence, retain, triggered):
 
 
 def retire_incompatible_revisions(args, evidence, service, revisions, candidate):
+    if not getattr(args, "resume_paused_scheduler", False):
+        revisions = retirement_owner().without_unrouted_maintenance_notices(
+            service, revisions, project=args.project
+        )
     phone_floor = supports_current_contract(args.expected_sha, rollback=True)
     legacy, tags = legacy_inventory(
         service,
@@ -481,6 +489,10 @@ def observe_qualified_serving_v201(args):
             ]
         )
     )
+    if not getattr(args, "resume_paused_scheduler", False):
+        revisions = retirement_owner().without_unrouted_maintenance_notices(
+            service, revisions, project=args.project
+        )
     traffic = [
         row
         for row in service.get("status", {}).get("traffic", [])

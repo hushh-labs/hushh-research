@@ -5,6 +5,158 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+MAINTENANCE_NOTICE_SERVICE = "consent-protocol"
+MAINTENANCE_NOTICE_TARGETS = {
+    "hushh-pda": (
+        "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+        "production",
+    ),
+    "hushh-pda-uat": (
+        "maintenance-notice-uat@hushh-pda-uat.iam.gserviceaccount.com",
+        "uat",
+    ),
+}
+
+
+def is_unrouted_maintenance_notice(
+    revision: object, service: object, *, project: str | None = None
+) -> bool:
+    """Match only strictly verified, zero-traffic, untagged maintenance notices."""
+    if not isinstance(revision, dict) or not isinstance(service, dict):
+        return False
+    metadata = revision.get("metadata")
+    spec = revision.get("spec")
+    status = revision.get("status")
+    service_status = service.get("status")
+    if (
+        not isinstance(metadata, dict)
+        or not isinstance(spec, dict)
+        or not isinstance(status, dict)
+        or not isinstance(service_status, dict)
+    ):
+        return False
+    service_metadata = service.get("metadata")
+    if isinstance(service_metadata, dict):
+        service_name = service_metadata.get("name")
+        if service_name is not None and service_name != MAINTENANCE_NOTICE_SERVICE:
+            return False
+    traffic = service_status.get("traffic")
+    if (
+        not isinstance(traffic, list)
+        or not traffic
+        or not all(isinstance(route, dict) for route in traffic)
+    ):
+        return False
+    service_spec = service.get("spec")
+    spec_traffic: list[dict] = []
+    if service_spec is not None:
+        if not isinstance(service_spec, dict):
+            return False
+        raw_spec_traffic = service_spec.get("traffic")
+        if raw_spec_traffic is not None:
+            if not isinstance(raw_spec_traffic, list) or not all(
+                isinstance(route, dict) for route in raw_spec_traffic
+            ):
+                return False
+            spec_traffic = raw_spec_traffic
+    name = metadata.get("name")
+    if not isinstance(name, str):
+        return False
+    match = re.fullmatch(r"consent-protocol-notice-([0-9]{1,56})", name)
+    labels = metadata.get("labels")
+    containers = spec.get("containers")
+    if (
+        match is None
+        or not isinstance(labels, dict)
+        or labels.get("maintenance-notice") != match[1]
+        or "deploy-sha" in labels
+        or "serving.knative.dev/route" in labels
+        or labels.get("serving.knative.dev/service", MAINTENANCE_NOTICE_SERVICE)
+        != MAINTENANCE_NOTICE_SERVICE
+        or spec.get("volumes")
+        or spec.get("initContainers")
+        or not isinstance(containers, list)
+        or len(containers) != 1
+        or not isinstance(containers[0], dict)
+    ):
+        return False
+    container = containers[0]
+    if any(
+        container.get(key) for key in ("command", "args", "envFrom", "volumeMounts")
+    ):
+        return False
+    image_digest = status.get("imageDigest")
+    container_image = container.get("image")
+    if (
+        not isinstance(image_digest, str)
+        or not isinstance(container_image, str)
+        or container_image != image_digest
+    ):
+        return False
+    if project is not None:
+        if project not in MAINTENANCE_NOTICE_TARGETS:
+            return False
+        candidates = ((project, *MAINTENANCE_NOTICE_TARGETS[project]),)
+    else:
+        candidates = tuple(
+            (proj, *values) for proj, values in MAINTENANCE_NOTICE_TARGETS.items()
+        )
+    if not any(
+        re.fullmatch(
+            rf"gcr\.io/{re.escape(proj)}/maintenance-responder@sha256:[0-9a-f]{{64}}",
+            image_digest,
+        )
+        is not None
+        and spec.get("serviceAccountName") == account
+        and container.get("env") == [{"name": "MAINTENANCE_TARGET", "value": target}]
+        for proj, account, target in candidates
+    ):
+        return False
+    latest = {
+        service_status.get("latestReadyRevisionName"),
+        service_status.get("latestCreatedRevisionName"),
+    }
+    if any(
+        route.get("revisionName") == name
+        or (bool(route.get("latestRevision")) and name in latest)
+        for route in (*traffic, *spec_traffic)
+    ):
+        return False
+    conditions = status.get("conditions")
+    if conditions is not None:
+        if not isinstance(conditions, list):
+            return False
+        for condition in conditions:
+            if not isinstance(condition, dict):
+                return False
+            if (
+                condition.get("type") == "Active"
+                and str(condition.get("status", "")).lower() != "false"
+            ):
+                return False
+    return True
+
+
+def without_unrouted_maintenance_notices(
+    service: object, revisions: list[dict], *, project: str | None = None
+) -> list[dict]:
+    """Drop strictly verified unrouted notices; fail closed on any other notice."""
+    filtered = []
+    for row in revisions:
+        metadata = row.get("metadata") if isinstance(row, dict) else None
+        name = metadata.get("name", "") if isinstance(metadata, dict) else ""
+        labels = metadata.get("labels") if isinstance(metadata, dict) else None
+        is_notice_like = (
+            isinstance(name, str)
+            and name.startswith(f"{MAINTENANCE_NOTICE_SERVICE}-notice-")
+        ) or (isinstance(labels, dict) and "maintenance-notice" in labels)
+        if is_notice_like:
+            if not is_unrouted_maintenance_notice(row, service, project=project):
+                raise ValueError("maintenance_notice_unqualified")
+            continue
+        filtered.append(row)
+    return filtered
+
 
 def _earlier_notices(args, traffic, revisions):
     """Find notices kept from a stopped window; none may hold a route."""
@@ -138,9 +290,13 @@ def _identity(metadata: dict) -> dict:
     return {"revision": metadata["name"], "uid": uid, "source": source}
 
 
-def activation_identity(args, service: dict, revisions: list[dict], candidate: str) -> dict:
+def activation_identity(
+    args, service: dict, revisions: list[dict], candidate: str
+) -> dict:
     """Bind successful retirement evidence to the exact observed activation."""
-    matches = [row for row in revisions if row.get("metadata", {}).get("name") == candidate]
+    matches = [
+        row for row in revisions if row.get("metadata", {}).get("name") == candidate
+    ]
     if len(matches) != 1:
         raise ValueError("activation_revision_inventory_ambiguous")
     identity = _identity(matches[0]["metadata"])
@@ -167,7 +323,16 @@ def activation_identity(args, service: dict, revisions: list[dict], candidate: s
 
 
 def uat_tags_rollback(
-    evidence, *, activation_succeeded, project, region, service, candidate, source, run_id, rollback
+    evidence,
+    *,
+    activation_succeeded,
+    project,
+    region,
+    service,
+    candidate,
+    source,
+    run_id,
+    rollback,
 ) -> str:
     """Omit only a rollback deleted by this run's successful canonical activation."""
     if activation_succeeded is not True or evidence is None:
@@ -206,11 +371,14 @@ def uat_tags_rollback(
     ):
         raise ValueError("uat_activation_retirement_origin_unqualified")
     retirement = evidence.get("retirement")
-    retired = retirement.get("retired_revisions") if isinstance(retirement, dict) else None
+    retired = (
+        retirement.get("retired_revisions") if isinstance(retirement, dict) else None
+    )
     if (
         not isinstance(retired, list)
         or any(
-            not isinstance(name, str) or not re.fullmatch(r"consent-protocol-[a-z0-9-]+", name)
+            not isinstance(name, str)
+            or not re.fullmatch(r"consent-protocol-[a-z0-9-]+", name)
             for name in retired
         )
         or len(set(retired)) != len(retired)

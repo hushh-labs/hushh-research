@@ -840,6 +840,12 @@ def _live_prod_fence_fixture():
     ]
     service = {
         "metadata": {"name": "consent-protocol"},
+        "spec": {
+            "traffic": [
+                {"revisionName": "consent-protocol-00515-vax", "percent": 100},
+                {"revisionName": "consent-protocol-00503-rap", "tag": "stage"},
+            ]
+        },
         "status": {
             "latestReadyRevisionName": "consent-protocol-00515-vax",
             "latestCreatedRevisionName": "consent-protocol-00515-vax",
@@ -858,21 +864,28 @@ def test_fence_decision_accepts_live_prod_shape_and_refuses_modified_retirement_
     decision = _fence_decision_module()
     git, write = _release_git_fixture(tmp_path, monkeypatch)
     retirement_path = decision.ACTIVATION_RETIREMENT_TOOL
-    reviewed_bytes = (ROOT / retirement_path).read_bytes()
-    assert hashlib.sha256(reviewed_bytes).hexdigest() == (
+    release_path = decision.ACTIVATION_RELEASE_TOOL
+    reviewed_retirement_bytes = (ROOT / retirement_path).read_bytes()
+    reviewed_release_bytes = (ROOT / release_path).read_bytes()
+    assert hashlib.sha256(reviewed_retirement_bytes).hexdigest() == (
         decision.REVIEWED_ACTIVATION_RETIREMENT_SHA256
+    )
+    assert hashlib.sha256(reviewed_release_bytes).hexdigest() == (
+        decision.REVIEWED_ACTIVATION_RELEASE_SHA256
     )
 
     write(retirement_path, b"# prior activation retirement helper\n")
+    write(release_path, b"# prior activation release helper\n")
     write("consent-protocol/hushh_mcp/services/feed_service.py", b"v = 1\n")
     git("add", ".")
     git("commit", "-qm", "live base")
     base_sha = git("rev-parse", "HEAD")
 
-    write(retirement_path, reviewed_bytes)
+    write(retirement_path, reviewed_retirement_bytes)
+    write(release_path, reviewed_release_bytes)
     write("consent-protocol/hushh_mcp/services/feed_service.py", b"v = 2\n")
     git("add", ".")
-    git("commit", "-qm", "target with reviewed activation retirement tool")
+    git("commit", "-qm", "target with reviewed activation helpers")
     target_sha = git("rev-parse", "HEAD")
 
     revisions, service = _live_prod_fence_fixture()
@@ -928,36 +941,42 @@ def test_fence_decision_accepts_live_prod_shape_and_refuses_modified_retirement_
     decision.main()
     assert capsys.readouterr().out.splitlines() == ["fence_required"]
 
-    # (d) Modified deploy/account-deletion/activation_retirement.py (changed SHA-256) is REFUSED.
-    write(retirement_path, reviewed_bytes + b"\n# unreviewed modification\n")
-    git("add", retirement_path)
-    git("commit", "-qm", "modified activation retirement tool")
-    modified_sha = git("rev-parse", "HEAD")
+    # (d) Modified deploy/account-deletion/activation_retirement.py or activate_release.py
+    # (any edited byte changing SHA-256) is REFUSED.
+    for edited_path, original_bytes in (
+        (retirement_path, reviewed_retirement_bytes),
+        (release_path, reviewed_release_bytes),
+    ):
+        git("checkout", "-qf", target_sha)
+        write(edited_path, original_bytes + b"\n# unreviewed modification\n")
+        git("add", edited_path)
+        git("commit", "-qm", f"modified {edited_path}")
+        modified_sha = git("rev-parse", "HEAD")
 
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "decision",
-            "--revisions-json",
-            str(revisions_path),
-            "--service-json",
-            str(service_path),
-            "--project",
-            "hushh-pda",
-            "--backend-base-sha",
-            base_sha,
-            "--target-sha",
-            modified_sha,
-            "--github-output",
-            str(output_path),
-        ],
-    )
-    decision.main()
-    assert capsys.readouterr().out.splitlines() == ["fence_required"]
-    assert output_path.read_text(encoding="utf-8").splitlines()[-1] == (
-        "eligible_for_unfenced=false"
-    )
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "decision",
+                "--revisions-json",
+                str(revisions_path),
+                "--service-json",
+                str(service_path),
+                "--project",
+                "hushh-pda",
+                "--backend-base-sha",
+                base_sha,
+                "--target-sha",
+                modified_sha,
+                "--github-output",
+                str(output_path),
+            ],
+        )
+        decision.main()
+        assert capsys.readouterr().out.splitlines() == ["fence_required"]
+        assert output_path.read_text(encoding="utf-8").splitlines()[-1] == (
+            "eligible_for_unfenced=false"
+        )
 
 
 @pytest.mark.parametrize(
@@ -966,6 +985,11 @@ def test_fence_decision_accepts_live_prod_shape_and_refuses_modified_retirement_
         "routed_percent",
         "routed_tag",
         "routed_latest",
+        "spec_traffic_percent",
+        "spec_traffic_zero",
+        "spec_traffic_tag",
+        "spec_traffic_latest",
+        "invalid_spec_traffic",
         "route_label",
         "active_condition",
         "missing_service",
@@ -1008,6 +1032,23 @@ def test_fence_decision_refuses_routed_unqualified_notices_and_unlabeled_app_rev
     elif fault == "routed_latest":
         service["status"]["latestReadyRevisionName"] = notice["metadata"]["name"]
         service["status"]["traffic"].append({"latestRevision": True, "percent": 0, "tag": "latest"})
+    elif fault == "spec_traffic_percent":
+        service["spec"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 1}
+        )
+    elif fault == "spec_traffic_zero":
+        service["spec"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 0}
+        )
+    elif fault == "spec_traffic_tag":
+        service["spec"]["traffic"].append(
+            {"revisionName": notice["metadata"]["name"], "percent": 0, "tag": "notice"}
+        )
+    elif fault == "spec_traffic_latest":
+        service["status"]["latestCreatedRevisionName"] = notice["metadata"]["name"]
+        service["spec"]["traffic"].append({"latestRevision": True, "percent": 0, "tag": "latest"})
+    elif fault == "invalid_spec_traffic":
+        service["spec"]["traffic"] = "not-a-list"
     elif fault == "route_label":
         notice["metadata"]["labels"]["serving.knative.dev/route"] = "consent-protocol"
     elif fault == "active_condition":

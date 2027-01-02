@@ -320,10 +320,7 @@ def test_maintenance_notice_requires_exact_receipt(maintenance_case, changed):
         args.maintenance_notice = args.maintenance_image = args.maintenance_account = (
             args.maintenance_target
         ) = None
-    reason = (
-        "activation_revision_identity_unknown" if changed == "ordinary" else "maintenance_notice_"
-    )
-    with pytest.raises(ValueError, match=reason):
+    with pytest.raises(ValueError, match="maintenance_notice_"):
         module.activate(args, {"status": "blocked"})
     assert not deleted and not any(argv[0] == "bash" for argv in calls)
 
@@ -688,3 +685,316 @@ def test_uat_retirement_owner_survives_checkout_without_the_new_helper(tmp_path)
     assert (target / "activate_release.py").read_bytes() == (
         ROOT / "deploy/account-deletion/activate_release.py"
     ).read_bytes()
+
+
+def _verified_notice_revision(
+    run_id: str,
+    *,
+    project: str = "hushh-pda",
+    digest_hex: str = "79fedf5baf2d654bce9aaddc2c723a3aef7e12bfb79fdff071faa4552be36b87",
+) -> dict:
+    account, target = (
+        ("maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com", "production")
+        if project == "hushh-pda"
+        else ("maintenance-notice-uat@hushh-pda-uat.iam.gserviceaccount.com", "uat")
+    )
+    image = f"gcr.io/{project}/maintenance-responder@sha256:{digest_hex}"
+    return {
+        "metadata": {
+            "name": f"consent-protocol-notice-{run_id}",
+            "uid": f"uid-notice-{run_id}",
+            "labels": {
+                "maintenance-notice": run_id,
+                "managed-by": "hushh-github-actions",
+                "serving.knative.dev/service": "consent-protocol",
+            },
+        },
+        "spec": {
+            "serviceAccountName": account,
+            "containers": [
+                {
+                    "image": image,
+                    "env": [{"name": "MAINTENANCE_TARGET", "value": target}],
+                }
+            ],
+        },
+        "status": {
+            "imageDigest": image,
+            "conditions": [
+                {"type": "Ready", "status": "True", "reason": "Retired"},
+                {"type": "Active", "status": "False", "reason": "Retired"},
+            ],
+        },
+    }
+
+
+def _live_prod_ordinary_fixture():
+    """Mirror today's live Production shape: 9 v201 app revisions + 2 verified unrouted notices."""
+    serving_sha = "a" * 40
+    app_rows = [
+        ("consent-protocol-00515-vax", serving_sha, "53180473492", "consent-protocol"),
+        ("consent-protocol-00514-siq", "b" * 40, "53180473492", None),
+        ("consent-protocol-baseline-53180473492", serving_sha, None, None),
+        ("consent-protocol-baseline-53129257477", serving_sha, None, None),
+        ("consent-protocol-00503-rap", serving_sha, "53092292654", "consent-protocol"),
+        ("consent-protocol-00502-kab", "b" * 40, "53092292654", None),
+        ("consent-protocol-00499-ver", "c" * 40, "52780702797", None),
+        ("consent-protocol-00498-zos", "d" * 40, "52780702797", None),
+        ("consent-protocol-00461-cat", "e" * 40, "50178836579", None),
+    ]
+    revisions = []
+    for index, (name, sha, run_id, route) in enumerate(app_rows):
+        labels = {
+            "account-deletion-contract": "v201",
+            "deploy-sha": sha,
+            "serving.knative.dev/service": "consent-protocol",
+        }
+        if run_id is not None:
+            labels["github-run-id"] = run_id
+        if route is not None:
+            labels["serving.knative.dev/route"] = route
+        revisions.append({"metadata": {"name": name, "uid": f"uid-app-{index}", "labels": labels}})
+    notices = [
+        _verified_notice_revision("53180473492"),
+        _verified_notice_revision("53129257477"),
+    ]
+    revisions.extend(notices)
+    service = {
+        "metadata": {"name": "consent-protocol", "uid": "uid-prod-service"},
+        "spec": {
+            "traffic": [
+                {"percent": 100, "revisionName": "consent-protocol-00515-vax"},
+                {"revisionName": "consent-protocol-00503-rap", "tag": "stage"},
+            ]
+        },
+        "status": {
+            "latestReadyRevisionName": "consent-protocol-00515-vax",
+            "latestCreatedRevisionName": "consent-protocol-00515-vax",
+            "traffic": [
+                {"revisionName": "consent-protocol-00503-rap", "tag": "stage"},
+                {"percent": 100, "revisionName": "consent-protocol-00515-vax"},
+            ],
+        },
+    }
+    supported = {sha for _, sha, _, _ in app_rows}
+    return service, revisions, supported
+
+
+@pytest.fixture
+def live_prod_ordinary_case(activation_case, monkeypatch):
+    module, args, calls, deleted = activation_case
+    service, revisions, supported = _live_prod_ordinary_fixture()
+    args.expected_sha = "a" * 40
+    args.expected_run_id = "53180473492"
+    args.fence_required = False
+    args.live_fences = 0
+    monkeypatch.setattr(
+        module, "supports_current_contract", lambda sha, rollback=False: sha in supported
+    )
+    original = module.run
+
+    def run(argv, **kwargs):
+        if argv[:4] == ["gcloud", "run", "services", "describe"]:
+            calls.append(argv)
+            return json.dumps(service)
+        if argv[:4] == ["gcloud", "run", "revisions", "list"]:
+            calls.append(argv)
+            return json.dumps([row for row in revisions if row["metadata"]["name"] not in deleted])
+        if argv[-1] == module.FENCE_COUNT_SQL:
+            calls.append(argv)
+            return str(args.live_fences)
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(module, "run", run)
+    return module, args, calls, deleted, service, revisions
+
+
+def test_ordinary_activation_and_reconcile_pass_with_live_prod_nine_plus_two_shape(
+    live_prod_ordinary_case,
+):
+    module, args, calls, deleted, service, revisions = live_prod_ordinary_case
+    observed_service, observed_revisions, candidate = module.observe(args)
+    assert candidate == "consent-protocol-00515-vax"
+    assert len(observed_revisions) == 9
+    assert not any(
+        row["metadata"]["name"].startswith("consent-protocol-notice-") for row in observed_revisions
+    )
+    assert module.legacy_inventory(
+        observed_service, observed_revisions, candidate, phone_floor=True
+    ) == ([], [])
+    boundary = module.retirement_owner().production_boundary(
+        observed_service,
+        observed_revisions,
+        candidate,
+        supports=module.supports_current_contract,
+        fence_required=False,
+    )
+    assert "status" not in boundary
+    assert boundary["candidate_revision"] == candidate
+
+    evidence = {"status": "blocked"}
+    module.activate(args, evidence)
+    assert evidence["status"] == "activated"
+    assert evidence["candidate_revision"] == candidate
+    assert evidence["retirement"]["retired_count"] == 0
+    assert evidence["retirement"]["retired_revisions"] == []
+    assert not deleted
+    assert not any(call[:4] == ["gcloud", "run", "revisions", "delete"] for call in calls)
+    assert not any("update-traffic" in call for call in calls)
+
+    # observe_qualified_serving_v201 and reconcile_stranded_fence also succeed with 9+2 shape.
+    _svc, qualified_revisions, serving_name, serving_sha = module.observe_qualified_serving_v201(
+        args
+    )
+    assert serving_name == candidate
+    assert serving_sha == args.expected_sha
+    assert len(qualified_revisions) == 9
+
+    args.live_fences = 2
+    reconcile_evidence = {"status": "blocked"}
+    module.reconcile_stranded_fence(args, reconcile_evidence)
+    assert reconcile_evidence["status"] == "reconciled_unfenced"
+    assert reconcile_evidence["serving_revision"] == candidate
+    assert not deleted
+    # Even a direct call to retire_incompatible_revisions with unfiltered notices never deletes notices.
+    direct_evidence = {}
+    module.retire_incompatible_revisions(args, direct_evidence, service, revisions, candidate)
+    assert direct_evidence["retirement"]["retired_revisions"] == []
+    assert not deleted
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "status_traffic_percent",
+        "status_traffic_tag",
+        "status_traffic_latest",
+        "spec_traffic_percent",
+        "spec_traffic_zero",
+        "spec_traffic_tag",
+        "spec_traffic_latest",
+        "wrong_image",
+        "mismatched_container_image",
+        "wrong_service_account",
+        "extra_env",
+        "wrong_env_target",
+        "volumes",
+        "command",
+        "wrong_notice_label",
+        "deploy_sha_label",
+        "route_label",
+        "active_true",
+        "cross_project",
+    ],
+)
+def test_ordinary_activation_and_reconcile_fail_closed_on_routed_or_unverified_notice(
+    live_prod_ordinary_case, fault
+):
+    module, args, calls, deleted, service, revisions = live_prod_ordinary_case
+    notice = next(
+        row for row in revisions if row["metadata"]["name"] == "consent-protocol-notice-53180473492"
+    )
+    notice_name = notice["metadata"]["name"]
+    if fault == "status_traffic_percent":
+        service["status"]["traffic"].append({"revisionName": notice_name, "percent": 1})
+    elif fault == "status_traffic_tag":
+        service["status"]["traffic"].append(
+            {"revisionName": notice_name, "percent": 0, "tag": "notice"}
+        )
+    elif fault == "status_traffic_latest":
+        service["status"]["latestReadyRevisionName"] = notice_name
+        service["status"]["traffic"].append({"latestRevision": True, "percent": 0, "tag": "latest"})
+    elif fault == "spec_traffic_percent":
+        service["spec"]["traffic"].append({"revisionName": notice_name, "percent": 1})
+    elif fault == "spec_traffic_zero":
+        service["spec"]["traffic"].append({"revisionName": notice_name, "percent": 0})
+    elif fault == "spec_traffic_tag":
+        service["spec"]["traffic"].append(
+            {"revisionName": notice_name, "percent": 0, "tag": "notice"}
+        )
+    elif fault == "spec_traffic_latest":
+        service["status"]["latestCreatedRevisionName"] = notice_name
+        service["spec"]["traffic"].append({"latestRevision": True, "percent": 0, "tag": "latest"})
+    elif fault == "wrong_image":
+        bad = "gcr.io/hushh-pda/consent-protocol@sha256:" + "b" * 64
+        notice["status"]["imageDigest"] = bad
+        notice["spec"]["containers"][0]["image"] = bad
+    elif fault == "mismatched_container_image":
+        notice["spec"]["containers"][0]["image"] = (
+            "gcr.io/hushh-pda/maintenance-responder@sha256:" + "c" * 64
+        )
+    elif fault == "wrong_service_account":
+        notice["spec"]["serviceAccountName"] = (
+            "consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com"
+        )
+    elif fault == "extra_env":
+        notice["spec"]["containers"][0]["env"].append({"name": "EXTRA", "value": "1"})
+    elif fault == "wrong_env_target":
+        notice["spec"]["containers"][0]["env"] = [{"name": "MAINTENANCE_TARGET", "value": "uat"}]
+    elif fault == "volumes":
+        notice["spec"]["volumes"] = [{"name": "data"}]
+    elif fault == "command":
+        notice["spec"]["containers"][0]["command"] = ["/bin/sh"]
+    elif fault == "wrong_notice_label":
+        notice["metadata"]["labels"]["maintenance-notice"] = "999"
+    elif fault == "deploy_sha_label":
+        notice["metadata"]["labels"]["deploy-sha"] = "a" * 40
+    elif fault == "route_label":
+        notice["metadata"]["labels"]["serving.knative.dev/route"] = "consent-protocol"
+    elif fault == "active_true":
+        notice["status"]["conditions"][1]["status"] = "True"
+    elif fault == "cross_project":
+        args.project = "hushh-pda-uat"
+
+    with pytest.raises(ValueError, match="maintenance_notice_unqualified"):
+        module.activate(args, {"status": "blocked"})
+    with pytest.raises(ValueError, match="maintenance_notice_unqualified"):
+        module.observe_qualified_serving_v201(args)
+    assert not deleted
+    assert not any(call[0] == "bash" for call in calls)
+    assert not any(call[:4] == ["gcloud", "run", "revisions", "delete"] for call in calls)
+
+
+def test_ordinary_activation_still_detects_and_retires_real_legacy_app_revision_without_deleting_notices(
+    live_prod_ordinary_case,
+):
+    module, args, calls, deleted, service, revisions = live_prod_ordinary_case
+    legacy_app = {
+        "metadata": {
+            "name": "consent-protocol-00400-old",
+            "uid": "uid-legacy-app",
+            "labels": {
+                "account-deletion-contract": "v200",
+                "deploy-sha": "f" * 40,
+                "github-run-id": "40000000000",
+                "serving.knative.dev/service": "consent-protocol",
+            },
+        }
+    }
+    revisions.append(legacy_app)
+
+    # On Production, pending_activation names ONLY the real legacy app revision, never notices.
+    args.fence_required = True
+    prod_evidence = {"status": "blocked"}
+    module.activate(args, prod_evidence)
+    assert prod_evidence["status"] == "pending_activation"
+    assert [row["revision"] for row in prod_evidence["retirement"]["pending_revisions"]] == [
+        "consent-protocol-00400-old"
+    ]
+    assert not deleted
+
+    # On UAT, retire_incompatible_revisions deletes ONLY the real legacy app revision, never verified notices.
+    args.project = "hushh-pda-uat"
+    args.backend_url = args.oidc_audience = "https://api.uat.hushh.ai"
+    revisions[:] = [
+        row
+        for row in revisions
+        if not row["metadata"]["name"].startswith("consent-protocol-notice-")
+    ]
+    revisions.append(_verified_notice_revision("53180473492", project="hushh-pda-uat"))
+    uat_evidence = {"status": "blocked"}
+    module.activate(args, uat_evidence)
+    assert uat_evidence["status"] == "activated"
+    assert deleted == ["consent-protocol-00400-old"]
+    assert uat_evidence["retirement"]["retired_revisions"] == ["consent-protocol-00400-old"]
+    assert not any("notice" in name for name in deleted)
