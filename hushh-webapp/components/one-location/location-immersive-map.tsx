@@ -3469,11 +3469,6 @@ export function LocationImmersiveMap({
           ...current,
           presenceMode: nextMode,
         }));
-        toast.success(
-          nextMode === "ghost"
-            ? "Demo location hiding is on."
-            : "Demo visibility is on.", { className: connectTypography.toast },
-        );
         return;
       }
       const next = await OneLocationService.updateMapPreferences({
@@ -3484,13 +3479,6 @@ export function LocationImmersiveMap({
         return;
       setPreferences(next);
       if (auth.userId) publishOneLocationMapPreferences(auth.userId, next);
-      toast.success(
-        nextMode === "ghost"
-          ? privateShareCount > 0
-            ? `Your live location is hidden. The ${privateShareCount === 1 ? "person" : `${privateShareCount} people`} you share with privately can still see you.`
-            : "Your live location stays hidden from your connections."
-          : "You are visible to your connections again.", { className: connectTypography.toast },
-      );
     } catch {
       toast.error("Map visibility could not be updated.", { className: connectTypography.toast });
     } finally {
@@ -3500,7 +3488,6 @@ export function LocationImmersiveMap({
     auth.userId,
     demoMode,
     preferences.presenceMode,
-    privateShareCount,
     vaultOwnerToken,
   ]);
 
