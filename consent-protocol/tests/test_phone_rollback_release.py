@@ -6,6 +6,7 @@ import hashlib
 import json
 import subprocess
 from unittest.mock import MagicMock
+from urllib.error import URLError
 
 import pytest
 from helpers.phone_rollback_release import (
@@ -420,12 +421,14 @@ def test_failed_cold_qualification_prevents_the_shell_primary_deploy():
     assert "Phone fallback staging refused" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "transient",
+    [URLError("Name or service not known"), TimeoutError("The read operation timed out")],
+)
 @pytest.mark.parametrize("posture", ["stage_dark", "live"])
-def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(
-    release_plan, monkeypatch, posture
+def test_inspect_cold_retries_transient_cold_start_failures_within_budget(
+    release_plan, monkeypatch, posture, transient
 ):
-    from urllib.error import URLError
-
     import revision_qualification
 
     state = release_plan
@@ -461,11 +464,26 @@ def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(
     ok_ctx = MagicMock()
     ok_ctx.__enter__.return_value.status = 200
     opener = MagicMock()
-    opener.open.side_effect = [URLError("Name or service not known"), ok_ctx]
+    opener.open.side_effect = [transient, ok_ctx]
     monkeypatch.setattr(revision_qualification, "build_opener", lambda _handler: opener)
     receipt = revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
     assert receipt["health"] == "passed"
     assert opener.open.call_count == 2
+    # A revision that never answers is still refused once the budget is spent.
+    opener.open.reset_mock()
+    opener.open.side_effect = transient
+    with pytest.raises(type(transient)):
+        revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
+    assert opener.open.call_count == revision_qualification.COLD_HEALTH_ATTEMPTS
+    # A wrong answer is a real failure and is never retried.
+    opener.open.reset_mock()
+    bad_ctx = MagicMock()
+    bad_ctx.__enter__.return_value.status = 204
+    opener.open.side_effect = [bad_ctx, ok_ctx]
+    with pytest.raises(ValueError, match="phone_fallback_health_failed"):
+        revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
+    assert opener.open.call_count == 1
+    opener.open.reset_mock()
     if posture == "stage_dark":
         state.revision["metadata"]["annotations"] = {"autoscaling.knative.dev/minScale": "1"}
         with pytest.raises(ValueError, match="dark_min_scale"):
@@ -474,7 +492,7 @@ def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(
     traffic["value"] = "live" if posture == "stage_dark" else "stage_dark"
     with pytest.raises(ValueError, match="revision_not_qualified"):
         revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
-    assert opener.open.call_count == 2
+    opener.open.assert_not_called()
 
 
 def _dark_hold_schema_bytes(version: int, *, extra_col: str | None = None, drop_col: bool = False):
