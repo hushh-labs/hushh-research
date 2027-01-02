@@ -170,8 +170,16 @@ def _followup_asks(item: OpenFollowup) -> set[tuple[str, str, str]]:
     return {(item.connection, source, quote) for source, quote in item.quotes}
 
 
-def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) -> list[_Row]:
-    """Select ownership, status and priority once, then keep one action per thread."""
+def _rows(
+    boxes: dict[str, SavedMailbox],
+    choices: OwnerChoices,
+    now: datetime,
+    usable: set[tuple[str, str]],
+) -> list[_Row]:
+    """Select ownership, status and priority once, then keep one action per thread.
+
+    Only an email in ``usable`` is listed, so no other one may hide or stand for a request.
+    """
     today = now.date()
     hidden = {(item.connection, item.item, item.stamp) for item in choices.hidden}
     followed = {(item.connection, item.source) for item in choices.followed}
@@ -181,7 +189,12 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
     }
     board = [item for item in choices.followups if item.connection in boxes]
     # A follow-up that cannot be opened is not listed, so it gives its request back.
-    opens = [item for item in board if item.source in boxes[item.connection].targets]
+    opens = [
+        item
+        for item in board
+        if (item.connection, item.source) in usable
+        and (not item.owed or boxes[item.connection].targets[item.source].assigned)
+    ]
     held = {ask for item in opens if item.owed and item.holds for ask in _followup_asks(item)}
     replies = {ask for item in board if item.owed for ask in _followup_asks(item)}
     stood_for = {ask for item in opens for ask in _followup_asks(item)}
@@ -251,10 +264,13 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
                     if item.get("kind") == "reply"
                     and (candidate := box.targets.get(source_of(item)))
                     and candidate.covers(item)
+                    and (box.connection, source_of(item)) in usable
                 ]
                 if assigned:
                     current = assigned
-                if len(current) != len(open_items) or (assigned and not target.covers(card)):
+                if len(current) != len(open_items) or (
+                    assigned and (ref not in usable or not target.covers(card))
+                ):
                     lead = current[0]
                     source = source_of(lead)
                     if source not in box.targets:
@@ -283,13 +299,10 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
                     cards.append((box, card, "waiting"))
 
     candidates: list[_Row] = []
-    for item in board:
+    for item in opens:
+        if (item.connection, item.source) in closed:
+            continue
         box = boxes[item.connection]
-        target = box.targets.get(item.source)
-        if not target or (item.connection, item.source) in closed:
-            continue
-        if item.owed and not target.assigned:
-            continue
         candidates.append(
             _Row(
                 box,
@@ -299,7 +312,7 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
                 "",
                 _day(item.due),
                 came.get((item.connection, item.source), date.min),
-                target,
+                box.targets[item.source],
                 item.owed and box.reconciled,
                 state="needs_owner" if item.owed else "waiting",
                 asks=frozenset(_followup_asks(item)),
@@ -308,6 +321,8 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
     cards.sort(key=lambda found: attention_key(found[1], today))
     for box, card, state in cards:
         source = source_of(card)
+        if (box.connection, source) not in usable:
+            continue
         reply = box.reconciled and state in {"needs_owner", "can_wait"}
         action = card.get("action") or {}
         draft = action.get("draft") if reply and action.get("kind") == "draft_reply" else ""
@@ -449,24 +464,31 @@ def _verified_rows(
     owner_user_id: str,
     key: bytes,
 ) -> list[_Row]:
-    rows = _rows(
-        {
-            box.connection: box
-            for box in boxes
-            if box.picture and not box.needs_reconnect and not box.refresh_failed
-        },
+    """Check every email first. One that cannot be opened must not hide one that can."""
+    read = {
+        box.connection: box
+        for box in boxes
+        if box.picture and not box.needs_reconnect and not box.refresh_failed
+    }
+    ambiguous, usable = ambiguous_ids(boxes), set()
+    for box in read.values():
+        for source, target in box.targets.items():
+            try:
+                found = open_source_id(source, key=key, owner_user_id=owner_user_id)
+            except ValueError:
+                continue
+            if (
+                found.account == box.mailbox_id
+                and found.message_id == target.message
+                and target.message not in ambiguous
+            ):
+                usable.add((box.connection, source))
+    return _rows(
+        read,
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
         now,
+        usable,
     )
-    valid = []
-    for row in rows:
-        try:
-            found = open_source_id(row.source, key=key, owner_user_id=owner_user_id)
-        except ValueError:
-            continue
-        if found.account == row.box.mailbox_id and found.message_id == row.target.message:
-            valid.append(row)
-    return valid
 
 
 def saved_brief(
@@ -486,11 +508,7 @@ def saved_brief(
         text = f"I couldn't get your follow-ups just now. They are in {_FOLLOWUPS}."
         return SavedAnswer(text, [], [], False)
     ambiguous = ambiguous_ids(boxes)
-    rows = [
-        row
-        for row in _verified_rows(boxes, choices, now, owner_user_id, key)
-        if row.target.message not in ambiguous
-    ]
+    rows = _verified_rows(boxes, choices, now, owner_user_id, key)
     if anchor is not None:
         rows = [row for row in rows if row.identity in anchor]
     notes, complete = _notes(boxes, choices, now)
@@ -664,13 +682,8 @@ def day_mail(
 ) -> tuple[list[dict[str, Any]], int]:
     """The first `limit` rows Chat would list, and how many need the owner in all."""
     rows = _verified_rows(boxes, choices, now, owner_user_id, key)
-    ambiguous = ambiguous_ids(boxes)
     found = [
-        row
-        for row in rows
-        if row.target.message not in ambiguous
-        and row.state in {"needs_owner", "waiting"}
-        and _is_current(row, now)
+        row for row in rows if row.state in {"needs_owner", "waiting"} and _is_current(row, now)
     ]
     items = []
     for row in found[:limit]:

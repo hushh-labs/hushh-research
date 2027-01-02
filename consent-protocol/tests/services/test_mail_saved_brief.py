@@ -919,3 +919,49 @@ async def test_mail_that_could_not_be_judged_in_time_is_not_called_a_gmail_outag
             before=2,
             key=KEY,
         )
+
+
+@pytest.mark.parametrize("bad", ["another mailbox", "another owner", "shared id"])
+def test_an_email_that_cannot_be_opened_never_hides_a_follow_up(bad):
+    """Review of PR 12587: both went missing, and the brief said nothing needed the owner."""
+    newer = card("m2", "Contract v2", account="box-2" if bad == "another mailbox" else "box-1")
+    if bad == "another owner":
+        other = seal_source_id(key=KEY, owner_user_id="owner-2", account="box-1", message_id="m2")
+        newer["action"] = {"source_id": other}
+        newer["evidence"] = [{"source_id": other, "on": "2026-12-23"}]
+    targets = {sid("m1"): Target("t1", "m1", True), source_of(newer): Target("t1", "m2", True)}
+    boxes = [box(targets=targets)]
+    boxes[0].picture["attention"] = [newer]
+    if bad == "shared id":
+        # The same id in a second mailbox, so it gets no number here.
+        twin = card("m2", "Somebody else", account="box-2")
+        boxes.append(box([twin], connection="login-2", mailbox="box-2"))
+    answer = brief(boxes, {**NONE, "followups": [followup("m1", "Contract v1")]}, scope="followups")
+    assert "[Contract v1](#one-mail-read-1)" in answer.text and "v2" not in answer.text
+    assert answer.message_ids == ["m1"] and "Nothing in this mail" not in answer.text
+
+
+@pytest.mark.parametrize("bad", ["another mailbox", "shared id", "someone else's request"])
+@pytest.mark.parametrize("holds", [True, False])
+def test_a_follow_up_that_cannot_be_listed_never_hides_an_email(bad, holds):
+    """Review of PR 12587: an email with several requests dropped the one that is the owner's."""
+    mine = card("m1", "Send it", quote="send it")
+    boxes = [box([mine])]
+    targets = boxes[0].targets
+    item = {**followup("m9", "Kept file", holds=holds), "quotes": [[sid("m1"), "send it"]]}
+    targets[sid("m9")] = Target("t9", "m9", True)
+    if bad == "another mailbox":
+        item["source"] = sid("m9", "box-2")
+        targets[item["source"]] = Target("t9", "m9", True)
+    elif bad == "shared id":
+        twin = card("m9", "Somebody else", account="box-2")
+        boxes.append(box([twin], connection="login-2", mailbox="box-2"))
+    else:
+        # Only one of its requests names the owner, so the email itself is not all theirs.
+        item = {**followup("m1", "Kept file", holds=holds)}
+        targets[sid("m1")] = Target("m1", "m1", False, frozenset({"send it"}))
+        mine["evidence"][0]["quote"] = "send it"
+    choices = {**NONE, "followups": [item], "tracked": [tracked("m1", "send it")]}
+    answer = brief(boxes, choices)
+    assert answer.message_ids == ["m1"] and "Kept file" not in answer.text
+    assert "[Send it](#one-mail-read-1)" in answer.text
