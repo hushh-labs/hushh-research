@@ -54,12 +54,13 @@ from hushh_mcp.services.email_delegated_read import (
 )
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+from hushh_mcp.services.mail_brief_reconcile import Target, source_of
 from hushh_mcp.services.mail_priority import card_is_open, owner_acts
 from hushh_mcp.services.mail_repeats import merge_repeats, merge_update_repeats
 from hushh_mcp.services.mail_saved_brief import day_mail, owner_choices, saved_brief
-from hushh_mcp.services.mail_source_identity import seal_source_id
+from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
-from hushh_mcp.services.pod_mail_sync_state import MailboxLedger
+from hushh_mcp.services.pod_mail_sync_state import MailboxLedger, thread_marks, thread_signature
 from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
 
 OWNER = "jhumma-owner-1"
@@ -157,6 +158,45 @@ def _picture(
     }
 
 
+def _verified_box(*args: Any, **kwargs: Any) -> SavedMailbox:
+    """Model a frozen live metadata result for projection-only replay cases."""
+    box = SavedMailbox(*args, **kwargs)
+    for card in box.picture["attention"]:
+        source = source_of(card)
+        ref = open_source_id(source, key=KEY, owner_user_id=OWNER)
+        box.targets[source] = Target("thread-" + ref.message_id, ref.message_id, True)
+    return box
+
+
+def _snapshot(monkeypatch: pytest.MonkeyPatch, cards: list[dict[str, Any]]) -> None:
+    """Keep history replay offline while exercising the real thread signature and owner checks."""
+    ledger = MailboxLedger("box-1", "sub-owner-1", "fp")
+    live = {}
+    for card in cards:
+        ref = open_source_id(source_of(card), key=KEY, owner_user_id=OWNER)
+        thread = "thread-" + ref.message_id
+        live[thread] = [
+            {
+                "id": ref.message_id,
+                "sent": False,
+                "envelope": {"from": "Priya <priya@example.com>", "to": OWNER_EMAIL},
+            }
+        ]
+        signature = thread_signature(thread, [ref.message_id], thread_marks(live[thread]))
+        ledger.put(thread, signature, time.time(), [card], [])
+    store = SimpleNamespace(load=AsyncMock(return_value=ledger))
+    monkeypatch.setattr(findings.state, "resolve_store", lambda *_, **__: store)
+    monkeypatch.setattr("hushh_mcp.services.byoc_key_custody.resolve_pod_log_key", lambda: KEY)
+    monkeypatch.setattr(pod_gmail_local, "PodGmailConnection", lambda *_, **__: object())
+    monkeypatch.setattr(
+        "hushh_mcp.services.mail_overview.OverviewMailReader.thread_states",
+        AsyncMock(return_value=live),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.mail_overview.OverviewMailReader.require_current", AsyncMock()
+    )
+
+
 def _cred(
     *,
     credential_id: str = "cred-1",
@@ -191,6 +231,7 @@ async def test_p0_4a_reconciles_replied_thread_before_brief_and_passes_read_now(
     stale_cards = [_card("m1", "Reply to Priya"), _card("m2", "Sign vendor contract")]
     reconciled_cards = [_card("m2", "Sign vendor contract")]
 
+    _snapshot(monkeypatch, reconciled_cards)
     seen_selections: list[Any] = []
 
     async def fake_run_mail(op, selection, **kwargs):
@@ -259,6 +300,7 @@ async def test_p0_4a_delayed_refresh_freezes_snapshot_and_withholds_unverified_a
     """Late background refresh may populate durable state for the NEXT read only, never mutate this box."""
     held = _cred(generation=3)
     stale_cards = [_card("m1", "Old ask that may already be replied")]
+    _snapshot(monkeypatch, stale_cards)
     late_gate = asyncio.Event()
     late_finished = asyncio.Event()
 
@@ -448,7 +490,7 @@ def test_p0_4a_owner_acts_and_card_is_open_exclude_resolved_reassigned_and_repli
     assert owner_acts(waiting_on_other) is False and card_is_open(waiting_on_other) is True
     assert owner_acts(active_mine) is True and card_is_open(active_mine) is True
 
-    box = SavedMailbox(
+    box = _verified_box(
         "cred-1",
         "sub-owner-1",
         "box-1",
@@ -555,7 +597,7 @@ def test_p0_4b_single_dedup_rule_preserves_distinct_amounts_and_matches_mail_pag
     assert nda["priority"]["level"] == "important"  # strongest priority
 
     # Chat brief & Day brief from unmerged legacy picture apply the EXACT same merge_repeats rule!
-    legacy_box = SavedMailbox(
+    legacy_box = _verified_box(
         "cred-1",
         "sub-owner-1",
         "box-1",
@@ -574,7 +616,9 @@ def test_p0_4b_single_dedup_rule_preserves_distinct_amounts_and_matches_mail_pag
         key=KEY,
         now=NOW,
     )
-    day_items, day_needing = day_mail([legacy_box], owner_choices(NONE_CHOICES), NOW, 9)
+    day_items, day_needing = day_mail(
+        [legacy_box], owner_choices(NONE_CHOICES), NOW, 9, owner_user_id=OWNER, key=KEY
+    )
 
     assert chat_answer.text.startswith("3 things need you.")
     assert len(chat_answer.message_ids) == 3
@@ -600,7 +644,7 @@ def test_p0_4b_distinct_asks_in_same_email_keep_one_number_and_count_unique_emai
     # Same message with distinct quotes must NOT be collapsed by merge_repeats!
     assert len(merge_repeats([ask_a, ask_b])) == 2
 
-    box = SavedMailbox(
+    box = _verified_box(
         "cred-1",
         "sub-owner-1",
         "box-1",
@@ -625,7 +669,7 @@ def test_p0_4b_distinct_asks_in_same_email_keep_one_number_and_count_unique_emai
     assert "Confirm launch date" in answer.text
     assert "Send legal addendum" in answer.text
     assert "Review budget" in answer.text
-    listed = answer.text.split("**Needs your attention**\n")[1].splitlines()
+    listed = answer.text.split("**Needs your attention**\n\n")[1].splitlines()
     assert listed[0].startswith("1. ")
     assert listed[1].startswith("   [Send legal addendum](#one-mail-read-1)")
     assert listed[2].startswith("2. ")
@@ -637,7 +681,7 @@ def test_p0_4b_validates_source_before_limits_totals_and_rejects_ambiguous_cross
     good_1 = _card("m_good_1", "Valid item 1", account="box-1")
     good_2 = _card("m_good_2", "Valid item 2", account="box-1")
 
-    box1 = SavedMailbox(
+    box1 = _verified_box(
         "cred-1",
         "sub-1",
         "box-1",
@@ -663,7 +707,7 @@ def test_p0_4b_validates_source_before_limits_totals_and_rejects_ambiguous_cross
     assert "more in [Mail]" not in limited.text
 
     # Cross-account ambiguous raw message_id ("m_dup" in BOTH box-1 and box-2) rejected before offer!
-    box_a = SavedMailbox(
+    box_a = _verified_box(
         "cred-1",
         "sub-1",
         "box-1",
@@ -673,7 +717,7 @@ def test_p0_4b_validates_source_before_limits_totals_and_rejects_ambiguous_cross
         current=True,
         reconciled=True,
     )
-    box_b = SavedMailbox(
+    box_b = _verified_box(
         "cred-2",
         "sub-2",
         "box-2",
@@ -695,6 +739,15 @@ def test_p0_4b_validates_source_before_limits_totals_and_rejects_ambiguous_cross
     assert "m_dup" not in cross.message_ids
     assert cross.message_ids == ["m_good_1"]
     assert cross.complete is False
+    assert "m_dup" not in cross.text
+    assert "Home ask" not in cross.text and "Work ask" not in cross.text
+    assert cross.text.startswith("1 thing needs you.")
+    assert cross.text.count("#one-mail-read-") == 1
+    day_rows, count = day_mail(
+        [box_a, box_b], owner_choices(NONE_CHOICES), NOW, 9, owner_user_id=OWNER, key=KEY
+    )
+    assert count == len(day_rows) == 1
+    assert day_rows[0]["subject"] == "Valid item 1"
 
     # Direct MailReadOffer validation ALSO rejects ambiguous cross-account IDs before valid_ids.
     with pytest.raises(ValidationError, match="ambiguous_cross_account_mail_offer"):
@@ -1071,7 +1124,7 @@ async def test_p0_7_draft_opened_result_and_gmail_manage_drafts_block_dispatch_o
 @pytest.mark.asyncio
 async def test_p0_4a_delegated_mail_read_saved_answer_reconciled_and_partial_fallback(monkeypatch):
     """Controls: 'brief me on my mail' -> reconciled saved brief vs failed refresh live fallback."""
-    reconciled_box = SavedMailbox(
+    reconciled_box = _verified_box(
         "cred-1",
         "sub-owner-1",
         "box-1",
@@ -1111,7 +1164,7 @@ async def test_p0_4a_delegated_mail_read_saved_answer_reconciled_and_partial_fal
     assert res["offer"]["message_ids"] == ["m2"]
 
     # Delayed / unreconciled snapshot: partial coverage marked honestly, unverified reply withheld.
-    delayed_box = SavedMailbox(
+    delayed_box = _verified_box(
         "cred-1",
         "sub-owner-1",
         "box-1",
