@@ -401,6 +401,28 @@ def _remember_mail_offer(
         tool_context.state[_STATE_MAIL_READ_OFFER] = offer
 
 
+def _keep_mail_offer(
+    tool_context: ToolContext, offer: Any, opened: list[int], added: list[tuple[int, str, str]]
+) -> None:
+    """Opening an email keeps the list it came from, so the other numbers still name theirs.
+
+    ``added`` are the further messages of an opened conversation: the row it was opened by, the
+    message and its conversation. They are numbered after the list.
+    """
+    raw = offer.model_dump(mode="json", exclude={"created_at_ms"})
+    for ordinal, message, thread in added[: 50 - len(offer.message_ids)]:
+        raw["message_ids"].append(message)
+        if raw["thread_ids"]:
+            raw["thread_ids"].append(thread)
+        for name in ("ordinal_accounts", "ordinal_connections", "brief_states"):
+            if raw[name]:
+                raw[name].append(raw[name][ordinal - 1])
+    raw["selected_ordinal"] = opened[0] if len(opened) == 1 else None
+    kept = make_mail_read_offer(raw, owner_id=offer.owner_id, conversation_id=offer.conversation_id)
+    if kept is not None:
+        tool_context.state[_STATE_MAIL_READ_OFFER] = kept
+
+
 def _emit_gmail_read_connect_directive(
     tool_context: ToolContext,
     *,
@@ -1455,7 +1477,9 @@ async def gmail_read_thread(
 
     Use ``ordinals`` (e.g. ``[2]`` for "the second one" or ``mail:2``) whenever
     referring to messages already returned in this conversation — the server
-    resolves exact provider IDs securely from ``STATE_MAIL_READ_OFFER``.
+    resolves exact provider IDs securely from ``STATE_MAIL_READ_OFFER``. The list
+    stays, and each email's ``source_ref`` is its number in it: reply to ``mail:2``
+    with ordinal 2.
     Use ``query`` when starting a direct thread read without a prior list.
     ``to`` and ``cc`` say who each message was sent to, and a request belongs to
     the people it names: never give someone else's task to the owner. ``draft``
@@ -1519,7 +1543,7 @@ async def gmail_read_thread(
             }
 
         raw_items: list[dict[str, Any]] = []
-        last_reader: GmailMetadataReader | None = None
+        added: list[tuple[int, str, str]] = []
         last_result: dict[str, Any] = {"coverage": {}, "truncated": False, "metadata_only": False}
         for acct_key, (resolved_messages, resolved_threads) in grouped_ordinals.items():
             if acct_key == "default":
@@ -1543,7 +1567,6 @@ async def gmail_read_thread(
                 expose_message_links=True,
                 timezone_name=tz_name,
             )
-            last_reader = reader
             try:
                 use_threads = bool(whole_thread and resolved_threads and len(resolved_threads) > 0)
                 result = await reader.read_threads(
@@ -1576,9 +1599,21 @@ async def gmail_read_thread(
                 logger.exception("one_adk.gmail_read_thread_failed reason=unexpected")
                 return _error_payload("internal_error", tool_context)
             last_result = result
-            for item in result.get("untrusted_external_content") or []:
+            # Each message is named by its number in the list, which a reply then uses.
+            opened = zip(reader.offered_message_ids(), reader.offered_thread_ids(), strict=False)
+            numbers = []
+            for message, thread in opened:
+                if message in offer.message_ids:
+                    numbers.append(offer.message_ids.index(message) + 1)
+                    continue
+                row = next((n for n in clean_ordinals if offer.thread_id_at(n) == thread), None)
+                added.append((row or clean_ordinals[0], message, thread))
+                numbers.append(len(offer.message_ids) + len(added))
+            for index, item in enumerate(result.get("untrusted_external_content") or []):
                 if isinstance(item, dict):
                     tagged = dict(item)
+                    if index < len(numbers):
+                        tagged["source_ref"] = f"mail:{numbers[index]}"
                     if acct_email_tag and "account_email" not in tagged:
                         tagged["account_email"] = acct_email_tag
                     raw_items.append(tagged)
@@ -1590,16 +1625,7 @@ async def gmail_read_thread(
             conversation_id=conversation_id,
             sensitive_masking=normalize_sensitive_masking(sensitive_masking),
         )
-        if last_reader is not None and not offer.ordinal_accounts:
-            _remember_mail_offer(
-                tool_context,
-                reader=last_reader,
-                owner_id=user_id,
-                conversation_id=conversation_id,
-                mailbox=offer.mailbox,
-                selected_ordinal=clean_ordinals[0] if len(clean_ordinals) == 1 else None,
-                search=offer.search.model_dump(mode="json") if offer.search else None,
-            )
+        _keep_mail_offer(tool_context, offer, clean_ordinals, added)
         result = last_result
         out_payload: dict[str, Any] = {
             "status": "ok",
@@ -3484,8 +3510,8 @@ async def open_gmail_reply_draft(
         keep_unsent,
         record_draft_only_restriction,
     )
+    from hushh_mcp.one_adk.turn_dispatch import asked_ordinal, mail_source, reply_matches
     from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
-    from hushh_mcp.one_adk.turn_dispatch import mail_source, reply_matches
 
     asked = asked_action(
         primary_action, True if turn_draft_only(tool_context, primary_action) else draft_only
@@ -3561,6 +3587,12 @@ async def open_gmail_reply_draft(
         "message": "The mail selection changed. Open the exact thread to draft a reply.",
     }
     thread = _offer_thread_id_at(offer, ordinal)
+    wanted = asked_ordinal(tool_context)
+    if wanted and wanted != ordinal:
+        return {
+            "status": "invalid_argument",
+            "message": f"The owner asked about email {wanted}. Open this again with ordinal={wanted}.",
+        }
     if not thread or not reply_matches(tool_context, offer, ordinal):
         return changed
     source_key = mail_source(offer, ordinal)

@@ -560,11 +560,11 @@ def test_a_fresh_mail_check_does_not_substitute_a_different_mailbox(reconnectabl
 
     async def check():
         since = datetime.fromtimestamp(NOW, timezone.utc)
-        for address in ("another@example.com", ""):
-            with pytest.raises(PermissionError, match="calendar_unavailable"):
-                await settlement.calendar_lookup("owner", address, fresh=True)(
-                    "sender@example.com", since
-                )
+        with pytest.raises(PermissionError, match="calendar_unavailable"):
+            await settlement.calendar_lookup("owner", "", fresh=True)("sender@example.com", since)
+        # No calendar for that mailbox can answer the request, so it stays open.
+        other = settlement.calendar_lookup("owner", "another@example.com", fresh=True)
+        assert await other("sender@example.com", since) == []
         assert not reconnectable.pages
         assert await settlement.calendar_lookup("owner", "Owner@Example.com", fresh=True)(
             "sender@example.com", since

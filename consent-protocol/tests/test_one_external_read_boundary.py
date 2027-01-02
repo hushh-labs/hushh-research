@@ -2589,6 +2589,55 @@ async def test_a_reminder_asked_with_a_mail_brief_is_saved_before_the_mail_is_re
     assert executed == ["reminder", "read"]
 
 
+_BRIEF = "1 thing needs you.\n\n1. **Dana** · [Approve it](#one-mail-read-1) Due today."
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [
+        ("Call home is saved for tomorrow.", f"{_BRIEF}\n\nCall home is saved for tomorrow."),
+        ("", _BRIEF),
+        # One still repeats it in other words: the row is not listed twice.
+        (
+            "Call home is saved.\n- **Dana** · [Approve](#one-mail-read-1), due today.",
+            f"{_BRIEF}\n\nCall home is saved.",
+        ),
+    ],
+)
+async def test_a_brief_beside_a_reminder_is_shown_once_and_whole(monkeypatch, said, shown):
+    """Jan 2: One wrote the brief again under itself, with the subjects missing."""
+    from hushh_mcp.one_adk import turn_dispatch
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY, mail_ordinals_after_model
+    from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+    plan = {"steps": [{"kind": "reminder", "status": "done"}, {"kind": "mail", "status": "done"}]}
+    monkeypatch.setattr(turn_dispatch, "current_plan", lambda _: plan)
+    assert turn_dispatch.asked_beside_mail(None) is True
+    plan["steps"].pop(0)
+    assert turn_dispatch.asked_beside_mail(None) is False
+
+    answer = {"status": "ok", "is_complete": True, "text": _BRIEF, SHOWN_KEY: "note"}
+    events = [
+        _user("t", "Brief me and remind me"),
+        _tool("t", "create_task", {"status": "ok"}),
+        _tool("t", "ask_email_agent", answer),
+    ]
+    ctx = SimpleNamespace(
+        invocation_id="t",
+        session=SimpleNamespace(events=events),
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
+    event = _answer("t", said)
+    mail_ordinals_after_model(ctx, event)
+    assert "".join(part.text or "" for part in event.content.parts) == shown
+    assert _opened(_saved([*events, event]))[-1]["content"] == shown
+    # A later line of the same turn adds to it and does not show it again.
+    ctx.session.events = [*events, event]
+    later = _answer("t", "Anything else?")
+    mail_ordinals_after_model(ctx, later)
+    assert later.content.parts[0].text == "Anything else?"
+
+
 def test_a_forwarded_email_is_not_saved_with_the_chat():
     """Review of PR 12587: the whole email stayed in the saved state and in its event."""
     from google.adk.events import Event, EventActions

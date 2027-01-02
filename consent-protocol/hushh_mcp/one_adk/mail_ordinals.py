@@ -8,6 +8,8 @@ import hashlib
 import html
 from typing import Any
 
+from google.genai import types
+
 from hushh_mcp.one_adk.external_read_boundary import (
     DIRECT_MAIL_READ_TOOLS,
     MAIL_TOOL,
@@ -15,6 +17,12 @@ from hushh_mcp.one_adk.external_read_boundary import (
 )
 
 _STAMP = "mailOrdinalDigest"
+# Set on a mail answer the app puts on screen itself, beside another thing the owner asked for.
+SHOWN_KEY = "already_on_screen"
+SHOWN_NOTE = (
+    "The app shows this mail answer in full, above your words. Do not introduce, repeat or sum it "
+    "up. Say only what else you did or what is still open."
+)
 
 
 def _has_link(text: str) -> bool:
@@ -68,11 +76,19 @@ def mail_ordinals_after_model(callback_context: Any, llm_response: Any) -> None:
         return
     parts = getattr(llm_response.content, "parts", None) or ()
     visible = [part for part in parts if part.text and not part.thought]
-    if not visible:
-        return
     events = getattr(getattr(callback_context, "session", None), "events", None) or ()
+    if not visible and (llm_response.partial or any(part.function_call for part in parts)):
+        return
     result, mixed = _read(events, turn)
-    if result is None:
+    if not result and (result is None or not visible):
+        return
+    shown = _to_show(result, events, turn)
+    if not visible:
+        if shown:
+            llm_response.content = types.Content(
+                role="model", parts=[*parts, types.Part(text=shown)]
+            )
+            llm_response.custom_metadata = {**(llm_response.custom_metadata or {}), **proof(shown)}
         return
     text = "".join(part.text for part in visible)
     # A label and its destination may arrive in different deltas.
@@ -81,6 +97,10 @@ def mail_ordinals_after_model(callback_context: Any, llm_response: Any) -> None:
             part.text = ""
         return
     if not _has_link(text):
+        if shown:
+            visible[0].text = f"{shown}\n\n{visible[0].text.lstrip()}"
+            whole = "".join(part.text for part in visible)
+            llm_response.custom_metadata = {**(llm_response.custom_metadata or {}), **proof(whole)}
         return
     supplied = result.get("text")
     complete = result.get("status") == "ok" and result.get("is_complete") is True
@@ -111,12 +131,27 @@ def mail_ordinals_after_model(callback_context: Any, llm_response: Any) -> None:
             if (clean := _inactive_line(line, keep_labels=False)) or not line.strip()
             if not _has_link(clean) and clean.strip() not in presented
             if not _has_link(line) or _row_key(clean) not in rows
+            # Told the answer is on screen, a linked list item is a row of it in other words.
+            if not (result.get(SHOWN_KEY) and _has_link(line) and _row_key(clean)[0])
         ).strip()
         surface = "\n\n".join(filter(None, (surface, other)))
     for part in visible:
         part.text = ""
     visible[0].text = surface or "I couldn't verify those email links."
     llm_response.custom_metadata = {**(llm_response.custom_metadata or {}), **proof(surface)}
+
+
+def _to_show(result: dict, events: Any, turn: str) -> str:
+    """The mail answer One was told is on screen, unless this turn has shown it already."""
+    surface = str(result.get("text") or "").strip() if result.get(SHOWN_KEY) else ""
+    said = (
+        part.text
+        for event in events
+        if event.invocation_id == turn and event.author == "one" and event.content
+        for part in event.content.parts or ()
+        if part.text and not part.thought
+    )
+    return "" if any(surface in text for text in said) else surface
 
 
 def _row_key(text: str) -> tuple[bool, str]:

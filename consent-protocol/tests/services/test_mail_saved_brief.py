@@ -756,3 +756,115 @@ def test_what_presses_in_progress_is_never_what_can_wait(mark, due):
     assert ("Unblock the launch" in asked.text) is calm
     # It is still shown with what is waiting on others.
     assert "Unblock the launch" in brief([box([held])], choices, scope="followups").text
+
+
+async def test_a_meeting_request_stays_when_no_calendar_is_connected(monkeypatch):
+    """Mail lists it, so the brief in chat must count it too."""
+    from hushh_mcp.services import pod_google_connections
+    from tests.test_mail_meeting_settlement import request
+
+    monkeypatch.setattr(pod_google_connections, "pod_calendar_service", lambda *_: None)
+    meeting = card("m1", "Pick a new tour time")
+    ask = request()
+    ask["evidence"][0]["source_id"] = sid("m1")
+    meeting["obligations"] = [ask]
+    mailbox = box([meeting])
+    mailbox.picture = await findings._settle(
+        mailbox.picture, OWNER, mailbox.address, NOW.timestamp(), mailbox.targets
+    )
+    answer = brief([mailbox])
+    assert answer.message_ids == ["m1"] and answer.text.startswith("1 thing needs you.")
+
+
+async def test_a_first_check_outlasting_the_answer_keeps_running_and_is_said(monkeypatch):
+    """A busy week takes longer to judge than an answer may wait, and is never judged twice."""
+    import asyncio
+
+    from hushh_mcp.services import email_delegated_read as mail
+    from hushh_mcp.services import pod_mail_followups
+
+    held = SimpleNamespace(
+        credential_id="c1",
+        gmail_mailbox_id="box",
+        account_subject="s1",
+        account_email="owner@example.test",
+        account_id="",
+        generation=1,
+    )
+    empty = findings.SavedMailbox("c1", "s1", "box", held.account_email, "default")
+    finish, done = asyncio.Event(), asyncio.Event()
+
+    async def frames():
+        await finish.wait()
+        done.set()
+        yield {}
+
+    async def run_mail(*_, **__):
+        return frames()
+
+    monkeypatch.setattr(findings.store, "read_login", AsyncMock(return_value=[held]))
+    monkeypatch.setattr(findings, "_open", AsyncMock(return_value=empty))
+    monkeypatch.setattr(findings, "_same_binding", lambda *_: True)
+    monkeypatch.setattr(findings, "_FIRST_CHECK_SECONDS", 0.01)
+    monkeypatch.setattr(pod_mail_followups, "run_mail", run_mail)
+    grant = "fixture"
+    boxes = await findings.saved_mailboxes(
+        OWNER, check=AsyncMock(), consent_token=grant, model_factory=object, since=None
+    )
+    assert boxes == [empty] and empty.checking and not empty.picture
+
+    port = SimpleNamespace(saved_mailboxes=AsyncMock(return_value=(boxes, KEY)))
+    told = await mail._saved_answer(
+        port,
+        mail.MailReadPlan.model_validate({"operation": "mail_brief"}),
+        user_id=OWNER,
+        consent_token=grant,
+        conversation_id="c",
+        require_access=AsyncMock(),
+        mail_choices="",
+        account="",
+        now=NOW,
+        prior=None,
+    )
+    assert "checking your last 7 days" in str(told) and "unavailable" not in str(told)
+    finish.set()
+    await asyncio.wait_for(done.wait(), 1)
+
+
+async def test_mail_that_could_not_be_judged_in_time_is_not_called_a_gmail_outage(monkeypatch):
+    import asyncio
+
+    from hushh_mcp.services import mail_overview, pod_ai_selection, pod_all_mail_reader
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+
+    held = SimpleNamespace(
+        credential_id="c1", gmail_mailbox_id="box", account_subject="s1", account_email="o@x.test"
+    )
+
+    async def slow(**_):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(findings, "_LIVE_SECONDS", 0.01)
+    monkeypatch.setattr(findings.store, "read_login", AsyncMock(return_value=held))
+    monkeypatch.setattr(findings, "_readable", lambda _: True)
+    monkeypatch.setattr(pod_ai_selection, "ai_selection_revision", lambda: 1)
+    monkeypatch.setattr(pod_all_mail_reader, "require_mailbox_login", lambda *_: None)
+    monkeypatch.setattr(
+        mail_overview, "OverviewMailReader", lambda **_: SimpleNamespace(brief_range=slow)
+    )
+    mailbox = SimpleNamespace(
+        email="o@x.test", key="default", gmail=SimpleNamespace(_credential=lambda: held)
+    )
+    grant = "fixture"
+    with pytest.raises(GmailMetadataError, match="internal_error"):
+        await findings.live_mailboxes(
+            OWNER,
+            check=AsyncMock(),
+            consent_token=grant,
+            model_factory=object,
+            mailboxes=[mailbox],
+            address="",
+            since=1,
+            before=2,
+            key=KEY,
+        )

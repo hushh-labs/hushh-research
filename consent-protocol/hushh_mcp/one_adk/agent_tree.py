@@ -2568,8 +2568,9 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     result = await _specialist_turn("agent_email", request, tool_context)
     # Only a sole, complete Email delegation may own the final answer. Compound
     # cross-domain batches keep One's normal continuation for their other tools.
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY, SHOWN_NOTE, proof
     from hushh_mcp.one_adk.search_answer import _ANSWER, EMAIL_TERMINAL_STATUSES, _sole_search
-    from hushh_mcp.one_adk.turn_dispatch import asked_for_more_than_mail
+    from hushh_mcp.one_adk.turn_dispatch import asked_beside_mail, asked_for_more_than_mail
 
     invocation = getattr(tool_context, "_invocation_context", None)
     handoff = _ANSWER.get()
@@ -2628,6 +2629,14 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         tool_context.actions.skip_summarization = True
     if result.get("status") == "ok":
         result["not_counted"] = _MAIL_READ_NOT_COUNTED
+        if (
+            tool_context.state.get(STATE_MAIL_ANSWER_FINAL)
+            != getattr(invocation, "invocation_id", "")
+            and result.get("is_complete")
+            and asked_beside_mail(tool_context)
+            and proof(str(result.get("text") or ""))
+        ):
+            result[SHOWN_KEY] = SHOWN_NOTE
     return result
 
 

@@ -284,7 +284,7 @@ async def _grants(owner: str, mailbox: str) -> tuple[tuple[str, ...], ...]:
         connection = root.connections.for_calendar_account(account_id)
         binding = await connection.read_grant_binding(user_id=owner, service="calendar")
         if not binding:
-            return ()
+            raise PermissionError("calendar_unavailable")
         grants.append((account_id, *binding))
     return tuple(grants)
 
@@ -352,9 +352,7 @@ def calendar_lookup(owner: str, mailbox: str | None, *, fresh: bool = False) -> 
         try:
             grants = await asyncio.wait_for(asyncio.shield(asking), WAIT_SECONDS)
             if not grants:
-                if fresh:
-                    raise PermissionError("calendar_unavailable")
-                return []
+                return []  # No calendar for this mailbox, so nothing on one can answer the request.
             # From the start of that day, so every request made on it is covered by one read.
             day = since.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
             key = (owner, sender, day, grants)

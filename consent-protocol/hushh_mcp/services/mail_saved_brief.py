@@ -390,6 +390,8 @@ def _notes(
         name = box.address or "One mailbox"
         if box.needs_reconnect:
             notes.append(f"{name} is not included. Reconnect it in Connections.")
+        elif box.checking:
+            notes.append(f"{name} is still being checked. Ask me again shortly.")
         elif not box.picture or box.refresh_failed:
             notes.append(f"{name} is not included. Open Mail to check it.")
     if choices is None:

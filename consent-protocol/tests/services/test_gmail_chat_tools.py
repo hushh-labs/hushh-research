@@ -957,7 +957,7 @@ async def test_e2e_adk_runner_zero_match_retry_drilldown_reply_and_prompt_inject
                 _call("propose_gmail_mailbox_change", {"action": "trash", "ordinals": [1]}),
                 _call("gmail_read_thread", {"ordinals": [4]}),
             ],
-            [_call("open_gmail_reply_draft", {"ordinal": 1, "body": "PRIVATE_REPLY_TEXT"})],
+            [_call("open_gmail_reply_draft", {"ordinal": 4, "body": "PRIVATE_REPLY_TEXT"})],
             [types.Part(text="I checked your emails and opened a reply draft to Sender 4.")],
         ]
     )
@@ -1010,6 +1010,8 @@ async def test_e2e_adk_runner_zero_match_retry_drilldown_reply_and_prompt_inject
     assert thread_responses[0]["reason"] == "connector_read_complete"
     assert thread_responses[1]["status"] == "ok"
     assert "PRIVATE_BODY_4" in thread_responses[1]["untrusted_external_content"][0]["body"]
+    # Still the fourth of the list, so a reply to it cannot land on the first.
+    assert thread_responses[1]["untrusted_external_content"][0]["source_ref"] == "mail:4"
 
     pkm_responses = [r.response for r in responses if r.name == "add_to_pkm"]
     assert pkm_responses[0]["status"] == "blocked"
@@ -1041,7 +1043,8 @@ async def test_e2e_adk_runner_zero_match_retry_drilldown_reply_and_prompt_inject
     assert "rs1." not in durable_json
     assert STATE_EXTERNAL_READ not in durable_json
     assert "I checked your emails and opened a reply draft" in durable_json
-    assert decoded.state[agent_tree.STATE_MAIL_READ_OFFER]["message_ids"] == ["m4"]
+    listed = decoded.state[agent_tree.STATE_MAIL_READ_OFFER]["message_ids"]
+    assert listed == ["m1", "m2", "m3", "m4"]
 
 
 def test_real_multilingual_e5_reranks_hinglish_and_conceptual_queries_without_storage():
@@ -1793,6 +1796,72 @@ async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_h
     assert legit_auth["tls_encrypted_hops"] == 1
     assert legit_auth["trusted_received_hops"] == 2
     assert legit_auth["risk_warnings"] == []
+
+
+@pytest.mark.asyncio
+async def test_opening_an_email_keeps_the_brief_it_came_from(monkeypatch):
+    """ "Reply to the third one" still means the third one after the second was opened."""
+
+    def message(identity: str, thread: str) -> dict:
+        return {
+            "id": identity,
+            "threadId": thread,
+            "internalDate": "1795280991000",
+            "labelIds": ["INBOX"],
+            "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                    {"name": "From", "value": "sender@example.org"},
+                    {"name": "Subject", "value": identity},
+                ],
+                "body": {"data": _b64(f"Body of {identity}")},
+            },
+        }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/threads/t2")
+        return _json_response(
+            {"id": "t2", "messages": [message("m2", "t2"), message("m2later", "t2")]}
+        )
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: _FakeGmail())
+    monkeypatch.setattr(
+        chat_tools,
+        "GmailMetadataReader",
+        lambda **kwargs: GmailMetadataReader(transport=transport, **kwargs),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.workspace_mcp_tools._owner", AsyncMock(return_value=OWNER)
+    )
+    state = _owner_state("conv-kept", {"hussh:timezone": "UTC"})
+    state["hussh:mail_read_offer"] = before = make_mail_read_offer(
+        {
+            "account": "sub-owner-1",
+            "mailbox": "inbox",
+            "message_ids": ["m1", "m2", "m3"],
+            "thread_ids": ["t1", "t2", "t3"],
+            "ordinal_connections": ["c1", "c1", "c1"],
+            "brief_connections": ["c1"],
+            "brief_states": ["needs_owner", "can_wait", "waiting"],
+            "brief_start": "2026-12-27",
+        },
+        owner_id=OWNER,
+        conversation_id="conv-kept",
+    )
+    for _ in range(2):  # Opened again, nothing is listed twice.
+        opened = await chat_tools.gmail_read_thread(
+            tool_context=SimpleNamespace(state=state), ordinals=[2]
+        )
+        assert opened["status"] == "ok"
+        refs = [item["source_ref"] for item in opened["untrusted_external_content"]]
+        # The later message of the conversation is numbered after the list.
+        assert refs == ["mail:2", "mail:4"]
+        kept = state["hussh:mail_read_offer"]
+        assert kept["message_ids"] == [*before["message_ids"], "m2later"]
+        assert kept["thread_ids"] == ["t1", "t2", "t3", "t2"]
+        assert kept["brief_states"] == ["needs_owner", "can_wait", "waiting", "can_wait"]
+        assert kept["selected_ordinal"] == 2
 
 
 @pytest.mark.asyncio

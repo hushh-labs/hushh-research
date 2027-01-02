@@ -117,7 +117,7 @@ _ANALYSIS_CATEGORY_DEADLINE = 55.0
 # (analysis is bounded at 55 s per job): the mailbox read stops when only
 # the reserve remains, so mail that was read is answered instead of dropped.
 _READ_DEADLINE_SECONDS = 120.0
-_BRIEF_SECONDS = 20.0
+_PLAN_SECONDS = 20.0
 _PLACES_SECONDS = 1.0
 _ANSWER_RESERVE_SECONDS = 60.0
 _DEADLINE_NOTHING_READ = (
@@ -1123,11 +1123,7 @@ def _saved_covers(plan: MailReadPlan) -> bool:
     narrower question with the whole list."""
     if plan.ordinal or plan.categories or plan.also_find:
         return False
-    if plan.target_origin == "offered" and plan.brief_view not in {
-        "done_or_stale",
-        "can_wait",
-        "older",
-    }:
+    if plan.target_origin == "offered" and plan.operation != "mail_brief":
         return False
     if plan.mailbox == "sent":
         return False
@@ -1255,6 +1251,13 @@ async def _saved_answer(
     ):
         raise GmailMetadataError("connection_changed")
     read = [box for box in boxes if box.picture and not box.refresh_failed]
+    if not read and any(box.checking for box in boxes):
+        return _result(
+            conversation_id,
+            "I'm checking your last 7 days of mail for the first time, which can take a minute or "
+            "two. Ask me again shortly and I'll have your brief.",
+            "ok",
+        )
     if not read or (logins and any(box.connection not in logins for box in read)):
         raise GmailMetadataError("connection_changed")
     answer = saved_brief(
@@ -1441,7 +1444,7 @@ async def run_delegated_mail_read(
                 # The route is unknown until planning finishes. Bound the
                 # planner and mailbox discovery even if a provider stalls.
                 full_deadline = deadline.when()
-                plan_deadline = asyncio.get_running_loop().time() + _BRIEF_SECONDS
+                plan_deadline = asyncio.get_running_loop().time() + _PLAN_SECONDS
                 deadline.reschedule(min(full_deadline or plan_deadline, plan_deadline))
                 if callable(list_mailboxes):
                     boxes = await list_mailboxes()
@@ -1526,10 +1529,9 @@ async def run_delegated_mail_read(
                 # a different mailbox connected after planning, even for a single login.
                 only_mailbox = {"mailbox": named}
             now = clock().astimezone(zone)
-            is_brief = plan.operation in {"mail_brief", "list_needs_reply", "list_followups"}
-            if is_brief:
-                stop = asyncio.get_running_loop().time() + _BRIEF_SECONDS
-                deadline.reschedule(min(deadline.when() or stop, stop))
+            if plan.operation == "mail_brief" and plan.brief_view == "overview":
+                # A whole brief is always new, also when it follows an earlier one.
+                plan = plan.model_copy(update={"target_origin": None})
             if receipt_reads:
                 stage = "retrieval"
                 saved = await _saved_answer(

@@ -316,6 +316,14 @@ def asked_for_more_than_mail(context: Any) -> bool:
     )
 
 
+def asked_beside_mail(context: Any) -> bool:
+    """Whether the owner asked for another thing too, done by now or not."""
+    plan = current_plan(context)
+    return plan is not None and any(
+        step["kind"] != "mail" and not step.get("implicit") for step in plan["steps"]
+    )
+
+
 async def owner_asked_for_task(args: dict, context: Any) -> bool:
     """Whether a task saved after a read is a reminder the owner asked for in this message.
 
@@ -703,6 +711,11 @@ def reply_limit(context: Any) -> int:
     if not plan:
         return 50
     return max(1, sum(1 for s in plan["steps"] if s["kind"] == "respond"))
+
+
+def asked_ordinal(context: Any) -> int:
+    """The position the owner named for this reply, or 0."""
+    return int((current_plan(context) or {}).get("ordinal") or 0)
 
 
 def reply_matches(context: Any, offer: Any, ordinal: int) -> bool:

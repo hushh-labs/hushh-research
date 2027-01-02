@@ -1631,6 +1631,8 @@ async def test_a_brief_with_nothing_saved_reads_the_window_live(asked, since):
     ("plan", "saved"),
     [
         ({"operation": "mail_brief"}, True),
+        # Asked again below an earlier brief, which the planner marks as a follow-up to it.
+        ({"operation": "mail_brief", "target_origin": "offered"}, True),
         ({"operation": "mail_brief", "query": "after:2026/09/25"}, True),
         ({"operation": "mail_brief", "query": "from:dana after:2026/09/25"}, False),
         ({"operation": "mail_brief", "query": "after:2026/09/25 before:2026/09/26"}, False),
