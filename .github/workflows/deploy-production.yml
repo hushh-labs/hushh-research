@@ -1912,6 +1912,11 @@ jobs:
             > /tmp/prod-account-deletion-revisions.json; then
             printf '[]\n' > /tmp/prod-account-deletion-revisions.json
           fi
+          if ! gcloud run services describe "${BACKEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
+            --format=json > /tmp/prod-account-deletion-service.json; then
+            printf '{}\n' > /tmp/prod-account-deletion-service.json
+          fi
           # This exception belongs only to the exact reviewed mixed-writer transition.
           # Never fall through to the unrelated held-dark decision on a failed proof.
           classifier_args=()
@@ -1931,6 +1936,8 @@ jobs:
           fi
           decision="$(python3 scripts/ci/account-deletion-fence-decision.py "${classifier_args[@]}" \
             --revisions-json /tmp/prod-account-deletion-revisions.json \
+            --service-json /tmp/prod-account-deletion-service.json \
+            --project "${GCP_PROJECT_ID}" \
             --backend-base-sha "${{ steps.predeploy-state.outputs.backend_sha }}" \
             --target-sha "${{ github.event.inputs.sha }}" \
             --github-output "$GITHUB_OUTPUT")"
@@ -4159,6 +4166,7 @@ jobs:
             /tmp/prod-backend-candidate-health.json
             /tmp/prod-account-deletion-fence-install.log
             /tmp/prod-account-deletion-revisions.json
+            /tmp/prod-account-deletion-service.json
             /tmp/prod-account-deletion-unfenced-preflight.log
             /tmp/prod-account-deletion-fence-premigration.log
             /tmp/prod-account-deletion-boundary.log

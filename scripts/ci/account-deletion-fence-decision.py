@@ -69,6 +69,25 @@ READ_ONLY_VERIFIER = "deploy/account-deletion/verify_release_boundary.sql"
 REVIEWED_VERIFIER_SHA256 = (
     "c9bfc21d6c6a93104c8dfa2f1599062bbe5e7ce7cffb640d81c50d1939a53bc1"
 )
+# This release helper recognizes strictly verified unrouted maintenance notices
+# from earlier stopped windows during activation inventory checks. Only the
+# exact reviewed version may be exempted from the lifecycle diff; future edits
+# must take the fenced path.
+ACTIVATION_RETIREMENT_TOOL = "deploy/account-deletion/activation_retirement.py"
+REVIEWED_ACTIVATION_RETIREMENT_SHA256 = (
+    "05a0573db241ea40d1ff874cdec0292e3998a8f2f4247e38c9e3a9faa7d46fb8"
+)
+MAINTENANCE_NOTICE_SERVICE = "consent-protocol"
+MAINTENANCE_NOTICE_TARGETS = {
+    "hushh-pda": (
+        "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+        "production",
+    ),
+    "hushh-pda-uat": (
+        "maintenance-notice-uat@hushh-pda-uat.iam.gserviceaccount.com",
+        "uat",
+    ),
+}
 MIGRATION_MANIFEST = "consent-protocol/db/release_migration_manifest.json"
 SAFE_CIRCLE_MIGRATION = "350_circle_chat_full_emoji_reactions.sql"
 SAFE_CIRCLE_MIGRATION_FILES = {
@@ -135,9 +154,119 @@ REVIEWED_ACCOUNT_ROUTE_SHA256 = (
 )
 
 
-def revision_contracts_are_v201(revisions: object) -> bool:
+def is_unrouted_maintenance_notice(
+    revision: object, service: object, *, project: str | None = None
+) -> bool:
+    """Match only strictly verified, zero-traffic, untagged maintenance notices."""
+    if not isinstance(revision, dict) or not isinstance(service, dict):
+        return False
+    metadata = revision.get("metadata")
+    spec = revision.get("spec")
+    status = revision.get("status")
+    service_status = service.get("status")
+    if (
+        not isinstance(metadata, dict)
+        or not isinstance(spec, dict)
+        or not isinstance(status, dict)
+        or not isinstance(service_status, dict)
+    ):
+        return False
+    service_metadata = service.get("metadata")
+    if isinstance(service_metadata, dict):
+        service_name = service_metadata.get("name")
+        if service_name is not None and service_name != MAINTENANCE_NOTICE_SERVICE:
+            return False
+    traffic = service_status.get("traffic")
+    if (
+        not isinstance(traffic, list)
+        or not traffic
+        or not all(isinstance(route, dict) for route in traffic)
+    ):
+        return False
+    name = metadata.get("name")
+    if not isinstance(name, str):
+        return False
+    match = re.fullmatch(r"consent-protocol-notice-([0-9]{1,56})", name)
+    labels = metadata.get("labels")
+    containers = spec.get("containers")
+    if (
+        match is None
+        or not isinstance(labels, dict)
+        or labels.get("maintenance-notice") != match[1]
+        or "deploy-sha" in labels
+        or "serving.knative.dev/route" in labels
+        or labels.get("serving.knative.dev/service", MAINTENANCE_NOTICE_SERVICE)
+        != MAINTENANCE_NOTICE_SERVICE
+        or spec.get("volumes")
+        or spec.get("initContainers")
+        or not isinstance(containers, list)
+        or len(containers) != 1
+        or not isinstance(containers[0], dict)
+    ):
+        return False
+    container = containers[0]
+    if any(
+        container.get(key) for key in ("command", "args", "envFrom", "volumeMounts")
+    ):
+        return False
+    image_digest = status.get("imageDigest")
+    container_image = container.get("image")
+    if (
+        not isinstance(image_digest, str)
+        or not isinstance(container_image, str)
+        or container_image != image_digest
+    ):
+        return False
+    if project is not None:
+        if project not in MAINTENANCE_NOTICE_TARGETS:
+            return False
+        candidates = ((project, *MAINTENANCE_NOTICE_TARGETS[project]),)
+    else:
+        candidates = tuple(
+            (proj, *values) for proj, values in MAINTENANCE_NOTICE_TARGETS.items()
+        )
+    if not any(
+        re.fullmatch(
+            rf"gcr\.io/{re.escape(proj)}/maintenance-responder@sha256:[0-9a-f]{{64}}",
+            image_digest,
+        )
+        is not None
+        and spec.get("serviceAccountName") == account
+        and container.get("env") == [{"name": "MAINTENANCE_TARGET", "value": target}]
+        for proj, account, target in candidates
+    ):
+        return False
+    latest = {
+        service_status.get("latestReadyRevisionName"),
+        service_status.get("latestCreatedRevisionName"),
+    }
+    if any(
+        route.get("revisionName") == name
+        or (bool(route.get("latestRevision")) and name in latest)
+        for route in traffic
+    ):
+        return False
+    conditions = status.get("conditions")
+    if conditions is not None:
+        if not isinstance(conditions, list):
+            return False
+        for condition in conditions:
+            if not isinstance(condition, dict):
+                return False
+            if (
+                condition.get("type") == "Active"
+                and str(condition.get("status", "")).lower() != "false"
+            ):
+                return False
+    return True
+
+
+def revision_contracts_are_v201(
+    revisions: object, service: object = None, *, project: str | None = None
+) -> bool:
     if not isinstance(revisions, list) or not revisions:
         return False
+    has_v201 = False
     for revision in revisions:
         if not isinstance(revision, dict):
             return False
@@ -145,12 +274,13 @@ def revision_contracts_are_v201(revisions: object) -> bool:
         if not isinstance(metadata, dict):
             return False
         labels = metadata.get("labels")
-        if (
-            not isinstance(labels, dict)
-            or labels.get("account-deletion-contract") != "v201"
-        ):
+        if not isinstance(labels, dict):
             return False
-    return True
+        if labels.get("account-deletion-contract") == "v201":
+            has_v201 = True
+        elif not is_unrouted_maintenance_notice(revision, service, project=project):
+            return False
+    return has_v201
 
 
 def changes_lifecycle_boundary(path: str) -> bool:
@@ -177,6 +307,15 @@ def is_reviewed_verifier(target_sha: str) -> bool:
     return (
         contents is not None
         and hashlib.sha256(contents).hexdigest() == REVIEWED_VERIFIER_SHA256
+    )
+
+
+def is_reviewed_activation_retirement(target_sha: str) -> bool:
+    contents = git_file(target_sha, ACTIVATION_RETIREMENT_TOOL)
+    return (
+        contents is not None
+        and hashlib.sha256(contents).hexdigest()
+        == REVIEWED_ACTIVATION_RETIREMENT_SHA256
     )
 
 
@@ -286,12 +425,17 @@ def dark_stage_508_digest(base_sha: str, target_sha: str) -> str | None:
 
 
 def eligible_for_dark_stage_508(
-    revisions: object, base_sha: str, target_sha: str
+    revisions: object,
+    base_sha: str,
+    target_sha: str,
+    service: object = None,
+    *,
+    project: str | None = None,
 ) -> bool:
     """Static candidate only. The protected workflow owns approval and live checks."""
     if (
         not REVIEWED_DARK_STAGE_508_SHA256
-        or not revision_contracts_are_v201(revisions)
+        or not revision_contracts_are_v201(revisions, service, project=project)
         or os.getenv("TRAFFIC_POSTURE") != "stage_dark"
         or os.getenv("PHONE_DEPLOY_PHASE") != "standard"
         or os.getenv("HELD_REVIEW") not in ("", "false")
@@ -331,14 +475,24 @@ def changed_paths(base_sha: str, target_sha: str) -> list[str] | None:
         return None
     if READ_ONLY_VERIFIER in paths and is_reviewed_verifier(target_sha):
         paths.remove(READ_ONLY_VERIFIER)
+    if ACTIVATION_RETIREMENT_TOOL in paths and is_reviewed_activation_retirement(
+        target_sha
+    ):
+        paths.remove(ACTIVATION_RETIREMENT_TOOL)
     if is_reviewed_circle_migration_only(base_sha, target_sha, paths):
         return [path for path in paths if path not in SAFE_CIRCLE_CHANGE_SET]
     return paths
 
 
-def eligible_for_unfenced_release(revisions: object, paths: list[str] | None) -> bool:
+def eligible_for_unfenced_release(
+    revisions: object,
+    paths: list[str] | None,
+    service: object = None,
+    *,
+    project: str | None = None,
+) -> bool:
     return (
-        revision_contracts_are_v201(revisions)
+        revision_contracts_are_v201(revisions, service, project=project)
         and paths is not None
         and not any(changes_erasure_boundary(path) for path in paths)
     )
@@ -361,6 +515,8 @@ def main() -> None:
         return
     parser.add_argument("--dark-stage-508", action="store_true")
     parser.add_argument("--revisions-json", type=Path, required=True)
+    parser.add_argument("--service-json", type=Path)
+    parser.add_argument("--project")
     parser.add_argument("--backend-base-sha", required=True)
     parser.add_argument("--target-sha", required=True)
     parser.add_argument("--github-output", type=Path, required=True)
@@ -370,13 +526,25 @@ def main() -> None:
         revisions = json.loads(args.revisions_json.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         revisions = None
+    service = None
+    if args.service_json is not None:
+        try:
+            service = json.loads(args.service_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            service = None
     if args.dark_stage_508:
         eligible = eligible_for_dark_stage_508(
-            revisions, args.backend_base_sha, args.target_sha
+            revisions,
+            args.backend_base_sha,
+            args.target_sha,
+            service=service,
+            project=args.project,
         )
     else:
         paths = changed_paths(args.backend_base_sha, args.target_sha)
-        eligible = eligible_for_unfenced_release(revisions, paths)
+        eligible = eligible_for_unfenced_release(
+            revisions, paths, service=service, project=args.project
+        )
     with args.github_output.open("a", encoding="utf-8") as output:
         output.write(f"eligible_for_unfenced={'true' if eligible else 'false'}\n")
     print("unfenced_candidate" if eligible else "fence_required")
