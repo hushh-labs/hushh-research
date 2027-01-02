@@ -1,5 +1,6 @@
 // Canvas board: "Splash, desktop" (IntroGoldDesktop). Drawn at 1440 x 900.
-import Logic from './logic.desktop';
+import { useSplash } from './useSplash';
+import { desktopScene } from './scenes';
 import { to } from '../../../nav';
 import { src } from '../../../lib/values';
 import splashFlags from '../../../assets/splash-flags.webp';
@@ -10,13 +11,18 @@ import IntroDesktopKeyboard from './IntroDesktopKeyboard';
 import IntroDesktopLettering from './IntroDesktopLettering';
 import './desktop.css';
 
-export default class IntroDesktop extends Logic {
-  render() {
-    const v = this.renderVals();
-    return (
+const fit = (w, h, set) => {
+  const k = Math.max(w / 2560, Math.min(1, h / 900, w / 1140), Math.min(h / 1110, w / 1140));
+  set('--k', k.toFixed(4));
+  set('--y', Math.max(0, h - 1110 * k).toFixed(1) + 'px');
+};
+
+export default function IntroDesktop() {
+  const { screen, canvas, sprite, rider } = useSplash(fit, desktopScene);
+  return (
       <div className="one-ui intro-desktop">
         <main
-          ref={v.screen}
+          ref={screen}
           style={{
             width: '100%',
             minWidth: '760px',
@@ -254,10 +260,12 @@ export default class IntroDesktop extends Logic {
                 style={{ position: 'absolute', left: '50%', top: '-398px', width: '0', height: '0', zIndex: '0', pointerEvents: 'none' }}
               >
                 <canvas
+                  ref={canvas}
                   aria-hidden="true"
                   style={{ position: 'absolute', left: '-1040px', top: '0', width: '1470px', height: '512px', display: 'block' }}
                 />
                 <img
+                  ref={sprite}
                   src={src(splashFlags)}
                   alt=""
                   style={{ position: 'absolute', left: '0', top: '0', width: '1px', height: '1px', opacity: '0' }}
@@ -301,7 +309,7 @@ export default class IntroDesktop extends Logic {
               <div
                 style={{ position: 'absolute', left: '50%', top: '-1466px', zIndex: '1', width: '0', height: '0', pointerEvents: 'none' }}
               >
-                <div className="one" style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
+                <div className="one" ref={rider} style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
                   <div style={{ position: 'absolute', left: '0', top: '1085.2px', width: '0', height: '0' }}>
                     <div
                       style={{
@@ -882,6 +890,5 @@ export default class IntroDesktop extends Logic {
           </div>
         </main>
       </div>
-    );
-  }
+  );
 }

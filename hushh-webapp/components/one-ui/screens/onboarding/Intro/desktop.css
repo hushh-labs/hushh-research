@@ -9,6 +9,9 @@
 .one-ui.intro-desktop * {
   box-sizing: border-box;
 }
+.one-ui.intro-desktop h1 {
+  font-family: inherit !important;
+}
 .one-ui.intro-desktop a {
   color: #353432;
 }
@@ -760,7 +763,9 @@
   translate: 0 calc((max(var(--k, 1), 0.76) - var(--k, 1)) * -130px / var(--k, 1));
 }
 @media (prefers-reduced-motion: reduce) {
-  .one-ui.intro-desktop * {
+  .one-ui.intro-desktop *,
+  .one-ui.intro-desktop .wind canvas {
     animation: none !important;
+    transition: none !important;
   }
 }
