@@ -127,7 +127,10 @@ export function SetupCompletionFooter({
 
   if (accountSetup) {
     return (
-      <div data-setup-footer-placement={pinned ? "pinned" : "flow"} className="sticky bottom-[var(--app-sticky-bottom-offset,0px)]">
+      <div
+        data-setup-footer-placement={pinned ? "pinned" : "flow"}
+        className={pinned ? SETUP_FOOTER_PINNED_CLASSNAME : undefined}
+      >
         {supportingText && <p role="status" className="mb-2 text-center">{supportingText}</p>}
         <Key tone={busy || disabled || blocked ? "pale" : "black"} disabled={busy || disabled}
           rises onClick={onComplete} aria-busy={busy} data-testid={testId}
