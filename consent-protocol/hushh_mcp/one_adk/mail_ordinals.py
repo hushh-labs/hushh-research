@@ -24,6 +24,8 @@ SHOWN_NOTE = (
     "up. Say only what else you did or what is still open."
 )
 
+_ALREADY_SHOWN = "That is your whole mail brief."
+
 
 def _has_link(text: str) -> bool:
     # CommonMark decodes character references in a destination before the app sees it.
@@ -108,7 +110,10 @@ def mail_ordinals_after_model(callback_context: Any, llm_response: Any) -> None:
     # Calls must still run. Only the specialist can pair a label with an action.
     # Another job may share the very same line as a model-supplied Mail link.
     # So may an answer that needed no tool, once One was told the mail is on screen.
-    alone = not (mixed or result.get(SHOWN_KEY) or any(part.function_call for part in parts))
+    calls = any(part.function_call for part in parts)
+    alone = not (mixed or result.get(SHOWN_KEY) or calls)
+    # An earlier event of this turn already put the answer on screen, and it stays there.
+    again = bool(result.get(SHOWN_KEY)) and not shown
     if not alone or not surface:
         other = text.replace(surface, " ") if _has_link(surface) else text
         # When the model repeats the brief with different links, stripping
@@ -136,10 +141,14 @@ def mail_ordinals_after_model(callback_context: Any, llm_response: Any) -> None:
             # Told the answer is on screen, a linked list item is a row of it in other words.
             if not (result.get(SHOWN_KEY) and _has_link(line) and _row_key(clean)[0])
         ).strip()
-        surface = "\n\n".join(filter(None, (surface, other)))
+        surface = "\n\n".join(filter(None, ("" if again else surface, other)))
     for part in visible:
         part.text = ""
-    visible[0].text = surface or "I couldn't verify those email links."
+    if again:
+        # A turn needs a last word, or the app takes it for one that failed.
+        visible[0].text = surface or ("" if calls else _ALREADY_SHOWN)
+    else:
+        visible[0].text = surface or "I couldn't verify those email links."
     llm_response.custom_metadata = {**(llm_response.custom_metadata or {}), **proof(surface)}
 
 

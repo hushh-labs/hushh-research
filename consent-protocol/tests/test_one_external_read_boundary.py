@@ -2644,6 +2644,52 @@ async def test_a_brief_beside_a_reminder_is_shown_once_and_whole(monkeypatch, sa
 
 
 @pytest.mark.parametrize(
+    ("said", "last"),
+    [
+        ("Call home is saved.", "Call home is saved."),
+        (
+            "Call home is saved.\n- **Dana** · [Approve](#one-mail-read-1), due today.",
+            "Call home is saved.",
+        ),
+        (_BRIEF, "That is your whole mail brief."),
+    ],
+)
+@pytest.mark.parametrize("tool", ["create_task", "suggest_follow_ups"])
+async def test_a_brief_said_before_another_tool_is_not_shown_again(tool, said, last):
+    """Review of PR 12587: a link in One's last words put the whole brief on screen twice.
+
+    The first words carry it even beside a call: some tools end the turn, so none may follow.
+    """
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY, mail_ordinals_after_model
+    from hushh_mcp.one_adk.turn_completion import newest_turn_answered
+    from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+    answer = {"status": "ok", "is_complete": True, "text": _BRIEF, SHOWN_KEY: "note"}
+    events = [_user("t", "Brief me and remind me"), _tool("t", "ask_email_agent", answer)]
+    ctx = SimpleNamespace(
+        invocation_id="t",
+        session=SimpleNamespace(events=events),
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
+    first = _answer("t", "Saving it now.")
+    first.content.parts.append(
+        types.Part(function_call=types.FunctionCall(name=tool, args={}, id="c"))
+    )
+    mail_ordinals_after_model(ctx, first)
+    assert first.content.parts[0].text == f"{_BRIEF}\n\nSaving it now."
+    assert first.content.parts[1].function_call.name == tool
+    events += [first, _tool("t", tool, {"status": "ok"}, "c")]
+
+    final = _answer("t", said)
+    mail_ordinals_after_model(ctx, final)
+    assert final.content.parts[0].text == last
+    events.append(final)
+    assert newest_turn_answered(events)
+    history = "\n".join(str(row.get("content")) for row in _opened(_saved(events)))
+    assert history.count("1 thing needs you.") == 1 and history.count("#one-mail-read-1") == 1
+
+
+@pytest.mark.parametrize(
     ("said", "surface", "brief", "told"),
     [
         ("Brief me on my mail and tell me a joke", "typed_chat", True, True),
