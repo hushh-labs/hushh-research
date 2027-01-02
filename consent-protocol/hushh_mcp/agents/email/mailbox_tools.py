@@ -58,6 +58,10 @@ _READ_ERRORS = {
     "connection_changed": "Your Mail connection changed. Please try again.",
     "label_not_found": "I couldn't find a Gmail label with that name.",
     "invalid_argument": "Describe which emails to change with a sender, subject, words or dates.",
+    "source_changed": (
+        "At least one of those emails has already left the inbox, so nothing was prepared. Search "
+        "again to see which are still there."
+    ),
     "response_too_large": "That selection is too large. Try a narrower description.",
 }
 

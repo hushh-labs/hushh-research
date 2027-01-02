@@ -123,6 +123,17 @@ def test_two_requests_in_one_email_share_one_item_with_no_bullet():
     assert text.count("Dana Reyes") == 2
 
 
+def test_a_followup_and_its_own_email_are_one_request_whatever_they_are_called():
+    """Jan 2: older mail was worded anew, so the same request showed twice under one number."""
+    mail = box([card("m1", "Send the guest count", quote="send it")])
+    choices = {**NONE, "followups": [followup("m1", "Send final guest count")]}
+    text = brief([mail], choices).text
+    assert text.startswith("1 thing needs you.") and text.count("#one-mail-read-1") == 1
+    # Another request in that email still shows.
+    choices = {**NONE, "followups": [followup("m1", "Sign the form", quote="sign it")]}
+    assert brief([mail], choices).text.count("#one-mail-read-1") == 2
+
+
 @pytest.mark.parametrize(
     "choices",
     [
@@ -671,6 +682,46 @@ async def test_an_empty_brief_can_only_request_older_mail_from_the_same_login():
         result = await read(invalid, **older)
         assert result["structured"]["status"] == "input_required"
     port.saved_mailboxes.assert_not_called()
+
+
+async def test_what_can_wait_after_a_brief_is_everything_mail_has_for_that_week():
+    """Jan 2: it listed 1 of 3, because only the emails on screen were read again."""
+    from hushh_mcp.services import email_delegated_read as mail
+
+    low = [{**card(f"m{n}", f"Ask {n}"), "priority": {"level": "low"}} for n in range(5)]
+    port = SimpleNamespace(
+        mailboxes=AsyncMock(return_value=[]),
+        saved_mailboxes=AsyncMock(return_value=([box(low)], KEY)),
+        mail_places=AsyncMock(return_value=[]),
+    )
+
+    async def read(prior=None, **plan):
+        grant = "synthetic"
+        return await mail.run_delegated_mail_read(
+            gmail=port,
+            user_id=OWNER,
+            consent_token=grant,
+            conversation_id="chat",
+            message="What can wait?",
+            read_offer=prior,
+            require_access=AsyncMock(),
+            receipt_reads=True,
+            mail_choices=json.dumps(NONE),
+            clock=lambda: NOW,
+            gene_runner=AsyncMock(return_value={"operation": "mail_brief", **plan}),
+        )
+
+    shown = (await read())["offer"]
+    assert len(shown["message_ids"]) == 3
+    prior = mail.make_mail_read_offer(shown, owner_id=OWNER, conversation_id="chat")
+    asked = {"brief_view": "can_wait", "target_origin": "offered"}
+    answer = await read(prior, **asked)
+    assert len(answer["offer"]["message_ids"]) == 5
+    assert "Last 7 days. [Check older mail](#one-mail-older)" in answer["response"]
+    assert "threads_by_connection" not in port.saved_mailboxes.await_args.kwargs
+    # A list from other dates still means the emails in that list.
+    await read({**prior, "brief_start": "2026-12-01"}, **asked)
+    assert "threads_by_connection" in port.saved_mailboxes.await_args.kwargs
 
 
 def test_twelve_requests_are_counted_as_twelve_on_both_surfaces():

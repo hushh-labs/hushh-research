@@ -43,7 +43,7 @@ export function parseInAppMailActionHref(href: string | null | undefined): strin
   const url = normalizeHref(href);
   if (!url) return null;
   if (url.toLowerCase() === "#one-mail-older") {
-    return "Check older mail beyond the last 7 days.";
+    return "Brief me on older mail that still needs me, from before the last 7 days.";
   }
   const match = IN_APP_MAIL_ACTION_PATTERN.exec(url);
   if (!match) return null;

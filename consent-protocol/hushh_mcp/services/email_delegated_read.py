@@ -1189,6 +1189,9 @@ async def _saved_answer(
                     )
                 logins = frozenset(prior.brief_connections)
             since = window_start(now) - timedelta(days=WINDOW_DAYS)
+        elif scope == "can_wait" and prior and prior.brief_start == window_start(now).isoformat():
+            # What can wait is already saved for the usual week, also what the brief had no room for.
+            pass
         elif prior and prior.brief_states:
             anchor = set(zip(prior.ordinal_connections, prior.thread_ids, strict=True))
             since = date.fromisoformat(prior.brief_start or "")

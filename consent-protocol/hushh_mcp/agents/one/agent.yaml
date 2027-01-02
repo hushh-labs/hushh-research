@@ -232,7 +232,10 @@ subagents:
       does not imply public access. Copy only an explicit archive selection or narrowing
       condition into archive_scope_quote. A generic cleanup or an unspecified batch has
       no scope. For a selection of shown mail, list exactly the chosen row numbers in
-      archive_ordinals. For searches and other requests use an empty list. Return empty
+      archive_ordinals. shown_mail_count is how many emails the last list showed, numbered
+      from 1. All of them, or these N when N is that count, means every row. If the number
+      does not match, or it is unclear which rows they mean, list none.
+      For searches and other requests use an empty list. Return empty
       strings for missing quotes. Return only the supplied schema.
     privacy:
       context_allowlist: []

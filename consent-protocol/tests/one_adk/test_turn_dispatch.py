@@ -679,6 +679,35 @@ async def test_archive_selection_cannot_be_replaced_with_a_broader_query_or_new_
     assert not dispatch.archive_matches(plan, offer("new-box"), [2], "")
 
 
+async def test_the_reader_knows_how_many_emails_are_on_screen(monkeypatch):
+    """Jan 2: "Yes, archive these 3 emails" was answered "I can't tell which 3 you mean"."""
+    from hushh_mcp.agents.email import chat_tools as mail
+    from hushh_mcp.hushh_adk import single_turn
+
+    ctx = context("Yes, archive these 3 emails")
+    ctx._invocation_context = NS(agent=NS(canonical_model_async=AsyncMock(return_value="model")))
+    sent = []
+
+    async def answer(_agent, *, prompt_parts, **_):
+        sent.append(json.loads(prompt_parts))
+        return request(("archive", []), archive_ordinals=[1, 2, 3]).model_dump()
+
+    monkeypatch.setattr(single_turn, "build_single_turn_agent", lambda *_, **__: None)
+    monkeypatch.setattr(single_turn, "run_single_turn", answer)
+    await dispatch._read(ctx, "Yes, archive these 3 emails")
+    mail._remember_mail_offer(
+        ctx,
+        reader=NS(account="box"),
+        owner_id="tester",
+        conversation_id="chat",
+        mailbox="inbox",
+        message_ids=["one", "two", "three"],
+        thread_ids=["first", "second", "third"],
+    )
+    await dispatch._read(ctx, "Yes, archive these 3 emails")
+    assert [item["shown_mail_count"] for item in sent] == [0, 3]
+
+
 @pytest.mark.parametrize("outcome", ["cancelled", "confirmed"])
 @pytest.mark.parametrize("unavailable", [True, False])
 async def test_only_active_related_calendar_reviews_gate_mail(monkeypatch, outcome, unavailable):

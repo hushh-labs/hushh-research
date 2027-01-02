@@ -155,6 +155,7 @@ async def _read(context: Any, text: str) -> Request:
     from hushh_mcp.hushh_adk.manifest import ManifestLoader
     from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+    from hushh_mcp.services.email_delegated_read import current_mail_read_offer
 
     model = await context._invocation_context.agent.canonical_model_async(context)
     manifest = ManifestLoader.load(
@@ -162,12 +163,21 @@ async def _read(context: Any, text: str) -> Request:
     )
     gene = next(item for item in manifest.subagents if item.id == "one_dispatch_intent")
     pending = _pending_changes(context)
+    owner, chat = _binding(context)
+    offer = current_mail_read_offer(
+        context.state.get("hussh:mail_read_offer"), owner_id=owner, conversation_id=chat
+    )
     value = await run_single_turn(
         build_single_turn_agent(gene, output_schema=Request, model=model),
         prompt_parts=json.dumps(
-            {"owner": text, "prior_calendar_requests": pending}, ensure_ascii=False
+            {
+                "owner": text,
+                "prior_calendar_requests": pending,
+                "shown_mail_count": len(offer.message_ids) if offer else 0,
+            },
+            ensure_ascii=False,
         ),
-        user_id=_binding(context)[0],
+        user_id=owner,
         consent_token=resolve_request_secret(context.state.get("hussh:consent_token")),
         timeout_seconds=5,
     )

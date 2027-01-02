@@ -425,6 +425,7 @@ async def test_open_gmail_reply_draft_real_crypto_seal_and_adversarial_tampering
 async def test_mailbox_change_and_todo_resolve_offered_ordinals_without_searching(monkeypatch):
     gmail = _FakeGmailService()
     requested_paths: list[str] = []
+    archived: set[str] = set()
 
     def respond(request: httpx.Request) -> httpx.Response:
         requested_paths.append(request.url.path)
@@ -437,7 +438,7 @@ async def test_mailbox_change_and_todo_resolve_offered_ordinals_without_searchin
                 "id": mid,
                 "threadId": f"thr_{mid}",
                 "internalDate": "1760000001000",
-                "labelIds": ["INBOX", "UNREAD"],
+                "labelIds": ["UNREAD"] if mid in archived else ["INBOX", "UNREAD"],
                 "payload": {
                     "headers": [
                         {"name": "From", "value": f"Sender {mid} <{mid}@example.com>"},
@@ -495,6 +496,15 @@ async def test_mailbox_change_and_todo_resolve_offered_ordinals_without_searchin
     assert json.loads(fake_db.inserts[0]["message_ids"]) == ["msg_a", "msg_c"]
     assert any(p.endswith("/messages/msg_a") for p in requested_paths)
     assert any(p.endswith("/messages/msg_c") for p in requested_paths)
+
+    # Jan 2: one that had left the inbox was reported as Gmail being unreachable.
+    archived.add("msg_b")
+    gone = await mailbox_tools.propose_gmail_mailbox_change(
+        tool_context=ctx, action="archive", ordinals=[1, 2, 3]
+    )
+    assert gone["status"] == "source_changed" and "already left the inbox" in gone["message"]
+    assert len(fake_db.inserts) == 1
+    archived.clear()
 
     # Add #2 to To-do directly from server-minted offer.
     todo_res = await mailbox_tools.propose_gmail_todo(tool_context=ctx, ordinals=[2])

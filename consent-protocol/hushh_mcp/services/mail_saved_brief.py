@@ -121,6 +121,8 @@ class _Row:
     state: str = "needs_owner"
     pressing: bool = False
     additional: tuple[_Row, ...] = ()
+    # The sentences it stands for, so a follow-up and its own email are one request.
+    asks: frozenset[tuple[str, str, str]] = frozenset()
 
     @property
     def identity(self) -> tuple[str, str]:
@@ -300,6 +302,7 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
                 target,
                 item.owed and box.reconciled,
                 state="needs_owner" if item.owed else "waiting",
+                asks=frozenset(_followup_asks(item)),
             )
         )
     cards.sort(key=lambda found: attention_key(found[1], today))
@@ -331,6 +334,7 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
                 reply,
                 draft if isinstance(draft, str) else "",
                 state,
+                asks=frozenset(ask for ask in _open_asks(box, card) if ask[2] not in {"", "None"}),
             )
         )
     priority = ("needs_owner", "can_wait", "waiting", "settled", "expired", "update", "fyi")
@@ -347,8 +351,16 @@ def _rows(boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime) 
     ):
         lead = unique.setdefault(row.identity, row)
         # Distinct requests on the same email keep a single number and reply action.
-        if lead.source == row.source and lead.state == row.state and lead.title != row.title:
-            extra.setdefault(row.identity, []).append(replace(row, reply=False, draft=""))
+        others = extra.setdefault(row.identity, [])
+        if (
+            lead.source == row.source
+            and lead.state == row.state
+            and not any(
+                row.title == one.title or (row.asks and row.asks <= one.asks)
+                for one in (lead, *others)
+            )
+        ):
+            others.append(replace(row, reply=False, draft=""))
     return [
         replace(
             row,
@@ -569,7 +581,7 @@ def saved_brief(
         parts.append(
             f"{_count(outside, 'other thing still needs', 'other things still need')} you in [Mail](/one/gmail)."
         )
-    if scope == "brief" and (not since or since == window_start(now)):
+    if scope in {"brief", "can_wait"} and anchor is None and usual:
         notes.append("Last 7 days. [Check older mail](#one-mail-older)")
     elif scope in {"brief", "older"}:
         notes.insert(
