@@ -13,21 +13,23 @@ from datetime import datetime
 from typing import Any
 
 _LOOKUPS = frozenset({"list_my_connections", "run_app_action"})
-_PRESENTATION = frozenset(
+_LOOKUP_HELPERS = frozenset(
     {
-        "get_current_time",
         "load_tools",
         "load_skill",
         "list_skills",
         "load_skill_resource",
-        "manage_connector",
-        "offer_file_download",
-        "react_to_message",
-        "suggest_follow_ups",
-        "send_a2ui_json_to_client",
         "list_app_actions",
+        "suggest_follow_ups",
     }
 )
+_PRESENTATION = _LOOKUP_HELPERS | {
+    "get_current_time",
+    "manage_connector",
+    "offer_file_download",
+    "react_to_message",
+    "send_a2ui_json_to_client",
+}
 _STAMP = "connectionOutcome"
 _ROLE_SEPARATORS = str.maketrans({",": " ", "&": " ", "/": " "})
 
@@ -214,18 +216,31 @@ def _companion(name: str, result: Any) -> str:
     return ""
 
 
-def turn_outcome(results: Iterable[Any]) -> str:
+def turn_outcome(results: Iterable[Any], *, partial: bool = False) -> str:
     """An unrelated tool never authorizes model claims about a missing review."""
     facts: list[str] = []
     companions: list[tuple[str, Any]] = []
+    failed_lookup = False
+    other_result = False
     for result in results:
         name = str(getattr(result, "name", "") or "")
         response = getattr(result, "response", None)
+        if name == "list_my_connections":
+            # A retry supersedes an earlier failure. Never infer this from a generic tool error.
+            failed_lookup = isinstance(response, dict) and response.get("status") == "failed"
+            if not failed_lookup:
+                other_result = True
+        elif name not in _LOOKUP_HELPERS:
+            other_result = True
         if fact := outcome(name, response):
             facts.append(fact)
         if name not in _LOOKUPS and name not in _PRESENTATION:
             companions.append((name, response))
     if not facts:
+        # Hold incomplete directions until the card reconciler sees the full answer.
+        # Only an isolated failure can replace it. Preserve other jobs and prior choices.
+        if failed_lookup and (partial or not other_result):
+            return "I couldn't check your connections just now. Please try again."
         return ""
     lines = [_companion(name, response) for name, response in companions[-10:]]
     return "\n".join(dict.fromkeys(filter(None, [*lines, *facts[-10:]])))
@@ -241,7 +256,7 @@ def was_projected(event: Any, text: str) -> bool:
     return isinstance(metadata, dict) and metadata.get(_STAMP) == _fingerprint(text)
 
 
-def _current_outcome(context: Any) -> str:
+def _current_outcome(context: Any, *, partial: bool) -> str:
     state = getattr(context, "state", None)
     turn = getattr(context, "invocation_id", None)
     if not turn or state is None or state.get("temp:one_execution_surface") != "typed_chat":
@@ -254,7 +269,7 @@ def _current_outcome(context: Any) -> str:
             responses = getattr(event, "get_function_responses", None)
             if callable(responses):
                 results.extend(reversed(responses() or ()))
-    return turn_outcome(reversed(results))
+    return turn_outcome(reversed(results), partial=partial)
 
 
 def _continuing(parts: Any) -> bool:
@@ -265,11 +280,12 @@ def project_answer(context: Any, response: Any) -> bool:
     """Withhold unsupported prose on partial chunks and project once on the final response."""
     content = response.content
     parts = [part for part in content.parts or () if not part.thought and part.text]
-    if not parts or not (answer := _current_outcome(context)):
+    partial = getattr(response, "partial", False)
+    if not parts or not (answer := _current_outcome(context, partial=partial)):
         return False
     for part in parts:
         part.text = ""
-    if not response.partial and not _continuing(content.parts):
+    if not partial and not _continuing(content.parts):
         parts[0].text = answer
         response.custom_metadata = {
             **(response.custom_metadata or {}),
