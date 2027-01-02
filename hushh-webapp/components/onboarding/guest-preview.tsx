@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 
@@ -48,6 +48,7 @@ function usePreviewMotionPreference() {
 /** Presentation only. No account, membership, connector or sharing writes. */
 export function GuestPreview({
   onStart,
+  loginHref,
   invitation,
   referral,
   publicLinks = false,
@@ -55,6 +56,7 @@ export function GuestPreview({
   onReadyChange,
 }: {
   onStart: () => void;
+  loginHref?: string | undefined;
   invitation?: GuestPreviewInvitation;
   referral?: { path: string; invited: boolean; busy: boolean };
   publicLinks?: boolean;
@@ -65,6 +67,10 @@ export function GuestPreview({
   // Step zero is the public welcome screen. Steps one to four are the carousel.
   const [step, setStep] = useState(0);
   const [hasWelcomeEntry, setHasWelcomeEntry] = useState(false);
+  // Browser Back retraces visited stories. The painted Back key always goes
+  // to the previous number. Keep the trail inside the existing welcome slot.
+  const visited = useRef<number[]>([]);
+  const priorStory = useCallback(() => visited.current.at(-1) ?? step - 1, [step]);
   const useAgentOneIntro = Boolean(publicLinks && !referral && !invitation);
   const headingRef = useRef<HTMLDivElement>(null);
   const previousStepRef = useRef(step);
@@ -78,18 +84,21 @@ export function GuestPreview({
       // WebKit reveals welcome before the app handles Back. Restore the
       // carousel slot with the preceding story until the first one is reached.
       if (hasWelcomeEntry && step > 1 && !window.location.hash) {
-        const parent = step - 1;
-        window.history.pushState({ oneIntroFromWelcome: true }, "", storyHash(parent));
+        const parent = priorStory();
+        visited.current = visited.current.slice(0, -1);
+        window.history.pushState({ oneIntroFromWelcome: true, oneIntroTrail: visited.current }, "", storyHash(parent));
         setStep(parent);
         return;
       }
+      const trail = window.history.state?.oneIntroFromWelcome && window.history.state.oneIntroTrail;
+      visited.current = Array.isArray(trail) ? trail.filter((n) => Number.isInteger(n) && n > 0 && n <= 4) : [];
       setStep(storyStep(window.location.hash));
       setHasWelcomeEntry(window.history.state?.oneIntroFromWelcome === true);
     };
     readStory();
     window.addEventListener("hashchange", readStory);
     return () => window.removeEventListener("hashchange", readStory);
-  }, [useAgentOneIntro, hasWelcomeEntry, step]);
+  }, [useAgentOneIntro, hasWelcomeEntry, step, priorStory]);
 
   useEffect(() => {
     onReadyChange?.(step === 4);
@@ -116,10 +125,19 @@ export function GuestPreview({
       // Keep a single browser entry above welcome. The Back layer edits it
       // in place unless the browser already revealed the entry underneath.
       if (!Capacitor.isNativePlatform() && step === 0) {
+        visited.current = [];
         window.history.pushState({ oneIntroFromWelcome: true }, "", href);
         setHasWelcomeEntry(true);
       } else if (!hasWelcomeEntry || window.location.hash) {
-        window.history.replaceState(window.history.state, "", href);
+        // Retracing a story removes the loop instead of replaying it on Back.
+        const state = window.history.state;
+        if (hasWelcomeEntry) {
+          const index = visited.current.indexOf(next);
+          visited.current = index < 0 ? [...visited.current, step] : visited.current.slice(0, index);
+          window.history.replaceState({ ...state, oneIntroTrail: visited.current }, "", href);
+        } else {
+          window.history.replaceState(state, "", href);
+        }
       }
     }
     setStep(next);
@@ -129,7 +147,7 @@ export function GuestPreview({
   const browserOwnsBack = useAgentOneIntro && hasWelcomeEntry && step === 1;
   useBackLayer(referral?.path ?? ROUTES.HOME, invitation || browserOwnsBack ? 0 : step, () => {
     if (step < 1) return false;
-    moveTo(step - 1);
+    moveTo(useAgentOneIntro && hasWelcomeEntry ? priorStory() : step - 1);
     return true;
   });
 
@@ -185,6 +203,7 @@ export function GuestPreview({
           motionEnabled={!reducedMotion}
           motionPaused={!visible}
           onStep={moveTo}
+          loginHref={loginHref}
           onFinish={onStart}
         />
       ) : step === 0 ? (

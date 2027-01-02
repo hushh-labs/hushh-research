@@ -81,10 +81,37 @@ describe("IntroStep", () => {
 
   it("honors the explicit Skip action from the first story", async () => {
     const onLogin = vi.fn();
-    render(<IntroStep onLogin={onLogin} />);
+    const href = "/login?redirect=%2F%3Finvite%3Done";
+    render(<IntroStep loginHref={href} onLogin={onLogin} />);
     enterStories();
-    fireEvent.click(screen.getByRole("link", { name: "Skip", exact: true }));
+    const skip = screen.getByRole("link", { name: "Skip", exact: true });
+    expect(skip).toHaveAttribute("href", href);
+    fireEvent.click(skip);
     await waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
+  });
+
+  it("lets Skip interrupt the last ride without opening login twice", () => {
+    vi.useFakeTimers();
+    const onLogin = vi.fn();
+    const restore = Element.prototype.getAnimations;
+    Element.prototype.getAnimations = () => [];
+    const view = render(<IntroStep onLogin={onLogin} />);
+    try {
+      enterStories();
+      fireEvent.click(screen.getByRole("link", { name: "Screen 4 of 4" }));
+      const start = screen.getByRole("link", { name: "Get started", exact: true });
+      fireEvent.click(start);
+      fireEvent.click(start);
+      expect(onLogin).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("link", { name: "Skip", exact: true }));
+      expect(onLogin).toHaveBeenCalledOnce();
+      act(() => vi.advanceTimersByTime(3000));
+      expect(onLogin).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+      if (restore) Element.prototype.getAnimations = restore;
+      else Reflect.deleteProperty(Element.prototype, "getAnimations");
+    }
   });
 
   it("opens the first story from the splash link in a new tab and returns to the keys on Back", () => {

@@ -6,7 +6,7 @@ import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-ac
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
-export function IntroStep({ onLogin }: { onLogin?: () => void }) {
+export function IntroStep({ onLogin, loginHref }: { onLogin?: () => void; loginHref?: string | undefined }) {
   const [previewReady, setPreviewReady] = useState(false);
   const claimOne = useCallback(() => {
     if (!previewReady)
@@ -66,11 +66,13 @@ export function IntroStep({ onLogin }: { onLogin?: () => void }) {
   return (
     <GuestPreview
       publicLinks
+      loginHref={loginHref}
       onReadyChange={setPreviewReady}
       onStart={() => {
         // The visible final-card CTA is an explicit sign-in choice. The voice
         // action above still waits until that card is the active screen.
-        onLogin?.();
+        if (onLogin) onLogin();
+        else window.location.assign(loginHref ?? ROUTES.LOGIN);
       }}
     />
   );

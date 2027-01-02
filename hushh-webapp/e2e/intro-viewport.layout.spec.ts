@@ -50,6 +50,13 @@ for (const dark of [false, true]) {
         await expect(cta).toBeVisible();
         await cta.scrollIntoViewIfNeeded();
         await expect(cta).toBeInViewport();
+        // Short phones enlarge the lettering over the adjacent keycaps.
+        if (step > 1 && viewport.width === 320) {
+          await expect(preview.locator("[data-carousel-screen] a")).toHaveCount(step === 2 ? 6 : 7);
+          for (const control of await preview.locator("[data-carousel-screen] a").all()) {
+            await control.click({ trial: true, timeout: 3000 });
+          }
+        }
         await page.screenshot({ path: testInfo.outputPath(`intro-${step}.png`) });
         if (step < 5) {
           if (step === 1) await cta.click();
@@ -71,6 +78,10 @@ test("browser Back consumes each story and then leaves the welcome screen", asyn
   const preview = page.getByTestId("guest-preview");
   const key = (name: string) => preview.getByRole("link", { name, exact: true });
   await key("Create your One").click({ timeout: 30000 });
+  await key("Screen 4 of 4").click();
+  await expect(preview).toHaveAttribute("data-preview-step", "5");
+  await page.goBack({ waitUntil: "commit" });
+  await expect(preview).toHaveAttribute("data-preview-step", "2");
   await key("Next").click();
   await key("Back").click();
   await expect(preview).toHaveAttribute("data-preview-step", "2");
@@ -95,6 +106,9 @@ test("Back cancels Get started and a retry keeps the invite on the login route",
   const key = (name: string) => shell.getByRole("link", { name, exact: true });
   await key("Create your One").click({ timeout: 30000 });
   await key("Screen 4 of 4").click();
+  for (const name of ["Get started", "Skip"]) {
+    await expect(key(name)).toHaveAttribute("href", "/login?redirect=%2F%3Finvite%3Done");
+  }
   await key("Get started").press("Enter");
   await key("Back").press("Enter");
   await expect(shell).toHaveAttribute("data-preview-step", "4");
