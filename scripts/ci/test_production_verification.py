@@ -3801,7 +3801,7 @@ class ProductionVerificationTests(unittest.TestCase):
 
     def test_checked_in_261219_hold_enforces_interlock_and_cleared_27_1_1_live_promote(self):
         hold = verify.load_dark_stage_hold()
-        self.assertIs(hold["active"], True)
+        self.assertIs(hold["active"], False)
         self.assertEqual(hold["train"], "26.12.19")
         self.assertEqual(
             hold["live_baseline_sha"], verify.SANDBOX_RECONCILE_261219_SHA
@@ -3809,8 +3809,27 @@ class ProductionVerificationTests(unittest.TestCase):
         self.assertIn("promote_dark_train=true", hold["guidance"])
         self.assertIn("traffic_posture=live", hold["guidance"])
 
-        # Checked-in active hold admits stage_dark and blocks both live+false and live+true.
+        # An active hold admits stage_dark and blocks both live+false and live+true.
         stage_inputs = verify_inputs("deploy")
+        self.assertEqual(
+            validate_dispatch(stage_inputs, hold_active=True),
+            "deploy",
+        )
+        for promote in ("false", "true"):
+            with self.subTest(active_hold_live_promote=promote):
+                live_inputs = {
+                    **stage_inputs,
+                    "traffic_posture": "live",
+                    "promote_dark_train": promote,
+                }
+                with self.assertRaisesRegex(
+                    verify.VerificationError, "dark_stage_hold_active"
+                ):
+                    validate_dispatch(live_inputs, hold_active=True)
+
+        # Checked-in cleared hold (active=false) for cleared 27.1.1 live cutover:
+        # stage_dark and live+promote_dark_train=true are ACCEPTED;
+        # live+promote_dark_train=false is REJECTED.
         self.assertEqual(
             verify.validate_dispatch(
                 stage_inputs,
@@ -3820,43 +3839,35 @@ class ProductionVerificationTests(unittest.TestCase):
             ),
             "deploy",
         )
-        for promote in ("false", "true"):
-            with self.subTest(checked_in_active_live_promote=promote):
-                live_inputs = {
-                    **stage_inputs,
-                    "traffic_posture": "live",
-                    "promote_dark_train": promote,
-                }
-                with redirect_stderr(StringIO()):
-                    with self.assertRaisesRegex(
-                        verify.VerificationError, "dark_stage_hold_active"
-                    ):
-                        verify.validate_dispatch(
-                            live_inputs,
-                            event_name="workflow_dispatch",
-                            ref="refs/heads/main",
-                            repository=REPOSITORY,
-                        )
-
-        # Once hold is cleared (active=false) for a cleared live release such as 27.1.1,
-        # live+promote_dark_train=true is ACCEPTED and live+promote_dark_train=false is REJECTED.
         cleared_live_2711 = {
             **stage_inputs,
             "traffic_posture": "live",
             "promote_dark_train": "true",
         }
         self.assertEqual(
-            validate_dispatch(cleared_live_2711, hold_active=False), "deploy"
+            verify.validate_dispatch(
+                cleared_live_2711,
+                event_name="workflow_dispatch",
+                ref="refs/heads/main",
+                repository=REPOSITORY,
+            ),
+            "deploy",
         )
         cleared_live_missing_promote = {
             **stage_inputs,
             "traffic_posture": "live",
             "promote_dark_train": "false",
         }
-        with self.assertRaisesRegex(
-            verify.VerificationError, "dark_stage_promotion_required"
-        ):
-            validate_dispatch(cleared_live_missing_promote, hold_active=False)
+        with redirect_stderr(StringIO()):
+            with self.assertRaisesRegex(
+                verify.VerificationError, "dark_stage_promotion_required"
+            ):
+                verify.validate_dispatch(
+                    cleared_live_missing_promote,
+                    event_name="workflow_dispatch",
+                    ref="refs/heads/main",
+                    repository=REPOSITORY,
+                )
 
     def test_reconcile_sandbox_261219_dispatch_boundary_and_preflight(self):
         pinned_sha = verify.SANDBOX_RECONCILE_261219_SHA

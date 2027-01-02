@@ -86,6 +86,49 @@ def _active_production_dark_stage_tags(hold_path: Path | None = None) -> list[st
         return []
     tag = str(payload.get("dark_stage_tag") or "stage").strip()
     return [tag] if tag and retention.TAG_RE.fullmatch(tag) else []
+
+
+def _production_recovery_flags(
+    service: str, hold_path: Path | None = None
+) -> list[str]:
+    """Keep the reviewed way-back revision until its checked-in entry is removed.
+
+    The automatic API fallback is the same application as the release, so the
+    release record alone does not protect the previous application.
+    """
+    path = hold_path or DARK_STAGE_HOLD_FILE
+    if not path.is_file():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise retention.UnsafeState("recovery revision record is unreadable") from error
+    recorded = payload.get("recovery_revisions") if isinstance(payload, dict) else None
+    if recorded is None:
+        return []
+    if not isinstance(recorded, dict):
+        raise retention.UnsafeState("recovery revision record is invalid")
+    name = recorded.get(service)
+    if name is None:
+        return []
+    if (
+        not isinstance(name, str)
+        or not retention.REVISION_RE.fullmatch(name)
+        or not name.startswith(f"{service}-")
+    ):
+        raise retention.UnsafeState("recovery revision record is invalid")
+    present = {
+        item["metadata"]["name"]
+        for item in retention.revision_state(
+            service, LANES["production"]["project"], REGION
+        )
+    }
+    if name not in present:
+        print(f"Recorded recovery revision {name} is already absent.")
+        return []
+    return ["--candidate-revision", name]
+
+
 # UAT probed this Vertex project until 2026-10-15; receipts minted then still name it.
 RETIRED_UAT_VERTEX_PROJECTS = frozenset({"hussh-511311"})
 POST_RELEASE_CLEANUP_STEP = "Retire unused production tags after a healthy release"
@@ -2078,6 +2121,7 @@ def maintenance_pass() -> int:
                 if args.environment == "production":
                     for stage_tag in _active_production_dark_stage_tags():
                         flags += ["--preserve-tag", stage_tag]
+                    flags += _production_recovery_flags(service)
             if args.apply:
                 flags += [
                     "--apply",

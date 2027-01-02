@@ -96,8 +96,12 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
 def test_production_hold_for_26_12_19():
     hold = json.loads((ROOT / "deploy/production-dark-stage-hold.json").read_bytes())
     assert hold["train"] == "26.12.19"
-    assert hold["active"] is True
+    assert hold["active"] is False
     assert hold["live_baseline_sha"] == "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
+    assert hold["recovery_revisions"] == {
+        "consent-protocol": "consent-protocol-00515-vax",
+        "hushh-webapp": "hushh-webapp-00218-2g8",
+    }
     assert hold["dark_stage_tag"] == "stage"
     assert {
         "https://stage.one.hussh.ai",
