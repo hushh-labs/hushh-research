@@ -3,6 +3,7 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmailDraftCard } from "@/components/agent/email-draft-card";
+import { getGmailEmailDraftPayload } from "@/components/agent/workspace/agent-message-transforms";
 import {
   EmailDeliveryError,
   EmailDeliveryService,
@@ -1648,11 +1649,7 @@ describe("EmailDraftCard", () => {
       expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
     });
 
-    it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", async () => {
-      const { getGmailEmailDraftPayload } = await import(
-        "@/components/agent/workspace/agent-message-transforms"
-      );
-
+    it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", () => {
       const payload = getGmailEmailDraftPayload({
         callId: "call-draft-only",
         actionId: "gmail.draft",
@@ -1731,10 +1728,6 @@ describe("EmailDraftCard", () => {
     });
 
     it("keeps Send enabled across normal complete, missing-recipient, and missing-body cards", async () => {
-      const { getGmailEmailDraftPayload } = await import(
-        "@/components/agent/workspace/agent-message-transforms"
-      );
-
       // (a) Normal complete email renders Send enabled immediately.
       vi.mocked(EmailDeliveryService.prepare).mockResolvedValue({
         actionId: "action-complete",
