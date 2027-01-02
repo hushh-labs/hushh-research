@@ -708,6 +708,32 @@ def test_a_reschedule_review_counts_the_events_real_guests(monkeypatch) -> None:
     }
 
 
+@pytest.mark.parametrize("send_updates", [True, False])
+def test_private_reminder_review_does_not_promise_guest_email(monkeypatch, send_updates):
+    plan = {
+        "event_id": "evt-1",
+        "start_at": "2026-08-11T04:30:00Z",
+        "end_at": "2026-08-11T05:00:00Z",
+        "preserve_time": True,
+        "review_contract": 1,
+        "current_event": _current_event_with_guests(),
+        "send_updates": send_updates,
+        "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 10}]},
+    }
+    context, _ = _review(monkeypatch, plan)
+    context.state["temp:one_calendar_review_contract"] = True
+    result = asyncio.run(
+        tools.propose_calendar_reschedule(
+            context, event_id="evt-1", reminder_minutes=[10], send_updates=send_updates
+        )
+    )
+    payload = result["directive"]["payload"]
+    assert payload["sendUpdates"] is send_updates
+    assert payload["reminders"] == plan["reminders"]
+    assert "and notify" not in payload["summary"]
+    assert "will be notified" not in result["message"]
+
+
 def test_extended_calendar_review_requires_a_capable_client_and_shows_every_field(monkeypatch):
     plan = {
         "account_id": "default",

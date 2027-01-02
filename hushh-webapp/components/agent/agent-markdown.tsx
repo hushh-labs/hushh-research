@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, memo, useContext, useId, useMemo, type ReactNode } from "react";
+import { remarkReplyPresentation, type ReplyPresentation } from "@/lib/agent/reply-presentation";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -642,6 +643,8 @@ const REMARK_PLUGINS = [
 
 const REHYPE_PLUGINS = [rehypeTableFit];
 
+export const ReplyPresentationContext = createContext<ReplyPresentation | null>(null);
+
 // Finished parts of a reply stay as they are while its last lines stream in.
 const AgentMarkdownSection = memo(function AgentMarkdownSection({
   content,
@@ -650,9 +653,13 @@ const AgentMarkdownSection = memo(function AgentMarkdownSection({
   content: string;
   clobberPrefix: string;
 }) {
+  const presentation = useContext(ReplyPresentationContext);
+  const plugins = useMemo(() => presentation
+    ? [...REMARK_PLUGINS, () => remarkReplyPresentation(presentation)]
+    : REMARK_PLUGINS, [presentation]);
   return (
     <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
+      remarkPlugins={plugins}
       rehypePlugins={REHYPE_PLUGINS}
       remarkRehypeOptions={{
         clobberPrefix,

@@ -160,7 +160,11 @@ async def test_anything_short_of_a_clear_yes_shows_the_card(monkeypatch, answer)
     turn = Turn(monkeypatch, "what is on today?")
     turn.answer = answer
     assert await turn.cancel() is False
-    assert "Tap" in turn.result["message"]
+    assert turn.result["status"] == "confirmation_required"
+    payload = turn.context.state[CARD]["payload"]
+    assert payload["proposalId"] == turn.result["proposal_id"]
+    assert payload["confirmLabel"] == turn.result["confirm_label"] == "Confirm cancellation"
+    assert "Nothing has changed or been sent" in turn.result["message"]
 
 
 async def test_an_older_message_alone_cannot_approve_a_change(monkeypatch):
