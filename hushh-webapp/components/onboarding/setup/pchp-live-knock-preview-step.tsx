@@ -2,13 +2,9 @@
 
 import { useState } from "react";
 
-import {
-  CheckCircle,
-  Fingerprint,
-  Lock,
-  ShieldCheck,
-} from "@/components/icons";
-import { Icon } from "@hushh/morphy/ui";
+import { bed, food, shield, done, key, refuse } from "@/components/one-ui/account-setup/icons";
+import { cx } from "@/components/one-ui/onboarding/cx";
+import s from "@/components/one-ui/account-setup/account-setup.module.css";
 
 type LiveKnockPreviewState = "pending" | "approved" | "revoked" | "declined";
 
@@ -26,165 +22,46 @@ export function PchpLiveKnockPreviewStep() {
     useState<LiveKnockPreviewState>("pending");
 
   return (
-    <div className="space-y-4" data-testid="pchp-live-knock-step">
-      <section
-        aria-label="Sample live request preview"
-        data-testid="pchp-live-knock-card"
-        data-preview-state={previewState}
-        className="space-y-4 rounded-[20px] border border-[var(--app-border)] bg-[var(--app-card-surface-default)] p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--app-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[color:var(--app-accent-deep)]">
-            <span
-              aria-hidden="true"
-              className="inline-block h-1.5 w-1.5 rounded-full bg-[color:var(--app-accent)]"
-            />
-            Example request
-          </span>
-        </div>
-
-        <div className="flex items-start gap-3">
-          <span
-            aria-hidden="true"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] border border-black/[0.08] bg-black/[0.025] dark:border-white/[0.10] dark:bg-white/[0.04]"
-          >
-            <Icon
-              icon={ShieldCheck}
-              size={20}
-              className="text-[color:var(--app-accent)]"
-            />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-foreground">
-              Grand Hotel Check-in
-            </p>
-            <p className="text-xs text-[var(--app-text-secondary)]">
-              Verified · Access ends in 24 hours
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {SAMPLE_REQUESTED_DETAILS.map((detail) => (
-            <span
-              key={detail}
-              className="inline-flex items-center rounded-[10px] border border-black/[0.08] bg-black/[0.025] px-2.5 py-1 text-xs font-medium text-foreground dark:border-white/[0.10] dark:bg-white/[0.04]"
-            >
-              {detail}
+    <div className={cx(s.g, s.wide)} data-testid="pchp-live-knock-step">
+      <section aria-label="Sample live request preview" className={s.rows}
+        data-testid="pchp-live-knock-card" data-preview-state={previewState}>
+        <div className={s.tall}>
+          {shield}
+          <span className={s.w}>
+            <span className={s.up}>
+              <span className={s.t}>Grand Hotel Check-in</span>
+              <span className={cx(s.state, s.b)}>Example request</span>
             </span>
+            <span className={s.b}>Verified · Access ends in 24 hours</span>
+          </span>
+        </div>
+        <div className={s.pair}>
+          {SAMPLE_REQUESTED_DETAILS.map((detail, index) => (
+            <span className={s.half} key={detail}>{index ? food : bed}<span className={s.b}>{detail}</span></span>
           ))}
         </div>
-
-        {previewState === "pending" ? (
-          <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-            <button
-              type="button"
-              data-testid="pchp-preview-decline"
-              onClick={() => setPreviewState("declined")}
-              className="inline-flex h-11 items-center justify-center rounded-[12px] border border-black/[0.10] bg-black/[0.03] px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-black/[0.06] active:opacity-80 dark:border-white/[0.12] dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
-            >
-              Decline
-            </button>
-            <button
-              type="button"
-              data-testid="pchp-preview-approve"
-              onClick={() => setPreviewState("approved")}
-              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-[12px] bg-[var(--app-accent)] px-3.5 text-sm font-semibold text-[var(--app-accent-fg)] transition-colors hover:bg-[var(--app-accent-hover)] active:opacity-85"
-            >
-              <Icon icon={Fingerprint} size={17} aria-hidden="true" />
-              <span>Approve</span>
-            </button>
-          </div>
-        ) : previewState === "approved" ? (
-          <button
-            type="button"
-            data-testid="pchp-preview-receipt"
-            onClick={() => setPreviewState("revoked")}
-            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-[12px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-left text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/15 active:opacity-85 dark:text-emerald-300"
-          >
-            <span className="inline-flex min-w-0 items-center gap-2">
-              <Icon
-                icon={CheckCircle}
-                size={16}
-                className="shrink-0"
-                aria-hidden="true"
-              />
-              <span>
-                The hotel can see both details.
-              </span>
-            </span>
-            <span className="shrink-0 underline underline-offset-2">
-              Stop sharing
-            </span>
-          </button>
-        ) : previewState === "revoked" ? (
-          <div
-            data-testid="pchp-preview-revoked"
-            className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] border border-black/[0.08] bg-black/[0.025] px-3.5 text-xs dark:border-white/[0.10] dark:bg-white/[0.04]"
-          >
-            <span className="font-medium text-foreground">
-              Sharing stopped right away.
-            </span>
-            <button
-              type="button"
-              data-testid="pchp-preview-reset"
-              onClick={() => setPreviewState("pending")}
-              className="inline-flex min-h-11 shrink-0 items-center text-xs font-semibold text-[color:var(--app-accent)] underline-offset-2 hover:underline"
-            >
-              Start over
-            </button>
-          </div>
-        ) : (
-          <div
-            data-testid="pchp-preview-declined"
-            className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] border border-black/[0.08] bg-black/[0.025] px-3.5 text-xs dark:border-white/[0.10] dark:bg-white/[0.04]"
-          >
-            <span className="font-medium text-foreground">
-              Declined. Nothing was shared.
-            </span>
-            <button
-              type="button"
-              data-testid="pchp-preview-reset"
-              onClick={() => setPreviewState("pending")}
-              className="inline-flex min-h-11 shrink-0 items-center text-xs font-semibold text-[color:var(--app-accent)] underline-offset-2 hover:underline"
-            >
-              Start over
-            </button>
-          </div>
-        )}
       </section>
-
-      <div className="space-y-2.5 rounded-[16px] border border-black/[0.06] bg-black/[0.015] px-4 py-3.5 dark:border-white/[0.08] dark:bg-white/[0.025]">
-        <div className="flex items-start gap-2.5">
-          <Icon
-            icon={Lock}
-            size={16}
-            className="mt-0.5 shrink-0 text-[color:var(--app-accent)]"
-            aria-hidden="true"
-          />
-          <p className="text-xs leading-relaxed text-[var(--app-text-secondary)]">
-            <strong className="font-semibold text-foreground">
-              Only you hold your Vault key.
-            </strong>{" "}
-            It locks your vault, so only you can open what is inside.
-          </p>
+      {previewState === "pending" ? (
+        <div className={s.answers}>
+          <button type="button" data-testid="pchp-preview-decline" className={s.field}
+            onClick={() => setPreviewState("declined")}>{refuse}<span className={s.t}>Decline</span></button>
+          <button type="button" data-testid="pchp-preview-approve" className={s.field}
+            onClick={() => setPreviewState("approved")}>{key}<span className={s.t}>Approve</span></button>
         </div>
-        <div className="flex items-start gap-2.5">
-          <Icon
-            icon={Fingerprint}
-            size={16}
-            className="mt-0.5 shrink-0 text-[color:var(--app-accent)]"
-            aria-hidden="true"
-          />
-          <p className="text-xs leading-relaxed text-[var(--app-text-secondary)]">
-            <strong className="font-semibold text-foreground">
-              You decide who sees what.
-            </strong>{" "}
-            You see exactly what they ask for before you answer, and you can
-            stop sharing any time.
-          </p>
+      ) : previewState === "approved" ? (
+        <button type="button" className={cx(s.field, s.on)} data-testid="pchp-preview-receipt"
+          onClick={() => setPreviewState("revoked")}>
+          {done}<span className={cx(s.b, s.w)}>The hotel can see both details.</span>
+          <span className={s.plain}>Stop sharing</span>
+        </button>
+      ) : (
+        <div className={s.field} data-testid={previewState === "revoked" ? "pchp-preview-revoked" : "pchp-preview-declined"}>
+          <span className={cx(s.b, s.w)} role="status">{previewState === "revoked" ? "Sharing stopped right away." : "Declined. Nothing was shared."}</span>
+          <button type="button" className={s.plain} data-testid="pchp-preview-reset"
+            onClick={() => setPreviewState("pending")}>Start over</button>
         </div>
-      </div>
+      )}
+      <p className={cx(s.b, s.close)} aria-live="polite">This is an example. You can stop sharing anytime.</p>
     </div>
   );
 }

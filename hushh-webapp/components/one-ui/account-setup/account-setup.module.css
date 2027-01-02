@@ -1,0 +1,511 @@
+/* Account setup. Shared One assets, with room for validation and platform controls. */
+
+@font-face { font-family: "Plus Jakarta Sans"; src: url(../assets/fonts/plus-jakarta-sans-400.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap }
+@font-face { font-family: "Plus Jakarta Sans"; src: url(../assets/fonts/plus-jakarta-sans-600.woff2) format("woff2"); font-weight: 600; font-style: normal; font-display: swap }
+@font-face { font-family: "Plus Jakarta Sans"; src: url(../assets/fonts/plus-jakarta-sans-700.woff2) format("woff2"); font-weight: 700; font-style: normal; font-display: swap }
+
+/* ---------- sizes: the phone. The desktop sizes are at the end of this file ---------- */
+
+.screen {
+  --col: 342px; --t: 16px; --tl: 22px; --sl: 22px; --b: 14px; --bl: 20px; --code: 24px;
+  --one: 48px; --two: 64px; --pad: 13px; --gap: 10px; --icon: 28px; --tool: 24px; --tick: 24px; --small: 18px; --end: 18px;
+  --dot: 22px; --sw: 44px; --sh: 26px; --sec: 22px; --in: 6px; --box: 56px; --cta: 62px; --arr: 17px; --face: 9px; --under: 10px; --long: 90px; --theme: 250px;
+  --blue: #1b4fa8; /* icons, links, and everything that is chosen or turned on */
+
+  /* how far down the header keys stand, and the air above the headline. On a phone of 844 px: 50 and 172.
+     On a shorter one the air goes first, then the page scrolls. Nothing gets smaller. */
+  --air: clamp(172px, calc(172px + (var(--h) - 844px) * .5), 260px);
+  --least: calc(var(--top) + 48px);
+
+  color-scheme: light;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: var(--h);
+  margin: 0;
+  padding: 0;
+  background: #faf6f0;
+  color: #1d1d1f;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: -.01em;
+  -webkit-text-size-adjust: 100%;
+}
+.screen, .screen * { box-sizing: border-box }
+
+/* the air above and the rest under the key take the free height up to their sizes in the design, the middle takes what is left */
+.frame { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; flex: 1 0 auto; width: 100%; margin: 0; text-align: center }
+.frame::before { content: ""; flex: 9999 0 var(--least); max-height: var(--air) }
+.frame::after { content: ""; flex: 9999 0 max(16px, env(safe-area-inset-bottom, 0px)); max-height: max(40px, env(safe-area-inset-bottom, 0px)) }
+.head { flex: none; width: 100%; min-height: 168px; padding: 0 24px 14px }
+.body { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; width: 100%; padding-bottom: 14px }
+.body.full { position: relative; z-index: 5; padding-bottom: 0 }
+.foot { flex: none; position: relative; z-index: 4; width: var(--col); max-width: calc(100% - 48px) }
+
+/* ---------- paper ---------- */
+
+.paper { position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, #fbf7f1 0%, #faf6f0 45%, #fcf8f2 100%) }
+.paper > div { position: absolute; inset: 0 }
+.screen .glowLeft {  background: radial-gradient(112% 68% at 0% -6%, rgba(243, 233, 216, 0.3) 0%, rgba(243, 233, 216, 0.289) 8%, rgba(243, 233, 216, 0.261) 18%, rgba(243, 233, 216, 0.219) 29%, rgba(243, 233, 216, 0.168) 41%, rgba(243, 233, 216, 0.115) 53%, rgba(243, 233, 216, 0.069) 65%, rgba(243, 233, 216, 0.035) 77%, rgba(243, 233, 216, 0.011) 89%, rgba(243, 233, 216, 0) 100%) }
+.screen .glowRight {  background: radial-gradient(112% 68% at 100% -6%, rgba(241, 236, 227, 0.3) 0%, rgba(241, 236, 227, 0.289) 8%, rgba(241, 236, 227, 0.261) 18%, rgba(241, 236, 227, 0.219) 29%, rgba(241, 236, 227, 0.168) 41%, rgba(241, 236, 227, 0.115) 53%, rgba(241, 236, 227, 0.069) 65%, rgba(241, 236, 227, 0.035) 77%, rgba(241, 236, 227, 0.011) 89%, rgba(241, 236, 227, 0) 100%) }
+.screen .glowMiddle { background: radial-gradient(66% 31% at 50% 34.5%, rgba(251, 235, 208, 0.210) 0%, rgba(251, 235, 208, 0.203) 8%, rgba(251, 235, 208, 0.182) 18%, rgba(251, 235, 208, 0.153) 29%, rgba(251, 235, 208, 0.117) 41%, rgba(251, 235, 208, 0.081) 53%, rgba(251, 235, 208, 0.049) 65%, rgba(251, 235, 208, 0.024) 77%, rgba(251, 235, 208, 0.007) 89%, rgba(251, 235, 208, 0.000) 100%) }
+.screen .grid { background-image: linear-gradient(rgb(63 38 16/.009) 1px, transparent 1px), linear-gradient(90deg, rgb(63 38 16/.009) 1px, transparent 1px); background-size: 26px 26px; background-position: -1px 0; -webkit-mask-image: radial-gradient(92% 50% at 50% 33%, #000 0, rgba(0, 0, 0, .7) 45%, transparent 100%); mask-image: radial-gradient(92% 50% at 50% 33%, #000 0, rgba(0, 0, 0, .7) 45%, transparent 100%) }
+.screen .grain { background-image: url(../assets/paper-grain.png); background-size: 200px 200px; opacity: .1; mix-blend-mode: multiply }
+
+/* ---------- type: three sizes, one weight for each job ---------- */
+
+.screen .t { font-size: var(--t); line-height: var(--tl); font-weight: 600; color: #1d1d1f } /* what a thing is called */
+.screen .s { font-size: var(--t); line-height: var(--sl); font-weight: 400; color: #5b554d } /* the sentence under the headline */
+.screen .b { font-size: var(--b); line-height: var(--bl); font-weight: 400; color: #5b554d } /* the details */
+.screen .s b { font-weight: 600; color: #1d1d1f }
+.screen .s .gone { color: #925527 }
+.sub { display: flex; justify-content: center; padding: 12px 0 0 }
+.screen .sub p { margin: 0; max-width: var(--col); text-wrap: balance }
+.screen .mid { margin: 0; text-align: center }
+.screen .mid p { margin: 0 }
+.screen .low .mid { margin-bottom: 16px }
+
+/* ---------- form ---------- */
+
+.form { display: flex; flex-direction: column; gap: var(--sec); width: var(--col); max-width: calc(100% - 40px); text-align: left }
+.form.full { flex: 1 0 auto; padding-bottom: var(--under) }
+.low { margin-top: auto }
+.g { display: flex; flex-direction: column; gap: var(--in); margin: 0; min-width: 0 }
+.g.wide { gap: 12px }
+.screen .g p { margin: 0; text-wrap: pretty }
+.screen .g p.close { margin-top: -4px }
+.w { flex: 1 1 0; min-width: 0; display: block }
+.w > span { display: block }
+.above { display: flex; align-items: baseline; justify-content: space-between; gap: 10px }
+.state { display: flex; align-items: baseline; gap: 4px; flex: none; color: #5b554d }
+.state svg { align-self: center; width: var(--small); height: var(--small); flex: none; display: block; color: var(--blue) }
+.who { display: flex; align-items: center; justify-content: center; gap: 6px }
+.who > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+/* icons: thin lines, nothing is filled */
+.i { width: var(--icon); height: var(--icon); padding: 2px; flex: none; display: block; color: var(--blue); stroke-width: 1.75 }
+.i.small { width: var(--small); height: var(--small); padding: 0; stroke-width: 1.9 }
+.end { width: var(--end); height: var(--end); flex: none; display: block; color: #8c6a2b; margin-right: -4px }
+.end.shut { margin: 0; color: #353432 }
+
+/* a box with a clear line: fill it in, or choose it. In use, or chosen: the line turns blue. Still missing: cognac */
+.screen .field { position: relative; display: flex; align-items: center; gap: var(--gap); width: 100%; height: var(--one); margin: 0; padding: 0 var(--pad); border: 1.5px solid #8c6a2b; border-radius: 12px; background: #fffcf7; color: #1d1d1f; font: inherit; letter-spacing: inherit; text-align: left; text-decoration: none; transition: border-color .15s, box-shadow .15s; -webkit-tap-highlight-color: transparent }
+.screen .field.tall { height: auto; min-height: var(--two); padding-block: 6px }
+.screen .field:hover { border-color: #353432 }
+.screen .box:focus-within, .screen .field.on { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue), 0 0 0 4px rgb(27 79 168/.2) }
+.screen a.field, .screen button.field { cursor: pointer }
+.screen a.field:active, .screen button.field:active { background: #f3eee4 }
+.screen a.field:focus-visible, .screen button.field:focus-visible { outline: 3px solid #353432; outline-offset: 3px }
+.field .end { color: #353432 }
+.screen .field input, .screen .field textarea { flex: 1 1 0; width: 100%; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; outline: 0; background: none; resize: none; box-shadow: none; appearance: none; font-family: inherit; font-size: var(--t); line-height: var(--tl); font-weight: 600; letter-spacing: inherit; color: #1d1d1f }
+.screen .field input::placeholder, .screen .field textarea::placeholder { color: #5b554d; opacity: 1; font-weight: 400 }
+/* six boxes for the code. One invisible field lies over them */
+.digits { position: relative; display: flex; gap: 8px }
+.screen .digits input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: text; font-size: 16px }
+.screen .digits .field { flex: 1 1 0; gap: 0; min-width: 0; height: var(--box); padding: 0; justify-content: center; font-size: var(--code); line-height: 1; font-weight: 700 }
+@keyframes tick { 0%, 55% { opacity: 1 } 56%, 100% { opacity: 0 } }
+
+/* on or off */
+.turn { display: flex; align-items: center; justify-content: space-between; gap: var(--gap) }
+.screen .rail { position: relative; width: var(--sw); height: var(--sh); flex: none; margin: 0; border: 0; padding: 3px; border-radius: 99px; display: flex; cursor: pointer; background: var(--blue); box-shadow: none; transition: none; -webkit-tap-highlight-color: transparent }
+.rail::after { content: ""; position: absolute; inset: -9px 0 }
+.rail i { height: 100%; aspect-ratio: 1; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--blue); background: #fffcf7; translate: calc(var(--sw) - var(--sh)) 0; transition: translate .18s cubic-bezier(.3, .7, .3, 1) }
+.rail svg { width: 64%; height: 64%; display: block }
+.screen .rail.off { background: #fffcf7; box-shadow: inset 0 0 0 1.5px #8c6a2b }
+.rail.off i { translate: 0 0; background: #8c6a2b }
+.rail.off svg { visibility: hidden }
+.screen .rail:focus-visible { outline: 3px solid #353432; outline-offset: 3px }
+.screen .rows .rail { margin-left: -4px }
+
+/* a small box to tick */
+.screen .check { position: relative; display: flex; align-items: center; gap: var(--gap); margin: 0; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent }
+.check::after { content: ""; position: absolute; inset: -9px 0 }
+.check i { width: var(--tick); height: var(--tick); flex: none; display: flex; align-items: center; justify-content: center; border: 1.5px solid #8c6a2b; border-radius: 7px; background: #fffcf7; color: #fff8ee; transition: background .15s, border-color .15s }
+.check i svg { width: 70%; height: 70%; visibility: hidden }
+.check:hover i { border-color: #353432 }
+.check.on i { border-color: var(--blue); background: var(--blue) }
+.check.on i svg { visibility: visible }
+.screen .check:focus-visible { outline: 3px solid #353432; outline-offset: 6px; border-radius: 8px }
+
+/* one choice out of a few words */
+.screen .field.tabs { padding: 4px; gap: 4px }
+.screen .field.tabs:hover { border-color: #8c6a2b }
+.screen .tabs button { flex: 1 1 0; min-width: 0; height: 100%; min-height: 38px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: none; font-family: inherit; font-size: var(--t); line-height: var(--tl); font-weight: 400; letter-spacing: inherit; color: #5b554d; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background .15s }
+.screen .tabs button:hover { background: rgb(63 38 16/.05) }
+.screen .tabs button:focus-visible { outline: 3px solid #353432; outline-offset: 1px }
+.screen .tabs .sel, .screen .tabs .sel:hover { background: var(--blue); color: #fff8ee; font-weight: 600 }
+
+/* two answers side by side */
+.answers { display: flex; gap: 12px }
+
+/* ---------- rows: the same box, not filled. A way on, or something to look at ---------- */
+
+.rows { width: 100%; overflow: hidden; border: 1.5px solid #dcc8a2; border-radius: 12px; text-align: left }
+.screen .rows > * { position: relative; display: flex; align-items: center; gap: var(--gap); width: 100%; min-height: var(--one); margin: 0; padding: 8px var(--pad); border: 0; background: none; font: inherit; letter-spacing: inherit; color: #1d1d1f; text-align: left; text-decoration: none; -webkit-tap-highlight-color: transparent }
+.screen .rows > .tall { min-height: var(--two) }
+.rows > * + *::before { content: ""; position: absolute; left: calc(var(--pad) + var(--icon) + var(--gap)); right: 0; top: 0; height: 1px; background: #e2cfad }
+.screen .rows > a, .screen .rows > button { cursor: pointer; transition: background .15s }
+.screen .rows > a:hover, .screen .rows > button:hover { background: rgb(63 38 16/.04); color: #1d1d1f }
+.screen .rows > a:active, .screen .rows > button:active { background: rgb(63 38 16/.08) }
+.screen .rows > a:focus-visible, .screen .rows > button:focus-visible { outline: 3px solid #353432; outline-offset: -3px; border-radius: 10px }
+/* a row cut in two halves */
+.screen .rows > .pair { gap: 0; padding: 0; align-items: stretch }
+.screen .rows > .pair::before { left: 0 }
+.half { flex: 1 1 0; min-width: 0; min-height: var(--one); display: flex; align-items: center; gap: var(--gap); padding-left: var(--pad); white-space: nowrap }
+.half + .half { flex: 0 0 calc(50% - 6px); border-left: 1px solid #e2cfad }
+.screen .rows > .empty { justify-content: center; padding: 0; text-align: center }
+/* a name on the left, its state on the right */
+.screen .w > .up { display: flex; align-items: baseline; justify-content: space-between; gap: 5px }
+.label { flex: 1 1 0 }
+.label + .t { overflow-wrap: anywhere; text-align: right }
+
+/* ---------- small tools and links ---------- */
+
+/* a small tool: only its icon. What a finger can press is larger than what is drawn */
+.screen .tool { position: relative; flex: none; margin: 0; padding: 0; border: 0; border-radius: 10px; background: none; color: #353432; font: inherit; display: flex; align-items: center; justify-content: center; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background .15s }
+.screen .tool:hover { color: #1d1d1f; background: rgb(63 38 16/.045) }
+.screen .tool:active { background: rgb(63 38 16/.09) }
+.screen .tool:focus-visible { outline: 3px solid #353432; outline-offset: -1px }
+.tool::after { content: ""; position: absolute; inset: -4px }
+.tool .i { width: var(--tool); height: var(--tool); padding: 1px }
+.screen .tool.in { padding: 8px; margin-right: -8px; border-radius: 8px }
+.screen .tool.corner { position: absolute; z-index: 5; top: var(--top); width: 42px; height: 38px }
+.screen .corner.left { left: 18px }
+.screen .corner.right { right: 18px }
+.corner svg { width: 22px; height: 22px; display: block }
+.corner.right svg { width: 24px; height: 24px }
+
+/* a link: the same letters as the words around it, underlined */
+.screen .plain { position: relative; margin: 0; border: 0; padding: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--blue); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px }
+.screen button.plain { line-height: normal } /* as high as its letters, so that its focus ring is the same as on a link */
+.screen .plain:hover { color: #1d1d1f }
+.screen .plain:focus-visible { outline: 3px solid #353432; outline-offset: 3px; border-radius: 6px }
+
+/* ---------- the key: the only thing that is raised. Black goes on, gold is the second way, rust cannot be taken back, pale is not ready yet ---------- */
+
+.screen .key { position: relative; display: block; width: 100%; height: var(--cta); flex: none; margin: 0; padding: 0; border: 0; border-radius: 16px; background: none; color: #fff8ee; font-family: inherit; font-size: var(--t); line-height: var(--tl); font-weight: 700; letter-spacing: inherit; text-decoration: none; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent }
+.side { position: absolute; inset: 11px 0 0; border-radius: 16px; background: linear-gradient(180deg, #232324 0%, #1d1d1f 62%, #1d1d1f 100%); box-shadow: 0 2px 3px rgb(29 29 31/.35), 0 10px 16px -4px rgb(63 38 16/.34), 0 26px 34px -16px rgb(63 38 16/.55) }
+.face { position: absolute; inset: 0 0 10px; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: var(--face); overflow: hidden; background: linear-gradient(180deg, #55524e 0%, #2e2d2d 100%); box-shadow: inset 0 1.5px 0 rgb(243 230 214/.42), inset 0 0 0 1px rgb(243 230 214/.1), inset 0 -1.5px 0 rgb(29 29 31/.35); transition: translate .16s cubic-bezier(.3, .7, .3, 1), filter .16s }
+.face::before { content: ""; position: absolute; inset: 5px 6px 6px; border-radius: 12px; background: linear-gradient(180deg, rgb(29 29 31/.3) 0%, rgb(29 29 31/.16) 34%, rgb(29 29 31/.04) 70%, rgb(29 29 31/0) 100%); box-shadow: 0 1px 0 rgb(243 230 214/.14) }
+.face > * { position: relative }
+.arr { width: var(--arr); height: var(--arr); flex: none; display: block; margin-top: 1px; transition: translate .22s cubic-bezier(.3, .7, .3, 1) }
+.key:hover .face { translate: 0 3px }
+.key:hover .arr { translate: 4px 0 }
+.key:active .face { translate: 0 8px; transition-duration: .05s }
+.screen .key:focus-visible { outline: 3px solid #353432; outline-offset: 4px }
+.screen .key.gold { color: #1d1d1f }
+.gold .side { background: linear-gradient(180deg, #c69754 0%, #b8894d 55%, #9a6f33 100%) }
+.gold .face { background: linear-gradient(180deg, #e9c98f 0%, #dfb873 100%); box-shadow: inset 0 1.5px 0 rgb(255 252 247/.8), inset 0 0 0 1px rgb(255 252 247/.22), inset 0 -1.5px 0 rgb(63 38 16/.2) }
+.gold .face::before { background: linear-gradient(180deg, rgb(63 38 16/.12) 0%, rgb(63 38 16/.05) 36%, rgb(255 255 255/.1) 74%, rgb(255 255 255/.18) 100%); box-shadow: 0 1px 0 rgb(255 255 255/.25) }
+.rust .side { background: linear-gradient(180deg, #683a19 0%, #502d14 60%, #3b2110 100%) }
+.rust .face { background: linear-gradient(180deg, #9b5c2c 0%, #824a20 100%); box-shadow: inset 0 1.5px 0 rgb(246 230 210/.45), inset 0 0 0 1px rgb(246 230 210/.12), inset 0 -1.5px 0 rgb(59 33 16/.35) }
+/* not ready yet: the same key, pale and still pressed down. It comes up when the form is complete */
+.screen .key.pale { color: #706a64; cursor: default }
+.pale .side { background: linear-gradient(180deg, #dac8a6 0%, #d0b890 60%, #bfa581 100%); box-shadow: 0 8px 14px -6px rgb(63 38 16/.26) }
+.key.pale .face, .key.pale:hover .face, .key.pale:active .face { translate: 0 6px; background: linear-gradient(180deg, #f8f3eb 0%, #eee8da 55%, #e3d8c2 100%); box-shadow: inset 0 1.5px 0 #fffcf7, inset 0 0 0 1px rgb(255 252 247/.5) }
+.pale .face::before { background: linear-gradient(180deg, rgb(63 38 16/.075) 0%, rgb(63 38 16/.015) 45%, rgb(255 255 255/.34) 100%); box-shadow: none }
+.key.pale:hover .arr { translate: 0 0 }
+@keyframes rise { 0% { translate: 0 7px } 55% { translate: 0 -1.5px } 100% { translate: 0 0 } }
+.rises .face { animation: rise .2s ease-out }
+
+/* ---------- how far the setup is: between the header keys ---------- */
+
+.screen .steps { position: absolute; z-index: 5; left: 50%; top: calc(var(--top) + 4px); translate: -50% 0; width: 232px; max-width: calc(100% - 132px); margin: 0; padding: 0; list-style: none; display: flex; gap: 6px }
+.steps > * { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; white-space: nowrap }
+.screen .steps .here { color: #1d1d1f }
+.steps span { display: flex; align-items: center; gap: 4px }
+.steps span svg { width: calc(var(--b) + 1px); height: calc(var(--b) + 1px); color: var(--blue) }
+.steps .bars { width: 100%; gap: 6px }
+.steps .bar { display: block; width: 100%; height: 6px; border-radius: 99px; background: #e7d7b6; overflow: hidden }
+.bar i { display: block; height: 100%; border-radius: 99px; background: var(--blue) }
+@keyframes fill { from { scale: 0 1 } }
+.bar .now { transform-origin: 0 50%; animation: fill .2s ease-out .25s backwards }
+
+/* ---------- the email backup: a sheet over the next screen ---------- */
+
+.screen.over { min-height: 100%; justify-content: flex-end; overflow: clip; background: none } /* clip: the focus must not scroll it while the sheet comes up */
+.stage { display: contents }
+@keyframes pop { from { opacity: 0; transform: translateY(40px) } }
+.sheet { position: relative; display: flex; flex-direction: column; gap: 18px; outline: 0; padding: 24px 24px max(40px, calc(env(safe-area-inset-bottom, 0px) + 6px)); border-radius: 24px 24px 0 0; background: #fffcf7; box-shadow: 0 0 0 1.5px #dcc8a2, 0 -18px 40px -14px rgb(29 29 31/.3); animation: pop .2s ease-out both }
+.what { text-align: center }
+.screen .what p { margin: 0 }
+.screen .what h2 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: inherit; color: #1d1d1f }
+.screen .tool.close { position: absolute; right: 12px; top: 17px; width: 40px; height: 40px }
+.keys { display: flex; flex-direction: column; gap: 10px }
+
+/* ---------- narrow phones: words may take a second line, and nothing touches ---------- */
+
+@media (max-width: 389px) { .half { white-space: normal } }
+@media (max-width: 359px) { .steps > * { flex-basis: auto } .screen .what h2 { font-size: 20px } }
+
+/* ---------- sizes: the desktop, 760 px and up ---------- */
+
+@media (min-width: 760px) {
+  .screen {
+    --col: 480px; --t: 20px; --tl: 26px; --sl: 28px; --b: 18px; --bl: 24px; --code: 36px;
+    --one: 52px; --two: 68px; --pad: 16px; --gap: 12px; --icon: 32px; --tool: 28px; --tick: 28px; --small: 22px; --end: 22px;
+    --dot: 26px; --sw: 52px; --sh: 30px; --sec: 16px; --in: 6px; --box: 64px; --cta: 72px; --arr: 22px; --face: 11px; --under: 12px; --long: 84px; --theme: 330px;
+    --top: 32px;
+    align-items: center; justify-content: center; min-height: max(540px, var(--h));
+  }
+  .frame { flex: none; min-height: 600px }
+  .frame::before, .frame::after { display: none }
+  .head { min-height: 224px; padding-bottom: 0 }
+  .body { flex: none; min-height: 304px; padding-bottom: 0 }
+
+  .screen .glowLeft { background: radial-gradient(70% 78% at 10% -6%, rgba(243, 233, 216, 0.3) 0%, rgba(243, 233, 216, 0.289) 8%, rgba(243, 233, 216, 0.261) 18%, rgba(243, 233, 216, 0.219) 29%, rgba(243, 233, 216, 0.168) 41%, rgba(243, 233, 216, 0.115) 53%, rgba(243, 233, 216, 0.069) 65%, rgba(243, 233, 216, 0.035) 77%, rgba(243, 233, 216, 0.011) 89%, rgba(243, 233, 216, 0) 100%) }
+  .screen .glowRight { background: radial-gradient(70% 78% at 90% -6%, rgba(241, 236, 227, 0.3) 0%, rgba(241, 236, 227, 0.289) 8%, rgba(241, 236, 227, 0.261) 18%, rgba(241, 236, 227, 0.219) 29%, rgba(241, 236, 227, 0.168) 41%, rgba(241, 236, 227, 0.115) 53%, rgba(241, 236, 227, 0.069) 65%, rgba(241, 236, 227, 0.035) 77%, rgba(241, 236, 227, 0.011) 89%, rgba(241, 236, 227, 0) 100%) }
+  .screen .glowMiddle { background: radial-gradient(560px 340px at 50% calc(50% - 150px), rgba(251, 235, 208, 0.210) 0%, rgba(251, 235, 208, 0.203) 8%, rgba(251, 235, 208, 0.182) 18%, rgba(251, 235, 208, 0.153) 29%, rgba(251, 235, 208, 0.117) 41%, rgba(251, 235, 208, 0.081) 53%, rgba(251, 235, 208, 0.049) 65%, rgba(251, 235, 208, 0.024) 77%, rgba(251, 235, 208, 0.007) 89%, rgba(251, 235, 208, 0.000) 100%) }
+  .screen .grid { background-position: 50% 0; -webkit-mask-image: radial-gradient(70% 62% at 50% 34%, #000 0, rgba(0, 0, 0, .7) 45%, transparent 100%); mask-image: radial-gradient(70% 62% at 50% 34%, #000 0, rgba(0, 0, 0, .7) 45%, transparent 100%) }
+
+  .sub { padding-top: 14px }
+
+  .screen .tool.corner { width: 52px; height: 48px }
+  .screen .corner.left { left: 36px }
+  .screen .corner.right { right: 36px }
+  .corner svg { width: 26px; height: 26px }
+  .corner.right svg { width: 28px; height: 28px }
+
+  /* a toast stands level with the header keys */
+
+  .screen .steps { top: 38px; width: 480px; max-width: none; gap: 12px }
+  .steps > * { gap: 8px }
+
+  /* the sheet keeps its place beside the frame of the screen behind it */
+  .screen.over { justify-content: center; min-height: max(540px, 100%) }
+  .stage { display: block; position: relative; flex: none; width: 100%; height: 600px }
+  .sheet { position: absolute; left: 50%; bottom: -32px; width: 544px; padding: 28px 32px 32px; translate: -50% 0; border-radius: 24px; box-shadow: 0 0 0 1.5px #dcc8a2, 0 30px 60px -18px rgb(29 29 31/.4) }
+  .screen .what h2 { font-size: 36px; line-height: 46px }
+  .screen .tool.close { right: 20px; top: 22px; width: 44px; height: 44px }
+  .keys { flex-direction: row; gap: 12px }
+  .screen .keys .key { flex: 1 1 0 }
+}
+/* low windows: the whole frame gets smaller as one, so the key stays in sight */
+@media (min-width: 760px) and (max-height: 800px) { .frame, .steps, .stage { zoom: .88 } .screen .steps { top: 46px } }
+@media (min-width: 760px) and (max-height: 720px) { .frame, .steps, .stage { zoom: .75 } .screen .steps { top: 57.7px } }
+@media (min-width: 760px) and (max-height: 640px) { .frame, .steps, .stage { zoom: .65 } .screen .steps { top: 69.8px } }
+@media (min-width: 760px) and (max-height: 570px) { .frame, .steps, .stage { zoom: .56 } .screen .steps { top: 84.4px } }
+
+@media (prefers-reduced-motion: reduce) { .screen *, .screen *::before, .screen *::after { animation: none !important } }
+@media (forced-colors: active) {
+  .rail, .rail i, .key .face, .bar { border: 1.5px solid }
+  .screen .field.on, .screen .key.black, .screen .tabs .sel, .screen .check.on { outline: 3px solid; outline-offset: 2px }
+}
+
+.screen {
+  --h: min(100dvh, var(--kb-visible-height, 100dvh));
+  --top: max(calc(env(safe-area-inset-top, 0px) + 3px), var(--app-safe-area-top-effective, 0px), clamp(12px, calc(50px - (844px - var(--h)) * .25), 50px));
+  text-align: left;
+  overflow: clip;
+  color-scheme: light;
+}
+.screen .head { font-family: "Plus Jakarta Sans", system-ui, sans-serif }
+.screen .key:disabled { cursor: default }
+.screen .w { overflow-wrap: anywhere }
+.screen .form > [role=alert] { color: #903e21; text-align: center }
+
+@media (min-width: 760px) {
+  .screen { --top: max(32px, var(--app-safe-area-top-effective, 0px)) }
+}
+@media (max-width: 759px) and (max-height: 700px) {
+  .screen { --air: var(--least) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen *, .screen *::before, .screen *::after { transition: none !important }
+}
+
+.scroll {
+  width: 100%;
+  height: min(calc(100svh - var(--kb-height, 0px)), var(--kb-visible-height, 100dvh));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #faf6f0;
+}
+.scroll > .screen { --h: min(calc(100svh - var(--kb-height, 0px)), var(--kb-visible-height, 100dvh)) }
+/* Radix owns focus, outside interaction and platform Back. */
+.offer[role=alertdialog] {
+  position: fixed;
+  inset: auto 0 0 !important;
+  margin: auto;
+  padding: 0 !important;
+  width: 100% !important;
+  max-width: none !important;
+  max-height: 100dvh !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  transform: none !important;
+  translate: none !important;
+  overflow-y: auto;
+  animation: none !important;
+}
+.veil { background: linear-gradient(180deg, rgb(245 240 231 / 80%), rgb(234 227 214 / 84%)) }
+.offer .screen.over { min-height: auto; overflow: visible }
+.offer .stage { display: contents }
+.offer .sheet { position: relative; inset: auto; translate: none }
+@media (min-width: 760px) {
+  .offer[role=alertdialog] { top: 0 !important; height: fit-content; max-width: 554px !important }
+  .offer .sheet { margin: 4px }
+}
+
+.screen .form .field:has([aria-invalid=true]) { border-color: #925527 }
+
+.screen .form .g > [role=status] { color: #925527 }
+.screen .form > label { margin: 0 }
+.screen .tool:focus-visible, .screen .rail:focus-visible { outline-offset: 1px }
+
+/* Keep the native vault fields, composing handlers and disclosure owner. */
+.create { display: block; width: 100%; margin: 0; padding: 0 }
+.create .form > * { margin: 0 }
+.create .form > .g { gap: 12px }
+.create .field > svg { color: var(--blue) }
+.create .form .g > label { min-height: auto; line-height: var(--tl); color: #1d1d1f }
+.create .form .field input { --type-input-value-size: 16px; padding: 0; font-size: var(--type-input-value-size) !important; color: #1d1d1f; background: none; box-shadow: none }
+.create .form .field button { display: grid; place-items: center; min-width: 44px; min-height: 44px; color: #353432 }
+.create .field button svg { --ios-account-accent: var(--blue) }
+.create .form .field input:focus-visible { box-shadow: none; outline: none }
+.create .form .field:focus-within { background: #fff; border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue), 0 0 0 4px rgb(27 79 168 / .18) }
+.create .form .field input::placeholder { color: #5b554d; font-weight: 400 }
+.create .form .g p[role=status] { font-size: var(--b); color: #925527 }
+.create .sub .who { max-width: 100%; overflow-wrap: anywhere }
+.create .sub .who span { white-space: normal; overflow-wrap: anywhere }
+.create .form .rail { flex: none }
+.create .screen { align-self: stretch; --h: min(calc(100svh - var(--kb-height, 0px)), var(--kb-visible-height, 100dvh)) }
+/* Short viewports scroll the whole form so the action cannot cover the passkey. */
+.create .foot { position: relative }
+@media (max-height: 500px) {
+  .create .screen { --air: 12px; --least: 12px }
+  .create .screen .head { height: 0; min-height: 0; padding: 0; overflow: clip }
+  .create .foot { padding-bottom: 8px; background: #faf6f0 }
+}
+:global(html.kb-open) .create .screen { --air: 12px; --least: 12px }
+:global(html.kb-open) .create .screen .head { height: 0; min-height: 0; padding: 0; overflow: clip }
+:global(html.kb-open) .create .foot { padding-bottom: 8px; background: #faf6f0 }
+.lastStep.screen { background: transparent; min-height: 0; overflow: visible }
+.vaultBack {
+  position: absolute; top: var(--top); left: 16px; z-index: 6;
+  display: grid; place-items: center; width: 44px; height: 44px; color: #353432;
+}
+.vaultBack svg { width: 24px; height: 24px }
+.screen.funnelScreen {
+  --app-text-secondary: #5b554d;
+  --app-card-surface-default: #fffcf7;
+  --app-border: #dcc8a2;
+  --app-accent: var(--blue);
+  --app-accent-fg: #fff8ee;
+  --foreground: #1d1d1f;
+  --background: #faf6f0;
+  --muted-foreground: #5b554d;
+}
+.funnel { width: 100%; position: relative; padding: 0; margin: 0 }
+.screen.funnelScreen .foot { position: sticky; bottom: var(--app-sticky-bottom-offset, 0px); padding: 6px 0 10px; background: linear-gradient(transparent, #faf6f0 20%) }
+.funnelScreen .form > div { min-width: 0 }
+.funnelScreen .form [role=radiogroup] { gap: var(--in) }
+.funnelScreen .form [role=radio]:not([data-slot]) {
+  padding: 10px var(--pad); min-height: var(--two); background: #fffcf7; border-radius: 12px;
+  border: 1.5px solid #8c6a2b; box-shadow: none; color: #1d1d1f; animation: none;
+}
+.funnelScreen .form [role=radio][aria-checked=true]:not([data-slot]) {
+  border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue);
+}
+.funnelScreen .form [role=radio] [id$="-title"] { color: #1d1d1f; font-size: var(--t); line-height: var(--tl); font-weight: 600 }
+.funnelScreen .form [role=radio] [id$="-description"] { color: #5b554d; font-size: var(--b); line-height: var(--bl) }
+.funnelScreen .form > div > div:empty { margin: 0 }
+.funnelScreen .form button:focus-visible { outline: 3px solid #353432; outline-offset: 2px }
+.vaultStep { width: 100%; position: relative }
+.vaultBack {
+  position: absolute; top: var(--top); left: 16px;
+  display: grid; place-items: center; z-index: 6; width: 44px; height: 44px; color: #353432;
+}
+.vaultBack svg { width: 24px; height: 24px }
+@media (max-width: 759px) {
+  .steps { max-width: calc(100% - 112px) }
+  .screen .steps .bars { gap: 4px }
+}
+
+/* The greeting shares the first chat with the live composer. */
+.screen.greeting {
+  --t: 16px; --tl: 22px; --b: 14px; --bl: 20px; --box: 56px; --cta: 62px;
+  width: min(100%, 544px);
+  margin-inline: auto;
+  min-height: auto;
+  border-radius: 20px;
+  padding-block: 24px;
+  text-align: center;
+  align-items: center;
+  justify-content: flex-start;
+}
+.screen.greeting .head { min-height: 0; padding-bottom: 22px }
+.screen.greeting .form { gap: 12px }
+.screen.greeting .tabs button { font-size: 14px }
+.screen.greeting .tabs .sel { color: #fffcf7 }
+.greeting .nameField input { border: 1.5px solid #8c6a2b; border-radius: 12px; height: 52px; padding-inline: 14px; font-size: 16px; background: #fffcf7; color: #1d1d1f }
+.greeting .nameField label, .greeting .nameField [aria-live] { color: #5b554d }
+.connections, .styles {
+  --account-line: #dcc8a2;
+  --account-ink: #1d1d1f;
+  --account-card: #fffcf7;
+  --app-card-surface-default: var(--account-card);
+  --app-text-secondary: #5b554d;
+  --app-separator: var(--account-line);
+  --app-border: var(--account-line);
+  --app-secondary-surface: var(--account-card);
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+}
+:global(.dark) :is(.connections, .styles) {
+  --account-line: #6d5c43; --account-ink: #fff8ee; --account-card: #221f1b; --app-text-secondary: #d7cfc4;
+}
+.styles textarea { border: 1.5px solid var(--account-line); border-radius: 12px; background: var(--account-card); color: var(--account-ink) }
+.styles :is(input, button[role=combobox]) { border: 1px solid var(--account-line); border-radius: 10px; background: var(--account-card) }
+.styles :is(input, textarea):focus-visible { border-color: #2259ac; outline: 2px solid #2259ac }
+.connections [data-testid^="profile-connector-row-"] { color: var(--account-ink); min-height: 64px }
+.connections [data-testid^="profile-connector-row-"] svg { color: #1b4fa8 }
+:global(.dark) .connections [data-testid^="profile-connector-row-"] svg { color: #9dbef0 }
+
+.create .field > input { font-size: 16px; padding: 0; box-shadow: none }
+.form button:disabled { cursor: default }
+.form > .answers > button { min-height: 44px }
+.screen .sheet > .rows > a { color: inherit }
+.screen .sheet .keys .key { min-height: var(--cta); flex-basis: auto }
+.screen .sheet > [role=alert] { color: #8f3d1f }
+.funnelScreen .form :is([data-testid=setup-experience-strip],[data-testid=setup-theme-segmented]) {
+  background-color: #fffcf7;
+  border: 1.5px solid #8c6a2b;
+  border-radius: 12px;
+  color: #1d1d1f;
+}
+.funnelScreen .form [data-testid=setup-theme-segmented] { height: 44px }
+.funnelScreen .form [data-testid=setup-theme-segmented] [data-slot=segmented-selection] { background-color: var(--blue) }
+.funnelScreen .form [data-testid=setup-theme-segmented] [role=radio] { color: #1d1d1f; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none }
+.funnelScreen .form [data-testid=setup-theme-segmented] [role=radio][aria-checked=true] { color: #fff8ee; box-shadow: none }
+
+.create .form .g > label { display: flex; align-items: center; justify-content: space-between; margin: 0; color: #1d1d1f }
+
+.create .form .rail { flex: none }
+.screen .foot > div > p { color: #5b554d; background: #faf6f0 }
+
+.screen .field input::selection { background: #b4caef; color: #1d1d1f }
+
+.funnelShell:global(.app-page-shell) {
+  width: 100%; max-width: none; margin: 0; padding: 0; gap: 0;
+  background-color: #faf6f0;
+}
+.funnelShell .funnel { width: 100%; max-width: none; margin: 0; padding: 0 }
+.screen .form > * { min-width: 0; max-width: 100% }
+.screen .field .state { flex-shrink: 1 }
+.screen .tool:disabled, .screen .rail:disabled { cursor: default; opacity: .65 }
+@media (max-width: 359px) {
+  .screen .form .answers { gap: 8px }
+  .screen .form .answers > button { padding-inline: 8px; gap: 4px }
+  .screen .form .g .above { flex-wrap: wrap; row-gap: 2px }
+}
+
+.lastStep .vaultStep:not(:has(.create)) { padding: 108px 20px 24px }
+.lastStep .vaultBack { top: var(--top) }
+.screen .rows > a[aria-disabled=true] { pointer-events: none }
+.screen .field button:focus-visible { outline: 2px solid currentColor }
+.screen .form .rows .w { overflow-wrap: anywhere }

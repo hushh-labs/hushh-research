@@ -1,5 +1,6 @@
 "use client";
 
+import { Key } from "@/components/one-ui/account-setup/Key";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,12 +12,14 @@ export function OneNameForm({
   busy,
   allowReset = false,
   focusOnMount = false,
+  setup = false,
 }: {
   initialName?: string;
   onSave: (name: string) => void;
   busy: boolean;
   allowReset?: boolean;
   focusOnMount?: boolean;
+  setup?: boolean;
 }) {
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -50,6 +53,7 @@ export function OneNameForm({
       <Input
         ref={input}
         id={inputId}
+        placeholder={setup ? "Or type a name" : undefined}
         value={name}
         onChange={(event) => {
           setName(event.target.value.slice(0, ONE_NAME_MAX_LENGTH));
@@ -63,7 +67,13 @@ export function OneNameForm({
       />
       {invalid ? <p id={`${inputId}-error`} role="alert" className="text-sm text-destructive">Use letters, numbers, spaces, apostrophes, periods, or hyphens.</p> : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy || !name.trim()}>{busy ? "Saving" : "Save name"}</Button>
+        {setup ? (
+          <Key type="submit" tone={busy || !name.trim() ? "pale" : "black"} disabled={busy || !name.trim()}>
+            {busy ? "Saving" : "Save name"}
+          </Key>
+        ) : (
+          <Button type="submit" disabled={busy || !name.trim()}>{busy ? "Saving" : "Save name"}</Button>
+        )}
         {allowReset && initialName !== DEFAULT_ONE_NAME ? (
           <Button type="button" variant="ghost" disabled={busy} onClick={() => onSave(DEFAULT_ONE_NAME)}>
             Reset to One
