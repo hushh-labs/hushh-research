@@ -11,10 +11,13 @@ call was made.
 from __future__ import annotations
 
 # ruff: noqa: S105, S106 -- token strings here are synthetic fixtures, not credentials.
+import json
+import secrets
 import time
 import uuid
 from dataclasses import replace
 from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -49,6 +52,7 @@ OTHER_ACCOUNT = "2222222222"
 SCOPES = {
     "gmail": ["openid", "email", G + "gmail.readonly"],
     "calendar": ["openid", "email", G + "calendar.events.readonly", G + "calendar.freebusy"],
+    "drive": ["openid", "email", G + "drive.readonly"],
 }
 
 
@@ -65,7 +69,9 @@ class _GrantGoogle:
         self.on_revoke: Optional[Callable[[], Awaitable[None]]] = None
         self.after_revoke: Optional[Callable[[], Awaitable[None]]] = None
 
-    async def __call__(self, url: str, form: Any) -> tuple[int, dict]:
+    async def __call__(
+        self, url: str, form: Any, *, connector: str | None = None
+    ) -> tuple[int, dict]:
         form = dict(form)
         if url == pod_google_oauth.REVOKE_URL:
             self.revoked.append(form["token"])
@@ -80,6 +86,9 @@ class _GrantGoogle:
             if self.after_revoke is not None:
                 await self.after_revoke()
             return 200, {}
+        return self.exchange(form)
+
+    def exchange(self, form: dict[str, str]) -> tuple[int, dict]:
         if form["grant_type"] == "refresh_token":
             if (
                 form["refresh_token"] in self.invalid_tokens
@@ -484,6 +493,106 @@ def hosted_check(monkeypatch):
     check = Mock(return_value={"status": "absent"})
     monkeypatch.setattr(pod_hub_client.PodHubClient, "broker_google_connector_token", check)
     return check
+
+
+async def test_hosted_google_sign_in_through_sentinel_preserves_sibling_grants(
+    google, hosted_check, monkeypatch, tmp_path
+):
+    """A combined grant must reach only the requested tool, including after a failed reconnect."""
+    from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import SentinelProxyRuntime
+
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_ID", CLIENT)
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_SECRET", "synthetic-google-client-secret")
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    refreshes: list[tuple[str, set[str]]] = []
+    refusal: str | None = None
+
+    def upstream(url, method, headers, body):
+        assert url == pod_google_oauth.TOKEN_URL and method == "POST"
+        form = dict(parse_qsl(body.decode(), strict_parsing=True))
+        if form["grant_type"] == "authorization_code" and refusal == "provider":
+            return 403, {}, b'{"error":"access_denied"}'
+        status, answer = google.exchange(form)
+        if form["grant_type"] == "authorization_code":
+            answer["access_token"] = "synthetic-overbroad"
+        if form["grant_type"] == "refresh_token":
+            refreshes.append((form["refresh_token"], set(form["scope"].split())))
+            if refusal == "broad":
+                answer["scope"] += " " + G + "contacts.readonly"
+        return status, {}, json.dumps(answer).encode()
+
+    def sign_in(service, requested=None):
+        envelope = _sealed(
+            service,
+            requested,
+            clientProfile="hussh_web",
+            redirectUri="https://dev.one.hussh.ai",
+            codeVerifier=None,
+            code=str(uuid.uuid4()),
+        )
+        return _client().put(
+            f"/api/one/pod/connectors/{service}", json=envelope, headers=OWNER_SESSION
+        )
+
+    gateway = SentinelProxyRuntime(
+        hmac_key=b"S" * 32,
+        control_token=secrets.token_urlsafe(24),
+        audit_log_path=tmp_path / "audit.jsonl",
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        upstream_transport=upstream,
+    )
+    gateway.start_background()
+    try:
+        gateway.set_lease_policy("lease", {}, owner_id=OWNER, pod_ip="127.0.0.1")
+        surrogate, _ = gateway.mint_model_surrogate(lease_id="lease", owner_id=OWNER)
+        monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", surrogate)
+        monkeypatch.setenv(
+            "HUSSH_MODEL_GATEWAY_URL", f"http://127.0.0.1:{gateway.model_gateway_port}"
+        )
+        prior = ["userinfo.profile", "contacts.readonly", "drive.file", "gmail.modify"]
+        for service, scopes in SCOPES.items():
+            google.answer = {"scope": " ".join([*scopes, *(G + name for name in prior)])}
+            reply = sign_in(service)
+            assert reply.status_code == 200, reply.text
+            assert reply.json() == {"connectorId": service, "status": "connected"}
+            held = store.active_connector_credential(service)
+            assert held is not None and set(held.granted_scopes) == set(scopes)
+            assert not store.connector_permissions(held)["capabilities"]["manage"]
+            assert all(
+                scope.startswith(G + service + ".") or scope == G + service
+                for scope in refreshes[-1][1]
+            )
+            await _still_works(service)
+            assert refreshes[-1] == (held.refresh_token, set(scopes) - {"openid", "email"})
+        for service, requested in {
+            "gmail": ["gmail.modify"],
+            "calendar": ["calendar.events", "calendar.freebusy", "calendar.calendarlist.readonly"],
+            "drive": ["drive"],
+        }.items():
+            expanded = ["openid", "email", *(G + name for name in requested)]
+            google.answer = {"scope": " ".join([*expanded, *(G + name for name in prior)])}
+            reply = sign_in(service, expanded)
+            assert reply.status_code == 200, reply.text
+            held = store.active_connector_credential(service)
+            assert held and set(held.granted_scopes) == set(expanded)
+            assert store.connector_permissions(held)["capabilities"]["manage"]
+            await _still_works(service)
+        log = pod_memory_service._resolve_log()
+        saved, _ = await store.read_connector_credentials(log, hushh_id=OWNER)
+        assert set(saved) == set(SCOPES)
+        for refusal, code in (("provider", "CODE_REFUSED"), ("broad", "GOOGLE_SCOPE_CONFLICT")):
+            reply = sign_in("drive")
+            assert reply.status_code == 422, refusal
+            assert reply.json() == {"code": code}
+            current, _ = await store.read_connector_credentials(log, hushh_id=OWNER)
+            assert current == saved and not google.revoked
+        refusal = None
+        for service in SCOPES:
+            await _still_works(service)
+    finally:
+        gateway.stop()
 
 
 @pytest.mark.parametrize("case", ["absent", "same", "different", "downgrade", "extra", "unknown"])

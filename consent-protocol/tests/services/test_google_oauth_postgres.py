@@ -76,6 +76,47 @@ async def test_web_completion_uses_the_original_bound_pkce_verifier(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("retain_calendar", "expected"), [(True, 403), (False, 409)])
+async def test_partial_drive_consent_preserves_the_existing_calendar(
+    pg_service, retain_calendar, expected
+):
+    """A narrower Drive response must not publish or replace a working Calendar login."""
+    service, engine = pg_service
+    calendar = " ".join(("openid", "email", *service.scopes("calendar", "read")))
+    service._post_form.side_effect = None
+    service._post_form.return_value = {
+        "access_token": "synthetic-calendar",
+        "refresh_token": "synthetic-existing",
+        "scope": calendar,
+        "expires_in": 3600,
+    }
+    await finish(service, await start(service))
+    existing = await service._connection(OWNER)
+    query = text(
+        "SELECT service, status, scope_csv FROM google_service_grants WHERE user_id=:owner"
+    )
+    with engine.connect() as connection:
+        before = connection.execute(query, {"owner": OWNER}).all()
+    assert len(before) == 1 and before[0].service == "calendar"
+    prior = calendar if retain_calendar else "openid email"
+    service._post_form.return_value = {
+        "access_token": "synthetic-read",
+        "refresh_token": "synthetic-partial",
+        "scope": f"{prior} https://www.googleapis.com/auth/drive.readonly",
+        "expires_in": 3600,
+    }
+    attempt = await service.start_native(user_id=OWNER, service="drive", access_level="read")
+    with pytest.raises(GoogleConnectionError) as error:
+        await finish(service, attempt, "partial", service="drive")
+    assert error.value.status_code == expected
+    assert (await service._connection(OWNER))["refresh_token_ciphertext"] == existing[
+        "refresh_token_ciphertext"
+    ]
+    with engine.connect() as connection:
+        assert connection.execute(query, {"owner": OWNER}).all() == before
+
+
+@pytest.mark.asyncio
 async def test_wrong_service_consumes_attempt_without_exchanging_credentials(
     pg_service, monkeypatch
 ):

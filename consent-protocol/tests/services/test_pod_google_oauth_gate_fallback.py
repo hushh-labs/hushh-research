@@ -7,7 +7,10 @@ readiness check) never fell back to the pod's own sidecar.
 
 from __future__ import annotations
 
+import json
+import secrets
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -15,8 +18,10 @@ import pytest
 from hushh_mcp.services import pod_google_oauth
 from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
     GOOGLE_OAUTH_GATE_UNCONFIGURED,
+    ModelSurrogateGrant,
     SentinelProxyRuntime,
 )
+from tests.test_pod_connector_doors import G, _id_token
 
 TOKEN_URL = pod_google_oauth.TOKEN_URL
 GATE = "http://gate.test"
@@ -121,3 +126,168 @@ def test_the_gate_names_an_unconfigured_client_instead_of_refusing_the_request(
     assert runtime.handle_google_oauth_ready() == (503, {})
     # A malformed request is still a bad request, configured or not.
     assert runtime.handle_google_oauth_exchange(grant=grant, form={"": ""})[0] == 400
+
+
+CODE = {
+    "grant_type": "authorization_code",
+    "client_id": REFRESH["client_id"],
+    "code": "synthetic-once",
+    "redirect_uri": "https://dev.one.hussh.ai",
+}
+CALENDAR = f"{G}calendar.events {G}calendar.freebusy {G}calendar.calendarlist.readonly"
+MIXED = f"openid email {CALENDAR} {G}gmail.modify {G}gmail.settings.basic {G}contacts.readonly"
+
+
+@pytest.fixture
+def exchange(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_ID", CODE["client_id"])
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_SECRET", "test-only")
+    calls: list[dict[str, str]] = []
+    responses: list[tuple[int, object]] = []
+
+    def upstream(url, method, _headers, raw):
+        calls.append(dict(parse_qsl(raw.decode(), strict_parsing=True)))
+        if url != TOKEN_URL or method != "POST" or not responses:
+            pytest.fail("unexpected Google request")
+        status, body = responses.pop(0)
+        return status, {}, json.dumps(body).encode()
+
+    runtime = SentinelProxyRuntime(
+        hmac_key=b"S" * 32,
+        control_token=secrets.token_urlsafe(24),
+        audit_log_path=tmp_path / "audit.jsonl",
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        upstream_transport=upstream,
+    )
+
+    def run(*answers, connector="calendar", form=CODE):
+        responses.extend(answers)
+        reply = runtime.handle_google_oauth_exchange(
+            grant=ModelSurrogateGrant("test", "owner", "lease", 1), form=form, connector=connector
+        )
+        assert not responses
+        return reply, calls
+
+    return run
+
+
+def _mixed_grant():
+    return {
+        "access_token": "broad",
+        "refresh_token": "new",
+        "id_token": _id_token(aud=CODE["client_id"], email_verified=True),
+        "scope": MIXED,
+    }
+
+
+@pytest.mark.parametrize("scope", [MIXED, f"openid email {CALENDAR} {G}drive"])
+def test_mixed_grant_releases_only_a_verified_calendar_token_and_rotation(exchange, scope):
+    """Narrow with the new grant and retain the original account proof across rotation."""
+    original = {**_mixed_grant(), "scope": scope}
+    narrowed = {
+        **GRANT,
+        "scope": CALENDAR,
+        "id_token": _id_token(aud=CODE["client_id"]),
+        "refresh_token": "rotated",
+        "debug": "private",
+    }
+    reply, calls = exchange((200, original), (200, narrowed))
+    assert [call["grant_type"] for call in calls] == ["authorization_code", "refresh_token"]
+    assert calls[1]["refresh_token"] == "new"
+    assert set(calls[1]["scope"].split()) == set(CALENDAR.split())
+    assert reply == (
+        200,
+        {
+            **GRANT,
+            "scope": f"openid email {CALENDAR}",
+            "id_token": original["id_token"],
+            "refresh_token": "rotated",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"scope": f"{CALENDAR} {G}gmail.modify"},
+        {"scope": f"{CALENDAR} {G}contacts.readonly"},
+        {"scope": f"{G}calendar.events"},
+        {"access_token": "broad"},
+        {"refresh_token": " "},
+    ],
+)
+def test_scope_labels_alone_cannot_release_a_mixed_grant(exchange, change):
+    """Refuse missing, extra or relabeled authority before forwarding any credential."""
+    reply, _ = exchange((200, _mixed_grant()), (200, {**GRANT, "scope": CALENDAR, **change}))
+    assert reply == (403, {"error": "invalid_scope"})
+
+
+def test_narrowing_rejects_a_rotation_for_another_account(exchange):
+    """A new refresh token must not replace the selected account with another identity."""
+    other = _id_token(aud=CODE["client_id"], sub="2222222222")
+    changed = {**GRANT, "scope": CALENDAR, "id_token": other, "refresh_token": "rotated"}
+    reply, _ = exchange((200, _mixed_grant()), (200, changed))
+    assert reply == (400, {"error": "provider_refused"})
+
+
+@pytest.mark.parametrize(
+    ("connector", "scope"),
+    [(None, MIXED), ("calendar", MIXED + f" {G}cloud-platform"), ("drive", MIXED)],
+)
+def test_unbound_unknown_or_missing_grants_are_never_refreshed(exchange, connector, scope):
+    """An unrelated permission alone cannot authorize a narrower grant."""
+    reply, _ = exchange((200, {**_mixed_grant(), "scope": scope}), connector=connector)
+    assert reply == (403, {"error": "invalid_scope"})
+
+
+def test_contacts_cannot_use_the_hosted_gate(exchange):
+    """Reject unsupported connectors before sending a code to Google."""
+    reply, _ = exchange(connector="contacts")
+    assert reply == (400, {"error": "invalid_request"})
+
+
+def test_bound_refresh_rejects_sibling_request_before_calling_google(exchange):
+    """A Calendar-bound refresh cannot ask for a Gmail token."""
+    reply, calls = exchange(form=REFRESH, connector="calendar")
+    assert reply == (400, {"error": "invalid_request"})
+    assert not calls
+
+
+def test_bound_refresh_refuses_a_hosted_sibling_in_the_response(exchange):
+    """Do not return Drive access to Gmail even if the provider combines grants."""
+    grant = {**GRANT, "scope": f"{REFRESH['scope']} {G}drive"}
+    reply, calls = exchange((200, grant), form=REFRESH, connector="gmail")
+    assert reply == (403, {"error": "invalid_scope"})
+    assert len(calls) == 1
+
+
+def test_existing_refresh_cannot_trigger_a_second_grant(exchange):
+    """A mixed response during routine refresh must never release the token or retry."""
+    reply, _ = exchange((200, _mixed_grant()), form=REFRESH, connector=None)
+    assert reply == (403, {"error": "invalid_scope"})
+
+
+@pytest.mark.parametrize("during_refresh", [False, True])
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [
+        ((200, []), (503, {"error": "temporarily_unavailable"})),
+        ((400, {"error": "invalid_grant"}), (400, {"error": "invalid_grant"})),
+        ((403, {"error": "access_denied"}), (403, {"error": "provider_refused"})),
+    ],
+)
+def test_provider_errors_are_final_at_either_step(exchange, during_refresh, provider, expected):
+    """A refusal or malformed reply must not replay a code or invite a scoped retry."""
+    answers = [(200, _mixed_grant())] if during_refresh else []
+    reply, _ = exchange(*answers, provider)
+    assert reply == expected
+
+
+def test_legacy_pod_keeps_existing_hosted_access_without_a_connector_hint(exchange):
+    """Existing browser grants still refresh under the original hosted allowlist."""
+    grant = {**GRANT, "scope": f"{REFRESH['scope']} {G}drive"}
+    reply, calls = exchange((200, grant), connector=None, form=REFRESH)
+    assert reply == (200, grant)
+    assert len(calls) == 1

@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import logging
 import os
 import re
 import secrets
@@ -76,7 +77,7 @@ HOSTED_WEB_OAUTH_ORIGINS: frozenset[str] = frozenset(
         "https://dev.one.hushh.ai",
     }
 )
-HOSTED_WEB_CONNECTORS: tuple[str, ...] = ("gmail", "calendar", "drive")
+_logger = logging.getLogger(__name__)
 ALLOWED_PLAID_PROXY_PATHS: frozenset[str] = frozenset(
     {
         "/link/token/create",
@@ -1010,15 +1011,6 @@ class SentinelProxyRuntime:
                 return cid, sec
         return "", ""
 
-    @staticmethod
-    def _allowed_hosted_web_scopes() -> set[str]:
-        from hushh_mcp.services.pod_connector_credential_seal import allowed_scopes
-
-        combined: set[str] = set()
-        for connector in HOSTED_WEB_CONNECTORS:
-            combined.update(allowed_scopes(connector))
-        return combined
-
     def handle_google_oauth_ready(self) -> tuple[int, dict[str, Any]]:
         client_id, secret = self._resolve_web_oauth_credentials()
         if not client_id or not secret:
@@ -1026,7 +1018,7 @@ class SentinelProxyRuntime:
         return 200, {"clientId": client_id}
 
     def handle_google_oauth_exchange(
-        self, *, grant: ModelSurrogateGrant, form: Mapping[str, Any]
+        self, *, grant: ModelSurrogateGrant, form: Mapping[str, Any], connector: str | None = None
     ) -> tuple[int, dict[str, Any]]:
         refused = (400, {"error": "invalid_request"})
         if not isinstance(form, Mapping) or not all(
@@ -1040,7 +1032,17 @@ class SentinelProxyRuntime:
             return 503, {"error": GOOGLE_OAUTH_GATE_UNCONFIGURED}
         if form.get("client_id") != client_id:
             return refused
-        allowed_web_scopes = self._allowed_hosted_web_scopes()
+        from hushh_mcp.services.pod_connector_credential_seal import (
+            HOSTED_WEB_GOOGLE_CONNECTORS,
+            HOSTED_WEB_SCOPES,
+            IDENTITY_SCOPES,
+            allowed_scopes,
+            hosted_grant_to_narrow,
+        )
+
+        if connector is not None and connector not in HOSTED_WEB_GOOGLE_CONNECTORS:
+            return refused
+        allowed = allowed_scopes(connector) if connector else HOSTED_WEB_SCOPES
         grant_type = form.get("grant_type")
         if grant_type == "authorization_code":
             if (
@@ -1052,7 +1054,8 @@ class SentinelProxyRuntime:
             if (
                 set(form) != {"grant_type", "client_id", "refresh_token", "scope"}
                 or not form["scope"].split()
-                or not set(form["scope"].split()) <= allowed_web_scopes
+                or not set(form["scope"].split()) <= allowed
+                or set(form["scope"].split()) <= IDENTITY_SCOPES
             ):
                 return refused
         else:
@@ -1063,6 +1066,102 @@ class SentinelProxyRuntime:
             # "postmessage" when bare origins are registered as JS origins only;
             # form["redirect_uri"] already proved the caller's allowed hussh origin above.
             upstream_form["redirect_uri"] = "postmessage"
+        status, body = self._google_token_response(grant, upstream_form)
+        if status != 200:
+            return status, body
+
+        scope = body.get("scope")
+        returned = set(scope.split()) if isinstance(scope, str) else set()
+        if not returned - IDENTITY_SCOPES:
+            return self._refuse_google_scopes("missing")
+        # Older Pods and pre-existing grants retain the hosted-only contract.
+        if not returned <= allowed:
+            if grant_type != "authorization_code":
+                return self._refuse_google_scopes("refresh")
+            target = hosted_grant_to_narrow(connector, returned)
+            if not target:
+                return self._refuse_google_scopes("combined")
+            return self._narrow_google_grant(grant, client_id, secret, body, target)
+        return 200, {
+            k: body[k]
+            for k in ("access_token", "refresh_token", "id_token", "scope", "expires_in")
+            if k in body
+        }
+
+    def _narrow_google_grant(
+        self,
+        grant: ModelSurrogateGrant,
+        client_id: str,
+        secret: str,
+        original: Mapping[str, Any],
+        target: tuple[str, ...],
+    ) -> tuple[int, dict[str, Any]]:
+        """Exchange only a newly issued grant, never relabel or release a broad bearer."""
+        from hushh_mcp.services import pod_google_oauth as google
+        from hushh_mcp.services.pod_connector_credential_seal import IDENTITY_SCOPES
+
+        refresh = original.get("refresh_token")
+        broad = original.get("access_token")
+        if not all(
+            isinstance(t, str) and t.strip() for t in (refresh, broad, original.get("id_token"))
+        ):
+            return self._refuse_google_scopes("incomplete")
+        try:
+            subject = google.id_token_subject(original["id_token"], client_id=client_id)
+        except google.GoogleOAuthError:
+            return 400, {"error": "provider_refused"}
+        status, narrowed = self._google_token_response(
+            grant,
+            {
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "client_secret": secret,
+                "refresh_token": original["refresh_token"],
+                "scope": " ".join(target),
+            },
+        )
+        if status != 200:
+            return status, narrowed
+        actual = narrowed.get("scope")
+        access = narrowed.get("access_token")
+        rotated = narrowed.get("refresh_token", refresh)
+        if (
+            not isinstance(actual, str)
+            or set(actual.split()) - IDENTITY_SCOPES != set(target)
+            or not isinstance(access, str)
+            or not access.strip()
+            or access == broad
+            or not isinstance(rotated, str)
+            or not rotated.strip()
+        ):
+            return self._refuse_google_scopes("not_narrowed")
+        if "id_token" in narrowed:
+            try:
+                if google.id_token_subject(narrowed["id_token"], client_id=client_id) != subject:
+                    return 400, {"error": "provider_refused"}
+            except google.GoogleOAuthError:
+                return 400, {"error": "provider_refused"}
+        # Keep original sign-in identity and order. Every service scope has
+        # also been proven on the distinct, narrower access token above.
+        return 200, {
+            "scope": " ".join(
+                s for s in original["scope"].split() if s in IDENTITY_SCOPES or s in target
+            ),
+            "id_token": original["id_token"],
+            "refresh_token": rotated,
+            "access_token": access,
+            "expires_in": narrowed.get("expires_in"),
+        }
+
+    @staticmethod
+    def _refuse_google_scopes(reason: str) -> tuple[int, dict[str, Any]]:
+        _logger.warning("google_oauth.scope_refused reason=%s", reason)
+        return 403, {"error": "invalid_scope"}
+
+    def _google_token_response(
+        self, grant: ModelSurrogateGrant, upstream_form: Mapping[str, str]
+    ) -> tuple[int, dict[str, Any]]:
+        grant_type = upstream_form["grant_type"]
         encoded = urllib.parse.urlencode(upstream_form).encode("utf-8")
         self.audit_sink.append(
             lease_id=grant.lease_id,
@@ -1084,7 +1183,7 @@ class SentinelProxyRuntime:
         except Exception:
             return 503, {"error": "temporarily_unavailable"}
         if not isinstance(body, dict):
-            return refused
+            return 503, {"error": "temporarily_unavailable"}
         self.audit_sink.append(
             lease_id=grant.lease_id,
             owner_id=grant.owner_id,
@@ -1092,23 +1191,15 @@ class SentinelProxyRuntime:
             payload={"grant_type": grant_type, "status": status_code},
         )
         if status_code != 200:
+            if status_code == 400 and body.get("error") == "invalid_scope":
+                return self._refuse_google_scopes("provider")
+            _logger.warning("google_oauth.provider_refused status=%d", status_code)
             return status_code, {
                 "error": "invalid_grant"
                 if body.get("error") == "invalid_grant"
                 else "provider_refused"
             }
-        scope = body.get("scope")
-        if (
-            not isinstance(scope, str)
-            or not scope.split()
-            or not set(scope.split()) <= allowed_web_scopes
-        ):
-            return 403, {"error": "invalid_scope"}
-        return 200, {
-            k: body[k]
-            for k in ("access_token", "refresh_token", "id_token", "scope", "expires_in")
-            if k in body
-        }
+        return 200, body
 
     @staticmethod
     def handle_plaid_ready() -> tuple[int, dict[str, Any]]:
@@ -2058,8 +2149,12 @@ class SentinelProxyRuntime:
                         return
                     try:
                         if parsed.path == "/v1/oauth/google/exchange":
+                            from hushh_mcp.services.pod_google_oauth import CONNECTOR_HEADER
+
                             code, resp_body = runtime.handle_google_oauth_exchange(
-                                grant=grant, form=req_json
+                                grant=grant,
+                                form=req_json,
+                                connector=self.headers.get(CONNECTOR_HEADER),
                             )
                         else:
                             code, resp_body = runtime.handle_plaid_proxy(grant=grant, body=req_json)

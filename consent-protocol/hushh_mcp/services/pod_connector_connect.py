@@ -28,6 +28,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any, Iterable, Mapping, Optional
 
 from hushh_mcp.services import pod_connector_credentials as store
@@ -183,14 +184,15 @@ async def _redeem(
             redirect_uri=str(opened.redirect_uri),
             client_secret=client_secret,
             post=(
-                google.hosted_web_oauth_exchange
+                partial(google.hosted_web_oauth_exchange, connector=opened.connector_id)
                 if opened.client_profile in {"hussh_web", "hussh_uat_mail_web"}
                 else post
             ),
         )
     except google.GoogleOAuthError as exc:
-        unreachable = exc.code == google.PROVIDER_UNREACHABLE
-        raise ConnectRefused(PROVIDER_UNREACHABLE if unreachable else CODE_REFUSED) from None
+        if exc.code in (google.PROVIDER_UNREACHABLE, google.GOOGLE_SCOPE_CONFLICT):
+            raise ConnectRefused(exc.code) from None
+        raise ConnectRefused(CODE_REFUSED) from None
     try:
         subject = google.id_token_subject(grant.id_token, client_id=client_id)
         email = google.id_token_email(grant.id_token, client_id=client_id)
