@@ -122,7 +122,6 @@ export function KycIdentityPreface({ onComplete }: { onComplete: () => void }) {
 
   const copyPrompt = () => {
     navigator.clipboard.writeText(EXTERNAL_PROFILE_EXPORT_PROMPT);
-    toast.success("Copied.");
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -191,7 +190,8 @@ export function KycIdentityPreface({ onComplete }: { onComplete: () => void }) {
                     type="button"
                     onClick={copyPrompt}
                     className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color] duration-150 hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/20"
-                    aria-label="Copy import request"
+                    aria-label={copied ? "Copied" : "Copy import request"}
+                    title={copied ? "Copied" : "Copy import request"}
                   >
                     {copied ? (
                       <Check className="h-4 w-4 text-emerald-500" />
