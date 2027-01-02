@@ -1,4 +1,4 @@
-import { Activity } from "react";
+import { Activity, StrictMode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as editor from "@/components/a2ui/a2ui-progressive-editor-sheet";
@@ -266,8 +266,34 @@ it("opens the menu by right click on a computer, and leaves selected text to the
   expect(fireEvent.contextMenu(text)).toBe(true);
   expect(screen.queryByRole("dialog")).toBeNull();
   selection.mockReturnValue({ toString: () => "" } as Selection);
-  expect(fireEvent.contextMenu(text)).toBe(false);
-  expect(screen.getByRole("dialog", { name: "Message actions" })).toBeVisible();
+  expect(fireEvent.contextMenu(text, { clientX: 120, clientY: 160 })).toBe(false);
+  const layer = screen.getByTestId("one-message-long-press-sheet");
+  expect(layer).toHaveAttribute("data-message-menu-mode", "popover");
+  const dialog = screen.getByRole("dialog", { name: "Message actions" });
+  expect(dialog).toBeVisible();
+  expect(dialog.className).toContain("outline-none");
+});
+
+it("keeps the ... popover alive under StrictMode and tears down its portal when Activity hides", () => {
+  const chat = (mode: "visible" | "hidden") => (
+    <StrictMode>
+      <Activity mode={mode}>
+        <AgentBubble message={answer} onDeleteMessage={vi.fn()} />
+      </Activity>
+    </StrictMode>
+  );
+  const { rerender } = render(chat("visible"));
+  const more = screen.getByRole("button", { name: "More actions for this answer" });
+  fireEvent.click(more);
+  expect(screen.getByRole("group", { name: "Actions for this answer" })).toBeInTheDocument();
+  expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(1);
+
+  rerender(chat("hidden"));
+  expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(0);
+
+  rerender(chat("visible"));
+  expect(document.querySelectorAll("[data-message-actions-card]")).toHaveLength(0);
+  expect(unwindBackLayer(window.location.pathname)).toBe(false);
 });
 
 function buildSealedMailDraftSurfaces(proposalId: string, surfaceId = "mail_draft_older_1") {
