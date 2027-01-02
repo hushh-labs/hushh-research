@@ -1824,8 +1824,9 @@ subagents:
       Today's date is given: describe a past date as past, never as
       upcoming, and do not call something upcoming that has already begun or
       ended. Give due only when a quote states a date: date as an ISO day,
-      date_text as it is written in the quote, and role promised, needed_by or
-      due. Give term only for a concrete term the message states (for example
+      date_text as it is written in the quote, and role promised, needed_by,
+      due or event. Use event only for the actual meeting day the sender
+      proposes, never for a deadline to answer or a missed meeting. Give term only for a concrete term the message states (for example
       "30 to 45 days"), copied exactly. context is the organization or topic the
       messages name, or null. draft is an optional plain, courteous message
       written as the owner (three sentences at most, no links, no greeting
