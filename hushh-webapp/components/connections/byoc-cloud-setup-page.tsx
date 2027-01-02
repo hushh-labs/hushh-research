@@ -1564,10 +1564,10 @@ function OwnerCloudSetupPage({
         <PchpLiveKnockPreviewStep />
       </div>
     ) : (
-      <div
-        key="first-run-step-4"
-        data-testid="first-run-step-4-vault"
-        className="motion-step-enter rounded-[24px] border border-[var(--app-border)] bg-[var(--app-card-surface-default)] p-5 sm:p-6"
+      <div key="first-run-step-4" data-testid="first-run-step-4-vault"
+        className={vaultRecoveryDisclosed
+          ? "fixed inset-0 z-[712] overflow-y-auto overscroll-contain"
+          : "motion-step-enter rounded-[24px] border border-[var(--app-border)] bg-[var(--app-card-surface-default)] p-5 sm:p-6"}
       >
         {user ? (
           <VaultFlow

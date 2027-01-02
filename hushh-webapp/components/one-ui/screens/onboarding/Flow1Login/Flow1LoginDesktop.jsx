@@ -35,7 +35,7 @@ export default class Flow1LoginDesktop extends Logic {
           style={{
             width: '100%',
             minWidth: '760px',
-            minHeight: 'max(540px, 100vh)',
+            minHeight: '100svh',
             padding: '0',
             display: 'flex',
             flexDirection: 'column',
@@ -135,7 +135,6 @@ export default class Flow1LoginDesktop extends Logic {
               width: '100%',
               minHeight: '600px',
               height: showInlineExtras ? 'auto' : '600px',
-              paddingBlock: showInlineExtras ? '36px' : undefined,
               flex: 'none',
               display: 'flex',
               flexDirection: 'column',
@@ -143,7 +142,7 @@ export default class Flow1LoginDesktop extends Logic {
               textAlign: 'center',
             }}
           >
-            <div style={{ width: '100%', height: '224px', padding: '0px 24px 0', flex: 'none' }}>
+            <div style={{ width: '100%', minHeight: '224px', padding: '0px 24px 0', flex: 'none' }}>
               <h1
                 aria-label="Welcome to One"
                 style={{

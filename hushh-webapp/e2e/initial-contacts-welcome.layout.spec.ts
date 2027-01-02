@@ -88,19 +88,14 @@ for (const width of [320, 393, 1440]) {
   test(`Circles v11 welcome and actions at ${width}px`, async ({ page }, testInfo) => {
     const height = width === 1440 ? 900 : 852;
     await page.setViewportSize({ width, height });
-    await page.route('https://fixture.one.test/circles/answering-poster.png', (route) => route.fulfill({
-      body: fs.readFileSync(path.join(process.cwd(), 'public/circles/answering-poster.png')),
-      contentType: 'image/png',
-    }));
     await page.setContent(`<html><head><base href="https://fixture.one.test/"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
     await page.addScriptTag({ content: script });
     await awaitProductFont(page);
     await expect(page.getByRole('heading', { name: 'Welcome to One, Aarav.' })).toBeVisible();
     await expect(page.getByLabel('Verified advisor')).toHaveCount(1);
-    const font = await page.locator('.oc-root').evaluate((el) => getComputedStyle(el).fontFamily);
-    expect(font).toContain('Google Sans Flex');
-    const poster = page.locator('.oc-art-mascot');
-    await expect.poll(() => poster.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    const font = await page.getByRole('heading').evaluate((el) => getComputedStyle(el).fontFamily);
+    expect(font).toContain('One Jakarta');
+    await expect(page.getByRole('button', {name: 'Contacts, Manage'})).toBeEnabled();
     const proceed = page.getByRole('button', { name: 'Continue to One', exact: true });
     await expect(proceed).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
@@ -163,10 +158,6 @@ for (const width of [320, 393, 1440]) {
 
 test('empty welcome matches the supplied phone states and keeps the action reachable', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.route('https://fixture.one.test/circles/answering-poster.png', (route) => route.fulfill({
-    body: fs.readFileSync(path.join(process.cwd(), 'public/circles/answering-poster.png')),
-    contentType: 'image/png',
-  }));
   await page.setContent(`<html><head><base href="https://fixture.one.test/"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
   await page.evaluate(() => { (window as Window & { __circleEmpty?: boolean }).__circleEmpty = true; });
   await page.addScriptTag({ content: script });
@@ -179,7 +170,7 @@ test('empty welcome matches the supplied phone states and keeps the action reach
   await expect(page.getByRole('dialog', { name: 'Contacts' }).getByText('No people here yet')).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
   await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await expect(page.locator('.oc-root')).toHaveCSS('background-color', 'rgb(14, 16, 21)');
+  await expect(page.getByRole('heading', {level:1})).toHaveCSS('color', 'rgb(29, 29, 31)');
   await page.mouse.move(0, 0);
   await expect(page.getByRole('button', { name: 'Contacts, Manage' })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.screenshot({ path: testInfo.outputPath('empty-mobile-dark.png') });

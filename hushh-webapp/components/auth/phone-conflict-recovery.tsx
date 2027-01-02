@@ -7,7 +7,15 @@ import { kaiAppCardTitleClassName } from "@/components/finance/shared/finance-ty
 import type { LinkedDeletionPreparation } from "@/lib/services/phone-recovery-service";
 import { cn } from "@/lib/utils";
 
+import { Screen } from "../one-ui/onboarding/Screen";
+import { ActionRow } from "../one-ui/onboarding/ActionRow";
+import { Key } from "../one-ui/onboarding/Key";
+import { Toast } from "../one-ui/onboarding/Toast";
+import { bin, devices, info, recover } from "../one-ui/onboarding/icons";
+import s from "../one-ui/onboarding/onboarding.module.css";
+
 type Props = {
+  onboarding?: boolean;
   conflict: "choices" | "review" | "delete";
   busy: boolean;
   submissionBlocked: boolean;
@@ -36,6 +44,7 @@ export function PhoneConflictRecovery(props: Props) {
   const { busy, submissionBlocked, transferEligible, transferUnavailable, transferPending, conflict } = props;
   if (conflict === "delete") return <LinkedDeletionReview {...props} />;
   const error = props.operationError && !repeatsPhoneConflictTitle(props.operationError) ? props.operationError : null;
+  if (props.onboarding && conflict === "choices") return <OnboardingChoices {...props} error={error} />;
   return <div data-phone-conflict className={cn("space-y-4", props.className)} style={props.style}>
     <h2 data-phone-conflict-title className={kaiAppCardTitleClassName}>{conflict === "choices" ? "Number already linked" : "Use this number on this account?"}</h2>
     {conflict === "choices" ? <>
@@ -93,4 +102,43 @@ function LinkedDeletionReview(props: Props) {
     </>}
     <Button type="button" variant="none" disabled={props.busy} data-voice-control-id="phone-flow-delete-cancel" onClick={props.returnToPhoneNumber}>Cancel</Button>
   </div>;
+}
+
+
+function OnboardingChoices(props: Props & { error: string | null }) {
+  const [showNotice, setShowNotice] = useState(true);
+  const { busy, submissionBlocked, transferEligible, transferUnavailable, error } = props;
+  const blocked = busy || submissionBlocked;
+  const needsSms = !transferEligible && !transferUnavailable;
+  return (
+    <Screen first="Number already" word="connected" titleLabel="Number already linked" blue full told={showNotice}
+      toast={showNotice && <Toast icon={info} now text="This number is verified for another account."
+        onClose={() => setShowNotice(false)} />}
+      sub={<>
+        {!transferUnavailable && <>{transferEligible ? "Moving it keeps both accounts." : "To move it here, verify with a real SMS code."}<br /></>}
+        <button type="button" className={s.plain} disabled={blocked}
+          data-voice-control-id="phone-flow-change-number" onClick={props.returnToPhoneNumber}>Use a different number</button>
+      </>}
+      action={transferUnavailable ? null : (
+        <Key tone={transferEligible ? "black" : "pale"} disabled={blocked || !transferEligible}
+          data-voice-control-id="phone-flow-transfer-review" onClick={props.reviewTransfer}>
+          Use this number on this account
+        </Key>
+      )}
+    >
+      <div data-phone-conflict className={s.rows}>
+        <ActionRow icon={recover} disabled={busy} data-voice-control-id="phone-flow-recover"
+          onClick={() => void props.recoverPrevious(false)}>Recover my previous account</ActionRow>
+        <ActionRow icon={devices} disabled={busy} data-voice-control-id="phone-flow-revoke-previous"
+          onClick={() => void props.recoverPrevious("revoke")}>Review previous device access</ActionRow>
+        <ActionRow icon={bin} disabled={busy} destructive data-voice-control-id="phone-flow-delete-previous"
+          onClick={() => void props.deletePrevious()}>Delete my previous account</ActionRow>
+      </div>
+      {error && <p role="alert" className={s.alert}>{error}</p>}
+      {needsSms && <div className={s.low}>
+        <Key tone="gold" bare disabled={blocked} data-voice-control-id="phone-flow-fresh-sms"
+          onClick={() => void props.startFreshSms()}>Send a real SMS code</Key>
+      </div>}
+    </Screen>
+  );
 }
