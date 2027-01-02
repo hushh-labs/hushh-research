@@ -8139,7 +8139,6 @@ export function OneLocationAgentPageContent({
           vaultOwnerToken,
           requestId,
         });
-        toast.success("Request taken back.");
         scheduleOneLocationStateRefresh(
           "location_access_request_withdrawn",
         );
