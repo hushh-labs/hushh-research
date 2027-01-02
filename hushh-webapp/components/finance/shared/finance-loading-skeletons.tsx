@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { SettingsGroup } from "@/components/profile/settings-ui";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
+import marketBriefingStyles from "@/components/finance/shared/market-briefing.module.css";
 import { marketSettingsGroupClassName } from "@/components/finance/shared/market-surface-theme";
 import { cn } from "@/lib/utils";
 
@@ -64,7 +65,7 @@ export function StocksBrowserSkeleton({
             role="status"
             className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
           >
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
             <span>{statusLabel}</span>
           </p>
         </div>
@@ -72,15 +73,15 @@ export function StocksBrowserSkeleton({
       </div>
 
       <SettingsGroup className={marketSettingsGroupClassName}>
-        <div>
+        <div className={financeStyles.stockRows}>
           {STOCK_SKELETON_ROWS.map((row, index) => (
             <div
               key={index}
-              className="flex w-full items-center gap-3 border-t border-border/60 px-4 py-4 first:border-t-0"
+              className="flex w-full items-center gap-3 border-t border-border/60 py-4 first:border-t-0"
             >
               <Skeleton className="size-10 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1">
-                <div className="flex h-5 items-center">
+                <div className="flex h-[21px] items-center">
                   <Skeleton className={cn("h-3.5 rounded-md", row.tickerWidth)} />
                 </div>
                 <div className="mt-1 flex h-[18px] items-center">
@@ -108,16 +109,14 @@ export function StocksBrowserSkeleton({
 
 export function MarketHomeLoadingSkeleton() {
   return (
-    <div className="mt-6 space-y-6" data-testid="kai-market-loading-skeleton">
-      <div className="flex h-5 items-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-        <p role="status">Loading your market view.</p>
-      </div>
-
+    <div className={marketBriefingStyles.sections} data-testid="kai-market-loading-skeleton">
       <SurfaceCard>
         <SurfaceCardContent className="space-y-4 p-4">
           <div className="flex h-8 items-center justify-between gap-3">
-            <Skeleton className="h-4 w-32 rounded-md" />
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              <p role="status">Loading your market view.</p>
+            </div>
             <Skeleton className="h-8 w-28 rounded-full" />
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

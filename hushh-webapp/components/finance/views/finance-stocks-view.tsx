@@ -125,6 +125,5 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   </section>;
   if (!nativeActive || browseStocks && payload) return content;
   return <NativeFinanceLayer pane="analysis" active title="Stocks" sections={[{ key: "stock-status", rows: [...nativeStatus,
-    ...(history ? [{ key: "history", label: "History", web: true, run: () => setHistoryOpen(true) }] : []),
-    ...(!busy && !error ? [{ key: "empty", label: "Stocks are not available in the current list." }] : [])] }]} webChild={!browseStocks || isHistoryOpen} fallback={content} />;
+    ...(history ? [{ key: "history", label: "History", web: true, run: () => setHistoryOpen(true) }] : [])] }]} webChild={!browseStocks || isHistoryOpen} fallback={content} />;
 }
