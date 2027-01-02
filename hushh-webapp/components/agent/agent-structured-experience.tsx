@@ -30,6 +30,7 @@ import {
   OpenEndedActionA2uiView,
   OpenEndedAskA2uiView,
 } from "@/components/agent/open-ended-fulfillment-card";
+import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import { A2uiSurfaceView, type A2uiSurfaceActionHandler } from "@/components/a2ui/a2ui-surface-view";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
 import { AgentTranscriptRevealContext } from "@/components/agent/agent-transcript-reveal";
@@ -128,13 +129,19 @@ export type InformationRequestSubmissionReceipt = {
 
 export { AgentTranscriptRevealContext };
 
+export function isLiveBrowserTaskSurface(surface: A2uiSurface): boolean {
+  const root = surface.components.get("root");
+  if (root?.component !== "SurfaceCard" || root.children.length !== 1) return false;
+  const frame = surface.components.get(root.children[0]!);
+  return frame?.component === "LivePreviewFrame" && Boolean(frame.taskId);
+}
+
 // The task timeline owns browser controls on both streamed and restored turns.
 // Keep composite cards (downloads, review requests and other actions) intact.
 export function AgentTurnSurface(props: ComponentProps<typeof A2uiSurfaceView>) {
-  const { components } = props.surface;
-  const root = components.get("root");
-  if (root?.component === "SurfaceCard" && root.children.length === 1) {
-    const frame = components.get(root.children[0]!);
+  if (isLiveBrowserTaskSurface(props.surface)) {
+    const root = props.surface.components.get("root");
+    const frame = root?.component === "SurfaceCard" ? props.surface.components.get(root.children[0]!) : undefined;
     if (frame?.component === "LivePreviewFrame" && frame.taskId) {
       return <BrowserTaskReceipt taskId={frame.taskId} phase={frame.phase} />;
     }
