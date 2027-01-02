@@ -1798,8 +1798,15 @@ jobs:
             > /tmp/uat-account-deletion-revisions.json; then
             printf '[]\n' > /tmp/uat-account-deletion-revisions.json
           fi
+          if ! gcloud run services describe "${BACKEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
+            --format=json > /tmp/uat-account-deletion-service.json; then
+            printf '{}\n' > /tmp/uat-account-deletion-service.json
+          fi
           decision="$(python3 scripts/ci/account-deletion-fence-decision.py \
             --revisions-json /tmp/uat-account-deletion-revisions.json \
+            --service-json /tmp/uat-account-deletion-service.json \
+            --project "${GCP_PROJECT_ID}" \
             --backend-base-sha "${{ steps.predeploy-state.outputs.backend_sha }}" \
             --target-sha "${{ steps.resolve-sha.outputs.sha }}" \
             --github-output "$GITHUB_OUTPUT")"

@@ -1912,6 +1912,11 @@ jobs:
             > /tmp/prod-account-deletion-revisions.json; then
             printf '[]\n' > /tmp/prod-account-deletion-revisions.json
           fi
+          if ! gcloud run services describe "${BACKEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
+            --format=json > /tmp/prod-account-deletion-service.json; then
+            printf '{}\n' > /tmp/prod-account-deletion-service.json
+          fi
           # This exception belongs only to the exact reviewed mixed-writer transition.
           # Never fall through to the unrelated held-dark decision on a failed proof.
           classifier_args=()
@@ -1931,6 +1936,8 @@ jobs:
           fi
           decision="$(python3 scripts/ci/account-deletion-fence-decision.py "${classifier_args[@]}" \
             --revisions-json /tmp/prod-account-deletion-revisions.json \
+            --service-json /tmp/prod-account-deletion-service.json \
+            --project "${GCP_PROJECT_ID}" \
             --backend-base-sha "${{ steps.predeploy-state.outputs.backend_sha }}" \
             --target-sha "${{ github.event.inputs.sha }}" \
             --github-output "$GITHUB_OUTPUT")"
@@ -4159,6 +4166,7 @@ jobs:
             /tmp/prod-backend-candidate-health.json
             /tmp/prod-account-deletion-fence-install.log
             /tmp/prod-account-deletion-revisions.json
+            /tmp/prod-account-deletion-service.json
             /tmp/prod-account-deletion-unfenced-preflight.log
             /tmp/prod-account-deletion-fence-premigration.log
             /tmp/prod-account-deletion-boundary.log
@@ -5825,13 +5833,16 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: a654071b0ca0bc48a19446cc2ccde48ae0ddbf52
+          path: pinned-261219
           fetch-depth: 1
           persist-credentials: false
       - name: Reconcile Production Confidential Sandbox cluster and Edge Gateway for 26.12.19
         shell: bash
+        working-directory: pinned-261219
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
+          test -s "$GOOGLE_APPLICATION_CREDENTIALS"
           HUSSH_EXPECTED_POD_TAG="prod-a654071b0ca0bc48a19446cc2ccde48ae0ddbf52-53180473492-1" \
             bash scripts/deploy/reconcile-sandbox-cluster.sh
       - name: Verify post-reconcile Production sandbox state (26.12.19)
