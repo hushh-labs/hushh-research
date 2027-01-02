@@ -4,6 +4,30 @@ import { describe, expect, it, vi } from "vitest";
 import { AgentCalendarProposalCard } from "@/components/agent/agent-calendar-proposal-card";
 
 describe("AgentCalendarProposalCard", () => {
+  it("shows only verified guest labels and keeps every exact recipient available before confirming", () => {
+    const attendees = Array.from({ length: 9 }, (_, n) => `guest${n}@example.invalid`);
+    const onConfirm = vi.fn();
+    const props = {
+      accountId: "default", action: "reschedule" as const, title: "Growth Sync",
+      startAt: "2027-01-01T22:00:00+05:30", endAt: "2027-01-01T22:30:00+05:30",
+      attendees, location: null, sendUpdates: true, conflicts: [],
+      confirmLabel: "Move meeting", onConfirm, onCancel: vi.fn(),
+    };
+    const { rerender } = render(<AgentCalendarProposalCard {...props} attendeeNames={{
+      [attendees[0]!]: "Sharu Khan", [attendees[1]!]: "Girisangar J", "other@example.invalid": "Wrong guest",
+    }} />);
+    const summary = screen.getByText("Sharu Khan, Girisangar J + 7 others");
+    expect(summary.closest("details")?.open).toBe(false);
+    expect(screen.queryByText("Wrong guest")).toBeNull();
+    fireEvent.click(summary);
+    expect(summary.closest("details")?.open).toBe(true);
+    for (const email of attendees) expect(screen.getByText(email)).toBeTruthy();
+    rerender(<AgentCalendarProposalCard {...props} />);
+    expect(screen.getByText("9 guests")).toBeTruthy();
+    expect(screen.queryByText("Sharu Khan")).toBeNull();
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it("keeps an all-day civil date unchanged in a negative UTC offset", () => {
     render(<AgentCalendarProposalCard accountId="default" action="create" title="Day off"
       startAt="2026-11-01" endAt="2026-11-02" timeZone="America/Los_Angeles"
@@ -12,6 +36,22 @@ describe("AgentCalendarProposalCard", () => {
     expect(screen.getByText(/Nov 1, 2026 · All day/)).toBeTruthy();
     expect(screen.queryByText(/Oct 31/)).toBeNull();
     expect(screen.queryByText(/1500 min/)).toBeNull();
+  });
+
+  it("keeps a removed guest separate from their replacement on the review", () => {
+    const confirm = vi.fn();
+    render(<AgentCalendarProposalCard accountId="default" action="reschedule" title="Planning"
+      startAt="2026-03-01T17:00:00Z" endAt="2026-03-01T17:30:00Z"
+      timeZone="America/Los_Angeles" attendees={["new@example.com"]}
+      attendeesRemoved={["old@example.com"]} attendeesAdded={["new@example.com"]}
+      location={null} sendUpdates conflicts={[]} confirmLabel="Update"
+      onConfirm={confirm} onCancel={vi.fn()} />);
+    const removed = screen.getByText("Guests to remove: old@example.com");
+    const added = screen.getByText("Guests to add: new@example.com");
+    expect(removed.tagName).toBe("P");
+    expect(added.tagName).toBe("P");
+    expect(removed.nextElementSibling).toBe(added);
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("shows weekly limits, added guests and effective reminders before confirmation", () => {
@@ -101,6 +141,24 @@ describe("AgentCalendarProposalCard", () => {
     expect(screen.getByText("Schedule meeting")).toBeTruthy();
   });
 
+  it("distinguishes private reminders from email about changes guests can see", () => {
+    const props = {
+      accountId: "default", action: "reschedule" as const, title: "Planning",
+      startAt: "2026-08-11T10:00:00Z", endAt: "2026-08-11T10:30:00Z",
+      attendees: ["guest@example.invalid"], location: null, metadataOnly: true,
+      reminders: { useDefault: false as const, overrides: [{ method: "email" as const, minutes: 10 }] },
+      conflicts: [], confirmLabel: "Update", onConfirm: vi.fn(), onCancel: vi.fn(),
+    };
+    const { rerender } = render(<AgentCalendarProposalCard {...props} sendUpdates />);
+    expect(screen.getByText("Email: 10 minutes before")).toBeTruthy();
+    expect(screen.getByText(/Reminders are private/)).toBeTruthy();
+    expect(screen.queryByText("Guests will be notified by email.")).toBeNull();
+    rerender(<AgentCalendarProposalCard {...props} sendUpdates={false} />);
+    expect(screen.getByText("Guests will not be notified.")).toBeTruthy();
+    expect(screen.queryByText(/Guests get email/)).toBeNull();
+    expect(props.onConfirm).not.toHaveBeenCalled();
+  });
+
   it("shows the no-notify copy when sendUpdates is false", () => {
     render(
       <AgentCalendarProposalCard
@@ -140,7 +198,10 @@ describe("AgentCalendarProposalCard", () => {
       />,
     );
 
-    expect(screen.getByText(/a@x.com, b@x.com, c@x.com, d@x.com/)).toBeTruthy();
+    fireEvent.click(screen.getByText("4 guests"));
+    for (const guest of ["a@x.com", "b@x.com", "c@x.com", "d@x.com"]) {
+      expect(screen.getByText(guest).closest("details")?.open).toBe(true);
+    }
   });
 
   it("renders a conflicts callout when conflicts are present", () => {

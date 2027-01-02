@@ -46,6 +46,7 @@ export type AgentCalendarProposalCardProps = {
   /** Why the meeting is on a later day than asked; a move is never silent. */
   moveNote?: string;
   attendees: string[];
+  attendeeNames?: Readonly<Record<string, string>>;
   location: string | null;
   description?: string | null;
   sendUpdates: boolean;
@@ -107,8 +108,40 @@ function formatRange(startAt: string | null, endAt: string | null, timeZone?: st
   return end ? `${start} – ${end}` : start;
 }
 
-function attendeeSummary(attendees: string[]): string {
-  return attendees.join(", ");
+/** A display label is never a delivery target. Keep exact addresses available
+ * even when two connections have the same name. */
+function GuestList({ addresses, names, change }: {
+  addresses: string[];
+  names?: Readonly<Record<string, string>>;
+  change?: "add" | "remove";
+}) {
+  if (!addresses.length) return null;
+  const label = change ? `Guests to ${change}` : addresses.length === 1 ? "Guest" : "Guests";
+  const guestName = (address: string) => names && Object.hasOwn(names, address) ? names[address] : undefined;
+  const known = addresses.map(guestName).filter((name): name is string => Boolean(name)).slice(0, 2);
+  if (!known.length && addresses.length <= 2) {
+    return <p className="min-w-0 [overflow-wrap:anywhere]">{label}: {addresses.join(", ")}</p>;
+  }
+  const remaining = addresses.length - known.length;
+  const audience = known.length
+    ? known.join(", ") + (remaining ? ` + ${remaining} ${remaining === 1 ? "other" : "others"}` : "")
+    : `${addresses.length} guests`;
+  return (
+    <details className="min-w-0 [overflow-wrap:anywhere]">
+      <summary className="cursor-pointer py-2 font-medium text-foreground focus-visible:outline-2">
+        {change ? label + ": " : null}
+        <span>{audience}</span>
+      </summary>
+      <ul className="space-y-1 pb-2">
+        {addresses.map((address, index) => (
+          <li key={index} className="grid min-w-0">
+            {guestName(address) ? <bdi>{guestName(address)}</bdi> : null}
+            <bdi>{address}</bdi>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function formatCivilDate(value: string): string {
@@ -153,6 +186,7 @@ export function AgentCalendarProposalCard({
   timeWindow,
   moveNote,
   attendees,
+  attendeeNames,
   location,
   description,
   sendUpdates,
@@ -189,7 +223,13 @@ export function AgentCalendarProposalCard({
     : serverRange
       ? [serverRange, duration].filter(Boolean).join(" · ")
       : [formatRange(startAt, endAt, displayZone), offset, duration].filter(Boolean).join(" · ");
-  const attendeeText = attendeeSummary(attendees);
+  const changed = new Set([...attendeesAdded, ...attendeesRemoved]);
+  const unchanged = attendees.filter((address) => !changed.has(address));
+  const delivery = action === "create"
+    ? "The invite will be emailed."
+    : action === "reschedule" && reminders
+      ? "Reminders are private. Guests get email only for changes they can see."
+      : "Guests will be notified by email.";
   const reviewError = validationError || (!title || !startAt || !endAt || !accountId ? "This Calendar review is incomplete. Ask One to show the meeting again." : null);
 
   return (
@@ -240,8 +280,8 @@ export function AgentCalendarProposalCard({
         {accountId ? <p className="text-muted-foreground">Calendar account: {accountId === "default" ? "Primary Google account" : accountId}</p> : null}
         {locationCleared ? <p>Location will be cleared.</p> : null}
         {descriptionCleared ? <p>Description will be removed.</p> : null}
-        {attendeesRemoved.length ? <p>Guests to remove: {attendeesRemoved.join(", ")}</p> : null}
-        {attendeesAdded.length ? <p>Guests to add: {attendeesAdded.join(", ")}</p> : null}
+        <GuestList addresses={attendeesRemoved} change="remove" />
+        <GuestList addresses={attendeesAdded} names={attendeeNames} change="add" />
         {metadataOnly ? <p>Event time stays unchanged.</p> : null}
         {weeklyRecurrence ? <div>
           <p>Weekly · {weeklyRecurrence.count} occurrences · last on {formatCivilDate(weeklyRecurrence.lastDate)}{displayZone ? " (" + displayZone + ")" : ""}</p>
@@ -264,16 +304,13 @@ export function AgentCalendarProposalCard({
             </p>
           </div>
         ) : null}
-        {attendeeText ? (
+        {attendees.length || changed.size ? (
           <div className="flex items-start gap-2.5 text-foreground">
             <UsersThreeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <p className="min-w-0 [overflow-wrap:anywhere] text-muted-foreground">
-              {attendees.length === 1 ? "Guest: " : "Guests: "}
-              {attendeeText}
-              {sendUpdates
-                ? " · invite will be emailed"
-                : " · invite will not be emailed"}
-            </p>
+            <div className="min-w-0 [overflow-wrap:anywhere] text-muted-foreground">
+              <GuestList addresses={unchanged} names={attendeeNames} />
+              <p>{sendUpdates ? delivery : "Guests will not be notified."}</p>
+            </div>
           </div>
         ) : null}
         {location ? (
@@ -292,7 +329,7 @@ export function AgentCalendarProposalCard({
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">{gmailReply.body}</p>
           </div>
         ) : null}
-        {!attendeeText ? (
+        {!attendees.length && !changed.size ? (
           <p className="text-muted-foreground">
             {sendUpdates
               ? "No guests to notify."

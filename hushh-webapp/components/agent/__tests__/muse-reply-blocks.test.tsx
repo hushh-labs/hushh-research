@@ -7,6 +7,8 @@ const { copyTextToClipboardMock } = vi.hoisted(() => ({
   copyTextToClipboardMock: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/one" }));
+
 vi.mock("@/components/agent/chat-markdown-link", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/agent/chat-markdown-link")>();
   return {
@@ -78,6 +80,128 @@ describe("AgentBubble Muse reply interactions", () => {
   afterEach(() => {
     cleanup();
     copyTextToClipboardMock.mockClear();
+  });
+
+  it("restores the comparison whenever its exact review leaves the answer", () => {
+    const message = {
+      id: "move",
+      role: "assistant" as const,
+      text: [
+        "The change is pending.",
+        "| Field | Before | After |\n|---|---|---|\n| Title | Sync | Sync |\n| Start | 5 PM | 6 PM |",
+        "**Confirm reschedule**",
+      ].join("\n\n"),
+      timestamp: "10:15",
+      status: "done" as const,
+    };
+    const review = {
+      moveReviewTitle: "Sync",
+      moveConfirmLabel: "Confirm reschedule",
+      moveLocalStartAt: "2027-01-01T18:00:00+05:30",
+    };
+    const { rerender } = render(
+      <AgentBubble message={message} {...review} />,
+    );
+    expect(screen.getByText("Review details")).toBeInTheDocument();
+    expect(screen.getByText("Confirm reschedule").closest("details")).not.toBeNull();
+    rerender(<AgentBubble message={message} {...review} moveReviewTitle="Sync with Pat" />);
+    expect(screen.queryByText("Review details")).toBeNull();
+    expect(screen.getByText("Before").closest("details")).toBeNull();
+    rerender(<AgentBubble message={{ ...message, text: message.text.split("**")[0] + "There is a conflict." }}
+      {...review} />);
+    expect(screen.getByText("There is a conflict.").closest("details")).toBeNull();
+    rerender(<AgentBubble
+      message={{ ...message, text: message.text.replace("**Confirm reschedule**", "Do not tap Confirm reschedule until Pat agrees.") }}
+      {...review}
+    />);
+    expect(screen.getByText("Do not tap Confirm reschedule until Pat agrees.").closest("details")).toBeNull();
+
+    for (const local of [undefined, "2027-01-01T19:00:00+05:30"]) {
+      rerender(<AgentBubble message={message} {...review} moveLocalStartAt={local} />);
+      expect(screen.getByText("Before").closest("details")).toBeNull();
+    }
+    for (const row of [
+      "| Start | 5 PM | 6 PM |\n| Warning | Access expired | Ask Pat first |",
+      "| [See details](https://example.test) | 5 PM | 6 PM |",
+      "| Start | **5 PM** | 6 PM |",
+      "| Start | 5 PM | 6 PM if Pat agrees |",
+      "| Start | 25:42 | 18:00 |",
+      "| Start | 18:00 | 6 PM |",
+    ]) {
+      const text = message.text.replace("| Start | 5 PM | 6 PM |", row);
+      rerender(<AgentBubble message={{ ...message, text }} {...review} />);
+      expect(screen.getByText("Before").closest("details")).toBeNull();
+    }
+    const clock = message.text.replace("5 PM | 6 PM", "17:00 | 18:00");
+    rerender(<AgentBubble message={{ ...message, text: clock }} {...review} />);
+    expect(screen.getByText("Review details")).toBeInTheDocument();
+  });
+
+  it.each(["## Do not send until legal approves.", "**Do not send until legal approves.**"])(
+    "keeps approval conditions above a matching action (%s)",
+    (condition) => {
+      render(<AgentBubble
+        message={{
+          id: "conditional",
+          role: "assistant",
+          text: condition + "\n\n- [ ] Draft the reply",
+          timestamp: "10:15",
+          status: "done",
+        }}
+        visibleActions={[{ kind: "ask", label: "Draft the reply", prompt: "Prepare a reply" }]}
+      />);
+      expect(screen.getByText("Do not send until legal approves.")).toBeVisible();
+      expect(screen.queryByText("Draft the reply")).toBeNull();
+    },
+  );
+
+  it("deduplicates the displayed action and submits its exact prompt only on tap", () => {
+    const actions = [
+      { kind: "ask" as const, label: "Review options", prompt: "Verify the date" },
+      { kind: "ask" as const, label: "Show guests", prompt: "List the guests" },
+    ];
+    const onSelect = vi.fn();
+    render(<AgentBubble
+      message={{
+        id: "choices",
+        role: "assistant",
+        text: "- [ ] Review options\n- [ ] Verify the date",
+        timestamp: "10:15",
+        status: "done",
+      }}
+      visibleActions={actions}
+      followUpsSection={<AgentFollowUpSuggestions suggestions={actions} onSelect={onSelect} />}
+    />);
+    expect(screen.getByText("Verify the date")).toBeVisible();
+    const button = screen.getByRole("button", { name: "Review options" });
+    expect(screen.getByText("Review options").closest("button")).toBe(button);
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith("Verify the date");
+  });
+
+  it("keeps independent requests, checked tasks and links when a choice is offered", () => {
+    const message = {
+      id: "choice",
+      role: "assistant" as const,
+      text: "Review these.\n\n- [ ] Draft the reply\n- [x] Verify the date\n- [ ] [Read details](https://example.test)\n- [ ] Check the guest list",
+      timestamp: "10:15",
+      status: "done" as const,
+    };
+    const { rerender } = render(<AgentBubble
+      message={message}
+      visibleActions={[
+        { kind: "ask", label: "Draft the reply", prompt: "Prepare a reply" },
+        { kind: "ask", label: "Read details", prompt: "Verify the date" },
+      ]}
+    />);
+    expect(screen.queryByText("Draft the reply")).toBeNull();
+    expect(screen.getByText("Verify the date")).toBeInTheDocument();
+    expect(screen.getByText("Read details")).toBeInTheDocument();
+    expect(screen.getByText("Check the guest list")).toBeInTheDocument();
+    rerender(<AgentBubble message={message} />);
+    expect(screen.getByText("Draft the reply")).toBeInTheDocument();
   });
 
   it("renders a single unified Muse bubble by default with a center-aligned action menu containing Copy, Reply, Like, Dislike, Regenerate, and Delete", async () => {

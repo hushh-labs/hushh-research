@@ -29,11 +29,18 @@ it("restores one verified guest review without admitting automatic or linked eff
     expect(activeChatReviews({ ...wire, activeReviews }, "chat").calendar).toBeUndefined();
   }
   const clientAhead = { ...address.slots, expires: Math.floor(Date.now() / 1000) - 10 };
-  const stale = { ...wire, activeReviews: { address: { ...address, slots: clientAhead } } };
-  expect(activeChatReviews(stale, "chat").address).toBeUndefined();
+  const live = { ...calendar, expiresAt: new Date(Date.now() - 10_000).toISOString() };
+  const stale = {
+    ...wire,
+    activeReviews: { ...wire.activeReviews, calendar: live, address: { ...address, slots: clientAhead } },
+  };
+  expect(activeChatReviews(stale, "chat")).toEqual({});
   try {
     observeServerDate(new Date(Date.now() - 60_000).toUTCString());
     expect(activeChatReviews(stale, "chat").address).toEqual(clientAhead);
+    expect(activeChatReviews(stale, "chat").calendar?.directive.payload).toEqual(live);
+    observeServerDate(new Date(Date.now() + 120_000).toUTCString());
+    expect(activeChatReviews(wire, "chat")).toEqual({});
   } finally {
     resetServerClock();
   }
