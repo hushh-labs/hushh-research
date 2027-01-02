@@ -6,8 +6,10 @@ const nativeStaticExportToken =
   process.env.ONE_LOCATION_NATIVE_TEST_PUBLIC_TOKEN || "native-test-token";
 
 export async function generateStaticParams(): Promise<Array<{ token: string }>> {
+  // The root layout reads the request nonce. An empty list makes the web build
+  // treat this route as static, so every real link would fail with a 500.
   if (process.env.CAPACITOR_BUILD !== "true") {
-    return [];
+    return [{ token: "location-request-render-probe" }];
   }
   return [{ token: nativeStaticExportToken }];
 }

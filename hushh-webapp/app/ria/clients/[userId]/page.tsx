@@ -9,8 +9,10 @@ const nativeStaticExportUserId =
   "UWHGeUyfUAbmEl5xwIPoWJ7Cyft2";
 
 export async function generateStaticParams(): Promise<Array<{ userId: string }>> {
+  // The root layout reads the request nonce. An empty list makes the web build
+  // treat this route as static, so every real link would fail with a 500.
   if (process.env.CAPACITOR_BUILD !== "true") {
-    return [];
+    return [{ userId: "client-render-probe" }];
   }
   // The native audit uses a public fixture, never the reviewer's identifier in
   // route reports. This does not make arbitrary dynamic paths available in a

@@ -5,9 +5,14 @@ const nativeStaticPersonRef =
   "00000000-0000-4000-8000-000000000001";
 
 export function generateStaticParams(): Array<{ personRef: string }> {
-  return process.env.CAPACITOR_BUILD === "true"
-    ? [{ personRef: nativeStaticPersonRef }]
-    : [];
+  // The root layout reads the request nonce. An empty list makes the web build
+  // treat this route as static, so every real link would fail with a 500.
+  return [
+    {
+      personRef:
+        process.env.CAPACITOR_BUILD === "true" ? nativeStaticPersonRef : "person-render-probe",
+    },
+  ];
 }
 
 export default async function PublicPersonProfileRoute({

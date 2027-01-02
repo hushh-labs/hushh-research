@@ -11,8 +11,10 @@ const nativeStaticExportSlug =
   process.env.ONE_REFERRAL_NATIVE_TEST_SLUG || "native-test-referral";
 
 export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
+  // The root layout reads the request nonce. An empty list makes the web build
+  // treat this route as static, so every real link would fail with a 500.
   if (process.env.CAPACITOR_BUILD !== "true") {
-    return [];
+    return [{ slug: "referral-render-probe" }];
   }
   return [{ slug: nativeStaticExportSlug }];
 }
