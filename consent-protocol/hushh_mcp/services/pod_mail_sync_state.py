@@ -27,12 +27,12 @@ import logging
 import os
 import time
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
-from hushh_mcp.services.mail_priority import attention_key, update_key
+from hushh_mcp.services.mail_priority import attention_key, card_is_open, update_key
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
 from hushh_mcp.services.pod_mail_accounts import MAX_ACCOUNTS
 
@@ -448,10 +448,21 @@ class MailboxLedger:
         today = datetime.fromtimestamp(now, timezone.utc).date()
         return mail_related.apply_links(self._parts(), today)
 
-    def view(self, now: float, *, named: bool = False) -> tuple[list[dict], list[dict], set[str]]:
-        """Every open action, then the updates still current, and what could not be verified.
+    def open_threads(self, now: float) -> set[str]:
+        """The conversations that still have something open, after the links that still stand."""
+        effective, _ = self._effective(now)
+        return {
+            thread
+            for thread, part in effective.items()
+            if any(card_is_open(card) for card in part.cards)
+        }
 
-        ``named`` adds which conversation each action is in, for this agent's own use.
+    def unmerged(self, now: float) -> tuple[list[dict], list[dict], set[str]]:
+        """Every open action, the updates still current, and what could not be verified, as saved.
+
+        For this agent's own use: each action says which conversation it is in, and whether that
+        conversation's last read is only provisional. The marks that tell repeats apart are still
+        on, so nothing here is sent out before ``present`` takes them off.
         """
         attention: list[dict] = []
         updates: list[dict] = []
@@ -468,17 +479,21 @@ class MailboxLedger:
                 and not (retry.get("why") and set(retry["why"]) <= _PATIENT_REASONS)
             )
             if not recovering:
-                cards = effective[thread].cards
-                if named:
-                    talk = conversation_ref(thread)
-                    cards = [{**card, "conversation": talk} for card in cards]
-                if (retry and "attention" in retry["sections"]) or entry[1] < self.invalidated_at:
-                    attention.extend(_review_only(card) for card in cards)
-                else:
-                    attention.extend(cards)
+                talk = conversation_ref(thread)
+                provisional = bool(
+                    (retry and "attention" in retry["sections"]) or entry[1] < self.invalidated_at
+                )
+                for card in effective[thread].cards:
+                    card = _review_only(card) if provisional else card
+                    attention.append({**card, "conversation": talk, "provisional": provisional})
             updates.extend(item for item in entry[3] if _is_recent(item, entry[1], now))
             if entry[4]:
                 unverified.update(entry[4]["sections"])
+        return attention, updates, unverified
+
+    def view(self, now: float) -> tuple[list[dict], list[dict], set[str]]:
+        """Every open action, then the updates still current, and what could not be verified."""
+        attention, updates, unverified = self.unmerged(now)
         today = datetime.fromtimestamp(now, timezone.utc).date()
         # What matters most leads (the level the model gave it), then what is due soon, then what is
         # not dated, and a request overdue by weeks no longer leads its level. Updates read by level,
@@ -488,7 +503,7 @@ class MailboxLedger:
         # never rewritten, so a conversation that changes later is still read on its own.
         return (
             [
-                _shown(mail_card_copy.finish_card(item, today=today))
+                _unnamed(present(item, today))
                 for item in sorted(
                     mail_repeats.merge_repeats(attention),
                     key=lambda item: attention_key(item, today),
@@ -502,8 +517,10 @@ class MailboxLedger:
         )
 
     def picture(self, now: float) -> dict[str, Any]:
-        """What is saved, shaped like an Overview frame, without asking Gmail anything."""
-        attention, updates, unverified = self.view(now, named=True)
+        """What is saved, shaped like an Overview frame, without asking Gmail anything.
+
+        For this agent's own use, as ``unmerged`` says."""
+        attention, updates, unverified = self.unmerged(now)
         return {
             "attention": attention,
             "updates": updates,
@@ -1091,6 +1108,16 @@ def _shown(item: dict) -> dict:
             *mail_repeats.PRIVATE_KEYS,
         )
     }
+
+
+def present(card: dict, today: date) -> dict:
+    """A card after its repeats are folded, with its words finished and its private marks off."""
+    return _shown(mail_card_copy.finish_card(card, today=today))
+
+
+def _unnamed(card: dict) -> dict:
+    """The app is not told which conversation a card is in, or how this agent holds it."""
+    return {k: v for k, v in card.items() if k not in ("conversation", "provisional")}
 
 
 def _stored(item: dict) -> dict:

@@ -439,17 +439,30 @@ def test_the_day_counts_what_it_lists():
     assert len(items) == 9 and needing == 12
 
 
-async def test_a_checked_mailbox_still_knows_which_conversation_each_item_is_in(monkeypatch):
-    """The live check's picture goes to the app too, so the names are added for chat only."""
-    saved = {"attention": [{**card("m2", "Check v2"), "conversation": conversation_ref("t1")}]}
-    ledger = SimpleNamespace(picture=lambda _now: saved)
-    monkeypatch.setattr(findings, "_ledger", AsyncMock(return_value=ledger))
-    checked = box([card("m2", "Check v2"), card("m3", "Brand new")])
-    await findings._name_conversations(checked, OWNER, object())
-    assert [item.get("conversation") for item in checked.picture["attention"]] == [
-        conversation_ref("t1"),
-        None,
-    ]
+async def test_a_checked_mailbox_gives_chat_its_findings_before_they_are_merged(monkeypatch):
+    """The marks that tell two requests apart are gone from what the app gets, so chat asks for its own."""
+    from hushh_mcp.services import pod_mail_followups
+
+    found = box([card("m2", "Check v2")]).picture
+    asked = {}
+
+    async def run_mail(_operation, _selection, **given):
+        asked.update(given)
+
+        async def frames():
+            yield {**found, "scan": {"complete": True}}
+
+        return frames()
+
+    monkeypatch.setattr(pod_mail_followups, "run_mail", run_mail)
+    monkeypatch.setattr(findings, "public_account_id", lambda _held: "default")
+    monkeypatch.setattr(findings, "_same_binding", lambda *_: True)
+    monkeypatch.setattr(findings.store, "read_login", AsyncMock())
+    checked = box([card("m1", "Old")], current=False)
+    held = SimpleNamespace(credential_id="login-1")
+    await findings._refresh(checked, OWNER, held, AsyncMock(), "", object, 5)
+    assert asked["unmerged"] is True and checked.current
+    assert [item["title"] for item in checked.picture["attention"]] == ["Check v2"]
 
 
 @pytest.mark.parametrize("bad", ["box-2", "shared"])
@@ -534,3 +547,139 @@ def test_a_request_to_many_people_says_so():
     text = brief([box([team, card("m2", "Sign the form")])]).text
     assert "Asked for a date. Sent to 14 people." in text
     assert text.index("Sign the form") < text.index("Test the build")
+
+
+WIRE = "Please confirm the purpose of the 500 wire with the bank"
+
+
+def request(
+    message, title="Confirm wire purpose", *, said=WIRE, body="", on="2026-12-23", **changes
+):
+    """One saved request as the agent holds it, with the marks that tell two requests apart."""
+    found = card(message, title, quote=said, **changes)
+    found["evidence"] = [{**found["evidence"][0], "quote": said, "on": on}]
+    marks = {"_body": body, "_sender_key": "sam", "_proofs": [message], "_requester": "Sam Lee"}
+    return {**found, **(marks if body else {})}
+
+
+def two_homes(*cards):
+    """Two mailboxes that both hold an email with the id "m2"."""
+    twin = card("m2", "Somebody else", account="box-2")
+    return [box(cards), box([twin], connection="login-2", mailbox="box-2")]
+
+
+def test_an_older_copy_stays_when_the_newest_one_cannot_be_numbered():
+    """Review of PR 12587: repeats were folded onto the newest email before it was known to open."""
+    boxes = two_homes(
+        request("m1", body="same", on="2026-12-22"), request("m2", body="same", on="2026-12-23")
+    )
+    answer = brief(boxes)
+    assert answer.message_ids == ["m1"] and "Confirm wire purpose" in answer.text
+    assert "Asked in" not in answer.text and not answer.complete
+    # What the owner put away on the Mail page is the whole request, newest email and all.
+    away = {"connection": "login-1", "item": "card-m1", "stamp": sid("m2")}
+    assert brief(boxes, {**NONE, "hidden": [away]}).message_ids == []
+
+
+def test_two_requests_with_the_same_quote_stay_two():
+    """Review of PR 12587: a second merge without the message bodies joined them."""
+    two = [request("m1", body="first"), request("m2", body="second")]
+    answer = brief([box(two)])
+    assert answer.text.startswith("2 things need you.") and len(answer.message_ids) == 2
+    items, needing = day_mail([box(two)], None, NOW, 9, key=KEY, owner_user_id=OWNER)
+    assert len(items) == needing == 2
+    same = [request("m1", body="one"), request("m2", body="one")]
+    assert "Asked in 2 emails." in brief([box(same)]).text
+    # The marks stay in the agent.
+    shown = json.dumps(items) + answer.text
+    assert not any(mark in shown for mark in ("_body", "_proofs", "_sender_key", "first", "second"))
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_follow_up_that_moved_to_an_unusable_email_gives_its_request_back(by_hand):
+    """Review of PR 12587: the follow-up was dropped, and its tracking still hid the first email."""
+    moved = {**followup("m2", "Sign it", quote="sign it"), "quotes": [[sid("m1"), "sign it"]]}
+    choices = {**NONE, "tracked": [tracked("m1", "sign it")], "followups": [moved]}
+    if by_hand:
+        choices["followed"] = [{"connection": "login-1", "source": sid("m1")}]
+    boxes = two_homes(card("m1", "Sign it", quote="sign it"))
+    answer = brief(boxes, choices)
+    assert answer.message_ids == ["m1"] and "Sign it" in answer.text
+    # Once it is done, its request stays away.
+    done = {**NONE, "tracked": [tracked("m1", "sign it", settled=True)]}
+    assert "m1" not in brief(boxes, done).message_ids
+    # Another follow-up that does open still stands for the request.
+    other = followup("m1", "Sign it", quote="sign it", owed=False)
+    answer = brief(boxes, {**choices, "followups": [moved, other]})
+    assert "**Needs your attention**" not in answer.text
+    assert answer.text.count("Sign it") == 1
+
+
+@pytest.mark.parametrize(
+    "unsure", ["not reconciled", "newer mail unlisted", "more new mail", "not read yet", "retried"]
+)
+def test_an_older_card_never_replaces_a_follow_up_it_may_not_know_about(unsure):
+    """Review of PR 12587: being in one conversation was taken as proof that the card is newer."""
+    late = {**followup("m9", "Send the signed copy"), "thread": sid("t1")}
+    held = {
+        **card("m2", "Check contract v1", quote="check v1"),
+        "conversation": conversation_ref("t1"),
+        "provisional": unsure == "retried",
+    }
+    came = [{**new("m9", "Signed copy", "14:40:00"), "conversation": conversation_ref("t1")}]
+    state = {
+        "not reconciled": {"reconciled": False},
+        "newer mail unlisted": {"current": False, "new": None},
+        "more new mail": {"current": False, "new": [], "more_new": True},
+        "not read yet": {"current": False, "new": came},
+        "retried": {},
+    }[unsure]
+    text = brief([box([held], **state)], {**NONE, "followups": [late]}).text
+    assert "Send the signed copy" in text and "Check contract v1" in text
+    settled = {**held, "provisional": False}
+    text = brief([box([settled])], {**NONE, "followups": [late]}).text
+    assert "Send the signed copy" not in text
+
+
+def test_an_email_known_to_be_newer_than_the_card_keeps_its_follow_up():
+    late = {**followup("m9", "Send the signed copy"), "thread": sid("t1")}
+    held = {
+        **card("m2", "Check contract v1", quote="check v1"),
+        "conversation": conversation_ref("t1"),
+    }
+    told = {"id": "u9", "title": "Signed", "line": "Signed.", "on": "2026-12-24"}
+    told["evidence"] = [{"source_id": sid("m9"), "on": "2026-12-24"}]
+    text = brief([box([held], [told])], {**NONE, "followups": [late]}).text
+    assert "Send the signed copy" in text
+
+
+@pytest.mark.parametrize(
+    "mark", [{"priority": {"level": "urgent"}}, {"signals": {"starred": True}}]
+)
+def test_an_urgent_request_in_progress_cannot_wait(mark):
+    """Review of PR 12587: with no date, a request moved to In Progress was listed as one that can."""
+    level = {"priority": {"level": "low"}}
+    held = {**card("m1", "Unblock the launch", quote="unblock it"), **level, **mark}
+    choices = {
+        **NONE,
+        "tracked": [tracked("m1", "unblock it")],
+        "followups": [followup("m1", "Unblock the launch", owed=False, quote="unblock it")],
+    }
+    assert "Unblock the launch" not in brief([box([held])], choices, scope="can_wait").text
+    calm = {**card("m1", "Unblock the launch", quote="unblock it"), **level}
+    assert "Unblock the launch" in brief([box([calm])], choices, scope="can_wait").text
+
+
+def test_one_email_is_one_thing_that_can_wait():
+    """Review of PR 12587: a follow-up and an update of one email counted as two."""
+    told = {"id": "u1", "title": "Order shipped", "line": "It is on its way.", "on": "2026-12-23"}
+    told["evidence"] = [{"source_id": sid("m1"), "on": "2026-12-23"}]
+    choices = {**NONE, "followups": [followup("m1", "Ask about the order", owed=False)]}
+    text = brief([box([], [told])], choices, scope="can_wait").text
+    assert text.startswith("1 thing can wait.")
+    assert "Ask about the order" in text and "Order shipped" in text
+    assert "**Only updates**" not in text
+    # With the owner's own request first, the line still says who acts.
+    low = {**card("m1", "Pick a logo"), "priority": {"level": "low"}}
+    text = brief([box([low], [told])], choices, scope="can_wait").text
+    assert text.startswith("1 thing can wait.") and text.count("Waiting on them.") == 1

@@ -22,12 +22,18 @@ from hushh_mcp.services.mail_priority import (
     card_is_open,
     level_of,
     owner_acts,
+    update_key,
 )
-from hushh_mcp.services.mail_repeats import merge_repeats, merge_update_repeats
+from hushh_mcp.services.mail_repeats import (
+    fold_repeats,
+    fold_updates,
+    repeat_groups,
+    update_groups,
+)
 from hushh_mcp.services.mail_search_answer import email_line
 from hushh_mcp.services.mail_source_identity import open_source_id
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
-from hushh_mcp.services.pod_mail_sync_state import conversation_ref
+from hushh_mcp.services.pod_mail_sync_state import conversation_ref, present
 
 # How much of a quote names a request. The device sends the same length.
 QUOTE_KEY = 80
@@ -123,6 +129,8 @@ class _Row:
     sent_to: str = ""
     # How many emails ask for this.
     emails: int = 1
+    # Listed with the owner's own requests of the same email, so the line says who acts.
+    theirs: bool = False
 
 
 def _source(card: dict[str, Any]) -> str:
@@ -171,6 +179,19 @@ def _followup_asks(item: OpenFollowup) -> set[tuple[str, str, str]]:
     return {(item.connection, source, quote) for source, quote in item.quotes}
 
 
+def _followup_mail(item: OpenFollowup) -> set[tuple[str, str]]:
+    return {(item.connection, source) for source in (item.source, *(s for s, _ in item.quotes))}
+
+
+def _proof_sources(card: dict[str, Any]) -> list[str]:
+    return [str(proof.get("source_id")) for proof in card.get("evidence") or ()]
+
+
+def _all_read(box: SavedMailbox) -> bool:
+    """Whether this check knows every conversation of this mailbox that it has not read yet."""
+    return box.reconciled and (box.current or (box.new is not None and not box.more_new))
+
+
 def _soon(due: date | None, today: date) -> bool:
     return due is not None and -STALE_OVERDUE_DAYS <= (due - today).days <= SOON_DAYS
 
@@ -197,6 +218,9 @@ def _rows(
     """What needs the owner, what waits on somebody else, what is only news, and the ids that
     name an email in more than one mailbox.
 
+    The findings come as they were saved. Repeats are grouped here once, by the Mail page's own
+    rule, while the marks that tell two requests apart are still on them.
+
     `conversations` names the conversation of each follow-up, by its sealed id. An item whose
     email cannot be opened is dropped before anything else, so it never hides one that can, and
     an answer never counts what it cannot show.
@@ -210,16 +234,27 @@ def _rows(
         if row.get("conversation")
     }
     came: dict[tuple[str, str], date] = {}
+    # What One judged of each email, by the request in it that matters most.
     graded: dict[tuple[str, str], dict[str, Any]] = {}
+    asked: list[tuple[SavedMailbox, list[dict[str, Any]], dict[str, Any]]] = []
+    told: list[tuple[SavedMailbox, list[dict[str, Any]], dict[str, Any]]] = []
     for box in boxes.values():
-        for card in box.picture["attention"]:
-            for proof in card.get("evidence") or ():
-                graded.setdefault((box.connection, str(proof.get("source_id"))), card)
+        asked += [
+            (box, group, fold_repeats(group)) for group in repeat_groups(box.picture["attention"])
+        ]
+        updates = sorted(box.picture["updates"], key=update_key)
+        told += [(box, group, fold_updates(group)) for group in update_groups(updates)]
         for card in (*box.picture["attention"], *box.picture["updates"]):
             if day := _came(card, now):
                 for proof in ({"source_id": _source(card)}, *(card.get("evidence") or ())):
                     mail = (box.connection, str(proof.get("source_id")))
                     came[mail] = max(day, came.get(mail, day))
+
+    asked.sort(key=lambda found: attention_key(found[2], today))
+    for box, group, whole in asked:
+        for member in group:
+            for source in {_source(member), *(_proof_sources(member))}:
+                graded.setdefault((box.connection, source), whole)
 
     def rank(item: dict[str, Any], on: date) -> tuple[Any, ...]:
         # What was asked of the owner alone comes before what was asked of several people. The last
@@ -253,6 +288,15 @@ def _rows(
     def followup(item: OpenFollowup) -> _Row:
         box = boxes[item.connection]
         on = came.get((item.connection, item.source), date.min)
+        # A follow-up that moved to a newer email is still about the request One judged.
+        judged = next(
+            (
+                graded[item.connection, source]
+                for source in (item.source, *(source for source, _ in item.quotes))
+                if (item.connection, source) in graded
+            ),
+            {},
+        )
         return _Row(
             box,
             item.source,
@@ -262,12 +306,12 @@ def _rows(
             _day(item.due),
             on,
             item.owed and box.reconciled,
-            pressing=_soon(_day(item.due), today),
+            pressing=_soon(_day(item.due), today) or bool(judged and _pressing(judged, today)),
             behind=(item.connection, talks.get(item.thread, "")) in unread,
             # It matters as much as One judged its email to, and no more for being a follow-up.
             rank=rank(
                 {
-                    **graded.get((item.connection, item.source), {}),
+                    **judged,
                     "due": {"date": item.due},
                     "kind": "reply" if item.owed else "follow_up",
                 },
@@ -300,32 +344,43 @@ def _rows(
     hidden = {(item.connection, item.item, item.stamp) for item in choices.hidden}
     followed = {(item.connection, item.source) for item in choices.followed}
     tracked = {(item.connection, item.source, item.quote) for item in choices.tracked}
+    here = [item for item in choices.followups if item.connection in boxes]
+    board: list[OpenFollowup] = []
+    # A follow-up that cannot be shown stands for nothing, so the card it came from still does.
+    lost: list[OpenFollowup] = []
+    for item in here:
+        (board if opens(boxes[item.connection], item.source) else lost).append(item)
+    tracked -= {ask for item in lost for ask in _followup_asks(item)} - {
+        ask for item in board for ask in _followup_asks(item)
+    }
+    followed -= {mail for item in lost for mail in _followup_mail(item)} - {
+        mail for item in board for mail in _followup_mail(item)
+    }
     settled = {
         (item.connection, item.source, item.quote) for item in choices.tracked if item.settled
     }
 
-    def shown(kind: str) -> list[tuple[SavedMailbox, dict[str, Any]]]:
-        merge = merge_repeats if kind == "attention" else merge_update_repeats
+    def shown(
+        groups: list[tuple[SavedMailbox, list[dict[str, Any]], dict[str, Any]]], fold: Any
+    ) -> list[tuple[SavedMailbox, dict[str, Any], dict[str, Any]]]:
+        """Each request or notice as it can be shown, and as the Mail page holds it.
+
+        The owner decided about the whole of it, so that is what a decision is matched to. What is
+        shown rests only on the emails that open."""
         return [
-            (box, card)
-            for box in boxes.values()
-            for card in merge([card for card in box.picture[kind] if opens(box, _source(card))])
-            if (box.connection, str(card.get("id")), _source(card)) not in hidden
+            (box, present(fold(usable), today), whole)
+            for box, group, whole in groups
+            if (box.connection, str(whole.get("id")), _source(whole)) not in hidden
+            and (usable := [member for member in group if opens(box, _source(member))])
         ]
 
     cards = [
         (box, card, asks)
-        for box, card in shown("attention")
+        for box, card, whole in shown(asked, fold_repeats)
         if card_is_open(card)
-        and (box.connection, _source(card)) not in followed
+        and not {(box.connection, _source(card)), (box.connection, _source(whole))} & followed
         and not ((asks := _open_asks(box, card)) and asks <= settled)
-    ]
-    if len(boxes) > 1:
-        cards.sort(key=lambda found: attention_key(found[1], today))
-    board = [
-        item
-        for item in choices.followups
-        if item.connection in boxes and opens(boxes[item.connection], item.source)
+        and not ((every := _open_asks(box, whole)) and every <= settled)
     ]
     owed = [item for item in board if item.owed]
     held = {ask for item in owed if item.holds for ask in _followup_asks(item)}
@@ -339,16 +394,24 @@ def _rows(
     ]
     listed = {ask for _, _, asks in mine for ask in asks}
     # A card is its whole conversation read again, so it replaces an older request One found in it.
-    # What the owner tracked by hand, or keeps a file or a draft in, always stays.
-    reread = {
-        (box.connection, str(card["conversation"]))
-        for box, card, _ in mine
-        if card.get("conversation")
-    }
+    # That is only known once this check has read the conversation to its newest email. Before that
+    # the card may be the older of the two. What the owner tracked by hand, or keeps a file or a
+    # draft in, always stays.
+    reread: dict[tuple[str, str], date] = {}
+    for box, card, _ in mine:
+        talk = (box.connection, str(card.get("conversation") or ""))
+        if talk[1] and talk not in unread and not card.get("provisional") and _all_read(box):
+            on = _came(card, now) or date.min
+            reread[talk] = max(on, reread.get(talk, on))
 
     def replaced(item: OpenFollowup) -> bool:
         by_hand = (item.connection, item.quotes[0][0]) in followed
-        return not by_hand and (item.connection, talks.get(item.thread, "")) in reread
+        read_to = reread.get((item.connection, talks.get(item.thread, "")))
+        return (
+            not by_hand
+            and read_to is not None
+            and came.get((item.connection, item.source), read_to) <= read_to
+        )
 
     needs = [
         followup(i) for i in owed if i.holds or not (_followup_asks(i) & listed or replaced(i))
@@ -361,7 +424,7 @@ def _rows(
         for box, card, asks in cards
         if not owner_acts(card) and not (asks and asks <= tracked)
     ]
-    news = [row(box, card, "line") for box, card in shown("updates")]
+    news = [row(box, card, "line") for box, card, _ in shown(told, fold_updates)]
     needs, waiting, news = (
         [replace(row, message_id=emails[row.box.connection, row.source]) for row in rows]
         for rows in (needs, waiting, news)
@@ -380,6 +443,13 @@ def _emails(rows: list[_Row]) -> dict[tuple[str, str], list[_Row]]:
     for row in rows:
         found.setdefault((row.box.connection, row.message_id), []).append(row)
     return found
+
+
+def _joined(first: list[_Row], rest: list[_Row]) -> tuple[list[_Row], list[_Row]]:
+    """`first` with the rows of `rest` that are in its emails, and what is left of `rest`."""
+    held = _emails(first)
+    mine = [row for row in rest if (row.box.connection, row.message_id) in held]
+    return [*first, *mine], [row for row in rest if row not in mine]
 
 
 def reads_back_to(boxes: list[SavedMailbox], now: datetime) -> date | None:
@@ -480,7 +550,7 @@ def saved_brief(
     )
     if scope == "can_wait":
         calm = [row for row in needs if row.calm]
-        sooner, needs = len(_emails(needs)) - len(_emails(calm)), calm
+        sooner, needs = len(_emails([row for row in needs if not row.calm])), calm
         waiting, news = ([row for row in rows if not row.pressing] for rows in (waiting, news))
     owed = len(_emails(needs))
     if since:
@@ -521,6 +591,14 @@ def saved_brief(
         lead = "Nothing in the mail I've read needs you."
     else:
         lead = "Nothing needs you in the mail checked so far."
+    quiet = 0
+    if scope == "can_wait":
+        # One email is one thing that can wait, so all it holds is listed in one place.
+        needs, waiting = _joined(needs, [replace(row, theirs=True) for row in waiting])
+        waiting = [replace(row, theirs=False) for row in waiting]
+        needs, news = _joined(needs, news)
+        waiting, news = _joined(waiting, news)
+        quiet = len(_emails([*needs, *waiting, *news]))
     sections = {
         "brief": [
             ("Needs your attention", needs, min(limit or 10, 10)),
@@ -536,7 +614,6 @@ def saved_brief(
         ],
     }[scope]
     if scope == "can_wait":
-        quiet = sum(len(_emails(rows)) for rows in (needs, waiting, news))
         if quiet:
             lead = f"{_count(quiet, 'thing', 'things')} can wait."
         elif sooner:
@@ -669,6 +746,8 @@ def _line(row: _Row, number: int, today: date, named: bool = True) -> str:
         text += f" Sent to {_mail_text(row.sent_to, 80)}."
     if row.emails > 1:
         text += f" Asked in {row.emails} emails."
+    if row.theirs:
+        text += " Waiting on them."
     if row.behind:
         text += " They sent something newer that I haven't read, so this may have changed."
     return f"{text} [Draft reply](#one-mail-reply-{number})" if row.reply else text

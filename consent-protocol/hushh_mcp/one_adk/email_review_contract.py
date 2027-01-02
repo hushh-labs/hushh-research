@@ -4,6 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+# The longest line a review card shows above its emails.
+SUMMARY_MAX = 512
+
 
 class _Closed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -35,7 +38,7 @@ class _MailboxReview(_Closed):
     proposalId: str = Field(pattern=r"^gmod_[A-Za-z0-9_-]{8,128}$")
     action: Literal["archive", "add_label", "remove_label", "mark_read", "mark_unread", "trash"]
     label: str | None = Field(max_length=256)
-    summary: str = Field(min_length=1, max_length=512)
+    summary: str = Field(min_length=1, max_length=SUMMARY_MAX)
     confirmLabel: str = Field(min_length=1, max_length=80)
     expiresAt: str = Field(min_length=1, max_length=80)
     truncated: bool

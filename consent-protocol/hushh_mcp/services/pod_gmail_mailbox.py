@@ -247,16 +247,20 @@ class PodGmailMailboxActions(GmailMailboxActions):
         message_ids: Sequence[str] | None = None,
         expect_account: str | None = None,
         spare: bool = False,
+        followups: Sequence[Any] | None = None,
     ) -> dict[str, Any]:
-        """``spare`` leaves out emails in conversations that Mail says still need something."""
+        """``spare`` leaves out emails in conversations that still need something: what Mail lists
+        as open, and the owner's own ``followups``, which only their device can name."""
         if user_id != self._owner:
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
         if action not in MAILBOX_ACTIONS or (action in LABEL_ACTIONS) != bool(label.strip()):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
         # Sparing reads more than was asked for, so the reader never sees the number asked for.
-        if spare and not 1 <= limit <= 25:
+        if spare and (type(limit) is not int or not 1 <= limit <= 25):
             raise GmailMetadataError("invalid_argument")
-        bound = (await credentials.read_login(self._credential)).credential_id
+        held = await credentials.read_login(self._credential)
+        bound = held.credential_id
+        unchecked = False
         await self.assert_modify_ready(user_id=user_id)
         target_mailbox = "inbox" if action == "archive" else mailbox
         label_name = label.strip() if action in LABEL_ACTIONS else None
@@ -288,9 +292,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
             targets = await reader.resolve_targets(arguments, label_name=label_name)
             if spare:
-                from hushh_mcp.services.pod_mail_saved_findings import open_conversations
+                from hushh_mcp.services.pod_mail_saved_findings import open_mail
 
-                targets = targets.without(await open_conversations(user_id), limit)
+                still = await open_mail(user_id, held, followups)
+                targets = targets.without(still.threads, limit, still.messages)
+                unchecked = not still.followups_known
         if not targets.message_ids:
             return {"status": "no_match", "preview": targets.preview}
         await credentials.read_login(self._credential, bound)
@@ -313,6 +319,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "action": action,
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
             "preview": targets.preview,
+            **({"followups_unchecked": True} if unchecked else {}),
         }
 
     async def propose_email(

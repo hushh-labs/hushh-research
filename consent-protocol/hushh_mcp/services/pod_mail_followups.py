@@ -746,7 +746,9 @@ async def run_mail(
     progressive=False,
     free_time=None,
     cached_only=False,
+    unmerged=False,
 ):
+    """`unmerged` is for this agent's own use. Its findings never go to the app as they are."""
     await check()
     if cached_only and operation not in {"account", "inbox"}:
         raise _refuse(403, "MAIL_READ_UNAVAILABLE")
@@ -936,6 +938,7 @@ async def run_mail(
             notification_slot=(held.account_id, held.credential_id),
             read_now=selection.read_now,
             background=selection.background,
+            unmerged=unmerged,
         )
         # A meeting already on the calendar is not asked for again.
         return mail_meeting_settlement.settle_frames(

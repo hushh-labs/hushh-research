@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.email_review_contract import SUMMARY_MAX
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW
 from hushh_mcp.services.email_delegated_read import current_mail_read_offer
 from hushh_mcp.services.gmail_mailbox_actions import (
@@ -35,6 +36,9 @@ _STATE_MAIL_READ_OFFER = "hussh:mail_read_offer"
 # model: untrusted mail text must not steer One's next tool call.
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive:gmail_mailbox"
 _SPARED = "-is:starred -is:important"
+# The most emails one change may touch, and the longest list a chat shows them in.
+_MAX_CHANGED = 25
+_MAX_POSITION = 50
 _UNAVAILABLE = "I couldn't reach Gmail just now. Try again in a moment."
 # Card and voice copy per action: (verb for the confirm control, summary phrase).
 _ACTION_COPY: dict[str, tuple[str, str]] = {
@@ -93,7 +97,7 @@ def _connection_directive(tool_context: ToolContext) -> dict[str, Any]:
     }
 
 
-def _summary(action: str, label: str, preview: dict[str, Any]) -> tuple[str, str]:
+def _summary(action: str, label: str, preview: dict[str, Any], note: str = "") -> tuple[str, str]:
     verb, phrase = _ACTION_COPY[action]
     items = preview.get("untrusted_external_content") or []
     count = len(items)
@@ -101,7 +105,13 @@ def _summary(action: str, label: str, preview: dict[str, Any]) -> tuple[str, str
     subject = str(items[0].get("subject") or "") if count == 1 else ""
     target = f"“{subject}”" if subject else noun
     more = " (the first matches only)" if preview.get("truncated") else ""
-    return f"{phrase.format(label=label)} {target}{more}?", verb
+    summary = f"{phrase.format(label=label)} {target}{more}?{note}"
+    if len(summary) > SUMMARY_MAX:
+        # The card lists the email itself, so a long subject is not needed here as well.
+        summary = (
+            f"{phrase.format(label=label)} {'this email' if count == 1 else noun}{more}?{note}"
+        )
+    return summary, verb
 
 
 def _resolve_offered_message_ids(
@@ -129,8 +139,8 @@ def _resolve_offered_message_ids(
             },
         )
     clean_ordinals: list[int] = []
-    for value in ordinals[:max_items]:
-        if type(value) is not int or not 1 <= value <= 25:
+    for value in ordinals:
+        if type(value) is not int or not 1 <= value <= _MAX_POSITION:
             return (
                 None,
                 None,
@@ -142,8 +152,16 @@ def _resolve_offered_message_ids(
             )
         if value not in clean_ordinals:
             clean_ordinals.append(value)
-    if not clean_ordinals:
-        return None, None, None, None
+    if len(clean_ordinals) > max_items:
+        return (
+            None,
+            None,
+            None,
+            {
+                "status": "invalid_argument",
+                "message": f"Choose up to {max_items} emails at a time. Nothing was prepared.",
+            },
+        )
 
     conversation_id = str(tool_context.state.get(_STATE_CONVERSATION_ID) or "").strip() or "chat"
     offer = current_mail_read_offer(
@@ -245,7 +263,10 @@ async def propose_gmail_mailbox_change(
         return await execute_resumed_scheduled_pod_action(
             tool_context, tool_name="propose_gmail_mailbox_change"
         )
+    from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES
+    from hushh_mcp.one_adk.request_secrets import resolve_request_secret
     from hushh_mcp.one_adk.workspace_mcp_tools import _owner
+    from hushh_mcp.services.mail_saved_brief import owner_choices
 
     user_id = await _owner(tool_context, "gmail")
     if user_id is None:
@@ -264,7 +285,7 @@ async def propose_gmail_mailbox_change(
                 "message": "Recovering emails from Trash requires an interactive chat session.",
             }
         offered_ids, offered_account, _, ordinal_error = _resolve_offered_message_ids(
-            tool_context, user_id=user_id, ordinals=ordinals, max_items=25
+            tool_context, user_id=user_id, ordinals=ordinals, max_items=_MAX_CHANGED
         )
         if ordinal_error is not None:
             return ordinal_error
@@ -312,12 +333,13 @@ async def propose_gmail_mailbox_change(
         tool_context,
         user_id=user_id,
         ordinals=ordinals,
-        max_items=25,
+        max_items=_MAX_CHANGED,
     )
     if ordinal_error is not None:
         return ordinal_error
 
-    if offered_ids is None and type(limit) is int and not 1 <= limit <= 25:
+    # A number that cannot be read as asked is never swapped for another one.
+    if offered_ids is None and (type(limit) is not int or not 1 <= limit <= _MAX_CHANGED):
         return {"status": "invalid_argument", "message": "Choose between 1 and 25 emails."}
 
     async def require_access() -> None:
@@ -364,7 +386,7 @@ async def propose_gmail_mailbox_change(
             "action": resolved_action,
             "query": str(query or ""),
             "mailbox": offered_mailbox or str(mailbox or "inbox"),
-            "limit": limit if type(limit) is int else 10,
+            "limit": limit if offered_ids is None else len(offered_ids),
             "label": resolved_label,
             "require_access": require_access,
         }
@@ -372,7 +394,12 @@ async def propose_gmail_mailbox_change(
             propose_kwargs["message_ids"] = offered_ids
             propose_kwargs["expect_account"] = offered_account
         elif spare:
-            propose_kwargs.update(query=_SPARED, spare=True)
+            choices = owner_choices(
+                resolve_request_secret(tool_context.state.get(STATE_MAIL_CHOICES))
+            )
+            propose_kwargs.update(
+                query=_SPARED, spare=True, followups=choices.followups if choices else None
+            )
         proposal = await get_gmail_mailbox_actions().propose(**propose_kwargs)
     except GmailApiError as exc:
         if exc.code == "GMAIL_MODIFY_PERMISSION_REQUIRED":
@@ -397,9 +424,12 @@ async def propose_gmail_mailbox_change(
                 else "No emails matched that description, so nothing was prepared."
             ),
         }
-    summary, confirm_label = _summary(resolved_action, resolved_label, preview)
+    note = ""
     if spare:
-        summary += " Emails that are starred, important or listed as open in Mail are left out."
+        note = " Emails that are starred, important or listed as open in Mail are left out."
+        if proposal.get("followups_unchecked"):
+            note += " I couldn’t check all your follow-ups, so look for those here first."
+    summary, confirm_label = _summary(resolved_action, resolved_label, preview, note)
     messages = [
         {
             "subject": item.get("subject"),
@@ -459,6 +489,7 @@ async def propose_gmail_mailbox_change(
         "count": len(messages),
         "first_matches_only": bool(preview.get("truncated")),
         **({"left_out": "starred, important and still open emails"} if spare else {}),
+        **({"follow_ups_not_checked": True} if proposal.get("followups_unchecked") else {}),
         "message": (
             "The app is showing the exact emails for the owner's confirmation. "
             "Nothing changes in Gmail until they press the confirmation control."
@@ -501,7 +532,9 @@ async def propose_gmail_todo(
         if await _owner(tool_context, "gmail") != user_id:
             raise PermissionError("Mail owner authority is unavailable")
 
-    bounded_limit = limit if type(limit) is int and 1 <= limit <= 10 else 10
+    if offered_ids is None and (type(limit) is not int or not 1 <= limit <= 10):
+        return {"status": "invalid_argument", "message": "Choose between 1 and 10 emails."}
+    bounded_limit = limit if offered_ids is None else 10
     normalized_mailbox = str(mailbox or "inbox")
     normalized_query = str(query or "")
     operation = "search_inbox" if normalized_query.strip() else "list_recent"

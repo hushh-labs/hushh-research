@@ -1036,7 +1036,7 @@ async def test_a_clean_up_leaves_out_what_still_matters(gmail, client):
     assert gmail.labels("open") == [set()]
 
 
-@pytest.mark.parametrize("limit", [-1, 0, 26])
+@pytest.mark.parametrize("limit", [-1, 0, 26, "26", 26.0, 5.0, True, None])
 async def test_a_clean_up_checks_how_many_before_it_reads(gmail, client, limit):
     """Review of PR 12587: a limit of -1 put two of three emails up for confirmation."""
     from hushh_mcp.services import gmail_mailbox_actions as actions
@@ -1060,6 +1060,56 @@ async def test_a_clean_up_checks_how_many_before_it_reads(gmail, client, limit):
                 spare=True,
             )
     assert not [r for r in gmail.requests if r.url.path.endswith("/me/messages")]
+
+
+def _followup(message_id: str, thread: str | None, **changes: Any) -> dict[str, Any]:
+    return {
+        "connection": GRANT,
+        "source": _source(message_id),
+        "quotes": [["Please sign it", ""]],
+        "title": "Sign it",
+        "person": "Ada",
+        "owed": True,
+        "holds": False,
+        **({"thread": _source(thread)} if thread else {}),
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("sent", ["new app", "older app", "another mailbox", "nothing"])
+async def test_a_clean_up_leaves_out_the_owners_own_follow_ups(gmail, client, sent):
+    """Review of PR 12587: a request the owner tracks by hand was put up for Trash."""
+    from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
+    from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
+    from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES
+    from hushh_mcp.one_adk.request_secrets import store_request_secret
+
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("tracked", {}, {})
+    gmail.add("other")
+    other = "66666666-2222-4333-8444-555555555555"
+    followups = {
+        # Its newer email is in the same conversation, so that one stays too.
+        "new app": [_followup("trackedm1", "tracked")],
+        "older app": [_followup("trackedm1", None)],
+        "another mailbox": [
+            _followup("trackedm1", "tracked", connection=other, source=_source("trackedm1", other))
+        ],
+    }.get(sent)
+    context = h.tool_context()
+    if followups is not None:
+        choices = {"hidden": [], "followed": [], "tracked": [], "followups": followups}
+        context.state[STATE_MAIL_CHOICES] = store_request_secret(json.dumps(choices))
+    answer = await propose_gmail_mailbox_change(context, action="trash", limit=10)
+    card = context.state["hussh:pending_directive:gmail_mailbox"]["payload"]
+    left = {"new app": 1, "older app": 2, "another mailbox": 3, "nothing": 3}[sent]
+    assert answer["count"] == len(card["messages"]) == left
+    # When some could not be looked up, the owner is told before they confirm.
+    unchecked = sent in {"older app", "nothing"}
+    assert ("couldn’t check all your follow-ups" in card["summary"]) is unchecked
+    assert answer.get("follow_ups_not_checked", False) is unchecked
+    assert valid_gmail_review(card)
+    assert gmail.writes() == []
 
 
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):

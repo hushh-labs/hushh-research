@@ -672,6 +672,27 @@ async def test_a_passing_update_fades_with_the_message_behind_it_but_an_open_act
     assert len(last["attention"]) == 1  # the 20-day-old request is still the owner's to answer
 
 
+@pytest.mark.asyncio
+async def test_chat_gets_each_finding_apart_while_the_app_and_its_count_do_not(monkeypatch):
+    """Review of PR 12587: chat has to check every copy before repeats become one."""
+    Model(monkeypatch)
+    for unmerged in (False, True):
+        box, (_log, store) = Mailbox(), pod()
+        for name in ("one", "two"):
+            text = "Synthetic question: please sign the form and send it back to me this week"
+            box.add(name, f"t-{name}", days=2, text=text)
+        last = (await sync(box, store, unmerged=unmerged))[-1]
+        assert len(last["attention"]) == (2 if unmerged else 1)
+        private = {"conversation", "provisional", "_body", "_proofs", "_requester"}
+        for item in last["attention"]:
+            assert bool(private & item.keys()) is unmerged
+        signature = state.fingerprint(state.model_identity())
+        saved = await store.load("grant", "subject", signature, NOW)
+        # The Mail page lists one request, whichever of the two ran last.
+        assert saved.banner["needsInput"] == 1
+        batches.forget_assessments()
+
+
 # -- interruption, restart, a lost position -----------------------------------------------------
 
 

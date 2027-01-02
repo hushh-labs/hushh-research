@@ -11,9 +11,9 @@ import asyncio
 import copy
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from hushh_mcp.services import pod_connector_credentials as store
@@ -36,7 +36,8 @@ class SavedMailbox:
     address: str
     # The name an offer uses for this mailbox: "default", or its account id.
     slot: str
-    # Empty when this mailbox has nothing to answer from.
+    # Empty when this mailbox has nothing to answer from. Its findings are not merged yet and hold
+    # private marks, so an answer is written from `mail_saved_brief` and never from here.
     picture: dict[str, Any] = field(default_factory=dict)
     # Mail newer than the saved findings was checked to the end.
     current: bool = False
@@ -102,13 +103,39 @@ async def _ledger(owner: str, held: Any) -> state.MailboxLedger:
     )
 
 
-async def open_conversations(owner: str) -> set[str]:
-    """Gmail ids of the conversations Mail still lists something open in. Reads no mail."""
-    found: set[str] = set()
-    for held in await store.read_login(store.mail_account_credentials):
-        ledger = await _ledger(owner, held)
-        found.update(thread for thread, entry in ledger.threads.items() if entry[2])
-    return found
+@dataclass(frozen=True)
+class OpenMail:
+    """What one mailbox still has open, by Gmail's own ids."""
+
+    threads: set[str]
+    messages: set[str]
+    # Whether every follow-up the owner has in this mailbox is among them.
+    followups_known: bool
+
+
+async def open_mail(owner: str, held: Any, followups: Iterable[Any] | None) -> OpenMail:
+    """What Mail and the owner's own follow-ups still list as open in this mailbox. Reads no mail.
+
+    `followups` are what the device sent with this turn, or None when it sent nothing.
+    """
+    from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+    from hushh_mcp.services.mail_source_identity import open_source_id
+
+    found = OpenMail((await _ledger(owner, held)).open_threads(time.time()), set(), True)
+    here = [item for item in followups or () if item.connection == held.credential_id]
+    known = followups is not None
+    key = await asyncio.to_thread(resolve_pod_log_key) if here else b""
+    for item in here:
+        for source, ids in ((item.source, found.messages), (item.thread, found.threads)):
+            try:
+                opened = open_source_id(source, key=key, owner_user_id=owner)
+            except ValueError:
+                # An app from before follow-ups named their conversation.
+                known = False
+                continue
+            if opened.account == held.gmail_mailbox_id:
+                ids.add(opened.message_id)
+    return replace(found, followups_known=known)
 
 
 def _reaches(box: SavedMailbox, since: float) -> bool:
@@ -148,6 +175,7 @@ async def _refresh(
             consent_token=consent_token,
             model_factory=model,
             progressive=True,
+            unmerged=True,
         )
         async with aclosing(frames):
             async for frame in frames:
@@ -205,22 +233,8 @@ async def _refresh(
         box.new = None
         box.more_new = False
         return
-    await _name_conversations(box, owner, after)
     if not box.current:
         await _list_new(box, owner, after, check)
-
-
-async def _name_conversations(box: SavedMailbox, owner: str, held: Any) -> None:
-    """A checked picture is also what the app gets, so it does not say which conversation is which."""
-    saved = (await _ledger(owner, held)).picture(time.time())["attention"]
-    talks = {card["id"]: card["conversation"] for card in saved}
-    box.picture = {
-        **box.picture,
-        "attention": [
-            {**card, "conversation": talks[card["id"]]} if card.get("id") in talks else card
-            for card in box.picture["attention"]
-        ],
-    }
 
 
 async def _list_new(box: SavedMailbox, owner: str, held: Any, check: Any) -> None:

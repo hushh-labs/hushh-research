@@ -522,6 +522,176 @@ async def test_mailbox_change_and_todo_resolve_offered_ordinals_without_searchin
     assert expired["status"] == "source_changed"
 
 
+def _fifty_shown(monkeypatch, *, main: int = 50):
+    """Fifty emails on the list in this chat, and every message Gmail is asked to read."""
+    read: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        mid = request.url.path.rsplit("/", 1)[-1]
+        read.append(mid)
+        return _json_response(_msg_payload(mid, f"t{mid}", sender="Ada <a@x.com>", subject=mid))
+
+    saved: list[dict[str, Any]] = []
+
+    def execute_raw(sql: str, params: dict[str, Any]) -> Any:
+        if "INSERT INTO gmail_mailbox_action_proposals" in sql:
+            saved.append(dict(params))
+        return SimpleNamespace(data=[])
+
+    db = SimpleNamespace(execute_raw=execute_raw)
+    transport = httpx.MockTransport(respond)
+    actions = GmailMailboxActions(gmail=_FakeGmailService(), db=db, transport=transport)  # type: ignore[arg-type]
+    monkeypatch.setattr(mailbox_tools, "get_gmail_mailbox_actions", lambda: actions)
+    offer = {
+        "owner_id": OWNER,
+        "conversation_id": "conv-50",
+        "account": "sub-owner-1",
+        "mailbox": "inbox",
+        "message_ids": [f"m{n}" for n in range(1, 51)],
+        "ordinal_accounts": ["default"] * main + ["acct-home"] * (50 - main),
+        "created_at_ms": int(time.time() * 1000),
+    }
+    return _make_ctx(_owner_state("conv-50", {"hussh:mail_read_offer": offer})), read, saved
+
+
+@pytest.mark.asyncio
+async def test_every_shown_position_can_be_changed(monkeypatch):
+    """Review of PR 12587: fifty emails were numbered and only the first 25 could be chosen."""
+    ctx, _read, saved = _fifty_shown(monkeypatch)
+    chosen = [1, 25, 26, 41, 49, 50]
+    asked = await mailbox_tools.propose_gmail_mailbox_change(ctx, action="archive", ordinals=chosen)
+    assert (asked["status"], asked["count"]) == ("confirmation_required", 6)
+    assert json.loads(saved[0]["message_ids"]) == [f"m{n}" for n in chosen]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ordinals, says",
+    [
+        ([51], "position"),
+        ([0], "position"),
+        ([-1], "position"),
+        ([True], "position"),
+        (["2"], "position"),
+        (list(range(1, 27)), "up to 25 emails at a time"),
+        ([41], "another connected mailbox"),
+    ],
+)
+async def test_a_position_that_cannot_be_used_changes_and_reads_nothing(
+    monkeypatch, ordinals, says
+):
+    ctx, read, saved = _fifty_shown(monkeypatch, main=40)
+    asked = await mailbox_tools.propose_gmail_mailbox_change(ctx, action="trash", ordinals=ordinals)
+    assert asked["status"] == "invalid_argument" and says in asked["message"]
+    assert read == [] and saved == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", ["26", "5", 26.0, 5.0, True, None, 26, 0, -1])
+async def test_a_number_of_emails_that_is_not_one_reads_nothing(monkeypatch, limit):
+    """Review of PR 12587: "26" quietly became 10, and the clean-up read 25."""
+    ctx, read, saved = _fifty_shown(monkeypatch)
+    for query in ("", "from:ada"):
+        asked = await mailbox_tools.propose_gmail_mailbox_change(
+            ctx, action="trash", query=query, limit=limit
+        )
+        assert asked["status"] == "invalid_argument" and "1 and 25" in asked["message"]
+    todo = await mailbox_tools.propose_gmail_todo(tool_context=ctx, limit=limit)
+    if limit is not None:
+        assert todo["status"] == "invalid_argument" and "1 and 10" in todo["message"]
+    assert read == [] and saved == []
+
+
+def test_a_long_subject_and_label_still_make_a_card():
+    """Review of PR 12587: a summary over 512 characters was refused, so no card was shown."""
+    from hushh_mcp.one_adk.email_review_contract import SUMMARY_MAX
+
+    label, subject = "L" * 225, "S" * 300
+    row = {"subject": subject, "sender": "Ada"}
+    for rows, names in (([row], "this email"), ([row, row], "2 emails")):
+        line, _ = mailbox_tools._summary(
+            "add_label", label, {"untrusted_external_content": rows}, " Left out."
+        )
+        assert len(line) <= SUMMARY_MAX
+        assert label in line and names in line and line.endswith("Left out.")
+    short = {"untrusted_external_content": [{"subject": "Invoice"}]}
+    assert "“Invoice”" in mailbox_tools._summary("archive", "", short)[0]
+
+
+@pytest.mark.asyncio
+async def test_a_forward_never_takes_the_place_of_another_email(monkeypatch):
+    """Review of PR 12587: a forward could land on an open email and keep its Bcc and its file."""
+    from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+    from hushh_mcp.one_adk.pending_email_draft import (
+        STATE_PENDING_EMAIL_DRAFT,
+        admit_pending_email_draft,
+    )
+
+    transport = httpx.MockTransport(
+        lambda request: _json_response(
+            _msg_payload("m_fwd", "t_fwd", sender="Vendor <v@vendor.com>", subject="Invoice")
+        )
+    )
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: _FakeGmailService())
+    monkeypatch.setattr(
+        chat_tools,
+        "GmailMetadataReader",
+        lambda **kwargs: GmailMetadataReader(transport=transport, **kwargs),
+    )
+    offer = make_mail_read_offer(
+        {"account": "sub-owner-1", "mailbox": "inbox", "message_ids": ["m_fwd"]},
+        owner_id=OWNER,
+        conversation_id="conv-fwd",
+    )
+    ctx = _make_ctx(_owner_state("conv-fwd", {"hussh:mail_read_offer": offer}))
+    ctx.state["temp:one_execution_surface"] = "typed_chat"
+
+    def show(*cards: dict[str, Any]) -> None:
+        first, *others = cards
+        ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
+            {"pendingEmailDraft": {**first, **({"others": others} if others else {})}}
+        )
+
+    async def forward(**changes: Any) -> dict[str, Any]:
+        opened = await chat_tools.open_gmail_forward_draft(
+            ordinal=1, to="ca@example.com", tool_context=ctx, **changes
+        )
+        assert opened["status"] == "draft_opened", opened
+        # What the app gets says the same.
+        shown = _mail_draft_tool_response("open_gmail_forward_draft", opened)["draft"]
+        assert {k: shown[k] for k in ("card_ref", "another_email")} == {
+            k: opened["draft"][k] for k in ("card_ref", "another_email")
+        }
+        return opened
+
+    # Same person, same subject, and something only that email should carry.
+    mine = f"card_{'a' * 32}"
+    unrelated = {
+        "to": "ca@example.com",
+        "subject": "Fwd: Invoice",
+        "body": "Mine",
+        "bcc": "boss@example.com",
+        "cardRef": mine,
+    }
+    show(unrelated)
+    first = await forward(primary_action="save_draft")
+    ref = first["draft"]["card_ref"]
+    assert first["draft"]["another_email"] is True and ref != mine
+    assert not first["draft"]["bcc"]
+
+    # The same forward again is a new version of itself, and stays unsent until they ask.
+    card = {"to": "ca@example.com", "subject": "Fwd: Invoice", "body": "Fwd", "cardRef": ref}
+    show(card, unrelated)
+    again = await forward(note="Please pay.")
+    assert again["draft"]["card_ref"] == ref and again["draft"]["another_email"] is False
+    assert again["allow_send"] is False
+    show(card, unrelated)
+    lifted = await forward(primary_action="send")
+    # Said out loud, so the card that had only Save gets Send back.
+    assert lifted["primary_action"] == "send" and lifted["allow_send"] is True
+    assert lifted["draft"]["card_ref"] == ref
+
+
 # ---------------------------------------------------------------------------
 # 4. Full End-to-End ADK 2.15.0 Runner Automation
 # ---------------------------------------------------------------------------
@@ -1844,7 +2014,7 @@ async def test_mailbox_insights_forward_draft_and_friendly_mailbox_aliases(monke
     assert kept["allow_send"] is False and kept["primary_action"] == "save_draft"
     assert "proposal_id" not in kept and "taps Send" not in kept["message"]
     prepare.assert_not_awaited()
-    state.pop("hussh:mail_unsent_cards")
+    # Its card is closed, so this one is new.
     on_pod = await chat_tools.open_gmail_forward_draft(
         ordinal=1, to="ca@example.com", tool_context=ctx
     )

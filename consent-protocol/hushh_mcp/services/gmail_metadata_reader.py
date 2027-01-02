@@ -383,13 +383,15 @@ class MailboxTargets:
     labels: dict[str, list[str]] = field(default_factory=dict, repr=False)
     threads: dict[str, str] = field(default_factory=dict, repr=False)
 
-    def without(self, threads: Container[str], limit: int) -> MailboxTargets:
-        """The first ``limit`` of these emails that are not in one of ``threads``."""
+    def without(
+        self, threads: Container[str], limit: int, messages: Container[str] = ()
+    ) -> MailboxTargets:
+        """The first ``limit`` of these emails that are not one of ``messages`` or in ``threads``."""
         rows = self.preview["untrusted_external_content"]
         kept = [
             (identity, row)
             for identity, row in zip(self.message_ids, rows, strict=True)
-            if self.threads.get(identity) not in threads
+            if identity not in messages and self.threads.get(identity) not in threads
         ]
         preview = {
             **self.preview,

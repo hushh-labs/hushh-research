@@ -455,7 +455,12 @@ def occurrences(
 
 
 def merge_repeats(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The cards with every repeat of an ask folded into one, in the order of their first member.
+    """The cards with every repeat of an ask folded into one, in the order of their first member."""
+    return [fold_repeats(group) for group in repeat_groups(cards)]
+
+
+def repeat_groups(cards: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The cards of each ask together, in the order of their first member, for ``fold_repeats``.
 
     Count distinct message identities across the retained open findings of this mailbox.
     A new subject or a later delivery does not reset an open request.
@@ -464,33 +469,26 @@ def merge_repeats(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     so the same set of cards always gives the same groups whatever order they were passed in.
     """
     clusters: list[list[int]] = []
-    held: list[set[tuple[str, ...]]] = []
+    # Only groups that share a key can hold the same ask, so the rest are never looked at.
+    keyed: dict[tuple[str, ...], list[int]] = {}
     for index in sorted(range(len(cards)), key=lambda i: _age_key(cards[i])):
         card = cards[index]
-        placed = False
-        if _mergeable(card):
-            keys = _keys(card)
-            for number, cluster in enumerate(clusters):
-                head = cards[cluster[0]]
-                if keys & held[number] and _mergeable(head) and _same_ask(head, card):
-                    cluster.append(index)
-                    held[number] |= keys
-                    placed = True
-                    break
-            if not placed:
-                clusters.append([index])
-                held.append(keys)
-            continue
-        clusters.append([index])
-        held.append(set())
-    ordered = sorted(clusters, key=min)
-    return [
-        _fold([cards[i] for i in sorted(cluster)]) if len(cluster) > 1 else cards[cluster[0]]
-        for cluster in ordered
-    ]
+        keys = _keys(card) if _mergeable(card) else set()
+        near = sorted({number for key in keys for number in keyed.get(key, ())})
+        home = next((n for n in near if _same_ask(cards[clusters[n][0]], card)), len(clusters))
+        if home == len(clusters):
+            clusters.append([])
+        clusters[home].append(index)
+        for key in keys:
+            if home not in (held := keyed.setdefault(key, [])):
+                held.append(home)
+    return [[cards[i] for i in sorted(cluster)] for cluster in sorted(clusters, key=min)]
 
 
-def _fold(cluster: list[dict[str, Any]]) -> dict[str, Any]:
+def fold_repeats(cluster: list[dict[str, Any]]) -> dict[str, Any]:
+    """One card for a group of repeats, or for the part of it that a caller can still show."""
+    if len(cluster) == 1:
+        return cluster[0]
     by_age = sorted(cluster, key=_age_key)  # oldest first
     oldest, newest = by_age[0], by_age[-1]
     evidence: list[dict[str, Any]] = []
@@ -550,7 +548,12 @@ def _fold(cluster: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def merge_update_repeats(updates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The updates with every repeat of one notice folded into one row, in the order of the first.
+    """The updates with every repeat of one notice folded into one row, in the order of the first."""
+    return [fold_updates(group) for group in update_groups(updates)]
+
+
+def update_groups(updates: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The updates of each notice together, in the order of the first, for ``fold_updates``.
 
     A notice that arrives again (a security alert sent twice, five near-identical "access granted"
     mails) is the same news: same mailbox, same kind, same title and same line, said by the same
@@ -573,49 +576,49 @@ def merge_update_repeats(updates: list[dict[str, Any]]) -> list[dict[str, Any]]:
             groups[key] = []
             order.append(key)
         groups[key].append(item)
-    merged: list[dict[str, Any]] = []
-    for key in order:
-        group = groups[key]
-        if len(group) == 1:
-            merged.append(group[0])
-            continue
-        by_age = sorted(
-            group,
-            key=lambda item: (str(item.get("on") or ""), str(item.get("id") or "")),
-        )
-        row = dict(by_age[-1])
-        row["id"] = by_age[0]["id"]
-        row["repeat_count"] = sum(_count(item) for item in group)
-        strongest = min(group, key=tier_of)
-        if "priority" in strongest:
-            row["priority"] = strongest["priority"]
-        evidence: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for item in reversed(by_age):
-            for proof in item.get("evidence") or []:
-                if not isinstance(proof, dict):
-                    continue
-                identity = (str(proof.get("source_id")), _words(proof.get("quote")))
-                if identity not in seen:
-                    seen.add(identity)
-                    evidence.append(proof)
-        if evidence:
-            row["evidence"] = evidence[:MAX_EVIDENCE]
-        marks: dict[str, Any] = {}
-        for item in group:
-            signals = item.get("signals")
-            if isinstance(signals, dict):
-                for name in ("starred", "important"):
-                    if signals.get(name):
-                        marks[name] = True
-        reactions = [
-            c["signals"]["reaction"]
-            for c in reversed(by_age)
-            if isinstance(c.get("signals"), dict) and c["signals"].get("reaction")
-        ]
-        if reactions:
-            marks["reaction"] = reactions[0]
-        if marks:
-            row["signals"] = marks
-        merged.append(row)
-    return merged
+    return [groups[key] for key in order]
+
+
+def fold_updates(group: list[dict[str, Any]]) -> dict[str, Any]:
+    """One row for a group of repeated updates, or for the part of it that a caller can still show."""
+    if len(group) == 1:
+        return group[0]
+    by_age = sorted(
+        group,
+        key=lambda item: (str(item.get("on") or ""), str(item.get("id") or "")),
+    )
+    row = dict(by_age[-1])
+    row["id"] = by_age[0]["id"]
+    row["repeat_count"] = sum(_count(item) for item in group)
+    strongest = min(group, key=tier_of)
+    if "priority" in strongest:
+        row["priority"] = strongest["priority"]
+    evidence: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in reversed(by_age):
+        for proof in item.get("evidence") or []:
+            if not isinstance(proof, dict):
+                continue
+            identity = (str(proof.get("source_id")), _words(proof.get("quote")))
+            if identity not in seen:
+                seen.add(identity)
+                evidence.append(proof)
+    if evidence:
+        row["evidence"] = evidence[:MAX_EVIDENCE]
+    marks: dict[str, Any] = {}
+    for item in group:
+        signals = item.get("signals")
+        if isinstance(signals, dict):
+            for name in ("starred", "important"):
+                if signals.get(name):
+                    marks[name] = True
+    reactions = [
+        c["signals"]["reaction"]
+        for c in reversed(by_age)
+        if isinstance(c.get("signals"), dict) and c["signals"].get("reaction")
+    ]
+    if reactions:
+        marks["reaction"] = reactions[0]
+    if marks:
+        row["signals"] = marks
+    return row
