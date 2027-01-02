@@ -272,3 +272,5 @@ class SpecialistTurnResult:
     email_page: dict | None = field(default=None, repr=False)
     performance: dict | None = None
     email_selection: dict | None = field(default=None, repr=False)
+    # A filtered answer over a previously shown, owner-scoped Mail list.
+    waiting_view: bool = False
