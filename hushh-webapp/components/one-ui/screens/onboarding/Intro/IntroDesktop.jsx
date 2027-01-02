@@ -18,7 +18,7 @@ const fit = (w, h, set) => {
 };
 
 export default function IntroDesktop() {
-  const { screen, canvas, sprite, rider } = useSplash(fit, desktopScene);
+  const { screen, canvas, sprite } = useSplash(fit, desktopScene);
   return (
       <div className="one-ui intro-desktop">
         <main
@@ -309,7 +309,7 @@ export default function IntroDesktop() {
               <div
                 style={{ position: 'absolute', left: '50%', top: '-1466px', zIndex: '1', width: '0', height: '0', pointerEvents: 'none' }}
               >
-                <div className="one" ref={rider} style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
+                <div className="one" style={{ position: 'absolute', left: '0', top: '0', width: '0', height: '0' }}>
                   <div style={{ position: 'absolute', left: '0', top: '1085.2px', width: '0', height: '0' }}>
                     <div
                       style={{

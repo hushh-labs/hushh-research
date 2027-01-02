@@ -257,21 +257,31 @@ function HomeContent() {
     );
   }
 
-  if (loading) {
-    if (shouldHoldSessionBoot) {
-      return (
-        <HushhLoader
-          stage="session"
-          label={isReturningUser ? "Opening One" : "Preparing welcome"}
+  // Keep an early tap and the animation timeline when session restoration
+  // confirms the visitor is signed out. The readiness beacon mounts last.
+  const welcome = (
+    <div className="contents" data-guest-entry-fallback={loading ? "" : undefined}>
+      <IntroStep onLogin={() => router.push(buildLoginHrefWithAttribution(loginUrl))} />
+      {!loading && (
+        <NativeTestBeacon
+          routeId="/"
+          marker="native-route-home"
+          authState="anonymous"
+          dataState="loaded"
         />
-      );
-    }
+      )}
+    </div>
+  );
+
+  if (loading && shouldHoldSessionBoot) {
     return (
-      <div data-guest-entry-fallback="" className="contents">
-        <IntroStep onLogin={() => router.push(buildLoginHrefWithAttribution(loginUrl))} />
-      </div>
+      <HushhLoader
+        stage="session"
+        label={isReturningUser ? "Opening One" : "Preparing welcome"}
+      />
     );
   }
+  if (loading) return welcome;
 
   if (sessionVerificationRequired) {
     return (
@@ -347,17 +357,7 @@ function HomeContent() {
     );
   }
 
-  return (
-      <>
-        <NativeTestBeacon
-          routeId="/"
-          marker="native-route-home"
-          authState="anonymous"
-          dataState="loaded"
-        />
-        <IntroStep onLogin={() => router.push(buildLoginHrefWithAttribution(loginUrl))} />
-      </>
-  );
+  return welcome;
 }
 
 export default function Home() {

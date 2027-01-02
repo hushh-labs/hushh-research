@@ -19,7 +19,7 @@ export type Scene = {
   slack: [number, number]; // how loose the rope hangs between two flags, at rest and in the wind
 };
 
-type Parts = { screen: HTMLElement; canvas: HTMLCanvasElement; sprite: HTMLImageElement; rider: HTMLElement };
+type Parts = { screen: HTMLElement; canvas: HTMLCanvasElement; sprite: HTMLImageElement };
 
 type Strip = [x: number, y: number, scale: number];
 type SpriteRect = [x: number, y: number, width: number, height: number];
@@ -59,26 +59,19 @@ const clothShape = (phase: number, turn: number) => {
 };
 const RENDERED = Array.from({ length: MOMENTS }, (_, n) => clothShape((2 * PI * n) / MOMENTS, 0));
 
-/** Starts the drawing. Returns a function that stops it. */
-export function startFlags({ screen, canvas, sprite, rider }: Parts, scene: Scene): () => void {
+/** The splash owner fits the screen before asking the canvas to draw at that scale. */
+export function startFlags({ screen, canvas, sprite }: Parts, scene: Scene) {
   const { box, size: V, swing, knot, flags, bends, tip, wave, slack } = scene;
-  if (typeof CanvasRenderingContext2D === 'undefined') return () => {};
+  if (typeof CanvasRenderingContext2D === 'undefined') return null;
   const pen = canvas.getContext('2d');
-  if (!pen) return () => {};
+  if (!pen) return null;
 
   let frame = 0;
   let D = 0; // canvas pixels for one CSS pixel
 
-  // The CSS animation on the canvas is the clock. With reduced motion there is none: everything is drawn once, at rest.
+  // The rope and the rider start on the same CSS timeline. Read the clock
+  // without pausing and seeking the rider on every frame.
   let clock: Animation | null = null;
-  let riding: Animation[] = [];
-  const follow = () => {
-    const live = canvas.getAnimations?.()[0] ?? null;
-    if (live === clock) return;
-    clock = live;
-    riding = clock ? rider.getAnimations() : [];
-    riding.forEach((a) => a.pause());
-  };
 
   const angle = (t: number) => (t < swing.arrive ? scene.arriving(t) : swing.middle + swing.reach * Math.cos((PI * (t - swing.arrive)) / swing.half));
   const tied = (t: number) => knot(clock ? angle(Math.max(0, t)) : 0);
@@ -218,7 +211,7 @@ export function startFlags({ screen, canvas, sprite, rider }: Parts, scene: Scen
     part(END, -6, -12, 12, 18);
   };
 
-  const draw = () => {
+  const resize = () => {
     const k = parseFloat(screen.style.getPropertyValue('--k')) || 1;
     const sharp = Math.min(3, Math.max(1, (window.devicePixelRatio || 1) * k), (3.5 / V) * 1.2);
     if (Math.abs(sharp - D) > 0.05) {
@@ -227,8 +220,10 @@ export function startFlags({ screen, canvas, sprite, rider }: Parts, scene: Scen
       canvas.height = Math.round(box.h * D);
       pen.imageSmoothingQuality = 'high';
     }
+  };
+
+  const draw = () => {
     const t = clock ? Number(clock.currentTime) / 1000 : 0;
-    for (const animation of riding) animation.currentTime = t * 1000;
     pen.setTransform(1, 0, 0, 1, 0, 0);
     pen.globalAlpha = 1;
     pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -246,21 +241,26 @@ export function startFlags({ screen, canvas, sprite, rider }: Parts, scene: Scen
   // Rebind only when CSS starts or removes the clock. Reading animations
   // on every frame forces the browser to resolve pending style changes.
   const sync = () => {
-    follow();
+    clock = canvas.getAnimations?.()[0] ?? null;
+    resize();
     cancelAnimationFrame(frame);
     if (!document.hidden && sprite.complete && sprite.naturalWidth > 0) draw();
   };
+  // A static (reduced-motion) canvas also needs a fresh drawing after a resize.
+  window.addEventListener('resize', sync);
   canvas.addEventListener('animationstart', sync);
   canvas.addEventListener('animationcancel', sync);
   sprite.addEventListener('load', sync);
   document.addEventListener('visibilitychange', sync);
   sync();
 
-  return () => {
+  const stop = () => {
     cancelAnimationFrame(frame);
+    window.removeEventListener('resize', sync);
     canvas.removeEventListener('animationstart', sync);
     canvas.removeEventListener('animationcancel', sync);
     sprite.removeEventListener('load', sync);
     document.removeEventListener('visibilitychange', sync);
   };
+  return { sync, stop };
 }
