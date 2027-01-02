@@ -2,9 +2,11 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { History, Loader2 } from "@/components/icons";
+import { History } from "@/components/icons";
 import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
+import { StocksBrowserSkeleton } from "@/components/finance/shared/finance-loading-skeletons";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KAI_MARKET_PATH } from "@/lib/navigation/routes";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
@@ -47,6 +49,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   const busy = loading || refreshing;
   // With rows on screen a refresh is quiet: the line at the top shows newer data.
   const firstLoad = busy && !rows.length;
+  const unavailable = !payload && !firstLoad;
   const loadCompanyFacts = useCallback((symbols: string[], signal?: AbortSignal) => {
     if (!userId) return Promise.resolve({});
     return ApiService.getKaiMarketCompanyFacts({ userId, symbols, signal });
@@ -54,23 +57,36 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   const loadHistory = useStockHistoryLoader(active ? userId : null);
   const historyButton = history ? <ShellActionSurface variant="pill" className="h-11 text-xs sm:text-xs" onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" />History</ShellActionSurface> : null;
 
+  const retryButton = (
+    <ShellActionSurface
+      variant="pill"
+      className="h-11 text-sm sm:text-sm"
+      aria-label="Retry loading stocks"
+      data-voice-control-id="kai_stocks_retry"
+      disabled={busy}
+      onClick={() => void loadInsights({ manual: true })}
+    >
+      <span className="inline-grid place-items-center">
+        <span className={busy ? "invisible col-start-1 row-start-1" : "col-start-1 row-start-1"} aria-hidden={busy || undefined}>
+          Retry
+        </span>
+        <span className={busy ? "col-start-1 row-start-1" : "invisible col-start-1 row-start-1"} aria-hidden={!busy || undefined}>
+          Retrying
+        </span>
+      </span>
+    </ShellActionSurface>
+  );
+
   const nativeStatus: NativeWorkspaceSurfaceRow[] = [
-    ...(firstLoad || error ? [{ key: "stock-status", label: firstLoad ? "Loading stocks" : rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable.", pending: busy }] : []),
-    ...(error ? [{ key: "retry", label: "Retry loading stocks", enabled: !busy, run: () => loadInsights({ manual: true }) }] : []),
+    ...(firstLoad || error || unavailable ? [{ key: "stock-status", label: firstLoad ? "Loading stocks" : rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable.", pending: busy }] : []),
+    ...(error || unavailable ? [{ key: "retry", label: "Retry loading stocks", enabled: !busy, run: () => loadInsights({ manual: true }) }] : []),
   ];
   const content = <section aria-label="US Stocks" className={`${marketSurfaceVariablesClassName} pb-[calc(var(--bottom-chrome-stack-height,148px)+40px)]`} data-testid="kai-stocks-browser">
-    {browseStocks && (firstLoad || error) ? <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground">
+    {browseStocks && payload && error ? <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground">
       <p role="status" className="flex min-w-0 flex-1 items-center gap-2">
-        {firstLoad ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : null}
-        {firstLoad
-          ? "Loading stocks"
-          : rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable."}
+        {rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable."}
       </p>
-      {error ? <ShellActionSurface variant="pill" className="h-11 text-sm sm:text-sm"
-        aria-label="Retry loading stocks" data-voice-control-id="kai_stocks_retry"
-        disabled={busy} onClick={() => void loadInsights({ manual: true })}>
-        {busy ? "Retrying" : "Retry"}
-      </ShellActionSurface> : null}
+      {retryButton}
     </div> : null}
     {browseStocks && payload ? <RiaPicksList userId={userId} isVaultUnlocked={Boolean(vault?.isVaultUnlocked)} savedDecisions={savedDecisions} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
       nativeStatus={nativeStatus} onHistory={history ? () => setHistoryOpen(true) : undefined} historyOpen={isHistoryOpen}
@@ -80,7 +96,29 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
       loadCompanyNews={active ? loadCompanyNews : undefined}
       loadQuote={active ? loadPublicStockQuote : undefined}
       onSelectedSymbolChange={onSelectedSymbolChange}
-      onAnalyze={onAnalyze ? symbol => onAnalyze(symbol, activePickSource) : undefined} /> : <div className="flex justify-end">{historyButton}</div>}
+      onAnalyze={onAnalyze ? symbol => onAnalyze(symbol, activePickSource) : undefined} /> : browseStocks && firstLoad ? (
+        <StocksBrowserSkeleton
+          toolbarActions={historyButton}
+          retryAction={error ? retryButton : undefined}
+        />
+      ) : browseStocks ? (
+        <div className="space-y-4">
+          {historyButton ? <div className="flex justify-end">{historyButton}</div> : null}
+          <SurfaceCard>
+            <SurfaceCardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="space-y-1">
+                <p role="status" className="text-sm font-medium text-foreground">
+                  Stocks are temporarily unavailable.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Try refreshing the list, or open History to review saved analysis.
+                </p>
+              </div>
+              {retryButton}
+            </SurfaceCardContent>
+          </SurfaceCard>
+        </div>
+      ) : <div className="flex justify-end">{historyButton}</div>}
     <KaiControlSurface open={isHistoryOpen} onOpenChange={open => open ? setHistoryOpen(true) : closeHistory()} title="Saved analysis" surfaceClassName={financeStyles.detail} desktopMaxWidthClassName="sm:!max-w-[720px]">
       {isHistoryOpen ? history : null}
     </KaiControlSurface>

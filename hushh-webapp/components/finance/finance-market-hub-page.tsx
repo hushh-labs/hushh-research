@@ -10,7 +10,10 @@ import {
   AppPageHeaderRegion,
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
+import { SurfaceStack } from "@/components/app-ui/surfaces";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
+import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
+import { StocksBrowserSkeleton } from "@/components/finance/shared/finance-loading-skeletons";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
@@ -42,8 +45,17 @@ const portfolioLoading = (
   </div>
 );
 const stocksLoading = (
-  <div className="flex min-h-64 w-full items-center justify-center">
-    <HushhLoader variant="inline" label="Loading stocks" />
+  <div className="w-full min-w-0 max-w-full">
+    <KaiWorkspaceHeader
+      workspace="analysis"
+      title="Stocks"
+      description="Browse companies and review saved analysis."
+    />
+    <AppPageContentRegion className="min-w-0 max-w-full">
+      <SurfaceStack compact className="min-w-0 max-w-full">
+        <StocksBrowserSkeleton />
+      </SurfaceStack>
+    </AppPageContentRegion>
   </div>
 );
 
