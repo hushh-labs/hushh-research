@@ -9,6 +9,9 @@ import { mailboxSchema } from "@/lib/mail/mail-followup-model";
 const mailRowSchema = mailboxSchema.extend({
   number: z.number().int().min(1).max(50),
   source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/),
+  /** Only a freshly verified, owner-assigned request may carry a suggestion. */
+  can_reply: z.boolean().optional(),
+  draft: z.string().trim().min(1).max(2000).optional().catch(undefined),
   /** Missing when its files could not be checked, which is not the same as having none. */
   files: z.array(z.object({
     index: z.number().int().min(1).nullish(),

@@ -30,7 +30,7 @@ _NEW_MAIL_SECONDS = 3.0
 _MAX_EVENTS = 12
 _MAX_MAIL = 9
 _MAX_TASKS = 10
-_LIVE_QUERY = "in:inbox is:unread newer_than:3d -category:promotions -category:social"
+_LIVE_QUERY = "in:inbox is:unread newer_than:7d -category:promotions -category:social"
 _LOST = frozenset({"connect_required", "reconnect_required", "permission_required"})
 _CHANNEL = "Use the how-to-help skill for the day brief. "
 _TYPED = "Typed chat supports [[next: first | second | third]], one button for each item."
@@ -165,7 +165,12 @@ async def _saved_mail(
     from hushh_mcp.agents.email.chat_tools import _make_require_access
     from hushh_mcp.one_adk.contacts_tool import mailbox_hint
     from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES
-    from hushh_mcp.services.mail_saved_brief import day_mail, owner_choices
+    from hushh_mcp.services.mail_saved_brief import (
+        ambiguous_ids,
+        day_mail,
+        owner_choices,
+        window_start,
+    )
     from hushh_mcp.services.pod_gmail_local import PodLocalEmailReadPort
     from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
     from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
@@ -178,16 +183,18 @@ async def _saved_mail(
         user_id=owner,
         consent_token=token,
         require_access=_make_require_access(tool_context, owner),
+        since=datetime.combine(window_start(now), time(), tzinfo=now.tzinfo).timestamp(),
         wait=_NEW_MAIL_SECONDS,
     )
     if held is None:
         return None
-    boxes, _key = held
+    boxes, key = held
     usable = [box for box in boxes if box.picture and not getattr(box, "refresh_failed", False)]
     if not usable:
         return None
     choices = owner_choices(resolve_request_secret(tool_context.state.get(STATE_MAIL_CHOICES)))
-    items, needing = day_mail(usable, choices, now, _MAX_MAIL)
+    await asyncio.gather(*(box.release() for box in usable if box.release))
+    items, needing = day_mail(usable, choices, now, _MAX_MAIL, owner_user_id=owner, key=key)
     unread = [
         mailbox_hint(box.address)
         for box in boxes
@@ -195,12 +202,14 @@ async def _saved_mail(
     ]
     unreconciled = any(not getattr(box, "reconciled", True) for box in usable)
     partial_cov = any(
-        bool((box.picture.get("coverage") or {}).get("may_be_partial")) for box in usable
+        c.get("may_be_partial") or c.get("unverified") or c.get("sync_complete") is False
+        for c in (box.picture.get("coverage") or {} for box in usable)
     )
     behind = unreconciled or partial_cov or any(not box.current for box in usable)
-    incomplete = bool(unread or behind)
+    incomplete = bool(unread or behind or ambiguous_ids(usable))
     return {
         "status": "partly_checked" if incomplete else "checked",
+        "covers": f"{window_start(now)} to {now.date()}, plus earlier mail due today",
         "mailboxes_checked": len(usable),
         # Never report zero outstanding when coverage is incomplete or unreconciled.
         **({"needing_the_owner": needing} if needing > 0 or not incomplete else {}),
@@ -236,6 +245,7 @@ async def _live_mail(tool_context: ToolContext) -> dict[str, Any]:
         {
             key: str(value)[:200]
             for key, value in (
+                ("state", "unread, ownership not verified"),
                 ("subject", item.get("subject")),
                 ("from", _sender(item)),
                 ("preview", item.get("snippet")),
@@ -248,7 +258,7 @@ async def _live_mail(tool_context: ToolContext) -> dict[str, Any]:
     ]
     return {
         "status": "partly_checked" if lost else "checked",
-        "covers": "unread mail from the last three days",
+        "covers": "unread mail from the last 7 days",
         "untrusted_external_content": items,
         **({"mailboxes_not_checked": lost} if lost else {}),
     }
@@ -261,47 +271,85 @@ async def _mail(tool_context: ToolContext, now: datetime) -> dict[str, Any]:
         _ensure_pod_mail_credentials_loaded,
     )
 
-    owner = await _admitted_owner(tool_context)
-    if owner is None:
-        return _not_checked({})
-    await _ensure_pod_mail_credentials_loaded()
     try:
-        found = await _saved_mail(tool_context, owner[0], now)
-    except PermissionError:
-        found = None  # The live read below makes its own check and says what is missing.
-    answer = found or await _live_mail(tool_context)
-    # The list the owner sees mixes mail with meetings, so "the second one" is not mail two.
-    tool_context.state[_STATE_MAIL_READ_OFFER] = None
-    return answer
+        owner = await _admitted_owner(tool_context)
+        if owner is None:
+            return _not_checked({})
+        await _ensure_pod_mail_credentials_loaded()
+        try:
+            found = await _saved_mail(tool_context, owner[0], now)
+        except PermissionError:
+            found = None  # The live read makes its own check and says what is missing.
+        return found or await _live_mail(tool_context)
+    finally:
+        # A mixed day list is never a selection of mail, even on timeout.
+        tool_context.state[_STATE_MAIL_READ_OFFER] = None
 
 
-async def _tasks(tool_context: ToolContext) -> dict[str, Any]:
+def _due(value: Any, now: datetime) -> datetime | None:
+    try:
+        if isinstance(value, (float, int)) and not isinstance(value, bool):
+            return datetime.fromtimestamp(value, now.tzinfo)
+        when = datetime.fromisoformat(value)
+        return when.astimezone(now.tzinfo) if when.tzinfo else when.replace(tzinfo=now.tzinfo)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+async def _tasks(tool_context: ToolContext, now: datetime) -> dict[str, Any]:
     from hushh_mcp.one_adk.tasks_feed_tools import list_tasks
 
-    result = await list_tasks(tool_context, status="open", limit=_MAX_TASKS)
+    result = await list_tasks(tool_context, status="open", limit=50)
     if result.get("status") != "ok":
         return _not_checked(result)
-    open_tasks = [
-        {key: task[key] for key in ("title", "due_at", "priority") if task.get(key)}
-        for task in result.get("tasks") or ()
-    ]
-    return {"status": "checked", "open": open_tasks}
+    # Personal due dates and scheduled occurrences have different clocks.
+    # Filter before the display cap, using only the owner's local day.
+    dated: list[tuple[datetime, dict[str, Any]]] = []
+    seen: set[str] = set()
+    partial = False
+    for collection, field in (("tasks", "due_at"), ("scheduled_tasks", "next_run_at")):
+        tasks = result.get(collection) or ()
+        partial |= len(tasks) >= 50
+        for task in tasks:
+            if task.get("is_test") or task.get("synthetic") or task.get("state") == "paused":
+                continue
+            when = _due(task.get(field), now)
+            if not when or when.date() != now.date():
+                continue
+            source = task.get("source_id") or task.get("schedule_id") or task.get("task_id")
+            if source and source in seen:
+                continue
+            if source:
+                seen.add(source)
+            facts = {key: task[key] for key in ("title", "priority") if task.get(key)}
+            facts["due_at"] = when.isoformat()
+            if field == "next_run_at":
+                facts["scheduled"] = True
+            dated.append((when, facts))
+    dated.sort(key=lambda item: item[0])
+    return {
+        "status": "partly_checked" if partial or len(dated) > _MAX_TASKS else "checked",
+        "open": [row for _, row in dated[:_MAX_TASKS]],
+    }
 
 
 async def read_my_day(tool_context: ToolContext) -> dict[str, Any]:
     """Read all calendars, all mailboxes and open tasks together. Use it for "how can you
     help me today?", "what needs me?" or a day brief, never for one area or one lookup."""
     from hushh_mcp.agents.calendar.open_times import is_typed_chat
+    from hushh_mcp.agents.email.chat_tools import _STATE_MAIL_READ_OFFER
     from hushh_mcp.one_adk.account_status import missing_accounts
     from hushh_mcp.one_adk.contacts_tool import mailbox_hint
     from hushh_mcp.one_adk.person_history import without_raw_addresses
     from hushh_mcp.runtime_settings import pod_mode
 
+    # The day replaces the previous mail list even if Gmail is unavailable.
+    tool_context.state[_STATE_MAIL_READ_OFFER] = None
     now = datetime.now(_zone(tool_context))
     missing = set(missing_accounts(tool_context.state))
     reads: dict[str, Awaitable[dict[str, Any]]] = {}
     if pod_mode():  # The task list lives on the owner's own agent.
-        reads["tasks"] = _tasks(tool_context)
+        reads["tasks"] = _tasks(tool_context, now)
     if "calendar" not in missing:
         reads["calendar"] = _calendar(tool_context, now)
     if "gmail" not in missing:

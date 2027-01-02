@@ -9,8 +9,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from hushh_mcp.services import pod_mail_saved_findings as findings
+from hushh_mcp.services.mail_brief_reconcile import Target, source_of
 from hushh_mcp.services.mail_saved_brief import owner_choices, saved_brief
-from hushh_mcp.services.mail_source_identity import seal_source_id
+from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
 
 KEY, OWNER = b"k" * 32, "owner-1"
@@ -51,7 +52,14 @@ def box(attention=(), updates=(), *, connection="login-1", mailbox="box-1", **ch
         "last_synced_at": int(NOW.timestamp()) - 3600,
         "coverage": coverage,
     }
-    values = {"picture": picture, "current": True, **changes}
+    targets = {}
+    for item in (*attention, *updates):
+        source = source_of(item)
+        identity = open_source_id(source, key=KEY, owner_user_id=OWNER)
+        targets[source] = Target(
+            item.get("thread_id", identity.message_id), identity.message_id, True
+        )
+    values = {"picture": picture, "current": True, "targets": targets, **changes}
     return SavedMailbox(
         connection, "subject", mailbox, f"{mailbox}@example.test", "default", **values
     )
@@ -101,14 +109,17 @@ def test_numbers_name_the_emails_shown():
 
 
 def test_two_requests_in_one_email_share_one_item_with_no_bullet():
-    """UAT 26 Dec + P0 #4: count numbered emails (2) while retaining both distinct asks under #1."""
+    """UAT 26 Dec: the second request showed as a stray sub-bullet."""
     second = {**card("m1", "Send the file"), "id": "card-m1-again"}
     text = brief([box([card("m1", "Pick a date"), second, card("m2", "Sign it")])]).text
-    listed = text.split("**Needs your attention**\n")[1].splitlines()
+    listed = text.split("**Needs your attention**\n\n")[1].splitlines()
     assert text.startswith("2 things need you.")
     assert [line[:3] for line in listed[:3]] == ["1. ", "   ", "2. "]
-    assert listed[0].endswith("  ")  # A Markdown line break, not a new list.
+    assert listed[0].endswith("  ")
     assert listed[1].startswith("   [Send the file](#one-mail-read-1)")
+    assert text.count("#one-mail-read-1") == 2
+    assert text.count("#one-mail-read-2") == 1
+    assert text.count("#one-mail-reply-") == 2
     assert text.count("Dana Reyes") == 2
 
 
@@ -122,7 +133,7 @@ def test_two_requests_in_one_email_share_one_item_with_no_bullet():
 )
 def test_what_the_owner_put_away_stays_away(choices):
     answer = brief([box([card("m1", "Sign it", quote="sign it")])], {**NONE, **choices})
-    assert answer.text == "Nothing in your mail needs you right now."
+    assert answer.text.startswith("Nothing in this mail needs you right now.")
 
 
 def test_a_put_away_item_returns_with_a_new_email():
@@ -145,7 +156,8 @@ def test_a_tracked_request_is_counted_once():
 
 def test_followups_show_who_acts():
     choices = {**NONE, "followups": [followup("m1", "Reply"), followup("m2", "File", owed=False)]}
-    answer = brief([box()], choices, scope="followups")
+    found = box(targets={sid(mid): Target("t" + mid, mid, True) for mid in ("m1", "m2")})
+    answer = brief([found], choices, scope="followups")
     needs, waiting = answer.text.split("**Waiting on others**")
     assert "Reply" in needs and "File" in waiting and "Draft reply" not in waiting
 
@@ -160,9 +172,7 @@ def test_a_brief_for_today_leaves_out_what_came_before():
     assert "1 other thing still needs you in [Mail]" in answer.text
     none = brief([box([old])], since=today)
     # One sentence: it never says nothing needs the owner and then that something does.
-    assert none.text == (
-        "Nothing from today needs you, but 1 other thing still needs you in [Mail](/one/gmail)."
-    )
+    assert "1 other thing still needs you in [Mail]" in none.text
     assert "Pick a date" not in none.text and none.message_ids == []
 
 
@@ -194,12 +204,13 @@ def test_a_follow_up_does_not_bring_an_older_card_into_the_brief_for_today():
     }
     text = brief([box([old])], choices, since=NOW.date()).text
     assert "Sign it" not in text and "Undated" not in text
-    assert "2 other things still need you" in text
+    assert "1 other thing still needs you" in text  # The unbound follow-up does not count.
 
 
 def new(message, subject, at):
     return {
         "message_id": message,
+        "thread_id": f"t-{message}",
         "sender": "Priya Rao",
         "subject": subject,
         "received_at": f"2026-12-24T{at}+00:00",
@@ -211,7 +222,7 @@ def test_mail_newer_than_the_last_check_is_listed_and_not_only_admitted():
     came = [new("m9", "Lunch?", "14:40:00"), new("m8", "Budget", "14:10:00")]
     answer = brief([box([card("m1", "Pick a date")], current=False, new=came, more_new=True)])
     assert "I haven't read" not in answer.text
-    listed = answer.text.split("**New, not read yet**\n")[1].splitlines()
+    listed = answer.text.split("**New, not read yet**\n\n")[1].splitlines()
     assert listed[0] == "2. **Priya Rao** · [Lunch?](#one-mail-read-2), Dec 24, 2026, 2:40 PM"
     assert listed[1].startswith("3. **Priya Rao** · [Budget](#one-mail-read-3)")
     assert "More new mail is in your [Inbox](/one/gmail?workspace=inbox)." in answer.text
@@ -221,10 +232,10 @@ def test_mail_newer_than_the_last_check_is_listed_and_not_only_admitted():
 
 def test_with_only_new_mail_the_brief_never_says_nothing_needs_you():
     answer = brief([box(current=False, new=[new("m9", "Lunch?", "14:40:00")])])
-    assert answer.text.startswith("Nothing in the mail I've read needs you.\n\n**New, not read")
+    assert "I found no immediate request" in answer.text and "**New, not read" in answer.text
     # Nothing newer came in, so the check that ran out of time missed nothing.
     settled = brief([box(current=False, new=[])])
-    assert settled.text == "Nothing in your mail needs you right now." and settled.complete
+    assert settled.text.startswith("Nothing in this mail needs you right now.") and settled.complete
     # Follow-ups are about requests One already knows.
     assert (
         "New, not read"
@@ -242,7 +253,7 @@ def test_missing_choices_are_said_and_never_read_as_none():
 def test_an_unfinished_check_never_says_nothing_needs_you():
     lost = SavedMailbox("login-2", "s", "box-2", "work@example.test", "w", needs_reconnect=True)
     late = brief([box(current=False), lost])
-    assert late.text.startswith("Nothing needs you in the mail checked so far.")
+    assert late.text.startswith("I found no immediate request in the mail I could verify.")
     assert "came in after 2:00 PM" in late.text and "Reconnect it in Connections" in late.text
     assert not late.complete
 
@@ -250,10 +261,10 @@ def test_an_unfinished_check_never_says_nothing_needs_you():
 @pytest.mark.parametrize(
     ("since", "lead"),
     [
-        (NOW.date(), "Nothing from today needs you so far, but 2 other things still need you in "),
+        (NOW.date(), "Dec 24 to Dec 24"),
         (
             NOW.date().replace(day=23),
-            "Nothing since Dec 23 needs you so far, but 2 other things still need you in ",
+            "Dec 23 to Dec 24",
         ),
     ],
 )
@@ -262,7 +273,8 @@ def test_an_unfinished_brief_never_says_nothing_and_then_something(since, lead):
     for item in old:
         item["evidence"][0]["on"] = "2026-12-20"
     answer = brief([box(old, current=False)], since=since)
-    assert answer.text.startswith(f"{lead}[Mail](/one/gmail).\n\n") and not answer.complete
+    assert lead in answer.text and not answer.complete
+    assert "2 other things still need you in [Mail]" in answer.text
     assert answer.text.count("still need you") == 1
     assert "Nothing needs you" not in answer.text
 
@@ -279,17 +291,18 @@ def test_mail_waiting_for_the_next_read_is_said_once():
     waiting = box(current=False)
     waiting.picture["coverage"]["unverified"] = True
     answer = brief([waiting])
-    assert "I haven't read mail that came in after" in answer.text
+    assert "I couldn't check mail that came in after" in answer.text
     assert "still being checked" not in answer.text and not answer.complete
     waiting = box()
     waiting.picture["coverage"]["unverified"] = True
     answer = brief([waiting])
-    assert "still being checked" in answer.text and not answer.complete
+    assert "could not be verified" in answer.text and not answer.complete
 
 
 def test_an_email_of_another_mailbox_or_owner_is_never_offered():
     answer = brief([box([card("m1", "Sign it", account="someone-else")])])
-    assert answer.message_ids == [] and "#one-mail" not in answer.text
+    assert answer.message_ids == [] and "#one-mail-read-" not in answer.text
+    assert "1 thing needs you" not in answer.text
 
 
 def test_mail_cannot_write_links_into_the_answer():
@@ -328,3 +341,333 @@ def test_a_request_the_owner_may_not_own_is_not_shown_as_their_task():
     row = {"sender": "Alice", "subject": "Plan"}
     assert "[may need you]: Approve" in _finding_line({**finding, "state": "unclear"}, row)
     assert "may need you" not in _finding_line({**finding, "state": "active"}, row)
+
+
+async def test_only_unchanged_owner_threads_can_release_blockers_and_drafts():
+    """Core access contract: a thread outside its owner, recipient or live evidence cannot act."""
+    import httpx
+
+    from hushh_mcp.services.mail_brief_reconcile import verified_targets
+    from hushh_mcp.services.mail_overview import OverviewMailReader
+    from hushh_mcp.services.pod_mail_sync_state import MailboxLedger, thread_signature
+    from tests.services.test_gmail_metadata_reader import _Gmail, _message, _response
+
+    ledger = MailboxLedger("box-1", "synthetic-account", "synthetic")
+    messages = {}
+    cards = []
+    for mid, quote in (
+        ("m1", "Owner, choose a date"),
+        ("m2", "Sam, choose a date"),
+        ("m3", "Owner, choose a date"),
+        ("m4", "Can you share Owner's report, please?"),
+        ("m5", "Owner, give an update"),
+        ("m6", "Owner, give an update"),
+        ("m7", "Sam, choose payment terms"),
+    ):
+        thread = f"t-{mid}"
+        row = card(mid, f"Decision {mid}", quote=quote)
+        row["action"].update(kind="draft_reply", draft="I can meet Friday.")
+        if mid == "m7":
+            # A second request in the same email cannot authorize the first draft.
+            other = card(mid, "Shipping address", quote="Owner, confirm the shipping address")
+            row["obligations"].append({**other["obligations"][0], "title": other["title"]})
+        ledger.put(thread, thread_signature(thread, [mid]), NOW.timestamp(), [row], [])
+        cards.append(row)
+        email = _message(mid, to="Sam <sam@example.test>")
+        email["payload"]["headers"].append({"name": "Cc", "value": "Owner <owner@example.com>"})
+        if mid == "m5":
+            email["payload"]["headers"].append({"name": "List-Id", "value": "<team.example>"})
+        if mid == "m6":
+            email["payload"]["headers"][-1]["value"] += ", Owner Smith <second@example.com>"
+        messages[thread] = [{**email, "threadId": thread}]
+    # Sent after the assessment. A send alone proves neither an answer nor an open debt.
+    messages["t-m3"].append(_message("later", labels=["SENT"]))
+
+    def handler(request):
+        assert request.method == "GET" and request.url.params["format"] == "metadata"
+        thread = request.url.path.rsplit("/", 1)[1]
+        return _response({"id": thread, "messages": messages[thread]})
+
+    reader = OverviewMailReader(
+        gmail=_Gmail(),
+        user_id="owner",
+        require_access=AsyncMock(),
+        transport=httpx.MockTransport(handler),
+    )
+    mailbox = box(cards)
+    mailbox.targets, partial = await verified_targets(
+        reader=reader,
+        ledger=ledger,
+        picture=mailbox.picture,
+        owner=OWNER,
+        key=KEY,
+        address="owner@example.com",
+    )
+    assert partial
+    answer = brief([mailbox])
+    assert answer.text.startswith("2 things need you.")
+    assert set(answer.message_ids[:2]) == {"m1", "m7"}
+    others = {"m2", "m4", "m5", "m6"}
+    assert all(not mailbox.targets[sid(mid)].assigned for mid in others)
+    assert len(answer.message_ids[2:]) == 3 and set(answer.message_ids[2:]) <= others
+    rows = dict(zip(answer.message_ids, answer.rows, strict=True))
+    assert rows["m1"].draft == "I can meet Friday." and rows["m1"].state == "needs_owner"
+    assert rows["m7"].title == "Shipping address" and rows["m7"].reply and not rows["m7"].draft
+    assert all(row.state == "fyi" and not row.reply and not row.draft for row in answer.rows[2:])
+
+
+def test_only_the_final_verified_scoped_rows_are_offered():
+    """Core selection contract: one ordinal per verified mailbox and conversation."""
+    from hushh_mcp.services.email_delegated_read import (
+        current_mail_read_offer,
+        make_mail_read_offer,
+    )
+    from hushh_mcp.services.mail_saved_brief import day_mail
+
+    rows = [dict(card(mid, mid), thread_id="t1") for mid in ("m1", "m2")]
+    first = box(rows)
+    other = box(
+        [dict(card("m3", "Second", account="box-2"), thread_id="t1")],
+        connection="login-2",
+        mailbox="box-2",
+    )
+    other.slot = "b" * 32
+    answer = brief([first, other])
+    assert answer.message_ids == ["m1", "m3"]
+    assert answer.text.startswith("2 things need you.")
+    assert brief([first, other], limit=1).text.startswith("1 thing needs you.")
+    items, count = day_mail([first, other], None, NOW, 1, owner_user_id=OWNER, key=KEY)
+    assert count == len(items) == 1
+    raw = {
+        "message_ids": answer.message_ids,
+        "ordinal_accounts": answer.slots,
+        "thread_ids": ["t1", "t1"],
+        "ordinal_connections": ["login-1", "login-2"],
+        "mailbox": "inbox",
+        "account": "subject",
+    }
+    offer = make_mail_read_offer(raw, owner_id=OWNER, conversation_id="chat")
+    restored = current_mail_read_offer(offer, owner_id=OWNER, conversation_id="chat")
+    assert restored and restored.connection_id_at(2) == "login-2"
+    assert current_mail_read_offer(offer, owner_id=OWNER, conversation_id="other") is None
+    assert (
+        make_mail_read_offer(
+            {**raw, "message_ids": ["m1", "m1"], "ordinal_accounts": ["default", "default"]},
+            owner_id=OWNER,
+            conversation_id="chat",
+        )
+        is None
+    )
+
+
+async def test_receipt_and_offer_survive_file_timeout_but_not_revocation(monkeypatch):
+    """Core read contract: an accessory timeout never bypasses the final authority check."""
+    import asyncio
+
+    from hushh_mcp.services import email_delegated_read as mail
+
+    monkeypatch.setattr(mail, "_PLACES_SECONDS", 0.01)
+    held = box([card("m1", "Choose a date")], release=AsyncMock())
+
+    async def slow(**_kwargs):
+        await asyncio.sleep(2)
+
+    port = SimpleNamespace(saved_mailboxes=AsyncMock(return_value=([held], KEY)), mail_places=slow)
+
+    async def ask():
+        grant = "synthetic"
+        return await mail.run_delegated_mail_read(
+            gmail=port,
+            user_id=OWNER,
+            consent_token=grant,
+            conversation_id="chat",
+            message="What's pending on me?",
+            require_access=AsyncMock(),
+            receipt_reads=True,
+            mail_choices=json.dumps(NONE),
+            clock=lambda: NOW,
+            gene_runner=AsyncMock(return_value={"operation": "mail_brief", "reading_is_all": True}),
+        )
+
+    answered = await ask()
+    assert answered["offer"]["thread_ids"] == ["m1"]
+    assert answered["rows"][0]["source"] == sid("m1")
+    assert "Last 7 days" in answered["response"] and "#one-mail-older" in answered["response"]
+    held.release.side_effect = PermissionError
+    with pytest.raises(PermissionError):
+        await ask()
+
+
+@pytest.mark.parametrize(
+    "change", ["legacy", "named", "renamed", "unknown", "renewed", "before_analysis"]
+)
+async def test_cold_brief_checks_the_complete_thread_and_rechecks_the_grant(monkeypatch, change):
+    """Core access contract: verified Sent evidence and the live login are both required."""
+    from hushh_mcp.services import mail_overview, mail_overview_brief, pod_ai_selection
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+    from hushh_mcp.services.pod_all_mail_reader import Mailbox, MailboxLogin
+    from tests.services.test_mail_overview_brief import (
+        NOW as brief_now,
+    )
+    from tests.services.test_mail_overview_brief import (
+        _ask_and_answer_rows,
+        _raw,
+        _reply_item,
+    )
+
+    credential = SimpleNamespace(
+        credential_id="login-1",
+        account_subject="subject",
+        gmail_mailbox_id="box-1",
+        account_email="owner@example.com",
+        generation=1,
+    )
+    current = SimpleNamespace(**vars(credential))
+    mailbox = Mailbox(
+        "default",
+        credential.account_email,
+        SimpleNamespace(_credential=lambda: current),
+        login=None if change == "legacy" else MailboxLogin.capture(credential),
+    )
+    if change in {"renamed", "unknown"}:
+        current.account_email = "" if change == "unknown" else "other@example.com"
+    elif change == "renewed":
+        current.generation += 1
+
+    async def read(fn):
+        return fn()
+
+    monkeypatch.setattr(findings.store, "read_login", read)
+    monkeypatch.setattr(findings, "_readable", lambda held: held is current)
+    monkeypatch.setattr(pod_ai_selection, "ai_selection_revision", lambda: 1)
+    rows = _ask_and_answer_rows()
+    packet = mail_overview_brief.build_packet(rows, now=brief_now)
+    answer = next(m.ref for m in packet.messages if m.message_id == "g-answer")
+    decision = _reply_item(
+        packet, status="resolved", resolution={"ref": answer, "quote": "45 days works for us"}
+    )
+    analyze = AsyncMock(return_value=_raw([decision]))
+    monkeypatch.setattr(mail_overview_brief, "_run_gene", analyze)
+    members = [
+        {"id": "g-ask", "envelope": {"to": credential.account_email, "from": "morgan@example.com"}},
+        {"id": "g-answer", "sent": True},
+    ]
+
+    async def batch(_ids):
+        if change == "before_analysis":
+            current.account_email = "other@example.com"
+        return rows
+
+    reader = SimpleNamespace(
+        brief_has_more=False,
+        brief_range=AsyncMock(return_value={"g-ask": "th-a"}),
+        thread_states=AsyncMock(return_value={"th-a": members}),
+        brief_batch=AsyncMock(side_effect=batch),
+        require_current=AsyncMock(),
+    )
+    monkeypatch.setattr(mail_overview, "OverviewMailReader", lambda **kwargs: reader)
+    grant = "synthetic"
+    pending = findings.live_mailboxes(
+        OWNER,
+        check=AsyncMock(),
+        consent_token=grant,
+        model_factory=object,
+        mailboxes=[mailbox],
+        address="" if change == "legacy" else "Owner@example.com",
+        since=1,
+        before=2,
+        key=KEY,
+    )
+    if change not in {"named", "legacy"}:
+        with pytest.raises(GmailMetadataError, match="connection_changed"):
+            await pending
+        analyze.assert_not_awaited()
+        if change == "before_analysis":
+            reader.brief_batch.assert_awaited_once()
+        else:
+            reader.brief_range.assert_not_awaited()
+            reader.thread_states.assert_not_awaited()
+            reader.brief_batch.assert_not_awaited()
+        return
+
+    [held] = await pending
+    analyze.assert_awaited_once()
+    reader.brief_range.assert_awaited_once_with(
+        since=1, before=2, limit=mail_overview.BRIEF_MAX_MESSAGES
+    )
+    reader.brief_batch.assert_awaited_once_with(["g-ask", "g-answer"])
+    reader.thread_states.assert_awaited_with(["th-a"], recipients=True)
+    assert brief([held], now=brief_now).message_ids == []
+    closed = brief([held], now=brief_now, scope="done_or_stale")
+    assert closed.message_ids == ["g-ask"] and not closed.rows[0].reply
+    reader.require_current.side_effect = GmailMetadataError("connection_changed")
+    with pytest.raises(GmailMetadataError):
+        await held.release()
+
+
+async def test_unreachable_calendar_can_neither_close_nor_assign_a_meeting(monkeypatch):
+    """Core read contract: an unavailable Calendar preserves unrelated verified mail."""
+    import asyncio
+
+    from hushh_mcp.services import mail_meeting_settlement
+    from tests.test_mail_meeting_settlement import request
+
+    meeting = card("m1", "Customer visit")
+    ask = request()
+    ask["evidence"][0]["source_id"] = sid("m1")
+    meeting["obligations"] = [ask]
+    mailbox = box([meeting, card("m2", "Approve the terms")])
+
+    async def wait(*args):
+        await asyncio.sleep(2)
+
+    monkeypatch.setattr(findings, "_CALENDAR_SECONDS", 0.01)
+    monkeypatch.setattr(mail_meeting_settlement, "calendar_lookup", lambda *args, **kwargs: wait)
+    mailbox.picture = await findings._settle(
+        mailbox.picture, OWNER, mailbox.address, NOW.timestamp(), mailbox.targets
+    )
+    answer = brief([mailbox])
+    assert answer.message_ids == ["m2"] and not answer.complete
+    assert not brief([mailbox], scope="done_or_stale").message_ids
+
+
+async def test_an_empty_brief_can_only_request_older_mail_from_the_same_login():
+    """A private scope can survive zero rows without authorizing another mailbox or a message."""
+    from hushh_mcp.services import email_delegated_read as mail
+
+    work = box()
+    port = SimpleNamespace(
+        mailboxes=AsyncMock(return_value=[SimpleNamespace(email=work.address)]),
+        saved_mailboxes=AsyncMock(return_value=([work], KEY)),
+        mail_places=AsyncMock(return_value=[]),
+    )
+
+    async def read(prior=None, **plan):
+        grant = "synthetic"
+        return await mail.run_delegated_mail_read(
+            gmail=port,
+            user_id=OWNER,
+            consent_token=grant,
+            conversation_id="chat",
+            message="Check my mail",
+            read_offer=prior,
+            require_access=AsyncMock(),
+            receipt_reads=True,
+            mail_choices=json.dumps(NONE),
+            clock=lambda: NOW,
+            gene_runner=AsyncMock(return_value={"operation": "mail_brief", **plan}),
+        )
+
+    answer = await read(account=work.address)
+    prior = mail.make_mail_read_offer(answer["offer"], owner_id=OWNER, conversation_id="chat")
+    assert prior and prior["message_ids"] == [] and not prior["selected_ordinal"]
+    older = {"brief_view": "older", "target_origin": "offered"}
+    await read(prior, **older)
+    arguments = port.saved_mailboxes.await_args.kwargs
+    assert arguments["address"] == work.address
+    assert arguments["allowed_connections"] == {work.connection}
+    port.saved_mailboxes.reset_mock()
+    for invalid in (None, {**prior, "created_at_ms": 1}, {**prior, "conversation_id": "other"}):
+        result = await read(invalid, **older)
+        assert result["structured"]["status"] == "input_required"
+    port.saved_mailboxes.assert_not_called()

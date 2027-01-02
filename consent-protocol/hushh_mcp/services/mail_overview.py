@@ -387,6 +387,16 @@ class OverviewMailReader(GmailMetadataReader):
 
         return await self._session(body, reads_bodies=True)
 
+    async def brief_range(self, *, since: int, before: int, limit: int) -> dict[str, str]:
+        """A single owner-local range, without changing the saved sync window."""
+        if not 0 < since < before or not 1 <= limit <= BRIEF_LIST_LIMIT:
+            raise GmailMetadataError("invalid_argument")
+        query = f"{BRIEF_SCAN_QUERY} after:{since - 1} before:{before}"
+        return await self._session(
+            lambda client, token: self._brief_listing(client, token, None, limit, query=query),
+            reads_bodies=False,
+        )
+
     async def brief_listing(self, days: int, limit: int) -> dict[str, str]:
         """Freeze the ordered, bounded list before any batch is assessed."""
         return await self._session(
@@ -504,7 +514,9 @@ class OverviewMailReader(GmailMetadataReader):
 
         return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=40.0)
 
-    async def thread_states(self, thread_ids: list[str]) -> dict[str, list[dict[str, Any]] | None]:
+    async def thread_states(
+        self, thread_ids: list[str], *, recipients: bool = False
+    ) -> dict[str, list[dict[str, Any]] | None]:
         """The messages now in each conversation, or None for one that is gone.
 
         A conversation with nothing left in it (every message deleted, in Spam or only a draft)
@@ -518,7 +530,7 @@ class OverviewMailReader(GmailMetadataReader):
             raise GmailMetadataError("invalid_argument")
 
         async def body(client, token):
-            return await self._thread_members(client, token, thread_ids)
+            return await self._thread_members(client, token, thread_ids, recipients=recipients)
 
         return {
             thread: info["members"]
@@ -527,14 +539,26 @@ class OverviewMailReader(GmailMetadataReader):
             ).items()
         }
 
-    async def _thread_members(self, client, token, thread_ids: list[str]) -> dict[str, Any]:
+    async def _thread_members(
+        self, client, token, thread_ids: list[str], *, recipients: bool = False
+    ) -> dict[str, Any]:
+        # Releasing a brief also needs the envelope of the exact message that asks.
+        # Keep it inside this owner's request. Never persist headers in the sync ledger.
+        params: dict[str, Any] = {"format": "minimal", "fields": _THREAD_FIELDS}
+        if recipients:
+            params = {
+                "format": "metadata",
+                "metadataHeaders": ["To", "Cc", "From", "List-Id"],
+                "fields": "id,messages(id,labelIds,internalDate,payload/headers)",
+            }
+
         async def fetch(thread_id: str) -> dict[str, Any]:
             try:
                 payload = await self._get(
                     client,
                     token,
                     f"/threads/{thread_id}",
-                    {"format": "minimal", "fields": _THREAD_FIELDS},
+                    params,
                     recheck=False,
                 )
             except GmailMetadataError as exc:
@@ -571,6 +595,11 @@ class OverviewMailReader(GmailMetadataReader):
                         "id": identity,
                         "at": at,
                         "sent": "SENT" in labels,
+                        **(
+                            {"envelope": self._gmail._extract_headers(message)}
+                            if recipients
+                            else {}
+                        ),
                         # The owner's own marks. They are part of what a conversation is to the owner,
                         # so a change in either is a change in the conversation.
                         "starred": "STARRED" in labels,
@@ -669,11 +698,11 @@ class OverviewMailReader(GmailMetadataReader):
 
         return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=30.0)
 
-    async def _brief_listing(self, client, token, days, limit):
+    async def _brief_listing(self, client, token, days, limit, *, query=None):
         params: dict[str, Any] = {
             "maxResults": limit,
             "includeSpamTrash": "false",
-            "q": _BRIEF_QUERY.format(days=days),
+            "q": query or _BRIEF_QUERY.format(days=days),
             "fields": "messages(id,threadId),nextPageToken",
         }
         listing = await self._get(client, token, "/messages", params)

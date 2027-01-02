@@ -2350,6 +2350,73 @@ async def test_a_finished_mail_answer_is_not_written_twice(
     assert events[-1].content.parts[0].text == shown
 
 
+@pytest.mark.parametrize(
+    ("question", "surface"),
+    [
+        ("What can wait?", "Waiting for the supplier."),
+        ("Which are done or stale?", "No completed request was verified."),
+    ],
+)
+@pytest.mark.parametrize(
+    ("extra", "filtered", "complete", "terminal"),
+    [
+        ("", True, True, True),
+        (" And remind me.", True, True, False),
+        ("", False, True, False),
+        ("", True, False, False),
+    ],
+)
+async def test_a_filtered_view_keeps_its_verified_list_without_swallowing_another_job(
+    monkeypatch, question, surface, extra, filtered, complete, terminal
+):
+    """An anchored Mail filter owns only the complete question, even with zero rows."""
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+    from tests.test_action_card_history import _opened, _saved, _user
+
+    said = question + extra
+    continuation = "There is also an urgent item."
+    monkeypatch.setattr(
+        agent_tree,
+        "_specialist_turn",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "is_complete": True,
+                "text": surface,
+                "reading_is_all": complete,
+                "filtered_view": filtered,
+            }
+        ),
+    )
+    args = {"request": question + "\n\nPrevious items: urgent, supplier"}
+    ask = types.Part(function_call=types.FunctionCall(name="ask_email_agent", args=args))
+    model = _Model([[ask], [types.Part(text=continuation)]])
+    root = agent_tree.build_one_text_agent(model=model)
+    root.tools = [agent_tree.ask_email_agent]
+    runner = InMemoryRunner(agent=root, app_name="one")
+    try:
+        await runner.session_service.create_session(app_name="one", user_id="owner", session_id="s")
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id="owner",
+                session_id="s",
+                new_message=types.Content(role="user", parts=[types.Part(text=said)]),
+                state_delta={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"},
+            )
+        ]
+    finally:
+        await runner.close()
+    assert len(model._advertised) == (1 if terminal else 2)
+    expected = surface if terminal else continuation
+    wire = b"".join(map(encode_native_chat_output, events))
+    assert expected.encode() in wire
+    if terminal:
+        assert continuation.encode() not in wire
+    saved = _saved([_user(events[0].invocation_id, said), *events])
+    assert _opened(saved)[-1]["content"] == expected
+
+
 @pytest.mark.parametrize("read", ["ask_email_agent", "gmail_search_mail"])
 async def test_an_appointment_found_in_mail_can_be_prepared_for_the_calendar(monkeypatch, read):
     """Finding it and adding it is one request: the review opens, nothing is booked."""
@@ -2462,3 +2529,149 @@ def test_every_specialist_wrapper_is_classified(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import OUTSIDE_TEXT_TOOLS
 
     assert set(_delegates(monkeypatch)) == OUTSIDE_TEXT_TOOLS - {"get_ticker_news"}
+
+
+@pytest.mark.parametrize("mode", ["expanded", "empty", "direct"])
+async def test_mail_actions_keep_the_specialists_current_labels_after_reload(monkeypatch, mode):
+    """A prior list cannot relabel an owner's new read or reply targets."""
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+    from tests.test_action_card_history import _opened, _saved, _user
+
+    said = "Which can wait?"
+    surface = "No verified matches." if mode == "empty" else "[Follow up](#one-mail-read-1)"
+    forged = "[Due today](#one-mail-read-1) [Another](#one-mail-reply-3)"
+    monkeypatch.setattr(
+        agent_tree,
+        "_specialist_turn",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "is_complete": True,
+                "text": surface,
+                "reading_is_all": True,
+                "mail_rows": [{"number": 1, "source": "PRIVATE_ROW"}] if mode != "empty" else [],
+                "structured": {"connector": "mail", "status": "ok", "sources": []},
+            }
+        ),
+    )
+    args = {"request": said if mode == "direct" else said + " Prior list: Due today, Another"}
+    ask = types.Part(function_call=types.FunctionCall(name="ask_email_agent", args=args))
+    model = _Model([[ask], [types.Part(text=forged)]])
+    root = agent_tree.build_one_text_agent(model=model)
+    root.tools = [agent_tree.ask_email_agent]
+    runner = InMemoryRunner(agent=root, app_name="one")
+    try:
+        await runner.session_service.create_session(app_name="one", user_id="owner", session_id="s")
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id="owner",
+                session_id="s",
+                new_message=types.Content(role="user", parts=[types.Part(text=said)]),
+                state_delta={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"},
+            )
+        ]
+    finally:
+        await runner.close()
+    assert len(model._advertised) == (1 if mode == "direct" else 2)
+    assert events[-1].content.parts[0].text == surface
+    wire = b"".join(map(encode_native_chat_output, events))
+    assert surface.encode() in wire and b"Due today" not in wire
+    saved = _saved([_user(events[0].invocation_id, said), *events])
+    assert "PRIVATE_ROW" not in str(saved)
+    assert _opened(saved)[-1]["content"] == surface
+    # A later turn may point ordinal 1 at a completely different message.
+    history = _opened([*saved, _user("later", "Next")])
+    assert "#one-mail-" not in str(history)
+    if mode != "empty":
+        assert any(row.get("content") == "Follow up" for row in history)
+    saved[-1].content.parts[0].text = forged
+    assert "#one-mail-" not in _opened(saved)[-1]["content"]
+
+
+def test_mail_actions_do_not_leak_across_deltas_or_displace_parallel_calendar_work():
+    """Only the latest read can contribute links, including on a compound turn."""
+    from hushh_mcp.one_adk.mail_ordinals import mail_ordinals_after_model
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+    from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+    first, last = "[Paid](#one-mail-read-1)", "[Review](#one-mail-read-1)"
+    appointment = "The meeting starts at 4."
+    ok = {"status": "ok", "is_complete": True}
+    events = [
+        _user("t", "Mail and Calendar"),
+        _tool("t", "ask_email_agent", {**ok, "text": first}),
+        _tool("t", "calendar_events", {"status": "ok"}),
+        _tool("t", "ask_email_agent", {**ok, "text": last}),
+    ]
+    ctx = SimpleNamespace(
+        invocation_id="t",
+        session=SimpleNamespace(events=events),
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
+    for text in ("[Paid](#one-ma", "il-read-1)"):
+        event = _answer("t", text)
+        event.partial = True
+        mail_ordinals_after_model(ctx, event)
+        assert not encode_native_chat_output(event)
+    event = _answer(
+        "t", f"{first}\n[x](&#35;ONE-MAIL-TODO-4)\n[y](#one\\-mail-read-2)\n{appointment}"
+    )
+    mail_ordinals_after_model(ctx, event)
+    assert event.content.parts[0].text == f"{last}\n\n{appointment}"
+    assert _opened(_saved([*events, event]))[-1]["content"] == event.content.parts[0].text
+    next_read = _tool("t", "ask_email_agent", {**ok, "text": first})
+    assert "#one-mail-" not in _opened(_saved([*events, event, next_read]))[-1]["content"]
+    ctx.invocation_id = "another"
+    other = _answer("another", first)
+    mail_ordinals_after_model(ctx, other)
+    assert other.content.parts[0].text == first
+
+
+@pytest.mark.parametrize(
+    ("line", "kept"),
+    [
+        ("Meeting starts at 4. [Mail](#one-mail-read-1)", "Meeting starts at 4."),
+        ("1. [Wrong](#one-mail-read-1) DUE\nKeep the draft.", "Keep the draft."),
+        ("1. [Wrong](#one-mail-read-1) due tomorrow.", "1. due tomorrow."),
+        ("[Wrong](#one-mail-reply-3) [Calendar](#one-event)", "[Calendar](#one-event)"),
+        ("4 PM [Wrong [label]](&#35;ONE-MAIL-TODO-4) today", "4 PM today"),
+        (r"4 PM [Wrong](#one\-mail-read-2) [More](#other)", "4 PM [More](#other)"),
+        ("4 PM [Wrong](#one-mail-read-2", "4 PM"),
+        ("4 PM #one-mail-read-2", "4 PM"),
+        ("4 PM [Wrong](#one&#9;-mail-read-2) today", "4 PM today"),
+        ('4 PM [Wrong](#one-mail-read-2 "Old row") today', "4 PM today"),
+        ("4 PM [Wrong](#one-mail-read-2 ) today", "4 PM today"),
+        ("4 PM [Wrong](<#one-mail-reply-2>) today", "4 PM today"),
+        ("[Meet][Bad](#one-mail-read-1)(#other)", "[Meet] (#other)"),
+        ("4 PM [Wrong](#one-mail-read-1 today", "4 PM today"),
+        (r"4 PM [Wrong \[tag\]](#one-mail-read-1) today", "4 PM today"),
+        ("4 PM [Wrong](#one-mail-read-2) [Again](#one-mail-older)", "4 PM"),
+    ],
+)
+def test_mixed_mail_actions_do_not_erase_the_other_result(line, kept):
+    """Only authorized Mail links survive alongside another tool's answer on stream and reload."""
+    from hushh_mcp.one_adk.mail_ordinals import mail_ordinals_after_model
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+    from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+    surface = "1. [Current](#one-mail-read-1) due"
+    events = [
+        _user("t", "Calendar and Mail"),
+        _tool("t", "calendar_events", {"status": "ok"}),
+        _tool("t", "ask_email_agent", {"status": "ok", "is_complete": True, "text": surface}),
+    ]
+    ctx = SimpleNamespace(
+        invocation_id="t",
+        session=SimpleNamespace(events=events),
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
+    event = _answer("t", f"1. [Wrong](#one-mail-read-9) due\n{line}")
+    mail_ordinals_after_model(ctx, event)
+    expected = f"{surface}\n\n{kept}"
+    assert event.content.parts[0].text == expected
+    assert kept.encode() in encode_native_chat_output(event)
+    saved = _saved([*events, event])
+    assert _opened(saved)[-1]["content"] == expected
+    older = _opened([*saved, _user("later", "Next")])
+    assert any(item.get("content") == f"1. Current due\n\n{kept}" for item in older)
