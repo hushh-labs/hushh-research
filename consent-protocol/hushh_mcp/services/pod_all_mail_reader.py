@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from itertools import zip_longest
 from typing import Any
@@ -27,6 +27,22 @@ _FILTERED = {"search_inbox", "analyze_mail", "list_needs_reply"}
 _OLDEST = datetime.min.replace(tzinfo=timezone.utc)
 
 
+@dataclass(frozen=True, repr=False)
+class MailboxLogin:
+    """Non-secret identity observed at inventory. Broker listings may give only an address."""
+
+    credential_id: str | None = None
+    subject: str = ""
+    generation: int = 0
+    address_known: bool = False
+
+    @classmethod
+    def capture(cls, held: store.ConnectorCredential) -> MailboxLogin:
+        return cls(
+            held.credential_id, held.account_subject, held.generation, bool(held.account_email)
+        )
+
+
 @dataclass(frozen=True)
 class Mailbox:
     """``key`` is the public account id, or "default" for the main one."""
@@ -36,6 +52,21 @@ class Mailbox:
     gmail: Any | None
     #: Why it cannot be read, when that is known before asking Google.
     reason: str = ""
+    login: MailboxLogin | None = field(default=None, repr=False)
+
+
+def require_mailbox_login(mailbox: Mailbox, held: store.ConnectorCredential | None) -> None:
+    """Refuse a replacement default or renamed mailbox before reading any mail."""
+    if held is None:
+        raise GmailMetadataError("connection_changed")
+    observed = getattr(mailbox, "login", None)
+    # A broker may list an address before an older grant carries it. Its
+    # account is verified from the Gmail profile before the first message.
+    if mailbox.email and (held.account_email or not observed or observed.address_known):
+        if (held.account_email or "").casefold() != mailbox.email.casefold():
+            raise GmailMetadataError("connection_changed")
+    if observed and observed.credential_id is not None and observed != MailboxLogin.capture(held):
+        raise GmailMetadataError("connection_changed")
 
 
 def _received(row: dict[str, Any]) -> datetime:

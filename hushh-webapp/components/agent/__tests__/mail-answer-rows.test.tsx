@@ -49,6 +49,27 @@ describe("emails listed in an answer", () => {
     expect(document.querySelector('a[href*="mail.google.com"]')).toBeNull();
   });
 
+  it("previews verified draft text locally only while that exact message is current", () => {
+    const act = vi.fn();
+    const preview = "I can send the figures Friday.";
+    const view = (source: number) => (
+      <MailRowsProvider rows={parseMailRows([
+        place(source, { number: 1, can_reply: true, draft: preview }),
+        place(2, { can_reply: false, draft: "Never expose" }),
+      ])} onChatAction={act}>
+        <AgentMarkdown text={ANSWER} onChatAction={act} />
+      </MailRowsProvider>
+    );
+    const { rerender } = render(view(1));
+    fireEvent.click(screen.getByRole("button", { name: "Preview draft for email 1" }));
+    expect(screen.getByText(preview)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /email 2/i })?.textContent).toBe("Open");
+    expect(screen.queryByText("Never expose")).toBeNull();
+    expect(act).not.toHaveBeenCalled();
+    rerender(view(3));
+    expect(screen.queryByText(preview)).toBeNull();
+  });
+
   it("open from the subject and from a mention, whichever the owner taps", async () => {
     answer();
     fireEvent.click(screen.getByRole("link", { name: "the visit" }));

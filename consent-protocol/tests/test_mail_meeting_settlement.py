@@ -538,3 +538,58 @@ def test_a_meeting_cancelled_during_a_read_keeps_the_request(reconnectable):
     assert stale, "a list read before the cancellation must not close the request"
     assert fresh, "the next read sees the meeting is gone"
     assert reconnectable.pages == [("account-a", None), ("account-a", None)]
+
+
+def test_a_verified_slot_cannot_be_closed_by_a_similar_meeting_at_another_time():
+    """A verified interval and participants are required to retire a dated request."""
+    ask = request(
+        meeting_proposal={
+            "date": "2026-12-29",
+            "start": "10:00",
+            "end": "10:30",
+            "time_zone": "UTC",
+        }
+    )
+    assert settle(brief(ask), later(title="Other wording"))[0]["attention"] == []
+    other = {**later(), "start": {"dateTime": "2026-12-29T09:30:00+00:00"}}
+    assert settle(brief(ask), other)[0]["attention"] == brief(ask)["attention"]
+
+
+def test_a_fresh_mail_check_does_not_substitute_a_different_mailbox(reconnectable):
+    """The grant must name the mailbox whose private request is being checked."""
+
+    async def check():
+        since = datetime.fromtimestamp(NOW, timezone.utc)
+        for address in ("another@example.com", ""):
+            with pytest.raises(PermissionError, match="calendar_unavailable"):
+                await settlement.calendar_lookup("owner", address, fresh=True)(
+                    "sender@example.com", since
+                )
+        assert not reconnectable.pages
+        assert await settlement.calendar_lookup("owner", "Owner@Example.com", fresh=True)(
+            "sender@example.com", since
+        )
+        assert await settlement.calendar_lookup("owner", None)("sender@example.com", since)
+
+    asyncio.run(check())
+
+
+def test_a_truncated_calendar_check_cannot_certify_a_missing_or_complete_meeting(
+    reconnectable, monkeypatch
+):
+    """A partial listing never confirms an assessment of the whole request."""
+    monkeypatch.setattr(settlement, "_MAX_PAGES", 1)
+    reconnectable.during_first_page = lambda: None
+
+    async def check():
+        since = datetime.fromtimestamp(NOW, timezone.utc)
+        with pytest.raises(PermissionError, match="calendar_incomplete"):
+            await settlement.calendar_lookup("owner", "owner@example.com", fresh=True)(
+                "sender@example.com", since
+            )
+        reconnectable.during_first_page = None
+        assert await settlement.calendar_lookup("owner", "owner@example.com", fresh=True)(
+            "sender@example.com", since
+        )
+
+    asyncio.run(check())
