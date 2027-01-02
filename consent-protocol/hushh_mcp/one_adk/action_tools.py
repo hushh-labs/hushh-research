@@ -3210,7 +3210,7 @@ async def list_my_connections(
     or the app sends if allowed. Never set for lookups, meetings or unclear choices.
     Cancel, accept or decline a pending connection via run_app_action. Never guess.
     """
-    apply_people_scope(tool_context, people_scope, request_connection=request_connection is True)
+    apply_people_scope(tool_context, people_scope)
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -3254,7 +3254,7 @@ async def list_my_connections(
                 tool_context, user_id, result, asked=request_connection is True
             )
             if any(person.get("status") != "matched_unique" for person in result["people"]):
-                result["next_step"] = PLAIN_REPLY
+                result.setdefault("next_step", PLAIN_REPLY)
             elif result["people"] and not result.get("next_step"):
                 result["next_step"] = (
                     "Answer in one short line. Give names only unless asked for details."
@@ -3266,7 +3266,7 @@ async def list_my_connections(
                 address_review_emitted=address_review_emitted,
                 request_connection=request_connection is True,
             )
-            if any(
+            if not result.get("next_steps") and any(
                 len(matches) > 1 and matches[0].get("number")
                 for person in result["people"]
                 if (matches := person.get("directory_matches"))
@@ -6390,6 +6390,8 @@ async def run_app_action(
         apply_people_scope(tool_context, people_scope)
         card = await _connect_card(tool_context, clean_slots["person"])
         if card is not None:
+            if card.get("next_steps"):
+                return {**card, "action_id": clean_id}
             return card
 
     context = _agent_context(tool_context)
