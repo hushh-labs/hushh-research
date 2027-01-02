@@ -25,6 +25,7 @@ import {
   Brain,
   Calendar,
   CheckCircle2,
+  CheckIcon as Check,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -39,11 +40,16 @@ import {
   Mail,
   MemoryAgentIcon,
   MessageCircle,
+  PencilIcon as Pencil,
   ShieldCheck,
   UsersRound,
   WalletAgentIcon,
   X,
 } from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { isUntitledConversationTitle } from "@/lib/agent/agent-chat-history-cache";
+import { normalizeTitle } from "./agent-history-sidebar";
 import { useAuth } from "@/hooks/use-auth";
 import { useOneDisplayName } from "@/lib/agent/use-one-display-name";
 import { nativeDrawersPlatformEligible } from "@/lib/capacitor/native-drawers";
@@ -762,6 +768,12 @@ const OneActivityWorkspace = memo(function OneActivityWorkspace({
   );
 });
 
+type ActiveChatRenameProps = {
+  id: string;
+  title: string;
+  onRename: (title: string) => Promise<void>;
+};
+
 type OneAgentProfileProps = {
   closedScope?: string;
   open: boolean;
@@ -772,7 +784,146 @@ type OneAgentProfileProps = {
   nativeReady?: boolean;
   presenceState?: OnePresenceState;
   sessionActions?: readonly OneSessionActionEntry[];
+  activeChat?: ActiveChatRenameProps;
 };
+
+function ActiveChatRenameRow({ activeChat }: { activeChat: ActiveChatRenameProps }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    savingRef.current = false;
+    setEditing(false);
+    setValue("");
+    setSaving(false);
+  }, [activeChat.id]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const frame = window.requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      input.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editing]);
+
+  const trimmed = normalizeTitle(value);
+  const currentLabel = activeChat.title.trim() || "New chat";
+  const changed = Boolean(trimmed) && trimmed !== currentLabel;
+
+  const start = () => {
+    setValue(isUntitledConversationTitle(activeChat.title) ? "" : currentLabel);
+    setEditing(true);
+  };
+
+  const cancel = () => {
+    setEditing(false);
+    setValue("");
+  };
+
+  const submit = async () => {
+    if (!changed || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await activeChat.onRename(trimmed);
+      setEditing(false);
+      setValue("");
+    } catch {
+      // Owning workspace reports the error and keeps the editor open for retry.
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      data-testid="one-profile-active-chat-rename"
+      className="mx-[var(--page-inline-gutter-standard)] mb-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5"
+    >
+      <div className="mb-1 text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground">
+        Current chat
+      </div>
+      {editing ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+          className="flex items-center gap-1.5"
+        >
+          <Input
+            ref={inputRef}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancel();
+              }
+            }}
+            placeholder="Chat name"
+            maxLength={160}
+            disabled={saving}
+            aria-label="Rename current chat"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            className="h-9 min-w-0 flex-1 text-sm"
+          />
+          <Button
+            type="submit"
+            variant="ghost"
+            size="icon"
+            disabled={saving || !changed}
+            aria-label="Save current chat name"
+            className="size-9 shrink-0 rounded-[8px] text-[color:var(--app-accent)]"
+          >
+            {saving ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Check className="size-4" aria-hidden="true" />
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={saving}
+            onClick={cancel}
+            aria-label="Cancel current chat rename"
+            className="size-9 shrink-0 rounded-[8px] text-muted-foreground"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
+        </form>
+      ) : (
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 break-words text-sm font-medium text-foreground">
+            {currentLabel}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={start}
+            className="h-8 shrink-0 gap-1.5 rounded-[8px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <Pencil className="size-3.5" aria-hidden="true" />
+            <span>Rename chat</span>
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Rich One content uses the existing owned content plane, not a second
  * two-row menu. Native owns the header; the shared body owns Activity, Tasks, and Profile. */
@@ -784,6 +935,7 @@ function NativeOneAgentProfile({
   nativeReady = false,
   presenceState = "connected",
   sessionActions,
+  activeChat,
 }: OneAgentProfileProps) {
   const { user, userId } = useAuth();
   const profileName = useOneDisplayName(open && nativeReady);
@@ -812,6 +964,7 @@ function NativeOneAgentProfile({
         modelControl={modelControl}
         presenceState={presenceState}
         sessionActions={sessionActions}
+        activeChat={activeChat}
         onTodoBackChange={(handler) => {
           todoBack.current = handler;
         }}
@@ -837,6 +990,7 @@ const WebOneAgentProfile = memo(function WebOneAgentProfile({
   modelControl,
   presenceState = "connected",
   sessionActions,
+  activeChat,
 }: OneAgentProfileProps) {
   const todoBack = useRef<(() => boolean) | null>(null);
   const closePointerActivationRef = useRef(0);
@@ -924,6 +1078,7 @@ const WebOneAgentProfile = memo(function WebOneAgentProfile({
         modelControl={modelControl}
         presenceState={presenceState}
         sessionActions={sessionActions}
+        activeChat={activeChat}
         sheet
         titleId={titleId}
         onTodoBackChange={(handler) => {
@@ -1219,6 +1374,7 @@ function OneProfileContent({
   modelControl,
   presenceState = "connected",
   sessionActions,
+  activeChat,
   sheet = false,
   titleId,
   onTodoBackChange,
@@ -1349,6 +1505,7 @@ function OneProfileContent({
           </div>
         </div>
       </div>
+      {open && activeChat ? <ActiveChatRenameRow activeChat={activeChat} /> : null}
       {surfaceControl || modelControl ? (
         <div className={cn(styles.modelControl, "flex flex-col gap-2.5")}>
           {surfaceControl}

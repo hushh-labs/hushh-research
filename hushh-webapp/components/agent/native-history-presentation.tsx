@@ -145,10 +145,7 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
         return port.rename(conversation.id, title);
       });
       if (editable) callbacks.set(deleteActionId, () => port.remove(conversation.id));
-      const originMeta =
-        port.showOriginLabels || isChatOrigin(conversation.chat_origin)
-          ? getChatOriginMeta(rowOrigin)
-          : null;
+      const originMeta = port.showOriginLabels ? getChatOriginMeta(rowOrigin) : null;
       const age = formatRelativeTime(conversationTimestamp(conversation));
       const detail = originMeta
         ? [originMeta.executionLabel, originMeta.storageLabel, age].filter(Boolean).join(", ")

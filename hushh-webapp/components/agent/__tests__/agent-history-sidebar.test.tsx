@@ -1245,4 +1245,150 @@ describe("Puppy chats sidebar visual parity", () => {
     await actions.rows.get(puppyRow.id)?.({ ...choice, rowId: puppyRow.id });
     expect(selectOrigin).toHaveBeenCalledWith("puppy_1", "puppy");
   });
+
+  it("cancels inline rename on Escape without closing the drawer, resets on drawer close, and supports double-click and blur save", async () => {
+    const rename = vi.fn().mockResolvedValue(undefined);
+    const outerKeyDown = vi.fn();
+    const untitled: AgentChatConversation = {
+      ...conversations[0],
+      id: "conv_untitled",
+      title: "New chat",
+    };
+    const { rerender } = render(
+      <div onKeyDown={outerKeyDown}>
+        <AgentHistorySidebar
+          conversations={[untitled]}
+          activeConversationId="conv_untitled"
+          drawerOpen
+          mode="mobile"
+          onCreateNew={vi.fn()}
+          onSelectConversation={vi.fn()}
+          onRenameConversation={rename}
+          onDeleteConversation={vi.fn()}
+        />
+      </div>,
+    );
+
+    // Double-clicking an editable untitled row enters rename with empty input + placeholder.
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^New chat/ }));
+    const input = await screen.findByRole("textbox", { name: "Rename chat" });
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("placeholder", "Chat name");
+
+    // Escape cancels rename and stops propagation so the parent drawer stays open.
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(outerKeyDown).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox", { name: "Rename chat" })).toBeNull();
+
+    // Blur commits a valid edited title cleanly.
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^New chat/ }));
+    const secondInput = await screen.findByRole("textbox", { name: "Rename chat" });
+    fireEvent.change(secondInput, { target: { value: "Trip to Tokyo" } });
+    await act(async () => {
+      fireEvent.blur(secondInput);
+    });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledWith("conv_untitled", "Trip to Tokyo");
+
+    // Closing the drawer clears active rename state so reopening never traps the row in edit mode.
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^New chat/ }));
+    expect(await screen.findByRole("textbox", { name: "Rename chat" })).toBeInTheDocument();
+    rerender(
+      <div onKeyDown={outerKeyDown}>
+        <AgentHistorySidebar
+          conversations={[untitled]}
+          activeConversationId="conv_untitled"
+          drawerOpen={false}
+          mode="mobile"
+          onCreateNew={vi.fn()}
+          onSelectConversation={vi.fn()}
+          onRenameConversation={rename}
+          onDeleteConversation={vi.fn()}
+        />
+      </div>,
+    );
+    rerender(
+      <div onKeyDown={outerKeyDown}>
+        <AgentHistorySidebar
+          conversations={[untitled]}
+          activeConversationId="conv_untitled"
+          drawerOpen
+          mode="mobile"
+          onCreateNew={vi.fn()}
+          onSelectConversation={vi.fn()}
+          onRenameConversation={rename}
+          onDeleteConversation={vi.fn()}
+        />
+      </div>,
+    );
+    expect(screen.queryByRole("textbox", { name: "Rename chat" })).toBeNull();
+  });
+
+  it("hides Cloud and Saved in cloud labels on One chat rows when showOriginLabels is omitted while preserving origin routing", () => {
+    const selectOrigin = vi.fn();
+    renderSidebar({
+      conversations: [
+        { ...conversations[0], id: "cloud_only", title: "Portfolio Review", chat_origin: "cloud" },
+      ],
+      activeConversationId: "cloud_only",
+      onSelectConversationOrigin: selectOrigin,
+    });
+    expect(screen.getByText("Portfolio Review")).toBeInTheDocument();
+    expect(screen.queryByText("Cloud")).toBeNull();
+    expect(screen.queryByText("Saved in cloud")).toBeNull();
+    expect(document.querySelector("[data-agent-history-row-origin]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Portfolio Review/ }));
+    expect(selectOrigin).toHaveBeenCalledWith("cloud_only", "cloud");
+  });
+
+  it("cancels Safari/iOS pointerDown+blur without committing, deduplicates in-flight submits, and preserves input on failure", async () => {
+    const deferred = Promise.withResolvers<void>();
+    const rename = vi
+      .fn()
+      .mockReturnValueOnce(deferred.promise)
+      .mockRejectedValueOnce(new Error("CHAT_RENAME_FAILED"));
+    renderSidebar({
+      conversations: [{ ...conversations[0], id: "conv_ios", title: "New chat" }],
+      activeConversationId: "conv_ios",
+      onRenameConversation: rename,
+    });
+
+    // Safari/iOS Cancel tap: pointerDown on Cancel, then input blur with null relatedTarget, then click.
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^New chat/ }));
+    const input = await screen.findByRole("textbox", { name: "Rename chat" });
+    fireEvent.change(input, { target: { value: "Should Not Save" } });
+    const cancelBtn = screen.getByRole("button", { name: "Cancel rename" });
+    fireEvent.pointerDown(cancelBtn);
+    fireEvent.blur(input, { relatedTarget: null });
+    fireEvent.click(cancelBtn);
+    expect(rename).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox", { name: "Rename chat" })).toBeNull();
+
+    // Concurrent submit + blur while rename is in flight calls onRenameConversation once.
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^New chat/ }));
+    const editInput = await screen.findByRole("textbox", { name: "Rename chat" });
+    fireEvent.change(editInput, { target: { value: "Q4 Portfolio" } });
+    const form = editInput.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    fireEvent.blur(editInput, { relatedTarget: null });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(editInput).toBeDisabled();
+    await act(async () => {
+      deferred.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("textbox", { name: "Rename chat" })).toBeNull();
+
+    // Failed rename preserves typed input so the user can retry without retyping.
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^New chat/ }));
+    const retryInput = await screen.findByRole("textbox", { name: "Rename chat" });
+    fireEvent.change(retryInput, { target: { value: "Tax Prep 2026" } });
+    await act(async () => {
+      fireEvent.submit(retryInput.closest("form")!);
+      await Promise.resolve();
+    });
+    expect(rename).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("textbox", { name: "Rename chat" })).toHaveValue("Tax Prep 2026");
+  });
 });

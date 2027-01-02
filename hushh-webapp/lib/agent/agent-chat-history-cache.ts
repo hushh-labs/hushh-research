@@ -44,6 +44,7 @@ type AgentChatHistoryCacheEntry = {
   messagesByConversation: Map<string, AgentChatMessage[]>;
   paginationByConversation?: Map<string, ConversationPaginationState>;
   locationRepliesByConversation?: Map<string, AgentChatMessage[]>;
+  hasAuthoritativeList: boolean;
   cachedAt: number;
 };
 
@@ -273,6 +274,7 @@ export function hydrateAgentChatHistoryFromEncryptedCache(input: {
         locationRepliesByConversation: new Map(Object.entries(stored.value.locationRepliesByConversation ?? {})
           .filter(([id, rows]) => messagesMap.has(id) && Array.isArray(rows))
           .map(([id, rows]) => [id, collectLocationReplies(id, [], rows)])),
+        hasAuthoritativeList: stored.value.conversations.length > 0,
         // Mark hydrated replica stale so UI renders in <10ms while background
         // pod revalidation silently reconciles any new turns or proactive briefs.
         cachedAt: 0,
@@ -305,6 +307,66 @@ export function peekAgentChatConversationMessages(
   return messages ? [...messages] : null;
 }
 
+const UNTITLED_CONVERSATION_LABELS = new Set(["", "new chat", "new conversation"]);
+
+export function isUntitledConversationTitle(title: string | null | undefined): boolean {
+  const normalized = typeof title === "string" ? title.trim().replace(/\s+/g, " ").toLowerCase() : "";
+  return UNTITLED_CONVERSATION_LABELS.has(normalized);
+}
+
+export function hasUntitledSecondaryConversation(
+  conversations: readonly AgentChatConversation[],
+): boolean {
+  return conversations.some(
+    (item) =>
+      item.is_main_chat !== true &&
+      (!item.chat_origin || item.chat_origin === "cloud") &&
+      isUntitledConversationTitle(item.title),
+  );
+}
+
+function conversationTitlesChanged(
+  previous: readonly AgentChatConversation[] | undefined,
+  next: readonly AgentChatConversation[],
+): boolean {
+  if (!previous) return next.length > 0;
+  if (previous.length !== next.length) return true;
+  const previousTitles = new Map(previous.map((row) => [row.id, `${row.title ?? ""}\u0000${row.title_revision ?? ""}`]));
+  for (const row of next) {
+    if (previousTitles.get(row.id) !== `${row.title ?? ""}\u0000${row.title_revision ?? ""}`) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function patchAgentChatHistoryConversation(input: {
+  userId: string;
+  conversation: AgentChatConversation;
+  vaultKey?: string;
+  immediate?: boolean;
+}): void {
+  const existing = entriesByUser.get(input.userId);
+  if (!existing || existing.conversations.length === 0) return;
+  const exists = existing.conversations.some((item) => item.id === input.conversation.id);
+  if (!exists && !existing.hasAuthoritativeList) return;
+  const nextConversations = exists
+    ? existing.conversations.map((item) =>
+        item.id === input.conversation.id ? { ...item, ...input.conversation } : item,
+      )
+    : [input.conversation, ...existing.conversations];
+  const nextEntry: AgentChatHistoryCacheEntry = {
+    ...existing,
+    conversations: nextConversations,
+  };
+  entriesByUser.set(input.userId, nextEntry);
+  if (nextEntry.hasAuthoritativeList) {
+    persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry, {
+      immediate: input.immediate ?? true,
+    });
+  }
+}
+
 export function upsertAgentChatHistoryConversation(input: {
   userId: string;
   conversationId: string;
@@ -313,21 +375,33 @@ export function upsertAgentChatHistoryConversation(input: {
   isMainChat?: boolean;
   vaultKey?: string;
 }): void {
-  const existing = entriesByUser.get(input.userId) ?? {
+  const priorEntry = entriesByUser.get(input.userId);
+  const hadAuthoritativeList = Boolean(priorEntry?.hasAuthoritativeList);
+  const existing = priorEntry ?? {
     conversations: [],
     messagesByConversation: new Map<string, AgentChatMessage[]>(),
-    cachedAt: Date.now(),
+    hasAuthoritativeList: false,
+    cachedAt: 0,
   };
   const nowIso = new Date().toISOString();
   const prior = existing.conversations.find((item) => item.id === input.conversationId);
   const safeMessages = Array.isArray(input.messages) ? input.messages : [];
   const normalizedInputTitle =
     typeof input.title === "string" ? input.title.trim() : "";
+  const priorTitle = typeof prior?.title === "string" ? prior.title.trim() : "";
+  const resolvedTitle =
+    normalizedInputTitle && !isUntitledConversationTitle(normalizedInputTitle)
+      ? normalizedInputTitle
+      : priorTitle && !isUntitledConversationTitle(priorTitle)
+        ? priorTitle
+        : normalizedInputTitle || priorTitle || "New chat";
+  const resolvedMainChat =
+    prior?.is_main_chat !== undefined ? prior.is_main_chat : input.isMainChat;
   const updated: AgentChatConversation = {
     ...prior,
-    is_main_chat: prior ? prior.is_main_chat : input.isMainChat,
+    is_main_chat: resolvedMainChat,
     id: input.conversationId,
-    title: normalizedInputTitle || prior?.title || "New chat",
+    title: resolvedTitle,
     status: prior?.status || "active",
     model: prior?.model ?? null,
     message_count: safeMessages.length,
@@ -358,12 +432,19 @@ export function upsertAgentChatHistoryConversation(input: {
     messagesByConversation: nextMessagesByConversation,
     locationRepliesByConversation,
     paginationByConversation: existing.paginationByConversation,
-    cachedAt: Date.now(),
+    hasAuthoritativeList: hadAuthoritativeList,
+    // Keep cold/cleared RAM entries stale so a full server list revalidates
+    // instead of trapping the sidebar on a 1-row "New chat" cache for 5 minutes.
+    cachedAt: hadAuthoritativeList ? Date.now() : 0,
   };
   entriesByUser.set(input.userId, nextEntry);
-  persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry, {
-    immediate: replies.length > 0,
-  });
+  // Never overwrite a populated encrypted device snapshot with a cold 1-row list
+  // unless durable local Location replies must be sealed right away.
+  if (hadAuthoritativeList || replies.length > 0) {
+    persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry, {
+      immediate: replies.length > 0,
+    });
+  }
 }
 
 /** Presentation liveness only; cached history never grants request authority. */
@@ -447,16 +528,14 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
           vaultKey: input.vaultKey,
         }).catch(() => null)
       : Promise.resolve(null);
-  // Synchronous forced callers share a batch. After dispatch, a mutation
-  // needs a newer list. Keep just one trailing read and never publish its
-  // predecessor to RAM, encrypted storage, prefetch, or any waiting caller.
+  // Synchronous forced callers share a batch before dispatch. Once a request
+  // is in flight, any subsequent forced refresh (such as an async title commit)
+  // queues one trailing read and never gets dropped.
   let dispatched = false;
-  let batching = !!input.force;
-  if (batching) queueMicrotask(() => { batching = false; });
   let pending: HistoryWarmupInput | undefined;
   const refresh = (next: HistoryWarmupInput) => {
     if (!dispatched) input = next;
-    else if (!batching) pending = next;
+    else pending = next;
   };
 
   const run = async () => {
@@ -504,10 +583,14 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
         messagesByConversation,
         paginationByConversation: previous?.paginationByConversation,
         locationRepliesByConversation: new Map([...previous?.locationRepliesByConversation ?? []].filter(([id]) => validIds.has(id))),
+        hasAuthoritativeList: true,
         cachedAt: Date.now(),
       };
+      const titlesChanged = conversationTitlesChanged(previous?.conversations, conversations);
       entriesByUser.set(input.userId, next);
-      persistEntryToEncryptedCache(input.userId, input.vaultKey, next);
+      persistEntryToEncryptedCache(input.userId, input.vaultKey, next, {
+        immediate: titlesChanged,
+      });
       trackWarmupCompleted({
         result: "success",
         resourceClass: "realtime_stream",
@@ -726,6 +809,7 @@ export async function loadAgentChatConversationHistory(input: {
         conversations: [],
         messagesByConversation: new Map<string, AgentChatMessage[]>(),
         paginationByConversation: new Map<string, ConversationPaginationState>(),
+        hasAuthoritativeList: false,
         // Only a list response can establish an authoritative empty list.
         cachedAt: 0,
       };

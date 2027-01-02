@@ -24,9 +24,12 @@ import {
 import {
   clearAgentChatHistoryCache,
   evictInMemoryAgentChatHistoryForTests,
+  hasUntitledSecondaryConversation,
   hydrateAgentChatHistoryFromEncryptedCache,
+  isUntitledConversationTitle,
   loadAgentChatConversationHistory,
   loadOlderAgentChatConversationHistory,
+  patchAgentChatHistoryConversation,
   peekAgentChatConversationMessages,
   peekAgentChatHistoryCache,
   pendingAgentChatHistoryWarmup,
@@ -726,5 +729,91 @@ describe("agent chat history memory cache", () => {
       vaultKey: realVaultKey,
     });
     expect(reloaded?.totalFocusedCount).toBe(25);
+  });
+
+  it("never wipes populated encrypted history or marks cold upsert fresh when RAM was evicted", async () => {
+    await deleteEncryptedOwnerUiRecords();
+    const vaultKey = "d4".repeat(32);
+    const userId = "cold-upsert-owner";
+    const populated = [
+      { ...conversation, id: "conv-a", is_main_chat: false, title: "Q4 Portfolio Review" },
+      { ...conversation, id: "conv-b", is_main_chat: false, title: "Tokyo Flight Plan" },
+    ];
+    mocks.list.mockResolvedValueOnce(populated);
+    await warmAgentChatHistoryCache({ userId, vaultOwnerToken: "token", vaultKey });
+    await flushEncryptedOwnerUiWritesForTests();
+
+    // Evict RAM (simulating reload/invalidation) then perform two consecutive cold upserts
+    // plus a cold patch. None of them may mark the partial entry fresh or overwrite IDB.
+    evictInMemoryAgentChatHistoryForTests(userId);
+    upsertAgentChatHistoryConversation({
+      userId,
+      conversationId: "conv-a",
+      messages,
+      isMainChat: false,
+      vaultKey,
+    });
+    upsertAgentChatHistoryConversation({
+      userId,
+      conversationId: "conv-a",
+      messages,
+      isMainChat: false,
+      vaultKey,
+    });
+    patchAgentChatHistoryConversation({
+      userId,
+      conversation: { ...populated[0], title: "Renamed Cold Draft" },
+      vaultKey,
+      immediate: true,
+    });
+
+    // Cold upsert stays stale and keeps is_main_chat: false without overwriting IDB list.
+    const coldSnapshot = peekAgentChatHistoryCache(userId);
+    expect(coldSnapshot?.isFresh).toBe(false);
+    expect(coldSnapshot?.conversations[0]?.is_main_chat).toBe(false);
+    expect(coldSnapshot?.conversations[0]?.title).toBe("Renamed Cold Draft");
+
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(userId);
+    const hydrated = await hydrateAgentChatHistoryFromEncryptedCache({ userId, vaultKey });
+    expect(hydrated?.conversations.map((row) => [row.id, row.title])).toEqual([
+      ["conv-a", "Q4 Portfolio Review"],
+      ["conv-b", "Tokyo Flight Plan"],
+    ]);
+  });
+
+  it("persists manual rename immediately via patchAgentChatHistoryConversation and never drops trailing forced refresh", async () => {
+    await deleteEncryptedOwnerUiRecords();
+    const vaultKey = "d5".repeat(32);
+    const userId = "rename-sync-owner";
+    const initial = { ...conversation, id: "conv-1", is_main_chat: false, title: "New chat" };
+    expect(isUntitledConversationTitle(initial.title)).toBe(true);
+    expect(hasUntitledSecondaryConversation([initial])).toBe(true);
+
+    // First forced refresh in flight while a second forced refresh (title commit) arrives on the same tick.
+    let resolveFirst!: (rows: typeof initial[]) => void;
+    mocks.list
+      .mockImplementationOnce(() => new Promise<typeof initial[]>((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce([{ ...initial, title: "2026 Tax Planning" }]);
+
+    const first = warmAgentChatHistoryCache({ userId, vaultOwnerToken: "token", vaultKey, force: true });
+    const second = warmAgentChatHistoryCache({ userId, vaultOwnerToken: "token", vaultKey, force: true });
+    resolveFirst([initial]);
+    const settled = await Promise.all([first, second]);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(settled[0].conversations[0]?.title).toBe("2026 Tax Planning");
+    expect(hasUntitledSecondaryConversation(settled[0].conversations)).toBe(false);
+
+    // Patching a manual rename flushes to encrypted storage immediately without needing idle callbacks.
+    patchAgentChatHistoryConversation({
+      userId,
+      conversation: { ...initial, title: "My Custom Tax Plan" },
+      vaultKey,
+      immediate: true,
+    });
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(userId);
+    const reloaded = await hydrateAgentChatHistoryFromEncryptedCache({ userId, vaultKey });
+    expect(reloaded?.conversations[0]?.title).toBe("My Custom Tax Plan");
   });
 });

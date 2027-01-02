@@ -342,6 +342,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   AgentHistorySidebar,
+  displayConversationLabel,
   isPinnedOneStreamConversation,
 } from "@/components/agent/agent-history-sidebar";
 import {
@@ -546,9 +547,12 @@ import { ChatEnrollmentRefusal } from "@/lib/agent/owner-pod-turn-errors";
 import { isChatKeyRefusal } from "@/lib/vault/one-chat-key";
 import { recoverMcpReviews } from "@/lib/agent/mcp-review-recovery";
 import {
+  hasUntitledSecondaryConversation,
   hydrateAgentChatHistoryFromEncryptedCache,
+  isUntitledConversationTitle,
   loadAgentChatConversationHistory,
   loadOlderAgentChatConversationHistory,
+  patchAgentChatHistoryConversation,
   peekAgentChatConversationHasMore,
   peekAgentChatConversationMessages,
   peekAgentChatHistoryCache,
@@ -7964,6 +7968,26 @@ export function AgentChatWorkspace({
 
   const historyListRequest = useRef(0);
   const historyActionRequest = useRef(new Map<string, number>());
+  const titleReconcileTimersRef = useRef(new Map<string, number[]>());
+  const clearTitleReconcile = useCallback((targetId?: string) => {
+    if (targetId) {
+      const timers = titleReconcileTimersRef.current.get(targetId);
+      if (timers) {
+        for (const timer of timers) window.clearTimeout(timer);
+        titleReconcileTimersRef.current.delete(targetId);
+      }
+      return;
+    }
+    for (const timers of titleReconcileTimersRef.current.values()) {
+      for (const timer of timers) window.clearTimeout(timer);
+    }
+    titleReconcileTimersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    return () => clearTitleReconcile();
+  }, [applicationOwnerId, vaultUnlock, clearTitleReconcile]);
+
   const loadConversationList = useCallback(
     async (force = false) => {
       if (!applicationOwnerId) return [];
@@ -7976,7 +8000,7 @@ export function AgentChatWorkspace({
       setRefreshingHistoryList(true);
       const stillCurrent = () => historyListRequest.current === request &&
         workspaceOwnerIdRef.current === owner.userId && isValidatedAuthSessionOwnerCurrent(owner) &&
-        isVaultSessionEpochCurrent(epoch) && getVaultOwnerToken() === token &&
+        isVaultSessionEpochCurrent(epoch) && Boolean(getVaultOwnerToken()) &&
         !pkmCaptureReadinessRef.current.authLoading && !pkmCaptureReadinessRef.current.sessionVerificationRequired &&
         pkmCaptureReadinessRef.current.isVaultUnlocked;
       const memCached =
@@ -8015,12 +8039,56 @@ export function AgentChatWorkspace({
         historyListOwner.current = { auth: owner, epoch };
         setConversations(next.conversations);
         setTotalFocusedConversationsCount(next.totalFocusedCount ?? null);
+        for (const row of next.conversations) {
+          if (!isUntitledConversationTitle(row.title)) {
+            clearTitleReconcile(row.id);
+          }
+        }
         return next.conversations;
       } finally {
         if (historyListRequest.current === request) setRefreshingHistoryList(false);
       }
     },
-    [getVaultOwnerToken, applicationOwnerId],
+    [getVaultOwnerToken, applicationOwnerId, clearTitleReconcile],
+  );
+
+  // Bounded post-turn title reconciliation when async Pod titling completes
+  // after T=0ms refresh or across a brief /events SSE reconnect.
+  const scheduleUntitledChatRefresh = useCallback(
+    (targetConversationId: string, ownerId: string, unlockGeneration: number) => {
+      if (!targetConversationId || !ownerId) return;
+      clearTitleReconcile(targetConversationId);
+      const delays = [2_200, 6_500];
+      const timers = delays.map((delayMs) =>
+        window.setTimeout(() => {
+          if (
+            !isWorkspaceMountedRef.current ||
+            workspaceOwnerIdRef.current !== ownerId ||
+            !isVaultUnlockGenerationCurrent(unlockGeneration)
+          ) {
+            clearTitleReconcile(targetConversationId);
+            return;
+          }
+          const cachedRow = peekAgentChatHistoryCache(ownerId)?.conversations.find(
+            (row) => row.id === targetConversationId,
+          );
+          if (cachedRow && !isUntitledConversationTitle(cachedRow.title)) {
+            clearTitleReconcile(targetConversationId);
+            return;
+          }
+          void loadConversationList(true)
+            .then((rows) => {
+              const updated = rows.find((row) => row.id === targetConversationId);
+              if (updated && !isUntitledConversationTitle(updated.title)) {
+                clearTitleReconcile(targetConversationId);
+              }
+            })
+            .catch(() => undefined);
+        }, delayMs),
+      );
+      titleReconcileTimersRef.current.set(targetConversationId, timers);
+    },
+    [clearTitleReconcile, loadConversationList],
   );
 
   const handleSelectConversation = useCallback(
@@ -8468,7 +8536,15 @@ export function AgentChatWorkspace({
             if (!current() || previousRequest !== historyActionRequest.current.get(id)) return;
             setConversations(rows => rows.map(row => row.id === id ? restored : row));
             const owner = workspaceOwnerIdRef.current;
-            if (owner) dispatchAgentChatTitlesChanged(owner);
+            if (owner) {
+              patchAgentChatHistoryConversation({
+                userId: owner,
+                conversation: restored,
+                vaultKey,
+                immediate: true,
+              });
+              dispatchAgentChatTitlesChanged(owner);
+            }
             toast.success("Chat name restored.", { className: CHAT_RENAME_NOTICE });
           } catch {
             if (current()) toast.error("Couldn’t verify Undo. Check the name in Chat History.", { className: CHAT_RENAME_NOTICE });
@@ -8490,18 +8566,19 @@ export function AgentChatWorkspace({
         toast.error("Vault access expired. Unlock again to continue.");
         throw new Error("VAULT_ACCESS_EXPIRED");
       }
-      // An explicit edit supersedes the draft title, even while the write is pending.
+      const cleanTitle = title.trim().replace(/\s+/g, " ");
+      // An explicit edit supersedes any pending draft or auto-title reconciliation.
       if (draftTitleRef.current?.conversationId === targetConversationId) draftTitleRef.current = null;
+      clearTitleReconcile(targetConversationId);
       const request = (historyActionRequest.current.get(targetConversationId) ?? 0) + 1;
       historyActionRequest.current.set(targetConversationId, request);
       const stillCurrent = () => request === historyActionRequest.current.get(targetConversationId) &&
         workspaceOwnerIdRef.current === owner.userId && isValidatedAuthSessionOwnerCurrent(owner) &&
-        isVaultSessionEpochCurrent(epoch) && getVaultOwnerToken() === token;
-      setHistoryActionPendingId(targetConversationId);
+        isVaultSessionEpochCurrent(epoch) && Boolean(getVaultOwnerToken());
       try {
         const renamed = await renameAgentChatConversation({
           conversationId: targetConversationId,
-          title,
+          title: cleanTitle,
           vaultOwnerToken: token,
           vaultKey: vaultKeyRef.current ?? "",
         });
@@ -8511,6 +8588,12 @@ export function AgentChatWorkspace({
             conversation.id === targetConversationId ? renamed : conversation,
           ),
         );
+        patchAgentChatHistoryConversation({
+          userId: owner.userId,
+          conversation: renamed,
+          vaultKey: vaultKeyRef.current ?? undefined,
+          immediate: true,
+        });
         dispatchAgentChatTitlesChanged(owner.userId);
         if (refreshHistory) void loadConversationList(true).catch(() => undefined);
         const revision = titleRevision(renamed.title_revision);
@@ -8520,11 +8603,9 @@ export function AgentChatWorkspace({
       } catch {
         if (stillCurrent()) toast.error("Could not rename Agent chat.");
         throw new Error("CHAT_RENAME_FAILED");
-      } finally {
-        if (stillCurrent()) setHistoryActionPendingId(current => current === targetConversationId ? null : current);
       }
     },
-    [getVaultOwnerToken, loadConversationList, offerRenameUndo],
+    [clearTitleReconcile, getVaultOwnerToken, loadConversationList, offerRenameUndo],
   );
 
   const handleCategorizeConversation = useCallback(
@@ -12433,7 +12514,9 @@ export function AgentChatWorkspace({
       if (settledTurnCacheAndNotice) return;
       settledTurnCacheAndNotice = true;
       const session = peekActiveAgentTurnSession<AgentMessage>(userId, snapshotVaultSessionEpoch());
-      if (session && session.turnToken === turnToken && finalConversationId) {
+      const turnStillOwned =
+        workspaceOwnerIdRef.current === userId && isVaultUnlockGenerationCurrent(vaultUnlock);
+      if (session && session.turnToken === turnToken && finalConversationId && turnStillOwned) {
         upsertAgentChatHistoryConversation({
           userId,
           conversationId: finalConversationId,
@@ -12441,7 +12524,7 @@ export function AgentChatWorkspace({
             session.messages,
             finalConversationId,
           ),
-          isMainChat: isMainChatTurn ? true : undefined,
+          isMainChat: isMainChatTurn,
           title: isMainChatTurn ? "One" : undefined,
           vaultKey: vaultKeyRef.current ?? undefined,
         });
@@ -12450,7 +12533,7 @@ export function AgentChatWorkspace({
           setTotalFocusedConversationsCount(updatedCache.totalFocusedCount);
         }
       }
-      if (isMainChatTurn && finalConversationId) {
+      if (finalConversationId && turnStillOwned) {
         const nowIso = new Date().toISOString();
         setConversations((current) => {
           const exists = current.some((item) => item.id === finalConversationId);
@@ -12459,7 +12542,7 @@ export function AgentChatWorkspace({
               item.id === finalConversationId
                 ? {
                     ...item,
-                    title: "One",
+                    ...(isMainChatTurn ? { is_main_chat: true, title: "One" } : {}),
                     updated_at: nowIso,
                     last_message_at: nowIso,
                   }
@@ -12469,8 +12552,8 @@ export function AgentChatWorkspace({
           return [
             {
               id: finalConversationId,
-              is_main_chat: true,
-              title: "One",
+              is_main_chat: isMainChatTurn,
+              title: isMainChatTurn ? "One" : "New chat",
               status: "active",
               message_count: 2,
               created_at: nowIso,
@@ -12740,6 +12823,9 @@ export function AgentChatWorkspace({
         finalizeSettledTurn(finalConversationId, true);
         if (!isMainChatTurn || turnStartedInOneStreamDraft) {
           void loadConversationList(true).catch(() => undefined);
+          if (!isMainChatTurn && finalConversationId) {
+            scheduleUntitledChatRefresh(finalConversationId, userId, vaultUnlock);
+          }
         }
         if (!streamAbortController.signal.aborted) {
           streamAbortController.abort(AGENT_TURN_FINALIZE_WATCHDOG_REASON);
@@ -13861,6 +13947,12 @@ export function AgentChatWorkspace({
         // The confirmation card is now the active surface. Do not append a
         // fabricated fallback sentence or start background capture while the
         // resumable action is waiting for the owner's tap.
+        const interruptedConversationId =
+          streamResult.conversationId || activeSessionBinding?.conversationId || turnConversationId;
+        if (!isMainChatTurn && interruptedConversationId) {
+          void loadConversationList(true).catch(() => undefined);
+          scheduleUntitledChatRefresh(interruptedConversationId, userId, vaultUnlock);
+        }
         return;
       }
       void preferredNameTurn?.finish(preferredNameTurnCompleted).then((nameSaved) => {
@@ -13971,6 +14063,12 @@ export function AgentChatWorkspace({
             }
             dispatchAgentChatTitlesChanged(userId);
             if (revision && chat.is_main_chat === false) offerRenameUndo(id, revision, reviewIsCurrent);
+          }
+          if (!isMainChatTurn && !savingTitle && finalConversationId) {
+            const currentRow = rows.find(row => row.id === finalConversationId);
+            if (!currentRow || isUntitledConversationTitle(currentRow.title)) {
+              scheduleUntitledChatRefresh(finalConversationId, userId, vaultUnlock);
+            }
           }
         }).catch(reportUnverified);
       }
@@ -17901,10 +17999,11 @@ export function AgentChatWorkspace({
   useLayoutEffect(() => {
     if (!isHistoryDrawerOpen || drawerMode !== "chats" || isPuppySurface ||
         !hasChatAccess || !applicationOwnerId) return;
-    const refresh = () => { void loadConversationList().catch(() => undefined); };
     const cached = typeof peekAgentChatHistoryCache === "function"
       ? peekAgentChatHistoryCache(applicationOwnerId)
       : null;
+    const shouldForce = Boolean(!cached || hasUntitledSecondaryConversation(cached.conversations));
+    const refresh = () => { void loadConversationList(shouldForce).catch(() => undefined); };
     if (!cached?.conversations.some(row => !isPinnedOneStreamConversation(row))) {
       refresh();
       return;
@@ -18324,6 +18423,7 @@ export function AgentChatWorkspace({
       return;
     }
     if (event.type === "conversation_title_changed") {
+      clearTitleReconcile(event.conversationId);
       dispatchAgentChatTitlesChanged(ownerId);
       void loadConversationList(true).catch(() => undefined);
       return;
@@ -18970,7 +19070,6 @@ export function AgentChatWorkspace({
     >
     <AgentHistorySidebar
       conversations={unifiedDisplayHistory}
-      showOriginLabels
       localChatsLocked={localChatsLocked}
       onUnlockLocalChats={localChatsLocked ? handleUnlockLocalChats : undefined}
       onSelectConversationOrigin={handleSelectConversationOrigin}
@@ -19025,7 +19124,6 @@ export function AgentChatWorkspace({
     readOnly: isPuppySurface && puppyReadOnly,
     open: isHistoryDrawerOpen, surface: agentSurface,
     conversations: unifiedDisplayHistory,
-    showOriginLabels: true,
     selectOrigin: handleSelectConversationOrigin,
     selected: isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId,
     selectSearchResult: (result) => { void selectHistorySearchResult(result); },
@@ -19042,10 +19140,11 @@ export function AgentChatWorkspace({
     },
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   };
-  const headerChat = nativeHistoryPort.ready
+  const activeHeaderCloudChatId = openingConversationId ?? conversationId;
+  const headerChat = nativeHistoryPort.ready && activeHeaderCloudChatId
     ? nativeHistoryPort.conversations.find(
         (chat) =>
-          chat.id === conversationId &&
+          chat.id === activeHeaderCloudChatId &&
           chat.is_main_chat === false &&
           resolveChatOrigin(chat, "one") === "cloud",
       )
@@ -20230,8 +20329,11 @@ export function AgentChatWorkspace({
                     activeToolCalls: headerToolCalls,
                     statusText,
                     nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference),
-                    conversationTitle: headerChat?.title,
-                  })} key={`${renderedWorkspaceOwnerId}:${authSessionGeneration}:${vaultSessionEpoch}:${conversationId}:${Boolean(headerChat)}`}
+                    conversationTitle:
+                      headerChat && !isUntitledConversationTitle(headerChat.title)
+                        ? displayConversationLabel(headerChat)
+                        : undefined,
+                  })} key={`${renderedWorkspaceOwnerId}:${authSessionGeneration}:${vaultSessionEpoch}:${activeHeaderCloudChatId ?? "draft"}`}
                     working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                     icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : activeFinanceSpecialist ? "finance" : undefined)}
                     id={agentHeaderStatusId} />
@@ -20293,6 +20395,15 @@ export function AgentChatWorkspace({
           <OneAgentProfileSheet presenceState={displayedPresence} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
             closedScope={closedProfileScope}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
+            activeChat={
+              !isPuppySurface && headerChat && !historyInteractionDisabled
+                ? {
+                    id: headerChat.id,
+                    title: displayConversationLabel(headerChat),
+                    onRename: (nextTitle: string) => handleRenameConversation(headerChat.id, nextTitle),
+                  }
+                : undefined
+            }
             modelControl={
               <ModelRuntimeCombobox
                 // A new key per opening, so a menu cannot outlive the sheet that holds it.
@@ -20430,8 +20541,10 @@ export function AgentChatWorkspace({
               )}
               inert={isHistoryDrawerOpen || isPuppySurface}
             >
-            {openingConversationId || (restoringFirstChat && !memoryEditHere) ? <ChatOpeningPlaceholder title={
-              conversations.find(item => item.id === openingConversationId)?.title || "conversation"} /> : null}
+            {openingConversationId || (restoringFirstChat && !memoryEditHere) ? <ChatOpeningPlaceholder title={(() => {
+              const target = conversations.find(item => item.id === openingConversationId);
+              return target ? displayConversationLabel(target) : "conversation";
+            })()} /> : null}
             <div
               // Kept laid out while covered, so a failed read returns the reader to their place.
               inert={!!openingConversationId}
