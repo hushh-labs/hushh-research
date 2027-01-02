@@ -1264,13 +1264,10 @@ async def gmail_manage_drafts(
                 tool_context,
                 proposal_id=raw_pid,
                 entry=selected_entry,
-                # A card kept unsent stays so, even when it was edited to match another draft. One
-                # without an id is known by its words, which are compared with this email below.
+                # A card kept unsent stays so, even when it was edited to match another draft. So does
+                # one an older app sends with nothing to say which draft it is, if it may be that one.
                 explicit_draft_only=bool(draft_only)
-                or any(
-                    card.ref and card.unsent
-                    for card in open_drafts(tool_context.state.get, None) or []
-                ),
+                or any(card.unsent for card in open_drafts(tool_context.state.get, None) or []),
             )
             send_affordances = _resolve_draft_send_affordances(
                 draft_only_requested=draft_only_restricted

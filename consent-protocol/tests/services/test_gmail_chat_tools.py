@@ -692,6 +692,67 @@ async def test_a_forward_never_takes_the_place_of_another_email(monkeypatch):
     assert lifted["draft"]["card_ref"] == ref
 
 
+@pytest.mark.asyncio
+async def test_one_id_in_two_mailboxes_is_two_forwards(monkeypatch):
+    """Review of PR 12587: the second took the first one's card, with its Bcc and its file."""
+    from hushh_mcp.one_adk.pending_email_draft import (
+        STATE_PENDING_EMAIL_DRAFT,
+        admit_pending_email_draft,
+    )
+
+    transport = httpx.MockTransport(
+        lambda request: _json_response(
+            _msg_payload("m_fwd", "t_fwd", sender="Vendor <v@vendor.com>", subject="Invoice")
+        )
+    )
+    monkeypatch.setattr(
+        chat_tools,
+        "_resolve_offer_gmail_service",
+        AsyncMock(return_value=(_FakeGmailService(), None)),
+    )
+    monkeypatch.setattr(
+        chat_tools,
+        "GmailMetadataReader",
+        lambda **kwargs: GmailMetadataReader(
+            transport=transport, **{**kwargs, "expect_account": None}
+        ),
+    )
+    offer = make_mail_read_offer(
+        {
+            "account": "sub-owner-1",
+            "mailbox": "inbox",
+            "message_ids": ["m_fwd", "m_else"],
+            "ordinal_accounts": ["default", "work"],
+        },
+        owner_id=OWNER,
+        conversation_id="conv-two",
+    )
+    ctx = _make_ctx(_owner_state("conv-two", {"hussh:mail_read_offer": offer}))
+    ctx.state["temp:one_execution_surface"] = "typed_chat"
+
+    async def forward(account: str, **changes: Any) -> dict[str, Any]:
+        ctx.state["hussh:mail_read_offer"] = {**offer, "ordinal_accounts": [account, "default"]}
+        opened = await chat_tools.open_gmail_forward_draft(
+            ordinal=1, to="ca@example.com", tool_context=ctx, **changes
+        )
+        assert opened["status"] == "draft_opened", opened
+        return opened["draft"]
+
+    first = await forward("default", primary_action="save_draft")
+    card = {
+        "to": "ca@example.com",
+        "subject": "Fwd: Invoice",
+        "body": "Fwd",
+        "bcc": "boss@example.com",
+        "cardRef": first["card_ref"],
+    }
+    ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft({"pendingEmailDraft": card})
+    second = await forward("work")
+    assert second["card_ref"] != first["card_ref"] and second["another_email"] is True
+    # The same email of the same mailbox is still the same forward.
+    assert (await forward("default"))["card_ref"] == first["card_ref"]
+
+
 # ---------------------------------------------------------------------------
 # 4. Full End-to-End ADK 2.15.0 Runner Automation
 # ---------------------------------------------------------------------------

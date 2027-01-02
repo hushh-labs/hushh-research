@@ -3891,7 +3891,9 @@ async def open_gmail_forward_draft(
         to=recipient,
         subject=fwd_subject,
         whole=True,
-        source=f"forward:{message_id}",
+        # Two mailboxes can hold different emails under one id.
+        source="forward:"
+        f"{_held_account(fwd_gmail_svc) or offer.account_id_at(ordinal) or 'default'}:{message_id}",
     )
     unsent = placed.unsent
     affordances = resolve_card_affordances(

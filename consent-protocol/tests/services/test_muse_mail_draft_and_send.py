@@ -1473,16 +1473,70 @@ async def test_only_plain_words_to_send_lift_the_rule_from_a_card(monkeypatch) -
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("app_has_ids", [True, False])
 async def test_a_kept_card_edited_to_match_a_sendable_one_is_not_sent_by_typing(
-    monkeypatch,
+    monkeypatch, app_has_ids
 ) -> None:
     chat = _several_drafts(monkeypatch)
     key = (await chat.write(_LUNCH))["proposal_id"]
     kept = await chat.write(_DINNER, primary_action="save_draft", another_email=True)
     # Lunch is closed, and Dinner now has every one of its words.
-    chat.next_turn({**_LUNCH, "cardRef": kept["draft"]["card_ref"]})
+    chat.next_turn({**_LUNCH, "cardRef": kept["draft"]["card_ref"]}, app_has_ids=app_has_ids)
     assert await chat.draft.typed(key) != "sent"
     assert chat.draft.accepted == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("says_which", ["cardRef", "proposalId", None])
+async def test_a_sendable_email_beside_a_closed_kept_one_is_sent_when_its_card_says_which(
+    monkeypatch, says_which
+) -> None:
+    """An older app's card that could be either draft is not sent by typing. Its Send button is."""
+    chat = _several_drafts(monkeypatch)
+    lunch = await chat.write(_LUNCH)
+    await chat.write(_DINNER, primary_action="save_draft", another_email=True)
+    key = lunch["proposal_id"]
+    told = {"cardRef": lunch["draft"]["card_ref"], "proposalId": key}
+    chat.next_turn({**_LUNCH, **({says_which: told[says_which]} if says_which else {})})
+    assert await chat.draft.typed(key) == ("sent" if says_which else "blocked")
+    assert len(chat.draft.accepted) == (1 if says_which else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_has_ids", [True, False])
+async def test_an_email_is_sent_by_typing_where_nothing_is_kept_unsent(
+    monkeypatch, app_has_ids
+) -> None:
+    chat = _several_drafts(monkeypatch)
+    await chat.write(_DINNER)
+    lunch = await chat.write(_LUNCH, another_email=True)
+    chat.next_turn({**_LUNCH, "cardRef": lunch["draft"]["card_ref"]}, app_has_ids=app_has_ids)
+    assert await chat.draft.typed(lunch["proposal_id"]) == "sent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("others_are_kept", [True, False])
+@pytest.mark.parametrize("screen_expires", [True, False])
+async def test_an_open_kept_draft_outlasts_any_number_of_closed_ones(
+    monkeypatch, others_are_kept, screen_expires
+) -> None:
+    """Review of PR 12587: after 20 more kept drafts the first one's record was gone."""
+    chat = _several_drafts(monkeypatch)
+    ref = (await chat.write(_DINNER, primary_action="save_draft"))["draft"]["card_ref"]
+    # Its owner has since renamed it, so only its id says what it is.
+    shown = {"to": "kim@example.com", "subject": "Brunch", "body": "Sunday?", "cardRef": ref}
+    action = {"primary_action": "save_draft"} if others_are_kept else {}
+    for n in range(25):
+        chat.next_turn(shown)
+        if screen_expires and n % 2:
+            chat.draft.ctx.state[STATE_PENDING_EMAIL_DRAFT] = "one_secret_ref:expired"
+        await chat.write(_LUNCH, subject=f"Lunch {n}", another_email=True, **action)
+    records = chat.draft.ctx.state["hussh:mail_personal_drafts"]
+    assert len(records) <= 21, "the closed ones still go"
+    chat.next_turn(shown)
+    brunch = {key: shown[key] for key in ("to", "subject")}
+    again = await chat.write(brunch, body="Sunday at 11?")
+    assert again["draft"]["card_ref"] == ref and again["allow_send"] is False
 
 
 @pytest.mark.asyncio

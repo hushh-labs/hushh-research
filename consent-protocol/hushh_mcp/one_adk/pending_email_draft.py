@@ -267,11 +267,16 @@ def _card_fields(draft: str) -> dict[str, str]:
     }
 
 
-def _personal_card(draft: str) -> dict[str, str]:
+def _personal_card(draft: str, prepared: Any) -> dict[str, str]:
+    """A card an older app sends has no id. The email prepared for it, when it names one, says which."""
     ref = re.match(rf"Kind: [^\n]*\nCard ref: ({_CARD_REF})\n", draft)
+    known = re.search(r"(?m)^Proposal ID: (gmod_\S+)$", draft.partition("\nBody:\n")[0])
+    entry = prepared.get(known.group(1)) if known and isinstance(prepared, dict) else None
     return {
         **_card_fields(draft),
-        "ref": ref.group(1) if ref else "",
+        "ref": ref.group(1)
+        if ref
+        else str((entry.get("card_ref") if isinstance(entry, dict) else "") or ""),
         "body": draft.partition("\nBody:\n")[2].strip(),
     }
 
@@ -283,8 +288,9 @@ def personal_cards(state_getter: Any) -> list[dict[str, str]] | None:
         return []
     if not (stored := resolve_request_secret(raw)):
         return None
+    prepared = state_getter(STATE_PREPARED_DRAFT_PROPOSALS)
     return [
-        _personal_card(draft)
+        _personal_card(draft, prepared)
         for draft in stored.split(_OTHER_DRAFT)
         if draft.startswith(_PERSONAL_KIND)
     ]
@@ -499,9 +505,18 @@ def place_draft(
         **({"source": origin} if origin else {}),
     }
     records = [item for item in known if item not in replaced] + [latest]
+    # A card on screen keeps its record. Without the screen, any kept draft may still be there.
+    open_now = [item for draft in drafts or () if draft.ref for item in draft.records]
     while len(records) > _RECORDS_LIMIT:
-        # A draft that may be sent loses nothing when it is forgotten.
-        records.remove(next((i for i in records[:-1] if not i.get("unsent")), records[0]))
+        closed = [
+            item
+            for item in records[:-1]
+            if item not in open_now and not (drafts is None and item.get("unsent"))
+        ]
+        if not closed:
+            break
+        # The oldest goes first, and one that may be sent before one that may not.
+        records.remove(min(closed, key=lambda item: item.get("unsent") is True))
     state[STATE_PERSONAL_DRAFTS] = records
     prepared = state.get(STATE_PREPARED_DRAFT_PROPOSALS)
     if unsent and isinstance(prepared, dict) and prepared:
