@@ -641,14 +641,14 @@ async function measureGrid(page: Page): Promise<GridReport> {
       return baseline;
     };
     for (const chip of document.querySelectorAll<HTMLElement>("[data-agent-link-chip]")) {
-      const label = chip.querySelector("a > span")!.firstChild as Text;
+      const label = chip.querySelector("a .truncate")!.firstChild as Text;
       const after = chip.nextSibling;
       if (!(after instanceof Text) || !after.data.trim()) continue;
       const first = after.data.search(/\S/);
       if (Math.abs(textRect(after, first).top - textRect(label, 0).top) > 12) continue; // wrapped to the next line
       const chipName = label.data;
       const afterBaseline = baselineOf(after, first);
-      const labelBaseline = baselineOf(chip.querySelector("a > span")!.firstChild as Text, 0);
+      const labelBaseline = baselineOf(chip.querySelector("a .truncate")!.firstChild as Text, 0);
       report.chipBaselines.push({ chip: chipName, delta: +(labelBaseline - afterBaseline).toFixed(2) });
       report.chipLineHeights.push(chip.parentElement!.getBoundingClientRect().height);
     }

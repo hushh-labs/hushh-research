@@ -112,7 +112,7 @@ import {
   tapToConfirm,
 } from "@/lib/agent/typed-confirmation";
 import {
-  afterCalendarCard, calendarCardsToReview, isCalendarReview, openCalendarReviews, queueCalendarCards, type Queued,
+  afterCalendarCard, calendarCardsToReview, isCalendarReview, openCalendarReviews, queueCalendarCards, queueCalendarInvitation, type Queued,
 } from "@/lib/agent/calendar-card-queue";
 import { ALWAYS_ALLOW_LABELS, alwaysAllowCategory, approvalTier, type AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import { createTodo } from "@/lib/services/todo-list-pkm-service";
@@ -669,7 +669,7 @@ import { CALENDAR_PENDING_TEXT, calendarFailureText, runCalendarDirective } from
 import { markOutdatedSchedules } from "@/lib/agent/calendar-outdated";
 import { runCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
-import { CalendarUndoButton } from "@/components/agent/calendar-undo-button";
+import { ArchiveUndoButton, CalendarUndoButton, GuestChangeActions } from "@/components/agent/calendar-undo-button";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
   createSourceBoundEmailReply,
@@ -706,9 +706,6 @@ import {
   GMAIL_MAILBOX_ACTION_COPY,
   gmailMailboxAction,
   gmailMailboxDetails,
-  gmailUndoFailure,
-  runGmailUndo,
-  type GmailUndo,
   runGmailMailboxDirective,
 } from "@/lib/agent/gmail-mailbox-directive-runtime";
 import { createConfirmOnce } from "@/lib/agent/confirm-once";
@@ -879,6 +876,7 @@ import {
   pendingEmailSendActionIds,
   rememberPendingEmailSendAction,
   EmailDeliveryError,
+  mailboxChangeNotSent,
   type EmailDraft,
 } from "@/lib/services/email-delivery-service";
 import {
@@ -7235,7 +7233,15 @@ export function AgentChatWorkspace({
         }
       },
     });
+    const lastTurn = latestVisibleTurnIdRef.current;
     const reviews = await recoverMcpReviews({ userId: ownerId, vaultKey: key,
+      onActiveReviews: ({ address, calendar }, unlocked) => {
+        const sameTurn = () => unlocked() && lastTurn === latestVisibleTurnIdRef.current;
+        if (!sameTurn() || streamAbortControllerRef.current) return;
+        if (address) setPrivateReview(existing => existing ?? (sameTurn()
+          ? { review: address, conversationId: thread, isCurrent: sameTurn } : null));
+        if (calendar) setPendingSpecialistDirective(existing => existing ?? (sameTurn() ? calendar : null));
+      },
       vaultOwnerToken: token, conversationId: thread, isCurrent: current, handlers: {},
       loadConnectorConfigurations: async () => (await loadCustomConnectorSnapshot({
         userId: ownerId, vaultKey: key, vaultOwnerToken: token,
@@ -10559,8 +10565,12 @@ export function AgentChatWorkspace({
       const { payload } = received.directive;
       const changesCalendar = payload.type === "calendar.execute_proposal";
       if (!changesCalendar) {
-        setPendingSpecialistDirective(directive);
-        if (payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+        if (payload.type === "calendar.invitations") {
+          setPendingSpecialistDirective(current => queueCalendarInvitation(current, directive));
+          setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+        } else {
+          setPendingSpecialistDirective(directive);
+        }
         return;
       }
       // The newest result lists every change that still stands, so it replaces the list.
@@ -15544,8 +15554,9 @@ export function AgentChatWorkspace({
             status: "done",
             actionReceipt: "completed" as const,
             actionArea: directiveArea(directive.delegateAgentId),
+            ...(result.mailboxUndo ? { mailboxUndo: result.mailboxUndo } : {}),
             ...(result.calendarUndo ? { calendarUndo: result.calendarUndo } : {}),
-            ...(result.gmailUndo ? { gmailUndo: result.gmailUndo } : {}),
+            ...(result.guestChange ? { guestChange: result.guestChange } : {}),
           }));
         } catch (error) {
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
@@ -15620,14 +15631,23 @@ export function AgentChatWorkspace({
     updateMessage(messageId, message => ({ ...message, text, calendarUndo: undefined }));
   };
 
-  const undoGmailChange = async (messageId: string, undo: GmailUndo) => {
-    const chatEpoch = chatSessionRef.current.value;
-    if (!getVaultOwnerToken() || !user?.getIdToken) throw Object.assign(new Error("Vault locked"), { reasonCode: "vault_locked" });
-    const text = await runGmailUndo(undo,
-      async () => ({ firebaseIdToken: await user.getIdToken(), vaultOwnerToken: getVaultOwnerToken() ?? "" }),
-      () => chatSessionRef.current.isCurrent(chatEpoch) && Boolean(getVaultOwnerToken()));
-    if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
-    updateMessage(messageId, message => ({ ...message, text, gmailUndo: undefined }));
+  const restoreArchive = async (messageId: string, undo: NonNullable<AgentMessage["mailboxUndo"]>) => {
+    const epoch = chatSessionRef.current.value;
+    const current = () => chatSessionRef.current.isCurrent(epoch) && !!applicationOwnerId &&
+      workspaceOwnerIdRef.current === applicationOwnerId;
+    const firebaseIdToken = await user?.getIdToken?.().catch(() => null);
+    const vaultOwnerToken = getVaultOwnerToken();
+    if (!current() || !vaultOwnerToken || !firebaseIdToken || !(Date.parse(undo.expiresAt) > Date.now())) {
+      throw mailboxChangeNotSent();
+    }
+    const result = await EmailDeliveryService.executeMailboxProposal({
+      firebaseIdToken, vaultOwnerToken, proposalId: undo.proposalId,
+    }, current);
+    if (!current()) return;
+    const fromTrash = undo.action === "trash";
+    if (result.action !== (fromTrash ? "untrash" : "add_label") || result.count !== undo.count) throw new Error("Restore unconfirmed");
+    const text = "Restored " + (undo.count === 1 ? "1 email" : undo.count + " emails") + (fromTrash ? " from Trash." : " to your inbox.");
+    updateMessage(messageId, message => ({ ...message, text, mailboxUndo: undefined }));
   };
 
   const enqueueGmailMailboxDirective = (
@@ -19972,6 +19992,19 @@ export function AgentChatWorkspace({
     specialistDirectiveAnchorId && visibleMessageIdSet.has(specialistDirectiveAnchorId),
   );
 
+  const reviewPayload = pendingSpecialistDirective?.directive.payload;
+  const showSpecialistReview = !calendarConnectDirective &&
+    (pendingReview === "specialist" ||
+      (pendingReview === "email" && pendingSpecialistDirective?.delegateAgentId === "agent_calendar"));
+  const moveReviewTitle = showSpecialistReview && specialistDirectiveIsAnchored && !!specialistAnchorHost
+    && !calendarSlot && pendingSpecialistDirective && isCalendarReview(pendingSpecialistDirective)
+    && !getConsentRequiredPayload(pendingSpecialistDirective)
+    && reviewPayload?.action === "reschedule" && typeof reviewPayload.title === "string"
+    && !calendarProposalReviewError(reviewPayload) && Date.parse(String(reviewPayload.expiresAt)) > serverNow()
+    && !pendingSpecialistDirective?.queue && !reviewPayload.gmailReply
+    && Array.isArray(reviewPayload.conflicts) && !reviewPayload.conflicts.length
+    ? reviewPayload.title : undefined;
+
   const enqueuePromptRef = useRef(enqueuePrompt);
   const continueWithConsentOutcomeRef = useRef(continueWithConsentOutcome);
   useLayoutEffect(() => {
@@ -20771,10 +20804,15 @@ export function AgentChatWorkspace({
                     >
                     <AskProposalMessageContext.Provider value={message.id}>
                     <AgentBubble
-                      calendarNote={message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
+                      calendarNote={message.mailboxUndo ? <ArchiveUndoButton key={message.mailboxUndo.proposalId}
+                        undo={message.mailboxUndo} onUndo={undo => restoreArchive(message.id, undo)} />
+                        : message.guestChange && message.id === latestVisibleMessage?.id && !input.trim() ? (
+                        <GuestChangeActions onEdit={draft => {
+                          setInput(current => current || draft);
+                          composerTextareaRef.current?.focus();
+                        }} />
+                      ) : message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
                         onUndo={undo => undoCalendarChange(message.id, undo)} />
-                        : message.gmailUndo ? <CalendarUndoButton key={message.gmailUndo.proposalId} undo={message.gmailUndo}
-                          failure={gmailUndoFailure} onUndo={undo => undoGmailChange(message.id, undo)} />
                         : message.calendarOutdated ? <p className="mt-1 px-2 text-xs text-foreground/70" data-testid="calendar-outdated">
                           Your calendar changed after this.</p> : null}
                       message={
@@ -20786,6 +20824,18 @@ export function AgentChatWorkspace({
                       }
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
+                      visibleActions={message.id === nextStepsMessageId ? visibleNextStepsFor(message) : undefined}
+                      moveReviewTitle={message.id === specialistDirectiveAnchorId ? moveReviewTitle : undefined}
+                      moveLocalStartAt={message.id === specialistDirectiveAnchorId && moveReviewTitle &&
+                        !reviewPayload?.metadataOnly && !reviewPayload?.allDay &&
+                        typeof reviewPayload?.localStartAt === "string" && typeof reviewPayload.startAt === "string" &&
+                        Date.parse(reviewPayload.localStartAt) === Date.parse(reviewPayload.startAt)
+                        ? reviewPayload.localStartAt : undefined}
+                      moveConfirmLabel={message.id === specialistDirectiveAnchorId && moveReviewTitle &&
+                        typeof reviewPayload?.confirmLabel === "string" ? reviewPayload.confirmLabel : undefined}
+                      activeGoalTitle={message === activeGoalCard && pendingReview === "goal" &&
+                        !actionCardOf(message, "saved_goals") && !openedGoalIsCurrent
+                        ? actionCardOf(message, "goal")?.proposal.title : undefined}
                       followUpsSection={
                         !cardsInRow(message) && visibleNextStepsFor(message).length > 0
                           ? nextStepsFor(message)
@@ -21444,11 +21494,7 @@ export function AgentChatWorkspace({
               {shownAppCards.filter(({ anchorMessageId }) =>
                 !anchorMessageId || !visibleMessageIdSet.has(anchorMessageId)).map(renderAppCard)}
 
-              {(pendingReview === "specialist" ||
-                (pendingReview === "email" &&
-                  pendingSpecialistDirective?.delegateAgentId === "agent_calendar")) &&
-              pendingSpecialistDirective &&
-              !calendarConnectDirective ? (
+              {showSpecialistReview && pendingSpecialistDirective ? (
                 portalIfAnchored(
                   specialistDirectiveIsAnchored,
                   specialistAnchorHost,
@@ -22044,6 +22090,7 @@ export function AgentChatWorkspace({
                           return { firebaseIdToken, vaultOwnerToken };
                         },
                         stillAsked: () => chatSessionRef.current.isCurrent(chatEpoch) &&
+                          Boolean(applicationOwnerId) && workspaceOwnerIdRef.current === applicationOwnerId &&
                           pendingSpecialistDirectiveRef.current?.directive.payload.proposalId === payload.proposalId,
                         onBusy: busy => {
                           setMailboxConfirming(busy);

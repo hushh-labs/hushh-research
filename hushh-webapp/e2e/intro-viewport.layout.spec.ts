@@ -51,11 +51,60 @@ for (const dark of [false, true]) {
         await cta.scrollIntoViewIfNeeded();
         await expect(cta).toBeInViewport();
         await page.screenshot({ path: testInfo.outputPath(`intro-${step}.png`) });
-        if (step < 5) await cta.click();
+        if (step < 5) {
+          if (step === 1) await cta.click();
+          else await cta.press("Enter");
+          if (step > 1) {
+            const activeKey = step === 4 ? "Get started" : "Next";
+            await expect(preview.getByRole("link", { name: activeKey, exact: true })).toBeFocused();
+          }
+        }
       }
     });
   }
 }
+
+test("browser Back consumes each story and then leaves the welcome screen", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/login");
+  await page.goto("/?invite=one");
+  const preview = page.getByTestId("guest-preview");
+  const key = (name: string) => preview.getByRole("link", { name, exact: true });
+  await key("Create your One").click({ timeout: 30000 });
+  await key("Next").click();
+  await key("Back").click();
+  await expect(preview).toHaveAttribute("data-preview-step", "2");
+  await key("Next").click();
+  await expect(preview).toHaveAttribute("data-preview-step", "3");
+  await key("Next").click();
+  await key("Next").click();
+  await expect(preview).toHaveAttribute("data-preview-step", "5");
+  for (const step of [4, 3, 2, 1]) {
+    await page.goBack({ waitUntil: "commit" });
+    await expect(preview).toHaveAttribute("data-preview-step", String(step));
+  }
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(/\/login\/?$/);
+});
+
+test("Back cancels Get started and a retry keeps the invite on the login route", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/?invite=one");
+  const shell = page.getByTestId("guest-preview");
+  const key = (name: string) => shell.getByRole("link", { name, exact: true });
+  await key("Create your One").click({ timeout: 30000 });
+  await key("Screen 4 of 4").click();
+  await key("Get started").press("Enter");
+  await key("Back").press("Enter");
+  await expect(shell).toHaveAttribute("data-preview-step", "4");
+  await key("Next").press("Enter");
+  await key("Get started").press("Enter");
+  await expect(page).toHaveURL((url) =>
+    url.pathname === "/login" && url.searchParams.get("redirect") === "/?invite=one",
+    { timeout: 30000 },
+  );
+});
 
 for (const theme of ["light", "dark"]) {
   for (const viewport of [{ width: 320, height: 568 }, { width: 400, height: 788 }, { width: 402, height: 874 }, { width: 800, height: 700 }, { width: 1440, height: 900 }]) {
@@ -143,6 +192,7 @@ test("sign-in Terms and Privacy open their full pages, not a popup", async ({ pa
 for (const viewport of [
   { width: 390, height: 844 },
   { width: 360, height: 740 },
+  { width: 600, height: 980 },
   { width: 1440, height: 900 },
 ]) {
   test(`welcome keyboard hit targets stay reachable ${viewport.width}x${viewport.height}`, async ({ page }) => {

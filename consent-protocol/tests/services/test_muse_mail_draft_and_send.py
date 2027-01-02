@@ -753,7 +753,7 @@ def test_pending_email_draft_matches_exact_sealed_digest_and_rejects_edits() -> 
 
 
 @pytest.mark.asyncio
-async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
+async def test_only_a_send_review_seals_a_proposal_for_the_delivery_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from hushh_mcp.one_adk import agent_tree, email_draft_tool
@@ -783,19 +783,37 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
         to="alex@example.com",
         subject="Dev E2E Check",
         body="Draft body ready for explicit confirmation.",
+        primary_action="save_draft",
     )
     assert opened["status"] == "draft_opened"
     assert opened["sent"] is False
+    assert opened["draft_only"] is True
+    assert opened["allow_send"] is False
+    assert "proposal_id" not in opened and "proposalId" not in opened["draft"]
+    assert "Confirm and send" not in opened["message"]
+    assert not ctx.state.get("hussh:mail_prepared_draft_proposals")
+    assert sent_calls == []
+
+    # Only a separate send review can receive a sealed proposal.
+    opened = await agent_tree.open_gmail_email_draft(
+        request="Prepare this email for sending",
+        tool_context=ctx,
+        to="alex@example.com",
+        subject="Dev E2E Check",
+        body="Draft body ready for explicit confirmation.",
+        primary_action="send",
+        draft_only=False,
+    )
     assert opened["draft_only"] is False
     assert opened["allow_send"] is True
     pid = opened.get("proposal_id", "")
     assert pid.startswith("gmod_")
     assert opened["draft"]["proposalId"] == pid
-    assert "Confirm and send" in opened["message"]
+    assert "Confirm and send" not in opened["message"]
     assert "gmail_write" in active_tool_families(ctx.state)
     assert sent_calls == []
 
-    # Follow-up turn: explicit owner prose "Confirm and send" sends the sealed envelope
+    # The underlying delivery service still handles an explicitly approved sealed envelope.
     ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
         {
             "pendingEmailDraft": {
@@ -1049,7 +1067,7 @@ async def test_one_more_email_never_offers_a_typed_send(monkeypatch) -> None:
     from hushh_mcp.one_adk import agent_tree
 
     draft = _open_draft_harness(monkeypatch, ())
-    assert "Confirm and send" in (await draft.open())["message"]
+    assert "Confirm and send" not in (await draft.open())["message"]
     second = await agent_tree.open_gmail_email_draft(
         request="Also email Sam", tool_context=draft.ctx, another_email=True, **_LUNCH
     )

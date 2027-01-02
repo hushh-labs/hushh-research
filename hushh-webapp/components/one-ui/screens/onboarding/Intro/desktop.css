@@ -9,6 +9,9 @@
 .one-ui.intro-desktop * {
   box-sizing: border-box;
 }
+.one-ui.intro-desktop h1 {
+  font-family: inherit !important;
+}
 .one-ui.intro-desktop a {
   color: #353432;
 }
@@ -103,7 +106,7 @@
   79%,
   86%,
   100% {
-    top: -88%;
+    translate: 0 0;
   }
   32.4%,
   33.6%,
@@ -111,7 +114,7 @@
   73.2%,
   81.2%,
   82.2% {
-    top: 0;
+    translate: 0 calc(100% * 88 / 82);
   }
 }
 @keyframes lid-low--intro-desktop {
@@ -123,7 +126,7 @@
   79%,
   86%,
   100% {
-    top: 100%;
+    translate: 0 0;
   }
   32.4%,
   33.6%,
@@ -131,7 +134,7 @@
   73.2%,
   81.2%,
   82.2% {
-    top: 66%;
+    translate: 0 calc(-100% * 34 / 60);
   }
 }
 .one-ui.intro-desktop .lid-up {
@@ -760,7 +763,9 @@
   translate: 0 calc((max(var(--k, 1), 0.76) - var(--k, 1)) * -130px / var(--k, 1));
 }
 @media (prefers-reduced-motion: reduce) {
-  .one-ui.intro-desktop * {
+  .one-ui.intro-desktop *,
+  .one-ui.intro-desktop .wind canvas {
     animation: none !important;
+    transition: none !important;
   }
 }

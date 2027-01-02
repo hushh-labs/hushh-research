@@ -478,6 +478,30 @@ describe("native Cloud chat", () => {
     },
   );
 
+  it("shows a scoped mailbox proposal once without execution and drops expired or empty reviews", async () => {
+    const payload = {
+      type: "gmail.execute_mailbox_proposal", proposalId: "gmod_synthetic", action: "archive",
+      summary: "Archive 1 email", confirmLabel: "Archive", label: null, truncated: false,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      messages: [{ subject: "Workshop", sender: "Taylor", receivedAt: null }],
+    };
+    const frame = (id: string, proposal: typeof payload) =>
+      "event: client_directive\ndata: " + JSON.stringify({ id, kind: "action", payload: proposal }) + "\n\n";
+    const review = frame("review", payload);
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(stream(
+      start + frame("empty", { ...payload, messages: [] }) +
+      frame("old", { ...payload, expiresAt: new Date(0).toISOString() }) +
+      review + review + 'event: done\ndata: {}\n\n',
+    ));
+    const onSpecialistDirective = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onSpecialistDirective } });
+    expect(onSpecialistDirective).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      delegateAgentId: "agent_email", directive: { kind: "action", payload }, stateChanged: false,
+    }));
+    const paths = vi.mocked(ApiService.ownerPodRequest).mock.calls.map(call => String(call[0]));
+    expect(paths.some(path => path.includes("/confirm") || path.includes("/mailbox/execute"))).toBe(false);
+  });
+
   it("offers one review for private Mail follow-ups without dispatching an action", async () => {
     const proposalId = "gmail_todo_" + "a".repeat(32);
     const payload = {
@@ -503,13 +527,13 @@ describe("native Cloud chat", () => {
 
   it("shows the card for a Gmail change once, and runs nothing by itself", async () => {
     const payload = { type: "gmail.execute_mailbox_proposal", proposalId: "gmod_abcdefgh", action: "archive",
-      summary: "Archive 2 emails.", messages: [{ subject: "Sale", sender: "Shop" }] };
+      summary: "Archive 1 email.", expiresAt: "2099-01-01T00:00:00Z", messages: [{ subject: "Sale", sender: "Shop" }] };
     const card = "event: client_directive\ndata: " + JSON.stringify({ id: "gmail-change", kind: "action", payload }) + "\n\n";
     vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(stream(start + card + card + "event: done\ndata: {}\n\n"));
     const handlers = { onNativeOutput: vi.fn(), onSpecialistDirective: vi.fn(), onToolWaiting: vi.fn() };
     await streamAgentChat({ ...input, handlers });
     expect(handlers.onSpecialistDirective).toHaveBeenCalledExactlyOnceWith({
-      delegateAgentId: "agent_email", directive: { kind: "action", payload }, message: "Archive 2 emails.", stateChanged: false,
+      delegateAgentId: "agent_email", directive: { kind: "action", payload }, message: "Review your mailbox change", stateChanged: false,
     });
     expect(handlers.onToolWaiting).not.toHaveBeenCalled();
   });

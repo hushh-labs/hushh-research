@@ -24,6 +24,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
 from hushh_mcp.one_adk.native_chat_output import (
     _client_directive_frames,
     _validate_client_directive,
+    client_directives,
 )
 from hushh_mcp.one_adk.scheduled_action_approval import STATE_SCHEDULED_ACTION_APPROVAL
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
@@ -173,6 +174,59 @@ def test_native_chat_emits_calendar_invitations_from_state_delta() -> None:
     payload = frames[0]["payload"]
     assert isinstance(payload, dict)
     assert payload["type"] == "calendar.invitations"
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_calendar_invitation_advice_survives_projection_without_selecting_a_reply(
+    large: bool,
+) -> None:
+    directive = _invitations_directive()
+    payload = directive["payload"]
+    assert isinstance(payload, dict)
+    count = 50 if large else 2
+    reason = "בקשה לבדיקה נוספת " * 6 if large else "Conflicts with a meeting."
+    review = calendar_tools._sealed_review(
+        "owner",
+        "chat",
+        payload["accountId"],
+        payload["timeZone"],
+        dict(
+            account_email=payload["accountEmail"],
+            start_at=payload["startAt"],
+            end_at=payload["endAt"],
+        ),
+        [dict(review_ref=f"{n:064x}", review_revision="a" * 64) for n in range(count)],
+        ("grant",),
+        advice=[
+            dict(decision="declined", scope="instance", reason=reason),
+            dict(decision="tentative", scope="series", reason=reason),
+        ]
+        * (count // 2),
+    )
+    # Legacy selection fields and notes must never cross the advisory boundary.
+    payload["review"] = {
+        **review,
+        "rows": [
+            dict(row, decision="accepted", scope="series", note="private") for row in review["rows"]
+        ],
+    }
+    event = Event(
+        author="agent_calendar",
+        invocation_id="inv-advice",
+        actions=EventActions(
+            state_delta={f"{STATE_PENDING_DIRECTIVE}:calendar_invitations": directive}
+        ),
+    )
+    [card] = client_directives(event)
+    rows = card["payload"]["review"]["rows"]
+    for shown, signed in zip(rows, review["rows"], strict=True):
+        assert signed["reason"] == reason
+        # If all the explanations would overflow the wire, retain every
+        # signed target and both suggestions but omit the optional reasons.
+        assert shown == {k: v for k, v in signed.items() if not large or k != "reason"}
+    assert rows[0]["suggested_decision"] == "declined"
+    assert rows[0]["suggested_scope"] == "instance"
+    assert _parse_directive_frames(_client_directive_frames(event)) == [card]
 
 
 def test_native_chat_rejects_inline_forged_calendar_directives() -> None:

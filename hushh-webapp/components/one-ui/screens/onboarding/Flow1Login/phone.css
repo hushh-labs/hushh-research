@@ -159,7 +159,7 @@
   text-align: left;
 }
 .one-ui.flow1-login-phone .form.full {
-  height: 100%;
+  flex: 1 0 auto;
   padding-bottom: var(--under);
 }
 .one-ui.flow1-login-phone .form .foot {
@@ -440,4 +440,21 @@
     outline: 3px solid;
     outline-offset: 2px;
   }
+}
+
+/* Keep the drawings at their authored size. On short phones the empty
+   space yields before any input or sign-in button has to scroll. */
+.one-ui.flow1-login-phone .frame::before {
+  content: "";
+  flex: 9999 0 max(60px, calc(env(safe-area-inset-top, 0px) + 51px));
+  max-height: clamp(172px, calc(50svh - 250px), 260px);
+}
+.one-ui.flow1-login-phone .frame::after {
+  content: "";
+  flex: 9999 0 0;
+  max-height: max(0px, calc(40px - max(16px, env(safe-area-inset-bottom, 0px))));
+}
+.one-ui.flow1-login-phone .frame .form.full {
+  flex: 1 0 auto;
+  height: auto;
 }

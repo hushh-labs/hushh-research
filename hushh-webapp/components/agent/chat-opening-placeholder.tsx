@@ -23,8 +23,7 @@ export function ChatOpeningPlaceholder({ title }: { title: string }) {
         {["w-2/5", "w-3/5"].map((width) => (
           <Fragment key={width}>
             <Skeleton className={cn(chatMessageWidth(true), LINE, width, "h-11 self-end rounded-[20px]")} />
-            {/* In by the padding of a reply card, so its text lands where these lines were. */}
-            <div className={cn(chatMessageWidth(false), "flex flex-col gap-2.5 pb-4 pl-[clamp(1rem,2.4vw,1.25rem)]")}>
+            <div className={cn(chatMessageWidth(false), "flex flex-col gap-2.5 pb-4")}>
               <Skeleton className={cn(LINE, "h-4 w-11/12")} />
               <Skeleton className={cn(LINE, "h-4 w-4/5")} />
               <Skeleton className={cn(LINE, "h-4 w-1/2")} />

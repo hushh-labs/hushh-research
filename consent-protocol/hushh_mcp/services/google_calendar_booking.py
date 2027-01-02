@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -379,6 +380,40 @@ def review_event(plan: dict[str, Any], event: dict[str, Any], *, execution: bool
             "Calendar occurrence changed. Review it again.", status_code=409
         )
     plan.update(identity)
+
+
+def review_chat_cancellation(
+    plan: dict[str, Any],
+    event: dict[str, Any],
+    *,
+    messages: tuple[str, ...] = (),
+    execution: bool = False,
+) -> None:
+    """Only an explicitly named active meeting can reach its separate warning and tap."""
+    start, end = (_event_time(event[key]) for key in ("start", "end"))
+    if not isinstance(start, datetime) or not isinstance(end, datetime):
+        return  # All-day entries are not live calls.
+    if not start <= datetime.now(UTC) < end:
+        return
+    if execution and plan.get("active_cancel_reviewed") is True:
+        return  # The occurrence, version, account and owner were already checked.
+    title = " ".join(str(event.get("summary") or "").casefold().split())
+    if (
+        not execution
+        and title
+        and any(
+            re.search(rf"(?<!\w){re.escape(title)}(?!\w)", " ".join(text.casefold().split()))
+            for text in messages
+        )
+    ):
+        plan["active_cancel_reviewed"] = True
+        return
+    raise GoogleConnectionError(
+        "That meeting is already in progress. Name it to review cancellation, "
+        "or choose an upcoming meeting.",
+        status_code=409 if execution else 422,
+        reason_code="calendar_meeting_in_progress",
+    )
 
 
 def validate_plan(
@@ -908,15 +943,19 @@ async def execute_create(
     payload = calendar._event_payload(plan)
     event_id = link_booking_id or payload.get("id") or booking_event_id(user_id, plan)
 
+    # Reconciliation can prove the booking exists, but not a new invitation.
+    plan.pop("guests_notified", None)
+
     async def insert(effective_payload: dict[str, Any]) -> dict[str, Any]:
-        return await calendar._request(
+        updates = guest_notice.send_updates(plan["send_updates"], effective_payload)
+        result = await calendar._request(
             user_id=user_id,
             method="POST",
             path="/calendars/primary/events",
             access="manage",
             expected_binding=binding,
             params={
-                "sendUpdates": guest_notice.send_updates(plan["send_updates"], effective_payload),
+                "sendUpdates": updates,
                 **(
                     {"conferenceDataVersion": 1}
                     if plan.get("meeting_type", "google_meet") == "google_meet"
@@ -926,6 +965,9 @@ async def execute_create(
             payload=effective_payload,
             **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
         )
+        if updates == "all" and result.get("id") == event_id:
+            plan["guests_notified"] = True
+        return result
 
     def unconfirmed() -> GoogleConnectionError:
         return GoogleConnectionError(

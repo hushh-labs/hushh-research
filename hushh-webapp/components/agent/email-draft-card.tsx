@@ -3,7 +3,7 @@ import { PersonSelectionSurface } from "@/components/connections/person-selectio
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Clock, FilePenLine, Loader2, Send, ShieldAlert, X } from "@/components/icons";
+import { Clock, FilePenLine, Loader2, Mail, Send, ShieldAlert, X } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,8 +34,6 @@ import {
 import { knownConnectorCustody, ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
-import { CHAT_CARD_HEADER_CLASSNAME, ONE_CHAT_MUSE_SURFACE_CLASSNAME } from "@/components/agent/chat-message-styles";
-import { ConnectorBrandMark } from "@/components/agent/connector-brand-mark";
 import { deliveryFailure, recipientProblem, scheduleMissing, scheduleRefused } from "@/components/agent/email-draft-delivery";
 import { EmailDraftGmailNotice, useGmailSendGap, type GmailSendGap } from "@/components/agent/email-draft-gmail-readiness";
 
@@ -927,23 +925,27 @@ function EmailDraftCardView({
       data-one-type-scale="16-14-12"
       aria-label="Mail draft"
       ref={dropdownContainerRef}
-      className={`mb-5 overflow-hidden ${ONE_CHAT_MUSE_SURFACE_CLASSNAME}`}
+      className="mb-5 overflow-hidden rounded-[calc(var(--app-card-radius-compact)+4px)] border border-border/80 bg-card shadow-[var(--app-card-shadow-standard)]"
     >
       {/* Header */}
-      <div className={`${CHAT_CARD_HEADER_CLASSNAME} justify-between sm:px-5`}>
-        <div className="flex items-center gap-3">
-          <ConnectorBrandMark brand="gmail" size="sm" />
+      <div className="flex items-center justify-between border-b border-border/60 bg-muted/40 px-4 py-3.5 sm:px-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Mail className="h-4 w-4" />
+          </div>
           <div>
             <h2 data-one-type-role="heading" className="text-one-heading font-semibold text-foreground">
-              {sourceBoundReply ? "Review reply" : "Review Mail Draft"}
+              {isDraftOnly
+                ? sourceBoundReply ? "Reply draft" : "Email draft"
+                : sourceBoundReply ? "Review reply" : "Review Mail Draft"}
             </h2>
             <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
               {isDraftOnly
-                ? canSaveToGmailDrafts
-                  ? "Draft only. Edit or save to Gmail Drafts without sending."
+                ? sourceBoundReply
+                  ? "This draft stays in the original thread. Nothing will be sent."
                   : draft.driveFileId
                     ? "Nothing is sent. Gmail can't save a draft with a Drive file, so ask One to remove the file first."
-                    : "Nothing is sent from here."
+                    : "Draft only. Edit or save to Gmail Drafts without sending."
                 : sourceBoundReply
                   ? "Goes in the original thread when you tap Send reply"
                   : "Verify recipients and content before sending"}
@@ -1004,7 +1006,7 @@ function EmailDraftCardView({
                 <Input
                   data-testid="one-email-draft-source-bound-to"
                   type="text"
-                  value={sourceBoundEnvelope?.to || "Recipient verified when you send"}
+                  value={sourceBoundEnvelope?.to || (isDraftOnly ? "Original recipient" : "Recipient verified when you send")}
                   readOnly
                   aria-label="Verified recipient"
                   className="h-9 rounded-none border-0 bg-transparent px-0 text-[15px] shadow-none focus-visible:ring-0"

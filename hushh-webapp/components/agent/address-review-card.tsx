@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { serverNow } from "@/lib/agent/server-clock";
 import type { AddressReview } from "@/lib/agent/address-review";
 import { ApiService } from "@/lib/services/api-service";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
@@ -25,7 +26,7 @@ export function AddressReviewCard({ review, conversationId, vaultKey, isCurrent,
       setAddress("");
       close.current();
     };
-    const timer = window.setTimeout(hide, Math.max(0, review.expires * 1000 - Date.now()));
+    const timer = window.setTimeout(hide, Math.max(0, review.expires * 1000 - serverNow()));
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("pagehide", hide);
     return () => {
@@ -40,7 +41,7 @@ export function AddressReviewCard({ review, conversationId, vaultKey, isCurrent,
     const controller = new AbortController();
     active.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
-    const current = () => !signal.aborted && isCurrent() && review.expires * 1000 > Date.now();
+    const current = () => !signal.aborted && isCurrent() && review.expires * 1000 > serverNow();
     setStatus("Checking address");
     try {
       const headers = await oneChatKeyHeaders(vaultKey);

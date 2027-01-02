@@ -15,6 +15,7 @@ type CountryPickerProps = {
   selected: CountryPhoneOption;
   onSelect: (value: string) => void;
   inline?: boolean;
+  triggerClassName?: string;
 };
 
 function flag(country: string) {
@@ -22,7 +23,7 @@ function flag(country: string) {
 }
 
 /** Presentation only: filtering, selection, and phone rules belong to the flow. */
-export function CountryPicker({ open, onOpenChange, query, onQueryChange, options, selected, onSelect, inline = false }: CountryPickerProps) {
+export function CountryPicker({ open, onOpenChange, query, onQueryChange, options, selected, onSelect, triggerClassName, inline = false }: CountryPickerProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const sections = useRef(new Map<string, HTMLElement>());
   const groups = useMemo(() => {
@@ -42,7 +43,7 @@ export function CountryPicker({ open, onOpenChange, query, onQueryChange, option
         id="phone-flow-country"
         data-voice-control-id="phone-flow-country"
         type="button"
-        className={styles.trigger}
+        className={triggerClassName ?? styles.trigger}
         aria-label={`Country code: ${selected.label} (${selected.dialCode})`}
         aria-expanded={open}
         aria-controls="phone-flow-country-options"

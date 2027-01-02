@@ -76,7 +76,6 @@ function GmailVerificationOnboardingSession({
       return;
     }
     setCopied(true);
-    toast.success("Copied.");
     window.setTimeout(() => setCopied(false), 2_000);
   };
 

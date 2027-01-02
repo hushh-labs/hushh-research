@@ -20,6 +20,7 @@ from hushh_mcp.one_adk.file_offer import offers_file
 from hushh_mcp.one_adk.follow_up_suggestions import split_next_steps, turn_next_steps
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME as LOCATION_CHAT_TOOL_NAME
 from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
+from hushh_mcp.one_adk.mail_ordinals import restored_mail_text
 from hushh_mcp.one_adk.text_attachments import history_text_attachments
 
 
@@ -755,6 +756,10 @@ def project_conversation_history(
             continue
         if event.author != "user" and not is_model_text:
             text = ""  # Tool events restore only allowlisted safe descriptors.
+        if is_model_text and text:
+            text = restored_mail_text(
+                event, text, turn_events.get(turn, []), latest=turn == newest_turn
+            )
         answer_index = last_answer.get(turn) if turn else None
         is_anchor = (
             bool(turn)
@@ -821,6 +826,10 @@ def project_conversation_history(
                     for part in getattr(turn_event.content, "parts", None) or []
                     if part.function_response
                 ]
+                from hushh_mcp.one_adk.people_reply import turn_outcome, was_projected
+
+                if not was_projected(event, text) and (fact := turn_outcome(results)):
+                    text = fact
                 if any(offers_file(result) for result in results):
                     metadata = {**(metadata or {}), "fileOffered": True}
                 # Only the newest answer still has a choice open, and an answer built

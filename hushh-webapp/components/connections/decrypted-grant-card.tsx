@@ -12,7 +12,6 @@ import {
   ShieldCheck,
   TrendingUp,
 } from "@/components/icons";
-import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { cn } from "@/lib/utils";
 
@@ -255,7 +254,6 @@ export function DecryptedGrantCard({
     if (!decryptedData) return;
     void navigator.clipboard.writeText(JSON.stringify(decryptedData, null, 2));
     setCopied(true);
-    toast.success("Record copied to clipboard.");
     setTimeout(() => setCopied(false), 2000);
   };
 

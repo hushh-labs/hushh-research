@@ -9,8 +9,8 @@ import {
   selectSosConnectedRecipients,
 } from "@/lib/one-location/sos-trigger";
 import { runCheckIn } from "@/lib/one-location/check-in-trigger";
+import type { MailboxUndo } from "@/lib/services/email-delivery-service";
 import type { CalendarUndo } from "@/lib/agent/calendar-undo";
-import type { GmailUndo } from "@/lib/agent/gmail-mailbox-directive-runtime";
 
 export type SpecialistDirective = {
   kind: "action" | "prompt";
@@ -39,8 +39,8 @@ export type DelegateResult = {
   freeText?: string;
   /** One tap puts this Calendar change back. */
   calendarUndo?: CalendarUndo;
-  /** One tap puts these emails back as they were. */
-  gmailUndo?: GmailUndo;
+  mailboxUndo?: MailboxUndo;
+  guestChange?: boolean;
   // Human-readable label for the chat chip (e.g. "Abdul Zalil · 8 hours").
   display?: string;
 };

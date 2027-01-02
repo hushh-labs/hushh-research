@@ -1100,6 +1100,17 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         ):
             return None
         if getattr(tool, "name", "") == "create_task":
+            from hushh_mcp.one_adk.turn_dispatch import tasks_saved
+
+            if tasks_saved(tool_context):
+                return {
+                    "status": "blocked",
+                    "reason": "connector_read_complete",
+                    "message": (
+                        "Nothing more was saved. What you saved earlier in this answer is set. "
+                        "Say that another reminder is not set yet only if the owner asked for it."
+                    ),
+                }
             # Mail text must not add a task by itself. The owner's own tap on the offer does.
             return {
                 "status": "blocked",
@@ -1465,6 +1476,7 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
     invocation = getattr(callback_context, "invocation_id", None)
     state = getattr(callback_context, "state", {})
     if invocation and state.get(STATE_MAIL_ANSWER_FINAL) == invocation:
+        from hushh_mcp.one_adk.mail_ordinals import proof
         from hushh_mcp.one_adk.queued_input import current_run, registry
 
         answer = _finished_mail_answer(llm_request)
@@ -1476,6 +1488,7 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
             # Another model call would only add seconds and reword the evidence.
             return LlmResponse(
                 content=types.Content(role="model", parts=[types.Part(text=answer)]),
+                custom_metadata=proof(answer) or None,
                 turn_complete=True,
             )
     boundary_hits: list[tuple[str, str, dict[str, str], str]] = [

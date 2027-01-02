@@ -36,7 +36,7 @@ async function openCard() {
       } }) + frame("done", {}), { headers: { "Content-Type": "text/event-stream" } });
   });
   const change = vi.spyOn(EmailDeliveryService, "executeMailboxProposal").mockResolvedValue({
-    action: "trash", count: 2, undo: { proposal_id: "gmod_undo", expires_at: new Date(Date.now() + 60_000).toISOString() },
+    action: "trash", count: 2, undo: { proposalId: "gmod_undo_1", expiresAt: new Date(Date.now() + 60_000).toISOString(), count: 2, action: "trash" },
   });
   render(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
   fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Clean up my inbox" } });
@@ -114,9 +114,18 @@ describe("a Gmail change in chat", { timeout: 20_000 }, () => {
     fixture.auth.user.getIdToken = signIn;
     change.mockRejectedValueOnce(new EmailDeliveryError("?", 502, "GMAIL_MAILBOX_OUTCOME_UNKNOWN"));
     fireEvent.click(await undo());
-    expect(await screen.findByText(/Gmail didn’t confirm this/)).toBeVisible();
+    expect(await screen.findByText(/The restore wasn’t confirmed/)).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
     expect(change).toHaveBeenCalledTimes(2);
+  });
+
+  it("puts back the emails it moved to Trash", async () => {
+    const { change, confirm } = await openCard();
+    await act(async () => { fireEvent.click(confirm()); });
+    change.mockResolvedValueOnce({ action: "untrash", count: 2 });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo: Trash 2 emails" }));
+    expect(await screen.findByText("Restored 2 emails from Trash.")).toBeVisible();
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ proposalId: "gmod_undo_1" }), expect.any(Function));
   });
 
   it.each(["the chat is left", "the vault locks"])(

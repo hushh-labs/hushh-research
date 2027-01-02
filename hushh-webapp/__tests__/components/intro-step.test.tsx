@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +11,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
   document.body.innerHTML = "";
 });
 
@@ -85,8 +87,45 @@ describe("IntroStep", () => {
     await waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
   });
 
+  it("opens the first story from the splash link in a new tab and returns to the keys on Back", () => {
+    const onLogin = vi.fn();
+    const splash = render(<IntroStep onLogin={onLogin} />);
+    const create = screen.getByRole("link", { name: "Create your One", exact: true });
+    const href = create.getAttribute("href")!;
+    splash.unmount();
+
+    const original = location.href;
+    try {
+      window.history.replaceState(null, "", href);
+      const tab = render(<IntroStep onLogin={onLogin} />);
+      expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", "2");
+      act(() => expect(unwindBackLayer("/")).toBe(true));
+      expect(screen.getByRole("link", { name: "Create your One" })).toBeVisible();
+      expect(onLogin).not.toHaveBeenCalled();
+      tab.unmount();
+    } finally {
+      window.history.replaceState(null, "", original);
+    }
+  });
+
+  it("restores a jumped-to story on reload and updates the voice guard on Back", async () => {
+    const onLogin = vi.fn();
+    const first = render(<IntroStep onLogin={onLogin} />);
+    enterStories();
+    const jump = screen.getByRole("link", { name: "Screen 4 of 4" });
+    fireEvent.click(jump);
+    expect(location.hash).toBe(jump.getAttribute("href"));
+    first.unmount();
+    render(<IntroStep onLogin={onLogin} />);
+    expect(screen.getByRole("link", { name: "Get started" })).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "Back" }));
+    expect(await resolveLocalOnboardingHandler("onboarding.claim_one")?.({})).toMatchObject({ status: "blocked" });
+    expect(onLogin).not.toHaveBeenCalled();
+  });
+
   it("unwinds native Back through the stories and welcome, then releases its layer", () => {
     const onLogin = vi.fn();
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
     const view = render(<IntroStep onLogin={onLogin} />);
     expect(unwindBackLayer("/")).toBe(false);
     enterStories();

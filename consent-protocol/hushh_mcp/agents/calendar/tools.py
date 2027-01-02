@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import logging
 import re
@@ -1921,6 +1922,13 @@ async def _selected_mail_sender(
         return None
     if (offer.account_id_at(ordinal) or "default") != "default":
         return None  # The credential is the main mailbox's, and this email is in another.
+    from hushh_mcp.one_adk.turn_dispatch import current_plan, draft_only, mail_source, reply_matches
+
+    selected = mail_source(offer, ordinal)
+    if not reply_matches(tool_context, offer, ordinal):
+        return None
+    if reply_body is not None and current_plan(tool_context) and draft_only(tool_context, "send"):
+        return None
 
     async def require_access() -> None:
         if await pod_tool_owner(tool_context, "gmail") != owner:
@@ -1935,6 +1943,20 @@ async def _selected_mail_sender(
             require_access=require_access,
         )
     except GmailMetadataError:
+        return None
+    latest = current_mail_read_offer(
+        tool_context.state.get("hussh:mail_read_offer"),
+        owner_id=owner,
+        conversation_id=_conversation_id(tool_context),
+    )
+    if mail_source(latest, ordinal) != selected or (
+        reply_body is not None
+        and (
+            not offer.thread_id_at(ordinal)
+            or message.get("threadId") != offer.thread_id_at(ordinal)
+            or message.get("id") != message_id
+        )
+    ):
         return None
     if {"SENT", "DRAFT", "TRASH", "SPAM"} & set(message.get("labelIds", [])):
         return None
@@ -2745,7 +2767,12 @@ def _drop_pending_card(context: Any, proposal_id: str) -> None:
 
 
 async def _retire_earlier_review(
-    tool_context: ToolContext, action: str, *, target: str = "", new_meeting: bool = False
+    tool_context: ToolContext,
+    action: str,
+    *,
+    target: str = "",
+    new_meeting: bool = False,
+    cancel_scope: dict[str, Any] | None = None,
 ) -> None:
     """A change to a meeting under review makes that meeting's earlier card unusable first.
 
@@ -2755,21 +2782,36 @@ async def _retire_earlier_review(
     booking starts clean.
     """
     from hushh_mcp.agents.calendar.guest_review import forget_open_review, open_review
+    from hushh_mcp.agents.calendar.request_scope import scope_receipt
 
     review = open_review(tool_context, action, target)
     if review is None or (
         action == "create" and review["turn"] == getattr(tool_context, "invocation_id", None)
     ):
-        return
+        return None
     status = await _forget_settled_review(tool_context, review)
+    if cancel_scope is not None:
+        if status in {"executing", "executed", "confirmed", "unknown", "uncertain"} or (
+            scope_receipt(tool_context) != cancel_scope
+        ):
+            raise GoogleConnectionError(
+                "Check the earlier cancellation before preparing another.", status_code=422
+            )
     if status != "pending" or new_meeting:
-        return
+        return None
     from hushh_mcp.one_adk.chat_task_state import settle_held_task_prerequisite
 
     service = _calendar_service(str(review.get("account_id") or "default"))
-    await service.proposals.supersede(
+    terminal = await service.proposals.supersede(
         user_id=_user_id(tool_context), proposal_id=review["proposal_id"]
     )
+    if cancel_scope is not None and (
+        terminal != "expired" or scope_receipt(tool_context) != cancel_scope
+    ):
+        # A tap can win between reading the status and retiring the proposal.
+        raise GoogleConnectionError(
+            "Check the earlier cancellation before preparing another.", status_code=422
+        )
     forget_open_review(tool_context, review["proposal_id"])
     _drop_pending_card(tool_context, review["proposal_id"])
     settle_held_task_prerequisite(
@@ -2920,6 +2962,7 @@ class _GuestCheck(NamedTuple):
     contacts: tuple[list[str], tuple[str, ...]] | None = None
     replaces: bool = False
     separate: tuple[str, ...] = ()
+    labels: dict[str, str] | None = None
 
 
 async def _open_change(
@@ -3201,6 +3244,16 @@ async def propose_calendar_event(
             }
         selected_guests, expected_binding = event_selection
         calendar_guests.extend(selected_guests)
+    from hushh_mcp.agents.calendar.guest_review import guest_correction_window
+
+    if not new_meeting and (window := await guest_correction_window(tool_context)):
+        slot_ordinal = None
+        start_at, end_at = window["start_at"], window["end_at"]
+        time_zone = window.get("time_zone")
+        start_date = end_date = None
+        if len(start_at) == len(end_at) == 10:
+            start_date, end_date = start_at, end_at
+            start_at = end_at = ""
     # Asking "who should join?" still records anyone the owner already named.
     check = await _checked_guests(
         tool_context,
@@ -3272,6 +3325,7 @@ async def propose_calendar_event(
         clarification_time_zone=time_zone,
         expected_binding=expected_binding,
         contact_selection=check.contacts,
+        guest_labels=check.labels,
         mail_grant=mail_grant,
         linked_reply=linked_reply,
     )
@@ -3425,6 +3479,7 @@ async def propose_calendar_reschedule(
         payload=payload,
         tool_context=tool_context,
         contact_selection=check.contacts,
+        guest_labels=check.labels,
         event_target=target,
     )
 
@@ -3618,6 +3673,152 @@ async def _resolve_event(
     return service, binding
 
 
+def proposal_card(
+    *,
+    action: str,
+    plan: dict[str, Any],
+    proposal_id: str,
+    expires_at: str,
+    display_zone: str,
+    confirm_label: str,
+    summary: str,
+    guest_labels: dict[str, str] | None,
+    move_note: str | None,
+    runs_now: bool,
+    event_fields: dict[str, Any],
+    local_display: dict[str, Any],
+) -> dict[str, Any]:
+    """The same reviewed fields on first display and after a verified reopen."""
+    reply_preview = (plan.get("linked_gmail_reply") or {}).get("draft")
+    personal = _only_the_owner(action, plan, event_fields) and not isinstance(reply_preview, dict)
+    google_meet = action == "create" or bool(plan.get("add_meet_link"))
+    conflicts = plan.get("conflicts") or []
+    attendee_names = {
+        address: label
+        for address in event_fields["attendees"]
+        if not personal and guest_labels and (label := guest_labels.get(address.casefold()))
+    }
+    directive = {
+        "kind": "action",
+        "delegateAgentId": "agent_calendar",
+        "payload": {
+            "type": "calendar.execute_proposal",
+            "proposalId": proposal_id,
+            "action": action,
+            "summary": summary,
+            "confirmLabel": confirm_label,
+            "expiresAt": expires_at,
+            # Structured fields alongside `summary` so the client can render a
+            # real card (title/time/attendees) instead of a flattened
+            # sentence. `summary` stays authoritative for voice/non-card
+            # surfaces -- these are additive, not a replacement.
+            "accountId": plan.get("account_id"),
+            "calendarId": plan.get("calendar_id"),
+            **({"calendarLabel": plan["calendar_label"]} if plan.get("calendar_label") else {}),
+            "eventId": plan.get("event_id"),
+            "recurringEventId": plan.get("recurring_event_id"),
+            "originalStartTime": plan.get("original_start_time"),
+            "title": event_fields["title"],
+            "startAt": event_fields["startAt"],
+            "endAt": event_fields["endAt"],
+            "timeZone": display_zone,
+            **({"dateLabel": local_display["date"]} if local_display.get("date") else {}),
+            **(
+                {"timeWindow": local_display["time_window"]}
+                if local_display.get("time_window")
+                else {}
+            ),
+            **(
+                {"durationLabel": local_display["duration"]}
+                if local_display.get("duration")
+                else {}
+            ),
+            **(
+                {"durationMinutes": local_display["duration_minutes"]}
+                if isinstance(local_display.get("duration_minutes"), int)
+                else {}
+            ),
+            **(
+                {"timeZoneLabel": local_display["time_zone_label"]}
+                if local_display.get("time_zone_label")
+                else {}
+            ),
+            **(
+                {"localStartAt": local_display["local_start_at"]}
+                if local_display.get("local_start_at")
+                else {}
+            ),
+            **(
+                {"localEndAt": local_display["local_end_at"]}
+                if local_display.get("local_end_at")
+                else {}
+            ),
+            # Google may list the owner on their own event. The app counts anyone listed as a guest.
+            "attendees": [] if personal else event_fields["attendees"],
+            **({"attendeeNames": attendee_names} if attendee_names else {}),
+            "location": event_fields["location"],
+            "description": event_fields["description"],
+            "locationCleared": action == "reschedule" and plan.get("location") == "",
+            "descriptionCleared": action == "reschedule" and plan.get("description") == "",
+            "googleMeet": google_meet,
+            **(
+                {"reviewContract": 1, "metadataOnly": bool(plan.get("preserve_time"))}
+                if plan.get("review_contract") in {1, 2}
+                else {}
+            ),
+            **({"allDay": True} if plan.get("all_day") else {}),
+            **(
+                {
+                    "weeklyRecurrence": {
+                        "count": plan["weekly_recurrence"]["count"],
+                        "lastDate": plan["recurrence_last_date"],
+                        "conflictCoverage": "all_occurrences",
+                    }
+                }
+                if plan.get("weekly_recurrence")
+                else {}
+            ),
+            **(
+                {
+                    "reminders": plan["reminders"],
+                    "remindersReplacesDefaults": bool(plan.get("reminders_replaces_defaults")),
+                }
+                if "reminders" in plan
+                else {}
+            ),
+            **(
+                {
+                    "attendeesAdded": event_fields["attendeesAdded"],
+                    "attendeesRemoved": event_fields["attendeesRemoved"],
+                }
+                if action == "reschedule"
+                else {}
+            ),
+            "sendUpdates": bool(plan.get("send_updates")) and not personal,
+            **({"autoExecute": True} if runs_now else {}),
+            **(
+                {
+                    "gmailReply": {
+                        "to": reply_preview["to"],
+                        "subject": reply_preview["subject"],
+                        "body": reply_preview["body"],
+                    }
+                }
+                if isinstance(reply_preview, dict)
+                else {}
+            ),
+            "conflicts": [
+                {"title": item.get("title"), "startAt": _flat_iso(item.get("start"))}
+                for item in conflicts
+                if isinstance(item, dict)
+            ],
+        },
+    }
+    if move_note:
+        directive["payload"]["moveNote"] = move_note
+    return directive
+
+
 async def _propose(
     *,
     action: Literal["create", "reschedule", "cancel"],
@@ -3632,6 +3833,7 @@ async def _propose(
     mail_grant: tuple[str, str] | None = None,
     linked_reply: dict[str, Any] | None = None,
     event_target: str | None = None,
+    guest_labels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     from hushh_mcp.one_adk.pod_connector_tools import (
         calendar_reads_via_door,
@@ -3808,11 +4010,35 @@ async def _propose(
                 "reason_code": "calendar_opening_list_changed",
                 "message": "The available times changed. Check the exact time before continuing.",
             }
+        if action == "cancel" and is_typed_chat(tool_context) and source_binding:
+            # Event IDs alone cannot distinguish copies on other calendars.
+            # Only the server-resolved target and grant can replace a review.
+            selection = (
+                user_id,
+                _conversation_id(tool_context),
+                payload.get("account_id"),
+                payload.get("calendar_id"),
+                payload["event_id"],
+                source_binding,
+            )
+            event_target = hashlib.sha256(json.dumps(selection).encode()).hexdigest()
+            await _retire_earlier_review(
+                tool_context, action, target=event_target, cancel_scope=proof
+            )
+            if scope_receipt(tool_context) != proof:
+                return scope_refusal(action, tool_context)
+        from hushh_mcp.agents.calendar.request_scope import current_user_messages
+
         proposal = await service.propose(
             user_id=user_id,
             action=action,
             payload=payload,
             offer_undo=True,
+            **(
+                {"owner_cancel_messages": current_user_messages(tool_context)}
+                if action == "cancel"
+                else {}
+            ),
             **({"agent_initiated": True} if action in {"reschedule", "cancel"} else {}),
             **({"expected_binding": source_binding} if source_binding else {}),
             **({"contact_selection": contact_selection} if contact_selection is not None else {}),
@@ -3928,7 +4154,11 @@ async def _propose(
     elif action == "reschedule":
         confirm_label = "Confirm reschedule"
     elif action == "cancel":
-        confirm_label = "Confirm cancellation"
+        confirm_label = (
+            "Cancel meeting in progress"
+            if plan.get("active_cancel_reviewed")
+            else "Confirm cancellation"
+        )
     else:
         confirm_label = verb
     reply_preview = (plan.get("linked_gmail_reply") or {}).get("draft")
@@ -3959,6 +4189,8 @@ async def _propose(
         conflicts=conflicts,
         display_time_zone=display_zone,
     )
+    if plan.get("active_cancel_reviewed"):
+        summary = f"This meeting is in progress. {summary}"
     event_fields = _directive_event_fields(action=action, plan=plan)
     local_display = _local_proposal_display(
         action=action,
@@ -3982,6 +4214,7 @@ async def _propose(
     # An overlap or a moved time is something the owner has not seen yet, so it still asks.
     runs_now = (
         personal
+        and not plan.get("active_cancel_reviewed")
         and not conflicts
         and not move_note
         and proposal.get("undoable") is True
@@ -3995,123 +4228,20 @@ async def _propose(
     )
     if scope_receipt(tool_context) != proof:
         return scope_refusal(action, tool_context)
-    directive = {
-        "kind": "action",
-        "delegateAgentId": "agent_calendar",
-        "payload": {
-            "type": "calendar.execute_proposal",
-            "proposalId": proposal_id,
-            "action": action,
-            "summary": summary,
-            "confirmLabel": confirm_label,
-            "expiresAt": expires_at,
-            # Structured fields alongside `summary` so the client can render a
-            # real card (title/time/attendees) instead of a flattened
-            # sentence. `summary` stays authoritative for voice/non-card
-            # surfaces -- these are additive, not a replacement.
-            "accountId": plan.get("account_id"),
-            "calendarId": plan.get("calendar_id"),
-            **({"calendarLabel": plan["calendar_label"]} if plan.get("calendar_label") else {}),
-            "eventId": plan.get("event_id"),
-            "recurringEventId": plan.get("recurring_event_id"),
-            "originalStartTime": plan.get("original_start_time"),
-            "title": event_fields["title"],
-            "startAt": event_fields["startAt"],
-            "endAt": event_fields["endAt"],
-            "timeZone": display_zone,
-            **({"dateLabel": local_display["date"]} if local_display.get("date") else {}),
-            **(
-                {"timeWindow": local_display["time_window"]}
-                if local_display.get("time_window")
-                else {}
-            ),
-            **(
-                {"durationLabel": local_display["duration"]}
-                if local_display.get("duration")
-                else {}
-            ),
-            **(
-                {"durationMinutes": local_display["duration_minutes"]}
-                if isinstance(local_display.get("duration_minutes"), int)
-                else {}
-            ),
-            **(
-                {"timeZoneLabel": local_display["time_zone_label"]}
-                if local_display.get("time_zone_label")
-                else {}
-            ),
-            **(
-                {"localStartAt": local_display["local_start_at"]}
-                if local_display.get("local_start_at")
-                else {}
-            ),
-            **(
-                {"localEndAt": local_display["local_end_at"]}
-                if local_display.get("local_end_at")
-                else {}
-            ),
-            # Google may list the owner on their own event. The app counts anyone listed as a guest.
-            "attendees": [] if personal else event_fields["attendees"],
-            "location": event_fields["location"],
-            "description": event_fields["description"],
-            "locationCleared": action == "reschedule" and plan.get("location") == "",
-            "descriptionCleared": action == "reschedule" and plan.get("description") == "",
-            "googleMeet": google_meet,
-            **(
-                {"reviewContract": 1, "metadataOnly": bool(plan.get("preserve_time"))}
-                if plan.get("review_contract") in {1, 2}
-                else {}
-            ),
-            **({"allDay": True} if plan.get("all_day") else {}),
-            **(
-                {
-                    "weeklyRecurrence": {
-                        "count": plan["weekly_recurrence"]["count"],
-                        "lastDate": plan["recurrence_last_date"],
-                        "conflictCoverage": "all_occurrences",
-                    }
-                }
-                if plan.get("weekly_recurrence")
-                else {}
-            ),
-            **(
-                {
-                    "reminders": plan["reminders"],
-                    "remindersReplacesDefaults": bool(plan.get("reminders_replaces_defaults")),
-                }
-                if "reminders" in plan
-                else {}
-            ),
-            **(
-                {
-                    "attendeesAdded": event_fields["attendeesAdded"],
-                    "attendeesRemoved": event_fields["attendeesRemoved"],
-                }
-                if action == "reschedule"
-                else {}
-            ),
-            "sendUpdates": bool(plan.get("send_updates")) and not personal,
-            **({"autoExecute": True} if runs_now else {}),
-            **(
-                {
-                    "gmailReply": {
-                        "to": reply_preview["to"],
-                        "subject": reply_preview["subject"],
-                        "body": reply_preview["body"],
-                    }
-                }
-                if isinstance(reply_preview, dict)
-                else {}
-            ),
-            "conflicts": [
-                {"title": item.get("title"), "startAt": _flat_iso(item.get("start"))}
-                for item in conflicts
-                if isinstance(item, dict)
-            ],
-        },
-    }
-    if move_note:
-        directive["payload"]["moveNote"] = move_note
+    directive = proposal_card(
+        action=action,
+        plan=plan,
+        proposal_id=proposal_id,
+        expires_at=expires_at,
+        display_zone=display_zone,
+        confirm_label=confirm_label,
+        summary=summary,
+        guest_labels=guest_labels,
+        move_note=move_note,
+        runs_now=runs_now,
+        event_fields=event_fields,
+        local_display=local_display,
+    )
     waiting = {
         "proposal_id": str(proposal_id),
         "account_id": str(plan.get("account_id") or "default"),
@@ -4166,6 +4296,10 @@ async def _propose(
         str(proposal_id),
         changed_event,
         account_id=str(plan.get("account_id") or "default"),
+        expires_at=expires_at
+        if action == "create" and not runs_now and not reply_preview
+        else None,
+        display_zone=display_zone,
     )
     if isinstance(reply_preview, dict):
         return {
@@ -4176,7 +4310,7 @@ async def _propose(
             "confirm_label": confirm_label,
             "message": (
                 "The meeting and Gmail reply are drafts. Nothing has been booked or sent. "
-                f'Tap "{confirm_label}" to confirm.'
+                f'The card already shows "{confirm_label}". Skip tap instructions.'
             ),
         }
     public_plan = {
@@ -4214,12 +4348,14 @@ async def _propose(
     else:
         confirmation_message = (
             "Draft only. Nothing has changed or been sent. "
-            f'Use two short lines: draft, day and time. Tap "{confirm_label}" to confirm.'
+            "Give one short summary with the day and time. "
+            f'The card already shows the change and "{confirm_label}". '
+            "Skip comparison tables and tap instructions."
         )
         if event_fields["attendees"] and not personal:
-            confirmation_message += " Name the guests. Leave other details on the card."
+            confirmation_message += " Leave the guest list and notification details on the card."
         if conflicts:
-            confirmation_message += " Explain the overlap before asking for confirmation."
+            confirmation_message += " Give the overlapping event title and time."
         if action == "cancel":
             confirmation_message += (
                 " Use the title, date and time in event_now. Earlier chat may have an old time."
@@ -4476,6 +4612,10 @@ def _proposal_summary(
     count = _resulting_attendee_count(action=action, plan=plan)
     if not plan.get("send_updates"):
         attendee_note = " without sending updates" if count else ""
+    elif action == "reschedule" and "reminders" in plan:
+        # A reminder is private. Only the final patch can establish whether
+        # there is also a change visible to guests.
+        attendee_note = f" with {_attendees(count)}" if count else ""
     else:
         attendee_note = f" and notify {_attendees(count)}" if count else ""
     change_note = _attendee_change_note(plan) if action == "reschedule" else ""
@@ -5389,7 +5529,7 @@ async def calendar_invitations(
             for i, one in raw_advice.items():
                 if not isinstance(one, dict):
                     continue
-                is_asked = bool(one.get("asked", False))
+                is_asked = one.get("asked") is True
                 advisory_decision = one.get("advisory_decision") or one.get("decision")
                 advisory_scope = one.get("advisory_scope") or one.get("scope")
                 reason = one.get("reason")
@@ -5402,7 +5542,7 @@ async def calendar_invitations(
                     advisory_entry["reason"] = reason
                 advisory_by_index[i] = advisory_entry
                 if is_asked:
-                    chosen_decision = one.get("asked_decision") or advisory_decision
+                    chosen_decision = one.get("asked_decision")
                     chosen_scope: Literal["series", "instance"] = (
                         "series"
                         if one.get("asked_scope") == "series"
@@ -5411,6 +5551,10 @@ async def calendar_invitations(
                     )
                     if chosen_decision in _REPLIES:
                         asked[i] = (str(chosen_decision), chosen_scope)
+            if asked and _exceeds_reply_limit(
+                tool_context, {offered[i - 1]["review_ref"] for i in asked}
+            ):
+                asked.clear()
             for i, row in enumerate(projected, 1):
                 if i in advisory_by_index:
                     entry = advisory_by_index[i]
@@ -5446,7 +5590,9 @@ async def calendar_invitations(
                 ),
             )
             # Only replies the owner explicitly asked for in words reach the card pre-chosen.
-            if asked and affordances.allow_send:
+            if not affordances.allow_send:
+                asked.clear()
+            if asked:
                 for i in sorted(asked):
                     chosen_decision, chosen_scope = asked[i]
                     review = directive["payload"]["review"]
@@ -5504,6 +5650,16 @@ _MAX_CARDS = 4
 _MAX_CHANGES_NOW_BYTES = 16_000
 _REPLIES = ("accepted", "declined", "tentative")
 _STATE_REPLIES_CARD = "temp:hussh:calendar_replies_card"
+
+
+def _exceeds_reply_limit(tool_context: ToolContext, refs: set[str]) -> bool:
+    """Count distinct replies across list and open calls sharing this turn's review."""
+    from hushh_mcp.one_adk.turn_dispatch import reply_limit
+
+    held = tool_context.state.get(_STATE_REPLIES_CARD) or {}
+    if held.get("turn") == getattr(tool_context, "invocation_id", None):
+        refs = refs.union(held.get("asked") or {})
+    return len(refs) > reply_limit(tool_context)
 
 
 def _replies_card(
@@ -5661,6 +5817,12 @@ async def open_calendar_invitation(
             ref = review["rows"][ordinal - 1]["ref"]
             directive["payload"]["timeZone"] = prior["timeZone"]
             if decision in _REPLIES:
+                # A parallel call may have filled the card since the initial tool gate.
+                if _exceeds_reply_limit(tool_context, {ref}):
+                    return {
+                        "status": "input_required",
+                        "message": "The requested response already has a review. Choose another invitation separately.",
+                    }
                 replies = _replies_card(
                     tool_context, review, ref, decision, organizer_message, scope="instance"
                 )

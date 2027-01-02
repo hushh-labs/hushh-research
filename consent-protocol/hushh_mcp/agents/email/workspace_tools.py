@@ -834,12 +834,15 @@ async def _attach_prepared_draft_proposal(
     card_ref: str = "",
 ) -> dict[str, Any]:
     """``card_id`` names the card this draft was saved from. The saved draft takes its place."""
+    from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
     from hushh_mcp.services.pod_gmail_mailbox import pod_mailbox_actions  # noqa: PLC0415
 
     draft_id = str(draft_result.get("draft_id") or "").strip()
     clean_thread_id = str(thread_id or draft_result.get("thread_id") or "").strip()
     clean_card_id = str(card_id or "").strip()
-    affordances = _resolve_draft_send_affordances(draft_only_requested=bool(draft_only))
+    affordances = _resolve_draft_send_affordances(
+        draft_only_requested=bool(draft_only) or turn_draft_only(tool_context, "send")
+    )
     if not affordances.allow_send:
         restricted_digest = _safe_envelope_digest(
             to=to,
@@ -990,7 +993,11 @@ async def gmail_manage_drafts(
         draft_only: Set ``True`` when the owner explicitly asked to create or update
             a draft without sending; omits sendable proposals and blocks dispatch.
     """
+    from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
+
     act = str(action or "list").strip().lower()
+    if act in {"create", "update", "send_prepared"} and turn_draft_only(tool_context, "send"):
+        draft_only = True
     if tool_context.state.get("temp:one_execution_surface") == "scheduled_task" and act not in {
         "list",
         "get",

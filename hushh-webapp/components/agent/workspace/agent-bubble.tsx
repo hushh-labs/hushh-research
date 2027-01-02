@@ -2,7 +2,7 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import {
   ChevronDown,
@@ -37,7 +37,8 @@ import {
 } from "@/components/agent/specialist-directive-card";
 import { ChatCopyButton } from "@/components/agent/chat-copy-button";
 import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
-import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { actionKey, isDayBrief } from "@/lib/agent/reply-presentation";
+import { AgentMarkdown, ReplyPresentationContext } from "@/components/agent/agent-markdown";
 import { compactRedundantA2uiProse, humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
 import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import type { ConnectorBrand } from "@/components/agent/connector-brand-mark";
@@ -344,6 +345,11 @@ type AgentBubbleProps = {
   showAgentTrace?: boolean;
   /** Optional suggested follow-ups rendered as a separate section above response actions. */
   followUpsSection?: ReactNode;
+  visibleActions?: AgentMessage["followUps"];
+  moveReviewTitle?: string;
+  moveLocalStartAt?: string;
+  moveConfirmLabel?: string;
+  activeGoalTitle?: string;
   vaultKey?: string | null;
   vaultOwnerToken?: string | null;
 };
@@ -450,6 +456,12 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
     areSlotNodesEqual(prev.followUpsSection, next.followUpsSection) &&
+    prev.moveReviewTitle === next.moveReviewTitle &&
+    prev.moveLocalStartAt === next.moveLocalStartAt &&
+    prev.moveConfirmLabel === next.moveConfirmLabel &&
+    prev.activeGoalTitle === next.activeGoalTitle &&
+    prev.visibleActions?.length === next.visibleActions?.length &&
+    (prev.visibleActions ?? []).every((action, i) => action === next.visibleActions?.[i]) &&
     (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
     (prev.vaultOwnerToken ?? null) === (next.vaultOwnerToken ?? null)
   );
@@ -506,9 +518,29 @@ export const AgentBubble = memo(function AgentBubble({
   onRefreshClient,
   showAgentTrace = true,
   followUpsSection,
+  visibleActions,
+  moveReviewTitle,
+  moveLocalStartAt,
+  moveConfirmLabel,
+  activeGoalTitle,
   vaultKey = null,
   vaultOwnerToken = null,
 }: AgentBubbleProps) {
+  const presentation = useMemo(() => {
+    if (message.role !== "assistant" || message.status === "error") return null;
+    const actions = new Set<string>();
+    for (const action of visibleActions ?? []) {
+      actions.add(actionKey(action.label));
+    }
+    if (activeGoalTitle) actions.add(actionKey(activeGoalTitle));
+    return {
+      moveTitle: moveReviewTitle,
+      moveLocalStartAt,
+      confirmLabel: moveConfirmLabel,
+      dayBrief: message.status === "done" && isDayBrief(message.streamEvents ?? []),
+      actions,
+    };
+  }, [message.role, message.status, message.streamEvents, activeGoalTitle, moveReviewTitle, moveLocalStartAt, moveConfirmLabel, visibleActions]);
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [thoughtExpandedInline, setThoughtExpandedInline] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
@@ -1504,6 +1536,7 @@ export const AgentBubble = memo(function AgentBubble({
             </p>
           ))}
           {renderThoughtDisclosure()}
+          <ReplyPresentationContext.Provider value={presentation}>
           <MailRowsProvider rows={mailRows} onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}>
           {shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
@@ -1636,6 +1669,7 @@ export const AgentBubble = memo(function AgentBubble({
             <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />
           )}
           </MailRowsProvider>
+          </ReplyPresentationContext.Provider>
           {!isUser && message.calendarReplyLookup && conversationId ? <CalendarReplyHistory locator={message.calendarReplyLookup} chat={conversationId}/> : null}
           {!isUser && isError && message.errorNotice ? (
             <div {...errorHoldProps} className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px_18px_18px_18px] border border-[color:color-mix(in_oklab,var(--destructive)_20%,var(--border))] bg-[color:color-mix(in_oklab,var(--destructive)_5%,var(--background))] px-[clamp(0.875rem,2.2vw,1rem)] py-2.5">

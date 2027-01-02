@@ -1484,6 +1484,7 @@ tests/test_pod_action_proposals.py
 tests/test_calendar_insights_memory_fold.py
 tests/test_calendar_pod_booking_fold.py
 tests/test_pod_actions.py
+tests/one_adk/test_turn_dispatch.py
 tests/test_pod_agent_chat_connectors.py
 tests/test_pod_agent_chat_runs.py
 tests/test_pod_chat_reattach.py
@@ -2024,6 +2025,7 @@ tests/test_person_lookup.py
 tests/test_people_offers.py
 tests/test_action_lifecycle.py
 tests/test_chat_task_state.py
+tests/one_adk/test_messages_circle_tools.py
 tests/test_chat_reliability_journeys.py
 
 # Chat answer quality: the day brief, file buttons, unsupported apps and slow accounts.

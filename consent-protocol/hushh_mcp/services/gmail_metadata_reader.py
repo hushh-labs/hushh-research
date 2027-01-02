@@ -2233,6 +2233,10 @@ class GmailMetadataReader:
             await self.require_current()
             payloads = await in_listing_order(list(raw_ids), fetch)
             await self.require_current()
+            if mailbox == "inbox" and any(
+                "INBOX" not in (entry.get("labelIds") or []) for entry in payloads
+            ):
+                raise GmailMetadataError("source_changed")
             raw_items = [self._message_item(payload, mailbox) for payload in payloads]
             items: list[dict[str, Any]] = []
             content_shortened = False

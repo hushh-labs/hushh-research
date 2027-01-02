@@ -117,6 +117,8 @@ _ANALYSIS_CATEGORY_DEADLINE = 55.0
 # (analysis is bounded at 55 s per job): the mailbox read stops when only
 # the reserve remains, so mail that was read is answered instead of dropped.
 _READ_DEADLINE_SECONDS = 120.0
+_BRIEF_SECONDS = 20.0
+_PLACES_SECONDS = 1.0
 _ANSWER_RESERVE_SECONDS = 60.0
 _DEADLINE_NOTHING_READ = (
     "I ran out of time before I could read your mail. Please try again in a moment."
@@ -133,7 +135,6 @@ class MailReadPlan(BaseModel):
         "mail_brief",
         "list_followups",
         "list_needs_reply",
-        "list_can_wait",
         "list_recent",
         "search_inbox",
         "read_message",
@@ -147,6 +148,7 @@ class MailReadPlan(BaseModel):
         "use_receipt_functions",
         "clarify",
     ]
+    brief_view: Literal["overview", "can_wait", "done_or_stale", "older"] = "overview"
     query: str = Field(default="", max_length=512)
     # One more search for each further thing asked about, so "my order and my
     # appointment" is one read and one answer.
@@ -193,13 +195,17 @@ class MailReadOffer(BaseModel):
     conversation_id: str = Field(min_length=1, max_length=256)
     account: str = Field(min_length=1, max_length=256)
     mailbox: Literal["inbox", "sent", "anywhere"]
-    message_ids: list[str] = Field(min_length=1, max_length=50)
+    message_ids: list[str] = Field(max_length=50)
+    # Bound even when the first week produced no selectable messages.
+    brief_connections: list[str] = Field(default_factory=list, max_length=50)
     thread_ids: list[str] = Field(default_factory=list, max_length=50)
     ordinal_accounts: list[str] = Field(default_factory=list, max_length=50)
-    #: The number of the first email. Emails shown among other things, as in the day answer, start
-    #: past it, so "the second one" can never open an email that was not second. 50 is the
-    #: highest number the app opens.
-    first: Literal[1, 41] = 1
+    ordinal_connections: list[str] = Field(default_factory=list, max_length=50)
+    brief_states: list[
+        Literal["needs_owner", "can_wait", "waiting", "fyi", "update", "expired", "new", "settled"]
+    ] = Field(default_factory=list, max_length=50)
+    brief_account: str = Field(default="", max_length=320)
+    brief_start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     created_at_ms: int = Field(ge=1)
     selected_ordinal: int | None = Field(default=None, ge=1, le=50)
     pod_credential_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
@@ -227,7 +233,7 @@ class MailReadOffer(BaseModel):
                 seen_by_id[mid] = acct
         return data
 
-    @field_validator("ordinal_accounts")
+    @field_validator("ordinal_accounts", "ordinal_connections", "brief_connections")
     @classmethod
     def valid_ordinal_accounts(cls, values: list[str]) -> list[str]:
         if any(
@@ -257,6 +263,37 @@ class MailReadOffer(BaseModel):
             raise ValueError("invalid_mail_offer_thread_ids")
         return values
 
+    @model_validator(mode="after")
+    def aligned(self) -> MailReadOffer:
+        size = len(self.message_ids)
+        if self.brief_connections:
+            if not self.brief_start or self.mailbox != "inbox" or self.search:
+                raise ValueError("unbound_brief_scope")
+            if not set(self.ordinal_connections).issubset(self.brief_connections):
+                raise ValueError("mismatched_brief_scope")
+        if not size and (not self.brief_connections or self.selected_ordinal is not None):
+            raise ValueError("missing_mail_selection")
+        for values in (
+            self.ordinal_accounts,
+            self.ordinal_connections,
+            self.thread_ids,
+            self.brief_states,
+        ):
+            if values and len(values) != size:
+                raise ValueError("misaligned_mail_offer")
+        if self.brief_states and not (
+            self.thread_ids and self.ordinal_connections and self.brief_start
+        ):
+            raise ValueError("unbound_brief")
+        return self
+
+    def connection_id_at(self, ordinal: int) -> str | None:
+        if 1 <= ordinal <= len(self.ordinal_connections):
+            return self.ordinal_connections[ordinal - 1]
+        if len(self.ordinal_connections) == 1 and ordinal == self.selected_ordinal:
+            return self.ordinal_connections[0]
+        return self.pod_credential_id if self.message_id_at(ordinal) else None
+
     def revision_token(self) -> str:
         """Stable server fingerprint of this exact offer order, account binding, and threads."""
         digest = hashlib.sha256(
@@ -270,6 +307,9 @@ class MailReadOffer(BaseModel):
                     self.message_ids,
                     self.thread_ids,
                     self.ordinal_accounts,
+                    self.ordinal_connections,
+                    self.brief_connections,
+                    self.pod_credential_id,
                 ],
                 separators=(",", ":"),
             ).encode("utf-8")
@@ -277,22 +317,22 @@ class MailReadOffer(BaseModel):
         return f"off_{digest}"
 
     def message_id_at(self, ordinal: int) -> str | None:
-        if 0 <= (place := ordinal - self.first) < len(self.message_ids):
-            return self.message_ids[place]
+        if 1 <= ordinal <= len(self.message_ids):
+            return self.message_ids[ordinal - 1]
         if len(self.message_ids) == 1 and ordinal == self.selected_ordinal:
             return self.message_ids[0]
         return None
 
     def thread_id_at(self, ordinal: int) -> str | None:
-        if 0 <= (place := ordinal - self.first) < len(self.thread_ids):
-            return self.thread_ids[place]
+        if 1 <= ordinal <= len(self.thread_ids):
+            return self.thread_ids[ordinal - 1]
         if len(self.thread_ids) == 1 and ordinal == self.selected_ordinal:
             return self.thread_ids[0]
         return None
 
     def account_id_at(self, ordinal: int) -> str | None:
-        if 0 <= (place := ordinal - self.first) < len(self.ordinal_accounts):
-            return self.ordinal_accounts[place]
+        if 1 <= ordinal <= len(self.ordinal_accounts):
+            return self.ordinal_accounts[ordinal - 1]
         if len(self.ordinal_accounts) == 1 and ordinal == self.selected_ordinal:
             return self.ordinal_accounts[0]
         return None
@@ -328,6 +368,11 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
 
     if not isinstance(raw, dict):
         return None
+    if "created_at_ms" in raw:
+        # A scoped follow-up with no matches can keep the exact previous
+        # selection, but cannot renew it, move it to another chat or rebind it.
+        prior = current_mail_read_offer(raw, owner_id=owner_id, conversation_id=conversation_id)
+        return prior.model_dump(mode="json", exclude_none=True) if prior else None
     payload: dict[str, Any] = {
         "owner_id": owner_id,
         "conversation_id": conversation_id,
@@ -337,8 +382,16 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
         "created_at_ms": int(time.time() * 1000),
         "selected_ordinal": raw.get("selected_ordinal"),
         "pod_credential_id": raw.get("pod_credential_id"),
-        "first": raw.get("first", 1),
     }
+    for name in (
+        "ordinal_connections",
+        "brief_states",
+        "brief_start",
+        "brief_account",
+        "brief_connections",
+    ):
+        if raw.get(name):
+            payload[name] = raw[name]
     raw_threads = raw.get("thread_ids")
     if isinstance(raw_threads, list) and raw_threads:
         payload["thread_ids"] = raw_threads
@@ -352,10 +405,17 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
     except (ValidationError, TypeError, ValueError):
         return None
     dumped = offer.model_dump(mode="json")
+    for name in (
+        "ordinal_connections",
+        "brief_states",
+        "brief_start",
+        "brief_account",
+        "brief_connections",
+    ):
+        if not dumped.get(name):
+            dumped.pop(name, None)
     if not dumped.get("thread_ids"):
         dumped.pop("thread_ids", None)
-    if dumped["first"] == 1:
-        dumped.pop("first")
     if not dumped.get("ordinal_accounts"):
         dumped.pop("ordinal_accounts", None)
     if not dumped.get("search"):
@@ -512,6 +572,38 @@ def _ordinal_accounts(reader: Any) -> tuple[str, ...]:
     """The mailbox of each offered row, so "the second one" is opened where it is."""
     named = getattr(reader, "ordinal_accounts", None)
     return named() if callable(named) else ()
+
+
+async def _brief_reader(
+    gmail: Any,
+    user_id: str,
+    require_access: RequireAccess,
+    boxes: list[Any],
+    offer: MailReadOffer,
+    ordinal: int,
+) -> GmailMetadataReader:
+    """One credential-bound ordinal, without falling back to a new main mailbox."""
+    from hushh_mcp.services import pod_connector_credentials as store
+
+    slot = offer.account_id_at(ordinal) or "default"
+    selected = [box for box in boxes if box.key == slot]
+    login = offer.connection_id_at(ordinal)
+    bind = getattr(gmail, "bound_reader", None)
+    if not callable(bind) or not login or len(selected) != 1 or selected[0].gmail is None:
+        raise GmailMetadataError("connection_changed")
+    if (
+        offer.brief_account
+        and (selected[0].email or "").casefold() != offer.brief_account.casefold()
+    ):
+        raise GmailMetadataError("connection_changed")
+    return await store.read_login(
+        bind,
+        selected[0].gmail,
+        user_id,
+        require_access,
+        offer.account if slot == "default" else "",
+        expected_credential_id=login,
+    )
 
 
 async def _mail_places(
@@ -1029,7 +1121,13 @@ def _brief_start(plan: MailReadPlan) -> date | None:
 def _saved_covers(plan: MailReadPlan) -> bool:
     """Saved findings know one thing to filter by: the day a brief starts. They must not answer a
     narrower question with the whole list."""
-    if plan.ordinal or plan.target_origin == "offered" or plan.categories or plan.also_find:
+    if plan.ordinal or plan.categories or plan.also_find:
+        return False
+    if plan.target_origin == "offered" and plan.brief_view not in {
+        "done_or_stale",
+        "can_wait",
+        "older",
+    }:
         return False
     if plan.mailbox == "sent":
         return False
@@ -1049,43 +1147,120 @@ async def _saved_answer(
     mail_choices: str,
     account: str,
     now: datetime,
+    prior: MailReadOffer | None,
 ) -> dict[str, Any] | None:
     """The answer from what the Mail page already found, or None to read the mailbox live."""
-    from hushh_mcp.services.mail_saved_brief import Scope, owner_choices, saved_brief
+    from hushh_mcp.services.mail_saved_brief import (
+        WINDOW_DAYS,
+        Scope,
+        owner_choices,
+        saved_brief,
+        window_start,
+    )
+    from hushh_mcp.services.pod_mail_accounts import public_account_id
 
     read_saved = getattr(gmail, "saved_mailboxes", None)
     scopes: dict[str, Scope] = {
         "mail_brief": "brief",
         "list_needs_reply": "needs_you",
         "list_followups": "followups",
-        "list_can_wait": "can_wait",
     }
     if plan.operation not in scopes or not callable(read_saved) or not _saved_covers(plan):
         return None
     since = _brief_start(plan)
+    scope = scopes[plan.operation]
+    anchor = None
+    logins: frozenset[str] | None = None
+    if scope == "brief" and plan.brief_view != "overview":
+        scope = plan.brief_view
+        if prior and prior.brief_start and not account and not plan.account.strip():
+            account = prior.brief_account
+        if scope == "older":
+            if plan.target_origin != "newest" or (prior and prior.brief_connections):
+                if (
+                    not prior
+                    or not prior.brief_connections
+                    or (
+                        prior.brief_account
+                        and (plan.account.strip() or account).casefold()
+                        != prior.brief_account.casefold()
+                    )
+                ):
+                    return _result(
+                        conversation_id,
+                        "Please open the mail brief again so I can check the same accounts.",
+                        "input_required",
+                    )
+                logins = frozenset(prior.brief_connections)
+            since = window_start(now) - timedelta(days=WINDOW_DAYS)
+        elif prior and prior.brief_states:
+            anchor = set(zip(prior.ordinal_connections, prior.thread_ids, strict=True))
+            since = date.fromisoformat(prior.brief_start or "")
+        elif scope == "done_or_stale" or plan.target_origin == "offered":
+            return _result(
+                conversation_id,
+                "I couldn't verify which mail list you meant. Please open the brief again.",
+                "input_required",
+            )
     asked = (
         datetime(since.year, since.month, since.day, tzinfo=now.tzinfo).timestamp()
         if since
         else None
     )
+    if scope in {"brief", "can_wait", "needs_you"} and not since:
+        asked = datetime.combine(
+            window_start(now), datetime.min.time(), tzinfo=now.tzinfo
+        ).timestamp()
     with mail_latency("saved") as span:
         held = await read_saved(
             user_id=user_id,
             consent_token=consent_token,
             require_access=require_access,
-            address=account,
+            address=plan.account.strip() or account,
             since=asked,
+            **({"allowed_connections": logins} if logins else {}),
+            **(
+                {
+                    "threads_by_connection": {
+                        login: [thread for connection, thread in anchor if connection == login]
+                        for login, _ in anchor
+                    }
+                }
+                if anchor
+                else {}
+            ),
+            **(
+                {
+                    "before": datetime.combine(
+                        window_start(now), datetime.min.time(), tzinfo=now.tzinfo
+                    ).timestamp()
+                }
+                if scope == "older"
+                else {}
+            ),
         )
         if held is None:
+            if anchor is not None or logins:
+                return _result(
+                    conversation_id, "I couldn't recheck the emails in that list.", "unavailable"
+                )
             span.status = "none"
             return None
     boxes, key = held
-    read = [box for box in boxes if box.picture and not getattr(box, "refresh_failed", False)]
-    if not read:
-        return None
+    # A single-account reader uses its default slot. If the inventory changed
+    # while it was opening, never release another mailbox for a named request.
+    selected_account = plan.account.strip() or account
+    if selected_account and any(
+        (box.address or "").casefold() != selected_account.casefold() for box in boxes
+    ):
+        raise GmailMetadataError("connection_changed")
+    read = [box for box in boxes if box.picture and not box.refresh_failed]
+    if not read or (logins and any(box.connection not in logins for box in read)):
+        raise GmailMetadataError("connection_changed")
     answer = saved_brief(
         boxes,
-        scope=scopes[plan.operation],
+        scope=scope,
+        anchor=anchor,
         choices=owner_choices(mail_choices),
         since=since,
         limit=plan.limit,
@@ -1097,12 +1272,19 @@ async def _saved_answer(
     main = next((box for box in read if box.slot == "default"), read[0])
     offer: dict[str, Any] = {
         "message_ids": answer.message_ids,
+        "thread_ids": [row.target.thread for row in answer.rows],
+        "ordinal_connections": [row.box.connection for row in answer.rows],
+        "brief_states": [row.state for row in answer.rows],
+        "brief_connections": list(dict.fromkeys(box.connection for box in read)),
+        "brief_start": (since or window_start(now)).isoformat(),
         "account": main.subject,
         "mailbox": "inbox",
     }
+    if selected_account:
+        offer["brief_account"] = selected_account
     if any(slot != "default" for slot in answer.slots):
         offer["ordinal_accounts"] = answer.slots
-    else:
+    elif re.fullmatch(r"[A-Za-z0-9_-]{1,128}", main.connection):
         offer["pod_credential_id"] = main.connection
     reconciled = all(getattr(box, "reconciled", True) for box in read)
     any_failed = any(getattr(box, "refresh_failed", False) for box in boxes)
@@ -1127,15 +1309,53 @@ async def _saved_answer(
             "reconciled": reconciled,
             **({"refresh_failed": True} if any_failed else {}),
         },
-        offer=offer if offer_valid else None,
+        offer=offer
+        if offer_valid or (scope == "brief" and not answer.message_ids)
+        else (prior.model_dump(mode="json") if prior and anchor is not None else None),
     )
-    places = await _mail_places(
-        gmail, user_id, require_access, list(zip(answer.slots, answer.message_ids, strict=True))
-    )
+    # The signed source and current login are enough to open a message.
+    # A late file lookup cannot take already verified results away.
+    places: list[dict[str, Any] | None] = [None] * len(answer.rows)
+    try:
+        async with asyncio.timeout(_PLACES_SECONDS):
+            places = await _mail_places(
+                gmail,
+                user_id,
+                require_access,
+                list(zip(answer.slots, answer.message_ids, strict=True)),
+            )
+    except TimeoutError:
+        pass
+    await asyncio.gather(*(box.release() for box in read if box.release))
+    await require_access()
+    rows = []
+    for number, row in enumerate(answer.rows, 1):
+        place = places[number - 1] if number <= len(places) else None
+        files = (
+            place.get("files")
+            if place
+            and place.get("source") == row.source
+            and place.get("connection") == row.box.connection
+            else None
+        )
+        rows.append(
+            {
+                "number": number,
+                "source": row.source,
+                "connection": row.box.connection,
+                "address": row.box.address,
+                "account": public_account_id(row.box),
+                "can_reply": row.reply,
+                **({"draft": row.draft} if row.draft else {}),
+                **({"files": files} if files is not None else {}),
+            }
+        )
     return {
         **result,
+        # Private bridge hint, never part of the public connector receipt.
+        "filtered_view": scope in {"can_wait", "done_or_stale"} and anchor is not None,
         "reading_is_all": plan.reading_is_all,
-        "rows": _mail_rows(dict(enumerate(places, 1))),
+        "rows": rows,
     }
 
 
@@ -1189,7 +1409,7 @@ async def run_delegated_mail_read(
     # Set once the mailbox read returns, so a later failure can answer from it.
     read: tuple[Any, list[dict[str, Any]], dict[str, Any] | None] | None = None
     try:
-        async with asyncio.timeout(_READ_DEADLINE_SECONDS):
+        async with asyncio.timeout(_READ_DEADLINE_SECONDS) as deadline:
             if not receipt_reads:
                 # Voice can only read the live mailbox. Refuse unavailable
                 # grants before spending a model round trip on planning. A typed
@@ -1218,6 +1438,11 @@ async def run_delegated_mail_read(
                 )
                 logger.info("one_voice.mail.latency stage=%s ms=%d status=%s", "plan", 0, "skipped")
             else:
+                # The route is unknown until planning finishes. Bound the
+                # planner and mailbox discovery even if a provider stalls.
+                full_deadline = deadline.when()
+                plan_deadline = asyncio.get_running_loop().time() + _BRIEF_SECONDS
+                deadline.reschedule(min(full_deadline or plan_deadline, plan_deadline))
                 if callable(list_mailboxes):
                     boxes = await list_mailboxes()
                     addresses = [box.email for box in boxes if box.email]
@@ -1229,9 +1454,12 @@ async def run_delegated_mail_read(
                                 {
                                     "user_request": message,
                                     "offered_message_count": (
-                                        len(current_offer.message_ids)
-                                        if current_offer and current_offer.first == 1
-                                        else 0
+                                        len(current_offer.message_ids) if current_offer else 0
+                                    ),
+                                    **(
+                                        {"brief_states": current_offer.brief_states}
+                                        if current_offer and current_offer.brief_states
+                                        else {}
                                     ),
                                     **(
                                         {"last_list": {"searched_for": next_page.queries}}
@@ -1249,6 +1477,7 @@ async def run_delegated_mail_read(
                             timeout_seconds=20,
                         )
                     )
+                deadline.reschedule(full_deadline)
             await require_access()
             if plan.operation == "clarify":
                 return _result(
@@ -1266,6 +1495,18 @@ async def run_delegated_mail_read(
                 # There is deliberately no branch from here to the reader.
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
             named = plan.account.strip()
+            if plan.operation == "next_results" and next_page and next_page.account:
+                if not callable(list_mailboxes) or (
+                    named and named.casefold() != next_page.account.casefold()
+                ):
+                    return _result(
+                        conversation_id,
+                        "I couldn't verify the mailbox for that list. Which one should I search?",
+                        "input_required",
+                    )
+                named = next_page.account
+            if named and callable(list_mailboxes) and not boxes:
+                raise GmailMetadataError("connect_required")
             if named and boxes and named.casefold() not in map(str.casefold, addresses):
                 # A mailbox can be connected without its address being known yet.
                 unknown = len(addresses) < len(boxes)
@@ -1280,10 +1521,17 @@ async def run_delegated_mail_read(
                     ),
                     "input_required",
                 )
-            if named and len(boxes) > 1:
+            if named and boxes:
+                # The live reader lists accounts again. An empty filter would include
+                # a different mailbox connected after planning, even for a single login.
                 only_mailbox = {"mailbox": named}
             now = clock().astimezone(zone)
+            is_brief = plan.operation in {"mail_brief", "list_needs_reply", "list_followups"}
+            if is_brief:
+                stop = asyncio.get_running_loop().time() + _BRIEF_SECONDS
+                deadline.reschedule(min(deadline.when() or stop, stop))
             if receipt_reads:
+                stage = "retrieval"
                 saved = await _saved_answer(
                     gmail,
                     plan,
@@ -1294,6 +1542,7 @@ async def run_delegated_mail_read(
                     mail_choices=mail_choices,
                     account=only_mailbox.get("mailbox", ""),
                     now=now,
+                    prior=current_offer,
                 )
                 if saved is not None:
                     return saved
@@ -1303,18 +1552,28 @@ async def run_delegated_mail_read(
                     "I couldn't get your follow-ups just now. They are in Mail, under Follow-ups.",
                     "ok",
                 )
-            if plan.operation == "list_can_wait":
-                return _result(
-                    conversation_id,
-                    "I couldn't work out what can wait just now. "
-                    "[Mail](/one/gmail) shows what still needs you.",
-                    "ok",
-                )
             if plan.operation == "mail_brief":
+                from hushh_mcp.services.mail_saved_brief import WINDOW_DAYS, window_start
+
+                if plan.brief_view in {"can_wait", "done_or_stale"} or (
+                    plan.brief_view == "older" and (plan.target_origin != "newest" or current_offer)
+                ):
+                    return _result(
+                        conversation_id,
+                        "I couldn't recheck that mail list. Please open the brief again.",
+                        "input_required",
+                    )
                 asked = "" if _brief_start(plan) else plan.query.strip()
-                since = _brief_start(plan) or now.date() - timedelta(days=7)
+                since = _brief_start(plan) or window_start(now)
                 terms = ["-category:promotions -category:social", asked]
-                if not _WINDOW.search(asked):
+                if plan.brief_view == "older":
+                    end = window_start(now)
+                    terms = [
+                        terms[0],
+                        f"after:{end - timedelta(days=WINDOW_DAYS):%Y/%m/%d}",
+                        f"before:{end:%Y/%m/%d}",
+                    ]
+                elif not _WINDOW.search(asked):
                     terms.append(f"after:{since:%Y/%m/%d}")
                 plan = plan.model_copy(
                     update={
@@ -1335,6 +1594,12 @@ async def run_delegated_mail_read(
                     return _result(
                         conversation_id,
                         "Please show me the mail list again, then tell me which message to read.",
+                        "input_required",
+                    )
+                if plan.mailbox == "sent" and current_offer.mailbox != "sent":
+                    return _result(
+                        conversation_id,
+                        "That list wasn't from Sent. Which sent message should I look for?",
                         "input_required",
                     )
                 offered_id = current_offer.message_id_at(plan.ordinal)
@@ -1426,8 +1691,6 @@ async def run_delegated_mail_read(
                     arguments["query"] = next_page.queries[0]
                 if next_page.queries[1:]:
                     arguments["also_find"] = next_page.queries[1:]
-                if next_page.account and not only_mailbox:
-                    only_mailbox = {"mailbox": next_page.account}
                 if len(boxes) < 2 and not current_offer.ordinal_accounts:
                     read_account = current_offer.account
             if (
@@ -1444,16 +1707,21 @@ async def run_delegated_mail_read(
                 and not continued
             ):
                 arguments["also_find"] = [_epoch_date_terms(q, zone) for q in others]
-            reader = reader_factory(
-                gmail=gmail,
-                user_id=user_id,
-                require_access=require_access,
-                # Ids resolved in one mailbox are meaningless in another, so a
-                # reconnect to a different Google account refuses the read
-                # rather than reading whatever now holds that position.
-                expect_account=read_account,
-                **only_mailbox,
-            )
+            if selected_ordinal and current_offer and current_offer.ordinal_connections:
+                reader = await _brief_reader(
+                    gmail, user_id, require_access, boxes, current_offer, selected_ordinal
+                )
+            else:
+                reader = reader_factory(
+                    gmail=gmail,
+                    user_id=user_id,
+                    require_access=require_access,
+                    # Ids resolved in one mailbox are meaningless in another, so a
+                    # reconnect to a different Google account refuses the read
+                    # rather than reading whatever now holds that position.
+                    expect_account=read_account,
+                    **only_mailbox,
+                )
             stage = "retrieval"
             window = _READ_DEADLINE_SECONDS - _ANSWER_RESERVE_SECONDS
             window -= time.monotonic() - started
@@ -1753,6 +2021,14 @@ async def run_delegated_mail_read(
             if links_added:
                 if len(offered_ids) == len(rows):
                     slots = _ordinal_accounts(reader) or ("default",) * len(rows)
+                    expected_login = None
+                    if selected_ordinal and current_offer and current_offer.ordinal_connections:
+                        # The bound reader opens only one mailbox. Its shortcuts
+                        # must use that same slot, including a secondary account.
+                        if offered_ids != read_ids:
+                            raise GmailMetadataError("source_changed")
+                        slots = (current_offer.account_id_at(selected_ordinal) or "default",)
+                        expected_login = current_offer.connection_id_at(selected_ordinal)
                     with mail_latency("places"):
                         places = await _mail_places(
                             gmail,
@@ -1760,6 +2036,10 @@ async def run_delegated_mail_read(
                             require_access,
                             list(zip(slots, offered_ids, strict=True)),
                         )
+                    if expected_login and any(
+                        place and place.get("connection") != expected_login for place in places
+                    ):
+                        raise GmailMetadataError("connection_changed")
                 evidence["untrusted_external_content"] = [
                     {
                         **{k: v for k, v in row.items() if k != "gmail_web_link"},
@@ -2025,7 +2305,18 @@ async def run_delegated_mail_read(
                         "account": offer_account,
                         "mailbox": arguments["mailbox"],
                         **owner_source,
-                        **({"thread_ids": kept.thread_ids, "first": kept.first} if kept else {}),
+                        **(
+                            {
+                                "thread_ids": kept.thread_ids,
+                                "ordinal_connections": kept.ordinal_connections,
+                                "brief_states": kept.brief_states,
+                                "brief_connections": kept.brief_connections,
+                                "brief_start": kept.brief_start,
+                                "brief_account": kept.brief_account,
+                            }
+                            if kept
+                            else {}
+                        ),
                         **({"selected_ordinal": selected} if selected else {}),
                         **(
                             {"search": kept.search.model_dump(mode="json")}

@@ -435,7 +435,7 @@
 }
 @media (max-height: 570px) {
   .one-ui.flow1-login-desktop .frame {
-    zoom: 0.56;
+    zoom: 0.625;
   }
 }
 @media (prefers-reduced-motion: reduce) {

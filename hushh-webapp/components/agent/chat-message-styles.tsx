@@ -19,31 +19,28 @@ export const CHAT_ASSISTANT_BODY_CLASSNAME = "px-0 py-1 text-foreground";
 export const ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME =
   "px-0 py-1 text-one-body text-foreground";
 
-/** The bordered surface that reply bubbles and structured cards share. */
+/**
+ * Shared Muse tonal block surface: asymmetric incoming bubble corners, 6% tonal
+ * tint, zero outer border or shadow. Used by prose bubbles, structured cards,
+ * and Markdown table blocks across One chat and secondary surfaces.
+ */
 export const ONE_CHAT_MUSE_SURFACE_CLASSNAME =
-  "rounded-[16px] border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:var(--app-card-surface-default-solid,var(--background))] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none";
+  "rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))]";
 
 /**
- * Assistant reply card surface used for discrete settled reply blocks and
- * active streaming prose inside the assistant column.
+ * Muse-style assistant reply bubble surface used for discrete settled reply
+ * blocks and active streaming prose inside the unboxed assistant column.
  */
 export const ONE_CHAT_MUSE_BUBBLE_CLASSNAME =
-  `${ONE_CHAT_MUSE_SURFACE_CLASSNAME} px-[clamp(1rem,2.4vw,1.25rem)] py-[clamp(0.875rem,2.2vw,1.125rem)] text-one-body leading-[1.55] text-foreground [overflow-wrap:anywhere]`;
+  `${ONE_CHAT_MUSE_SURFACE_CLASSNAME} px-[clamp(0.875rem,2.2vw,1rem)] py-[clamp(0.7rem,2vw,0.8rem)] text-one-body leading-[1.5] text-foreground [overflow-wrap:anywhere]`;
 
 /**
- * Incoming message-block card surface shared by structured cards in One chat:
- * left-aligned at 32rem, crisp bordered card surface, and readable muted contrast.
+ * Muse-style incoming message-block card surface shared by structured cards
+ * in One chat: left-aligned at 32rem, asymmetric bubble corners, 6% tonal tint,
+ * no outer shadow or border, and readable muted contrast.
  */
 export const ONE_CHAT_MUSE_CARD_CLASSNAME =
   `w-full min-w-0 max-w-[32rem] overflow-hidden ${ONE_CHAT_MUSE_SURFACE_CLASSNAME} [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)]`;
-
-/** The strip that names where a structured card comes from, and one item listed inside it. */
-export const CHAT_CARD_HEADER_CLASSNAME =
-  "flex items-center gap-2 border-b border-[color:color-mix(in_oklab,var(--foreground)_10%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-4 py-2.5";
-export const CHAT_CARD_LABEL_CLASSNAME =
-  "text-xs font-semibold uppercase tracking-[0.05em] text-muted-foreground";
-export const CHAT_CARD_ROW_CLASSNAME =
-  "min-w-0 space-y-0.5 break-words rounded-[8px] border border-[color:color-mix(in_oklab,var(--foreground)_10%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_2.5%,var(--background))] px-3.5 py-2.5 [overflow-wrap:anywhere]";
 
 type OneChatBubbleProps = Omit<ComponentPropsWithoutRef<"div">, "children"> & {
   children: ReactNode;

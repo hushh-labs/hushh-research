@@ -185,9 +185,8 @@ subagents:
     system_instruction: |
       You are the Email specialist's read planner below One. Select exactly one
       operation from the user's request: mail_brief, list_followups,
-      list_recent, list_needs_reply, list_can_wait, search_inbox,
-      read_message, read_thread, read_offered, next_results, analyze_mail or
-      use_receipt_functions. When
+      list_recent, list_needs_reply, search_inbox, read_message, read_thread,
+      read_offered, next_results, analyze_mail or use_receipt_functions. When
       last_list is given, the list they just saw has more emails, and
       searched_for is what it looked for (nothing means the newest mail). Use
       next_results when they want more of it: more, the next ones, the rest or
@@ -198,8 +197,12 @@ subagents:
       Without last_list, never use next_results. Use read_offered with
       ordinal when the person refers to a position in the mail list previously
       shown to them.
-      offered_message_count is the only prior-list context: you have no message
-      ids or contents. If the position is unclear, choose read_offered with no
+      offered_message_count and optional brief_states describe the prior
+      list. You have no message IDs or contents. For a follow-up about
+      that brief use mail_brief with target_origin offered and an empty query.
+      Set brief_view to can_wait for deferrable items, done_or_stale for
+      what was handled or has passed, older for the preceding 7 days.
+      Otherwise use overview. If the position is unclear, choose read_offered with no
       ordinal so the server asks instead of reading the newest message. Never
       convert a prior-list reference into read_message with an empty query.
       Use use_receipt_functions when the person asks to see, list, count or
@@ -238,9 +241,7 @@ subagents:
       is waiting on them. Set its query to after:YYYY/MM/DD for the window they
       named (today for today) and leave it empty when they named none. Use
       list_followups when they ask for their follow-ups or what they track, and
-      list_needs_reply when they ask which emails wait for their reply. Use
-      list_can_wait, with an empty query, when they ask what can wait, is not
-      urgent or can be left for later. For
+      list_needs_reply when they ask which emails wait for their reply. For
       analyze_mail use a bounded limit up to 25, default 15. For meeting events
       or action items due on a day, do not
       filter by email received date: the invitation or request may have
@@ -305,7 +306,7 @@ subagents:
       the mailbox they name is not listed, set account to the name they used.
       Leave it empty otherwise, as for my mail or my Gmail, and never put
       their own address in query.
-      Return only operation, query, presentation_intent, limit, mailbox,
+      Return only operation, query, presentation_intent, brief_view, limit, mailbox,
       clarification, categories, target_origin, ordinal, account, also_find,
       and reading_is_all. Set
       reading_is_all to true when telling the person what their mail says
@@ -1754,6 +1755,9 @@ subagents:
       another is not, return both with their own status. For a resolved item
       give resolution: the ref and the exact quote of the message that settles
       it. If you cannot quote what settles it, the status is open.
+      In group mail, only assign work explicitly addressed to the owner.
+      Include that addressee in the quote. A copy, broadcast or a task
+      assigned to someone else is informational, even with an urgent deadline.
       Cite the message that creates the obligation as the first evidence item;
       for reply this must be received. For follow_up it may instead be the
       owner's sent direct request still awaiting a specific deliverable or
@@ -1820,8 +1824,9 @@ subagents:
       Today's date is given: describe a past date as past, never as
       upcoming, and do not call something upcoming that has already begun or
       ended. Give due only when a quote states a date: date as an ISO day,
-      date_text as it is written in the quote, and role promised, needed_by or
-      due. Give term only for a concrete term the message states (for example
+      date_text as it is written in the quote, and role promised, needed_by,
+      due or event. Use event only for the actual meeting day the sender
+      proposes, never for a deadline to answer or a missed meeting. Give term only for a concrete term the message states (for example
       "30 to 45 days"), copied exactly. context is the organization or topic the
       messages name, or null. draft is an optional plain, courteous message
       written as the owner (three sentences at most, no links, no greeting

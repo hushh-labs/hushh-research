@@ -627,7 +627,7 @@ async def _optional_scheduled_tasks(owner_id: str) -> list[dict[str, Any]]:
                 "next_run_at": row.get("next_run_at"),
             }
             for row in rows
-            if isinstance(row, dict)
+            if isinstance(row, dict) and not row.get("is_test") and not row.get("synthetic")
         ]
     except Exception:  # noqa: BLE001 - scheduled runtime may be unconfigured
         return []

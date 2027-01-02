@@ -43,7 +43,6 @@ from hushh_mcp.services.gmail_mailbox_actions import (
     _unknown_outcome,
     busy_error,
     gmail_busy,
-    label_changes,
 )
 from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataError,
@@ -126,25 +125,6 @@ def envelope_sha256(
         canonical_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
-
-
-def undo_steps(
-    action: str, label_id: str | None, message_ids: Sequence[str], before: Mapping[str, list[str]]
-) -> list[dict[str, Any]]:
-    """The label changes that put each message back exactly as it was reviewed.
-
-    Only what the change itself did is taken back: an email that was already read stays read.
-    """
-    added, removed = label_changes(action, label_id)
-    steps = [
-        {"ids": [i for i in message_ids if label in before[i]], "add": [label], "remove": []}
-        for label in removed
-    ]
-    steps += [
-        {"ids": [i for i in message_ids if label not in before[i]], "add": [], "remove": [label]}
-        for label in added
-    ]
-    return [step for step in steps if step["ids"]]
 
 
 # A change, and the one before it that it takes back.
@@ -278,8 +258,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise GmailMetadataError("invalid_argument")
         held = await credentials.read_login(self._credential)
         bound = held.credential_id
-        unchecked = False
         await self.assert_modify_ready(user_id=user_id)
+        if action == "archive" and not (message_ids or query.strip()):
+            raise _error("GMAIL_MAILBOX_INVALID", "Choose the messages to archive first.", 422)
         target_mailbox = "inbox" if action == "archive" else mailbox
         label_name = label.strip() if action in LABEL_ACTIONS else None
         if message_ids:
@@ -313,8 +294,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 from hushh_mcp.services.pod_mail_saved_findings import open_mail
 
                 still = await open_mail(user_id, held, followups, all_followups=all_followups)
-                unchecked = not still.followups_known
-                if unchecked and action == "trash":
+                if not still.followups_known:
                     return {"status": "followups_unchecked"}
                 targets = targets.without(still.threads, limit, still.messages)
         if not targets.message_ids:
@@ -328,7 +308,12 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "action": action,
                 "message_ids": list(targets.message_ids),
                 "label_id": targets.label_id,
-                "before": {i: targets.labels.get(i, []) for i in targets.message_ids},
+                # What Undo has to put back. An archive only ever takes emails out of the Inbox.
+                **(
+                    {"before": {i: targets.labels.get(i, []) for i in targets.message_ids}}
+                    if action == "trash"
+                    else {}
+                ),
                 "google_sub": targets.account,
                 "credential_id": bound,
             },
@@ -339,8 +324,52 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "action": action,
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
             "preview": targets.preview,
-            **({"followups_unchecked": True} if unchecked else {}),
         }
+
+    async def _restore_proposal(
+        self, user_id: str, proposal: dict[str, Any], message_ids: list[str]
+    ) -> dict[str, Any] | None:
+        # Restore only the exact messages from this successful operation, in
+        # the same owner's original login. The normal claim is single use.
+        change: dict[str, Any] = {"action": "add_label", "label_id": "INBOX"}
+        if proposal["action"] == "trash":
+            # An email that was in Trash before this change stays there.
+            before = {i: v for i, v in proposal["before"].items() if "TRASH" not in v}
+            message_ids = [i for i in message_ids if i in before]
+            if not message_ids:
+                return None
+            # Gmail does not put a recovered email back in the Inbox or Spam by itself.
+            back = {
+                label: [i for i in message_ids if label in before[i]] for label in ("INBOX", "SPAM")
+            }
+            change = {"action": "untrash", "back": back}
+        issued = await self._proposals().issue(
+            kind=KIND,
+            owner_id=user_id,
+            ttl_s=120,
+            payload={
+                **change,
+                "message_ids": message_ids,
+                "google_sub": proposal["google_sub"],
+                "credential_id": proposal["credential_id"],
+            },
+        )
+        return {
+            "proposal_id": issued["proposal_id"],
+            "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
+            "count": len(message_ids),
+        }
+
+    async def _put_back(self, token: str, back: dict[str, list[str]]) -> bool:
+        """Return recovered emails to where they were. False when Gmail did not confirm it all."""
+        for label, ids in back.items():
+            try:
+                done = not ids or await self._apply(token, "add_label", ids, label)
+            except GmailApiError:
+                return False
+            if done is not True and done["status"] != "executed":
+                return False
+        return True
 
     async def propose_email(
         self,
@@ -651,7 +680,6 @@ class PodGmailMailboxActions(GmailMailboxActions):
         await require_access()
         held_mailbox(proposal["mailbox"])
         done = {"status": "executed", "action": "delete_draft"}
-        from opentelemetry.instrumentation.utils import suppress_instrumentation  # noqa: PLC0415
 
         try:
             with suppress_instrumentation():
@@ -1419,6 +1447,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
             return result
         message_ids = [str(item) for item in proposal.get("message_ids") or []]
+        inverse = None
         try:
             box = proposal.get("mailbox")
             context = None
@@ -1479,13 +1508,19 @@ class PodGmailMailboxActions(GmailMailboxActions):
             elif box and proposal["action"] == "delete_draft" and require_access:
                 result = await self._delete_draft(token, proposal, require_access)
             else:
-                outcome = (
-                    await self._undo(token, message_ids, proposal)
-                    if proposal["action"] == "undo"
-                    else await self._apply(
-                        token, str(proposal["action"]), message_ids, proposal.get("label_id")
-                    )
+                inverse = await self._reserve_archive_undo(user_id, proposal, message_ids)
+                if inverse:
+                    await credentials.read_login(self._credential, bound.credential_id)
+                outcome = await self._apply(
+                    token, str(proposal["action"]), message_ids, proposal.get("label_id")
                 )
+                if (
+                    outcome["status"] == "executed"
+                    and proposal.get("back")
+                    and not await self._put_back(token, proposal["back"])
+                ):
+                    # They left Trash, so this is neither done nor safe to repeat.
+                    outcome = {"status": "outcome_unknown", "count": 0}
                 result = {
                     "action": proposal["action"],
                     **outcome,
@@ -1509,69 +1544,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             await self._proposals().settle(
                 proposal_id=proposal_id, status="executed", **receipt(result)
             )
-        if result["status"] == "executed" and proposal.get("before"):
-            result.update(await self._offer_undo(proposal, message_ids))
-        return result
-
-    async def _offer_undo(self, proposal: dict[str, Any], message_ids: list[str]) -> dict[str, Any]:
-        """The way back from a change that just ran, for the owner's next tap. It works once."""
-        action = str(proposal["action"])
-        # An email that was in Trash before this change stays there.
-        message_ids = [
-            i for i in message_ids if action != "trash" or "TRASH" not in proposal["before"][i]
-        ]
-        if not message_ids:
-            return {}
-        steps = undo_steps(action, proposal.get("label_id"), message_ids, proposal["before"])
-        if not steps and action != "trash":
-            return {}
-        try:
-            issued = await self._proposals().issue(
-                kind=KIND,
-                owner_id=self._owner,
-                payload={
-                    "action": "undo",
-                    "message_ids": message_ids,
-                    "untrash": action == "trash",
-                    "steps": steps,
-                    "google_sub": proposal["google_sub"],
-                    "credential_id": proposal["credential_id"],
-                },
-            )
-        except Exception as exc:  # noqa: BLE001 - the change itself is done either way
-            logger.warning("gmail_mailbox.undo_not_offered error=%s", type(exc).__name__)
-            return {}
-        expires = datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat()
-        return {"undo": {"proposal_id": issued["proposal_id"], "expires_at": expires}}
-
-    async def _undo(
-        self, token: str, message_ids: list[str], proposal: dict[str, Any]
-    ) -> dict[str, Any]:
-        started = bool(proposal["untrash"])
-        if started:
-            outcome = await self._apply(token, "untrash", message_ids, None)
-            if outcome["status"] != "executed":
-                return outcome
-        headers = {"Authorization": f"Bearer {token}"}
-        # HTTPX spans would otherwise record message IDs.
-        with suppress_instrumentation():
-            async with httpx.AsyncClient(
-                transport=self._transport, timeout=15, follow_redirects=False
-            ) as client:
-                for step in proposal["steps"]:
-                    try:
-                        outcome = await self._relabel(
-                            client, headers, step["ids"], step["add"], step["remove"]
-                        )
-                    except GmailApiError:
-                        if not started:
-                            raise
-                        # Part of it is already back, so the whole result is not known.
-                        return {"status": "outcome_unknown", "count": 0}
-                    if outcome["status"] != "executed":
-                        return outcome
-                    started = True
-        return {"status": "executed", "count": len(message_ids)}
+        return self._with_archive_undo(result, message_ids, inverse)
 
     async def linked_calendar_token(self, *, credential_id: str, account: str) -> str:
         await credentials.read_login(self._credential, credential_id)
@@ -1653,7 +1626,6 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 # Gmail sends the draft with these words and removes it, so it cannot go out twice.
                 path = "/drafts/send"
                 payload = {"id": existing, "message": payload}
-        from opentelemetry.instrumentation.utils import suppress_instrumentation  # noqa: PLC0415
 
         with suppress_instrumentation():
             async with httpx.AsyncClient(

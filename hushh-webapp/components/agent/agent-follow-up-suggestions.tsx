@@ -123,19 +123,23 @@ export function AgentSuggestionList({
         ? `mt-3 mb-1 grid w-full max-w-2xl grid-cols-1 auto-rows-auto gap-0 text-left sm:auto-rows-fr sm:gap-3 ${
           suggestions.length === 4 ? "sm:grid-cols-2" : "sm:grid-cols-3"}`
         : isInset
-          ? "mt-3 flex w-full flex-wrap items-center gap-2 text-left"
+          ? "mt-1.5 mb-2 flex w-full max-w-[34ch] flex-col gap-1.5 rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] p-[10px] text-left"
           : "mt-2 mb-2 flex w-full max-w-xl flex-col items-stretch gap-0 text-left"}
     >
+      {isInset ? (
+        <strong className="block px-0.5 pb-0.5 text-sm font-semibold text-foreground">
+          Suggested actions
+        </strong>
+      ) : null}
       {showDisabledReason ? (
         <span id={disabledDescriptionId} className="sr-only">
           {disabledReason}
         </span>
       ) : null}
-      {suggestions.map((item, index) => {
+      {suggestions.map((item) => {
         const { label: suggestion, prompt } = typeof item === "string" ? { label: item, prompt: item } : item;
         const isSelected = hasSelection && selectedSuggestion === prompt;
         const isDimmed = hasSelection && !isSelected;
-        const isPrimaryPill = isInset && index === 0 && !hasSelection;
         return (
           <button
             key={suggestion}
@@ -144,16 +148,10 @@ export function AgentSuggestionList({
             title={disabled && disabledReason ? disabledReason : undefined}
             data-selected={isSelected ? "true" : undefined}
             onClick={() => onSelect(prompt)}
-            className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,border-color,opacity,transform] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] ${isInset ? "focus-visible:ring-offset-1" : "focus-visible:ring-offset-2"} active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${isStarter
+            className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,border-color,opacity,transform] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] ${isInset ? "focus-visible:ring-inset" : "focus-visible:ring-offset-2"} active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${isStarter
               ? "!min-h-[max(44px,2.75rem)] w-full !justify-start !rounded-lg !border-0 !bg-transparent items-start gap-[clamp(0.4em,1.5vw,0.7em)] !px-0 !py-[0.45em] text-foreground"
               : isInset
-                ? `!min-h-11 sm:[@media(hover:hover)_and_(pointer:fine)]:!min-h-9 !justify-center items-center gap-1.5 !rounded-[10px] border !px-3.5 !py-1.5 text-[13.5px] ${
-                    isSelected
-                      ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] font-semibold"
-                      : isPrimaryPill
-                        ? "border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[color:var(--app-accent)]"
-                        : `border-[color:color-mix(in_oklab,var(--foreground)_13%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_4%,var(--background))] text-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:border-[color:var(--app-accent-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-accent-tint)]/60 ${isDimmed ? "opacity-45" : ""}`
-                  }`
+                ? `!min-h-[max(44px,2.75rem)] w-full !justify-between items-center gap-[clamp(0.5em,1.5vw,0.85em)] !rounded-[8px] border border-dashed !bg-transparent !px-3 !py-2.5 ${isSelected ? "border-foreground/50 bg-foreground/[0.05] text-foreground font-semibold" : `border-muted-foreground/55 text-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:border-foreground/50 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] ${isDimmed ? "opacity-45" : ""}`}`
               : isSelected
                 ? "!min-h-11 w-full !justify-between items-center gap-3 !rounded-lg !border-0 !bg-transparent !px-0 !py-1.5 text-foreground font-semibold"
                 : `!min-h-11 w-full !justify-between items-center gap-3 !rounded-lg !border-0 !bg-transparent !px-0 !py-1.5 text-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground ${isDimmed ? "opacity-45" : ""}`}`}
@@ -164,7 +162,7 @@ export function AgentSuggestionList({
               </span>
             ) : null}
             <span data-profile-role={layout === "starter-grid" ? "label" : undefined} className="min-w-0 whitespace-normal leading-5 [overflow-wrap:anywhere]">{suggestion}</span>
-            {!isStarter && !isInset ? (
+            {!isStarter ? (
               isSelected ? (
                 <Check
                   className="h-4 w-4 shrink-0 text-foreground"
@@ -176,8 +174,6 @@ export function AgentSuggestionList({
                   aria-hidden
                 />
               )
-            ) : isInset && isSelected ? (
-              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />
             ) : null}
             <MaterialRipple variant="none" effect="glass" disabled={disabled} disableHover={layout === "starter-grid"} />
           </button>

@@ -229,10 +229,13 @@ async def _whole_conversations(
     user_id: str,
     ordinals: list[int],
     account: str | None,
-    in_trash: bool,
+    within: str = "",
     require_access: Callable[[], Awaitable[None]],
 ) -> tuple[tuple[str, ...], dict[str, Any] | None]:
-    """Every email in the conversations the owner chose, or why the change cannot cover them all."""
+    """Every email in the conversations the owner chose, or why the change cannot cover them all.
+
+    ``within`` leaves out the ones without that label, which the change would not touch.
+    """
     offer = current_mail_read_offer(
         tool_context.state.get(_STATE_MAIL_READ_OFFER),
         owner_id=user_id,
@@ -244,9 +247,8 @@ async def _whole_conversations(
             "message": "That email list expired. Search for those emails again first.",
         }
     chosen = {message: n for n in ordinals if (message := offer.message_id_at(n))}
-    # The day's brief, and some lists, do not say which conversation an email is in.
-    paired = len(offer.thread_ids) == len(offer.message_ids)
-    known = {i: tid for i, n in chosen.items() if paired and (tid := offer.thread_id_at(n))}
+    # Some lists do not say which conversation an email is in.
+    known = {i: tid for i, n in chosen.items() if (tid := offer.thread_id_at(n))}
     try:
         reader = GmailMetadataReader(
             gmail=get_gmail_receipts_service(),
@@ -265,9 +267,13 @@ async def _whole_conversations(
     except Exception:  # noqa: BLE001 - the model is told something failed, not why internally
         logger.exception("one_adk_gmail_conversation_read_failed reason=unexpected")
         return (), {"status": "failed", "message": _NOT_WHOLE}
-    found = tuple(i for i, held in labels.items() if not in_trash or "TRASH" in held)
+    found = tuple(i for i, held in labels.items() if not within or within in held)
     if not found:
-        return (), {"status": "no_match", "message": "Nothing in that conversation is in Trash."}
+        place = "your Inbox" if within == "INBOX" else "Trash"
+        return (), {
+            "status": "no_match",
+            "message": f"Nothing in that conversation is in {place}.",
+        }
     if len(found) > _MAX_CHANGED:
         return (), {
             "status": "too_many",
@@ -345,7 +351,7 @@ async def propose_gmail_mailbox_change(
     apply the label/change across every message in the selected thread(s).
     Otherwise pass ``query`` built from the person's description (sender, subject,
     words, unread, dates). Set newest=True only when they ask for their newest or
-    latest emails. An archive or trash with neither leaves out starred, important
+    latest emails. A trash with neither leaves out starred, important
     and still open mail. mailbox is
     inbox, sent or anywhere. limit is how many matching emails, 1 to 25. label is
     the label name for add_label and remove_label only.
@@ -411,7 +417,7 @@ async def propose_gmail_mailbox_change(
                 user_id=user_id,
                 ordinals=ordinals,
                 account=offered_account,
-                in_trash=True,
+                within="TRASH",
                 require_access=require_access,
             )
             if whole_error is not None:
@@ -450,6 +456,45 @@ async def propose_gmail_mailbox_change(
     else:
         resolved_action, resolved_label = raw_action, raw_label
 
+    if resolved_action == "remove_label" and resolved_label.upper() == "INBOX":
+        resolved_action, resolved_label = "archive", ""
+    if resolved_action == "archive":
+        from hushh_mcp.one_adk.turn_dispatch import archive_matches, current_plan
+
+        plan = current_plan(tool_context)
+        offer = current_mail_read_offer(
+            tool_context.state.get(_STATE_MAIL_READ_OFFER),
+            owner_id=user_id,
+            conversation_id=str(tool_context.state.get(_STATE_CONVERSATION_ID) or "").strip()
+            or "chat",
+        )
+        scoped = bool(ordinals or query.strip())
+        if plan and plan.get("unavailable") is True:
+            # A failed planner cannot supply a quote. Keep an explicit search
+            # or bind the selected positions to the list seen before planning.
+            if ordinals:
+                scoped = (
+                    isinstance(ordinals, list)
+                    and len(ordinals) <= 25
+                    and archive_matches(
+                        {"shown": plan.get("archive_shown", []), "archive_ordinals": ordinals},
+                        offer,
+                        ordinals,
+                        query,
+                    )
+                )
+        elif plan:
+            scoped = (
+                scoped
+                and plan.get("scoped") is True
+                and archive_matches(plan, offer, ordinals, query)
+            )
+        if not scoped:
+            return {
+                "status": "input_required",
+                "reason_code": "archive_scope_required",
+                "message": "Which emails should I archive? Choose messages or specify a sender, subject or date range.",
+            }
     if resolved_action not in MAILBOX_ACTIONS:
         return {"status": "invalid_action", "message": "Choose one mailbox change."}
     if (resolved_action in LABEL_ACTIONS) != bool(resolved_label):
@@ -474,15 +519,16 @@ async def propose_gmail_mailbox_change(
             user_id=user_id,
             ordinals=ordinals,
             account=offered_account,
-            in_trash=False,
+            # An archive touches the Inbox only, so the owner's own replies are not part of it.
+            within="INBOX" if resolved_action == "archive" else "",
             require_access=require_access,
         )
         if whole_error is not None:
             return whole_error
 
-    # "Clean up my inbox" names no emails, so it must never take the ones that matter most.
+    # A Trash that names no emails must never take the ones that matter most.
     spare = (
-        resolved_action in {"archive", "trash"}
+        resolved_action == "trash"
         and offered_ids is None
         and not str(query or "").strip()
         and newest is not True
@@ -529,7 +575,7 @@ async def propose_gmail_mailbox_change(
             "status": "followups_unchecked",
             "message": (
                 "I couldn’t check all your follow-ups, so I didn’t pick any emails for Trash."
-                " Name a sender or a topic, or ask me to archive instead."
+                " Name a sender or a topic."
             ),
         }
     preview = proposal["preview"]
@@ -549,8 +595,6 @@ async def propose_gmail_mailbox_change(
     note = ""
     if spare:
         note = " Emails that are starred, important or listed as open in Mail are left out."
-        if proposal.get("followups_unchecked"):
-            note += " I couldn’t check all your follow-ups, so look for those here first."
     summary, confirm_label = _summary(resolved_action, resolved_label, preview, note)
     messages = [
         {
@@ -611,7 +655,6 @@ async def propose_gmail_mailbox_change(
         "count": len(messages),
         "first_matches_only": bool(preview.get("truncated")),
         **({"left_out": "starred, important and still open emails"} if spare else {}),
-        **({"follow_ups_not_checked": True} if proposal.get("followups_unchecked") else {}),
         "message": (
             "The app is showing the exact emails for the owner's confirmation. "
             "Nothing changes in Gmail until they press the confirmation control."

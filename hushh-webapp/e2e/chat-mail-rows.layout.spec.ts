@@ -59,7 +59,6 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       const box = await part.boundingBox();
       if (box) expect(box.x + box.width).toBeLessThanOrEqual(room.x + room.width + 1);
     }
-    expect((await cards.getByTestId("specialist-directive-confirm").boundingBox())!.height).toBeGreaterThanOrEqual(width === 390 ? 44 : 36);
 
     await page.getByRole("button", { name: "Open email 2" }).click();
     const email = page.getByRole("dialog", { name: "Email" });

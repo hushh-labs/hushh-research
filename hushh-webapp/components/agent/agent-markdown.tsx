@@ -1,12 +1,14 @@
 "use client";
 
 import { createContext, memo, useContext, useId, useMemo, type ReactNode } from "react";
+import { remarkReplyPresentation, type ReplyPresentation } from "@/lib/agent/reply-presentation";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { AgentMath } from "@/components/agent/agent-math";
 import { AgentMermaidBlock } from "@/components/agent/agent-mermaid-block";
 import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
+import { ONE_CHAT_MUSE_SURFACE_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { MailRowActions } from "@/components/agent/mail-answer-rows";
 import { MailRowNumberContext, useMailRows } from "@/components/agent/mail-rows-context";
 import {
@@ -151,13 +153,17 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
     <div
       data-agent-code-block
       data-agent-code-lang={rawLang ?? undefined}
-      className="my-3 overflow-hidden rounded-[10px] border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-surface)] first:mt-0 last:mb-0"
+      className="my-3 overflow-hidden rounded-2xl border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-well)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] first:mt-0 last:mb-0 dark:bg-[#0A0A0C] dark:shadow-none"
     >
-      <div className="flex h-9 items-center justify-between border-b border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-header)] px-3">
+      <div className="flex h-10 items-center justify-between border-b border-[color:var(--agent-md-rule)] bg-[color:color-mix(in_srgb,var(--app-accent)_4%,var(--agent-md-well))] px-3 dark:bg-white/[0.025]">
         <span
           data-agent-code-language
           className="inline-flex items-center gap-2 text-[12px] font-semibold leading-5 tracking-[0.01em] text-[color:var(--agent-md-muted)]"
         >
+          <span
+            aria-hidden="true"
+            className="size-1.5 rounded-full bg-[color:var(--app-accent)]/80"
+          />
           {language ?? "Code"}
         </span>
         <button
@@ -232,7 +238,7 @@ function AgentBlockquote({ children, node }: { children?: ReactNode; node: HastE
         data-agent-callout={calloutKind}
         aria-label={label}
         className={cn(
-          "agent-md-callout my-3 rounded-[10px] border px-4 py-3 first:mt-0 last:mb-0",
+          "agent-md-callout my-3 rounded-2xl border px-4 py-3 first:mt-0 last:mb-0",
           `agent-md-callout-${calloutKind}`,
         )}
       >
@@ -248,7 +254,7 @@ function AgentBlockquote({ children, node }: { children?: ReactNode; node: HastE
   return (
     <blockquote
       dir="auto"
-      className="my-3 rounded-r-[10px] border-l-[3px] border-[color:var(--app-accent)] bg-[color:var(--agent-md-table-header)] px-4 py-3 leading-6 text-[color:var(--agent-md-quote)] first:mt-0 last:mb-0"
+      className="my-3 rounded-r-2xl border-l-[3px] border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/55 px-4 py-3 leading-6 text-[color:var(--agent-md-quote)] dark:bg-[color:var(--app-accent-tint)]/40 first:mt-0 last:mb-0"
     >
       {children}
     </blockquote>
@@ -579,9 +585,13 @@ const components: Components = {
           role="region"
           aria-label="Table"
           tabIndex={0}
-          className={cn("max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-[10px] border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]", stack && "@container")}
+          className={cn(
+            "max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto [--agent-md-muted:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--agent-md-rule:color-mix(in_oklab,var(--foreground)_10%,transparent)] [--agent-md-surface:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--agent-md-well:color-mix(in_oklab,var(--foreground)_10%,var(--background))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+            ONE_CHAT_MUSE_SURFACE_CLASSNAME,
+            stack && "@container",
+          )}
         >
-          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13.5px] leading-5 tabular-nums [&_tbody_tr]:transition-colors">
+          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors">
             {children}
           </table>
         </div>
@@ -597,7 +607,7 @@ const components: Components = {
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn(
-          "max-w-[14rem] whitespace-normal bg-[color:var(--agent-md-table-header)] px-3 py-2 font-[family-name:var(--font-app-body,system-ui,-apple-system,sans-serif)] text-[11.5px] font-semibold uppercase leading-4 tracking-[0.04em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
+          "max-w-[14rem] whitespace-normal bg-[color:var(--agent-md-well)] px-3 py-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
           explicitAlign ? ALIGN_CLASS[explicitAlign] : null,
         )}
       >
@@ -614,7 +624,7 @@ const components: Components = {
         data-label={stringProperty(node, "dataLabel") ?? undefined}
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
-        className={cn("bg-[color:var(--agent-md-table-surface)] px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
+        className={cn("px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
       >
         {hasContent ? <span className="agent-md-cell-value">{children}</span> : null}
       </td>
@@ -633,6 +643,8 @@ const REMARK_PLUGINS = [
 
 const REHYPE_PLUGINS = [rehypeTableFit];
 
+export const ReplyPresentationContext = createContext<ReplyPresentation | null>(null);
+
 // Finished parts of a reply stay as they are while its last lines stream in.
 const AgentMarkdownSection = memo(function AgentMarkdownSection({
   content,
@@ -641,9 +653,13 @@ const AgentMarkdownSection = memo(function AgentMarkdownSection({
   content: string;
   clobberPrefix: string;
 }) {
+  const presentation = useContext(ReplyPresentationContext);
+  const plugins = useMemo(() => presentation
+    ? [...REMARK_PLUGINS, () => remarkReplyPresentation(presentation)]
+    : REMARK_PLUGINS, [presentation]);
   return (
     <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
+      remarkPlugins={plugins}
       rehypePlugins={REHYPE_PLUGINS}
       remarkRehypeOptions={{
         clobberPrefix,
@@ -673,11 +689,11 @@ function AgentDetailsBlock({
     <details
       open={defaultOpen}
       data-agent-details
-      className="agent-md-details my-3 overflow-hidden rounded-[10px] border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-surface)] first:mt-0 last:mb-0"
+      className="agent-md-details my-3 overflow-hidden rounded-2xl border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-well)]/60 first:mt-0 last:mb-0 dark:bg-[#0A0A0C]/80"
     >
       <summary
         data-agent-details-summary
-        className="flex cursor-pointer list-none items-center justify-between gap-2 bg-[color:var(--agent-md-table-header)] px-3 py-2 text-[13.5px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-[14px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
       >
         <span className="min-w-0 break-words">{summary}</span>
         <ChevronDown

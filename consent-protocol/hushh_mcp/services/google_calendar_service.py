@@ -1618,6 +1618,7 @@ class GoogleCalendarService:
         chat_conversation_id: str | None = None,
         agent_initiated: bool = False,
         offer_undo: bool = False,
+        owner_cancel_messages: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         if action == "reschedule" and contact_selection is not None:
             additions = payload.get("add_attendees", [])
@@ -1701,6 +1702,8 @@ class GoogleCalendarService:
             )
             booking.review_event(plan, event)
             self._check_secondary_event_copy(plan, event)
+            if action == "cancel" and (agent_initiated or offer_undo):
+                booking.review_chat_cancellation(plan, event, messages=owner_cancel_messages)
             expected_etag = str(event.get("etag") or "") or None
             plan["current_event"] = self._event_summary(event)
             if (
@@ -2363,7 +2366,8 @@ class GoogleCalendarService:
                         )
                     )
                     if (
-                        prior_clean.get("dispatch_state") in {"sent", "unknown", "not_attempted"}
+                        prior_clean.get("guests_notified") is True
+                        or prior_clean.get("dispatch_state") in {"sent", "unknown", "not_attempted"}
                         or (
                             isinstance(prior_clean.get("affordances"), dict)
                             and prior_clean["affordances"].get("allow_undo") is False
@@ -2454,9 +2458,8 @@ class GoogleCalendarService:
                     binding=binding,
                     before_write=before_create,
                 )
-                sent_updates = guest_notice.send_updates(
-                    plan["send_updates"], self._event_payload(plan)
-                )
+                if plan.get("guests_notified"):
+                    sent_updates = "all"
             else:
                 await self._check_secondary_event_target(user_id, plan, binding)
                 current = await self._request(
@@ -2556,6 +2559,13 @@ class GoogleCalendarService:
                             ),
                         )
                 else:
+                    chat_cancel = plan.get("insights_agent") or plan.get("offer_undo")
+
+                    async def check_cancel_time() -> None:
+                        booking.review_chat_cancellation(plan, current, execution=True)
+
+                    if chat_cancel:
+                        await check_cancel_time()
                     if plan.get("cancellation_receipt") and isinstance(
                         self.proposals, SqlCalendarProposalStore
                     ):
@@ -2574,6 +2584,7 @@ class GoogleCalendarService:
                         expected_binding=binding,
                         params={"sendUpdates": sent_updates},
                         headers=headers,
+                        **({"before_write": check_cancel_time} if chat_cancel else {}),
                     )
                     response = {"id": plan["event_id"], "status": "cancelled"}
             if (
@@ -2633,6 +2644,7 @@ class GoogleCalendarService:
                 "event": self._event_summary(response, provider_only=True),
                 "dispatch_state": dispatch_state.value,
                 "affordances": affordances.to_dict(),
+                **({"guests_notified": True} if dispatched_to_guests else {}),
                 **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
                 **({"undo": undo} if undo is not None else {}),
             }

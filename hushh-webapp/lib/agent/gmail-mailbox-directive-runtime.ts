@@ -1,7 +1,6 @@
-import { EmailDeliveryError, EmailDeliveryService, mailboxChangeNotSent } from "@/lib/services/email-delivery-service";
+import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { formatMailMoment } from "@/lib/mail/mail-overview-copy";
 import type { DelegateResult, SpecialistDirective } from "@/lib/agent/specialist-directive-runtime";
-import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 
 export type GmailMailboxAction =
   | "archive"
@@ -36,49 +35,22 @@ export const GMAIL_MAILBOX_ACTION_COPY: Record<
 
 export function gmailMailboxAction(payload: Record<string, unknown>): GmailMailboxAction | null {
   const action = String(payload.action ?? "");
-  return action in GMAIL_MAILBOX_ACTION_COPY ? (action as GmailMailboxAction) : null;
+  return Object.hasOwn(GMAIL_MAILBOX_ACTION_COPY, action) ? (action as GmailMailboxAction) : null;
 }
 
-/** The agent's ready-made way back from one mailbox change. It works once, for a few minutes. */
-export type GmailUndo = { proposalId: string; expiresAt: string; title: string };
-
-function readGmailUndo(value: unknown, title: string): GmailUndo | null {
-  const { proposal_id: proposalId, expires_at: expiresAt } =
-    (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  return typeof proposalId === "string" && proposalId && typeof expiresAt === "string" &&
-    Date.parse(expiresAt) > Date.now() ? { proposalId, expiresAt, title } : null;
-}
-
-export async function runGmailUndo(
-  undo: GmailUndo,
-  authorize: () => Promise<{ firebaseIdToken: string; vaultOwnerToken: string }>,
-  stillAsked: () => boolean,
-): Promise<string> {
-  // Signing in again can fail with no connection, before anything is asked of Gmail.
-  const auth = await authorize().catch((): never => { throw mailboxChangeNotSent(); });
-  // It can also take long enough for the owner to leave this chat or lock the app.
-  if (!stillAsked()) throw mailboxChangeNotSent();
-  const { count } = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId: undo.proposalId }, stillAsked);
-  return `Undone. ${count === 1 ? "1 email is back as it was" : `${count} emails are back as they were`}.`;
-}
-
-/** Why an Undo did not go through, and whether tapping it again could still help. */
-export function gmailUndoFailure(error: unknown): { text: string; over: boolean } {
-  if ((error as { reasonCode?: string } | null)?.reasonCode === "vault_locked") {
-    return { text: vaultUnlockPrompt("and try again."), over: false };
-  }
-  if (error instanceof EmailDeliveryError && error.code === "GMAIL_MAILBOX_NOT_SENT") {
-    return { text: "This didn’t reach Gmail, so nothing changed. Try again.", over: false };
-  }
-  if (error instanceof EmailDeliveryError && error.code !== "GMAIL_MAILBOX_OUTCOME_UNKNOWN" && error.status < 500) {
-    return { text: "This can’t be undone any more. You can change these emails in Mail.", over: true };
-  }
-  // It may still have gone through, so a second tap must not be the next step.
-  return { text: "Gmail didn’t confirm this. Check Mail before trying again.", over: true };
+export function isMailboxReview(payload: Record<string, unknown>): boolean {
+  return payload.type === "gmail.execute_mailbox_proposal" &&
+    typeof payload.proposalId === "string" && /^gmod_[A-Za-z0-9_-]{8,128}$/.test(payload.proposalId) &&
+    !!gmailMailboxAction(payload) &&
+    typeof payload.expiresAt === "string" && Date.parse(payload.expiresAt) > Date.now() &&
+    Array.isArray(payload.messages) && payload.messages.length > 0 && payload.messages.length <= 25 &&
+    payload.messages.every(row => row && typeof row === "object" &&
+      (row.sender == null || typeof row.sender === "string") &&
+      (row.subject == null || typeof row.subject === "string"));
 }
 
 /** One review line per exact message the change touches. */
-export function gmailMailboxDetails(payload: Record<string, unknown>): { title: string; note: string }[] {
+export function gmailMailboxDetails(payload: Record<string, unknown>): string[] {
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
   return messages.slice(0, 25).map((raw) => {
     const message = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -86,7 +58,7 @@ export function gmailMailboxDetails(payload: Record<string, unknown>): { title: 
     const sender = String(message.sender || "Unknown sender");
     // Two emails can share a sender and a subject. The time says which is which.
     const when = typeof message.receivedAt === "string" ? formatMailMoment(message.receivedAt) : null;
-    return { title: subject, note: when ? `${sender} · ${when}` : sender };
+    return [sender, subject, when].filter(Boolean).join(" · ");
   });
 }
 
@@ -98,19 +70,20 @@ export async function runGmailMailboxDirective(
   const payload = directive.payload as Record<string, unknown>;
   const proposalId = String(payload.proposalId ?? "");
   const action = gmailMailboxAction(payload);
-  if (payload.type !== "gmail.execute_mailbox_proposal" || !proposalId || !action) {
+  if (directive.kind !== "action" || !isMailboxReview(payload) || !action) {
     throw new Error("Mailbox confirmation is invalid.");
   }
   const result = await EmailDeliveryService.executeMailboxProposal({ ...auth, proposalId });
-  const detail = GMAIL_MAILBOX_ACTION_COPY[action].done(result.count, String(payload.label ?? ""));
-  const gmailUndo = readGmailUndo(result.undo, detail);
+  if (result.action !== action || !Array.isArray(payload.messages) || result.count !== payload.messages.length) {
+    throw new Error("Check Gmail before trying again. The result didn’t match the review.");
+  }
   return {
-    ...(gmailUndo ? { gmailUndo } : {}),
+    ...(result.undo ? { mailboxUndo: result.undo } : {}),
     delegate_agent_id: "agent_email",
     kind: "action",
     id: proposalId,
     type: `gmail.${action}`,
     status: "completed",
-    detail,
+    detail: GMAIL_MAILBOX_ACTION_COPY[action].done(result.count, String(payload.label ?? "")),
   };
 }

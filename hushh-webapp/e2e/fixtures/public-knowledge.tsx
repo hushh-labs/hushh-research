@@ -1,3 +1,4 @@
+import "@/components/one-ui/styles-base.css";
 import { createRoot } from "react-dom/client";
 import { PublicKnowledgeWorkspace } from "@/components/app-ui/public-knowledge-workspace";
 import { GuestPreview } from "@/components/onboarding/guest-preview";

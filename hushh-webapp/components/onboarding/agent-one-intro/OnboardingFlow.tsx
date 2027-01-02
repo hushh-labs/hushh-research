@@ -1,45 +1,41 @@
 'use client';
 
-import { useCallback, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import ScreenFrame from '@/components/one-ui/lib/ScreenFrame';
 import * as intro from '@/components/one-ui/screens/onboarding/Intro';
-import * as carousel1 from '@/components/one-ui/screens/onboarding/Carousel1';
-import * as carousel2 from '@/components/one-ui/screens/onboarding/Carousel2';
-import * as carousel3 from '@/components/one-ui/screens/onboarding/Carousel3';
-import * as carousel4 from '@/components/one-ui/screens/onboarding/Carousel4';
-import type { Handover } from './features/carousel/CarouselScreen';
-
-export type { Handover };
+import { to } from '@/components/one-ui/nav';
+import { Carousel } from '@/components/one-ui/screens/onboarding/Carousel/Carousel';
+import { ROUTES } from '@/lib/navigation/routes';
 
 export interface AgentOneOnboardingFlowProps {
   /** 0 = splash screen, 1..4 = carousel slides. */
   step: number;
-  handover?: Handover | undefined;
-  headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
   motionEnabled?: boolean | undefined;
   /** Everything stands still where it is, for as long as nobody can see it. */
   motionPaused?: boolean | undefined;
-  onStep: (step: number, handover?: Handover) => void;
+  onStep: (step: number) => void;
   onFinish: () => void;
 }
 
-const SCREENS = [
-  { name: 'Intro', screen: intro },
-  { name: 'Carousel1', screen: carousel1 },
-  { name: 'Carousel2', screen: carousel2 },
-  { name: 'Carousel3', screen: carousel3 },
-  { name: 'Carousel4', screen: carousel4 },
-] as const;
-
-const HASH_TO_STEP: Readonly<Record<string, number>> = {
-  '#/splash': 0,
-  '#/intro/plan-your-day': 1,
-  '#/intro/find-your-files': 2,
-  '#/intro/stay-in-touch': 3,
-  '#/intro/you-decide': 4,
+const stories = [1, 2, 3, 4] as const;
+const links = {
+  1: to('Carousel1'),
+  2: to('Carousel2'),
+  3: to('Carousel3'),
+  4: to('Carousel4'),
+  skip: ROUTES.LOGIN,
+  start: ROUTES.LOGIN,
 };
 
-/** Renders the 5-screen Ink and Gold onboarding flow (Splash + 4 Carousel slides) using exact ScreenFrame screens. */
+export function storyStep(hash: string) {
+  return stories.find((story) => links[story] === hash) ?? 0;
+}
+
+export function storyHash(step: number) {
+  const story = stories.find((n) => n === step);
+  return story ? links[story] : '';
+}
+
 export function AgentOneOnboardingFlow({
   step,
   motionEnabled = true,
@@ -47,58 +43,50 @@ export function AgentOneOnboardingFlow({
   onStep,
   onFinish,
 }: AgentOneOnboardingFlowProps) {
-  const index = Math.max(0, Math.min(4, step));
-  const current = SCREENS[index] ?? SCREENS[0];
+  const story = stories.find((n) => n === step);
 
-  const handleClick = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-        return;
-      }
-      const anchor = (event.target as Element | null)?.closest('a');
-      if (!anchor) return;
-      const href = anchor.getAttribute('href') || '';
-      if (href === '/login') {
-        event.preventDefault();
-        onFinish();
-        return;
-      }
-      const targetStep = HASH_TO_STEP[href];
-      if (typeof targetStep === 'number') {
-        event.preventDefault();
-        onStep(targetStep);
-      }
-    },
-    [onFinish, onStep],
-  );
+  function handleSplash(event: MouseEvent<HTMLDivElement>) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    const href = (event.target as Element).closest('a')?.getAttribute('href');
+    if (href === links[1] || href === ROUTES.LOGIN) {
+      event.preventDefault();
+      if (href === links[1]) onStep(1);
+      else onFinish();
+    }
+  }
 
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      if (index < 1) return;
-      if (event.key === 'ArrowLeft' && index > 1) {
-        event.preventDefault();
-        onStep(index - 1);
-      } else if (event.key === 'ArrowRight' && index < 4) {
-        event.preventDefault();
-        onStep(index + 1);
-      }
-    },
-    [index, onStep],
-  );
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!story || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (event.key === 'ArrowLeft' && story > 1) {
+      event.preventDefault();
+      onStep(story - 1);
+    } else if (event.key === 'ArrowRight' && story < 4) {
+      event.preventDefault();
+      onStep(story + 1);
+    }
+  }
 
   return (
     <div
       className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]"
-      role={index >= 1 ? 'region' : undefined}
-      aria-label={index >= 1 ? 'Meet Agent One' : undefined}
+      role={story ? 'region' : undefined}
+      aria-label={story ? 'Meet Agent One' : undefined}
       data-agent-one-onboarding="true"
-      data-agent-one-intro={index === 0 ? 'true' : undefined}
+      data-agent-one-intro={!story ? 'true' : undefined}
       data-motion={motionEnabled ? 'on' : 'off'}
       data-motion-paused={motionPaused ? 'true' : undefined}
-      onClick={handleClick}
+      onClick={story ? undefined : handleSplash}
       onKeyDown={handleKeyDown}
     >
-      <ScreenFrame name={current.name} screen={current.screen} device={undefined} />
+      {story ? (
+        <Carousel
+          step={story}
+          links={links}
+          onNavigate={(key) => typeof key === 'number' ? onStep(key) : onFinish()}
+        />
+      ) : (
+        <ScreenFrame name="Intro" screen={intro} device={undefined} />
+      )}
     </div>
   );
 }

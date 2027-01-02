@@ -685,6 +685,14 @@ def _exact_recipient(
     return matches
 
 
+def _needs_message_tap(context: Any) -> bool:
+    # An unavailable intent check can still open a review, but must not
+    # let standing permission or a typed answer deliver a possible draft.
+    from hushh_mcp.one_adk.turn_dispatch import current_plan
+
+    return bool((current_plan(context) or {}).get("unavailable"))
+
+
 async def propose_send_message(
     recipient_name: str,
     body: str,
@@ -707,6 +715,7 @@ async def propose_send_message(
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
     clean_recipient = _clean_text(recipient_name, limit=160)
     sharing = memory_items is not None
+    tap_only = sharing or _needs_message_tap(tool_context)
     if not sharing and _memory_read_this_turn(tool_context):
         return {
             "status": "blocked",
@@ -737,8 +746,36 @@ async def propose_send_message(
     resolved_name = clean_recipient
     can_send = True
     try:
+        from hushh_mcp.one_adk.people_context import message_target
+
+        target = await message_target(tool_context, owner, clean_recipient)
         msg_state = await _load_messages_state(owner)
-        if sharing:
+        if target is not None:
+            # The conversation is a channel, not a second chance to guess a person.
+            ref, label = target
+            candidates = [
+                c
+                for c in msg_state.get("conversations") or []
+                if isinstance(c, dict) and ref and c.get("peerPersonRef") == ref
+            ]
+            matched = candidates[0] if len(candidates) == 1 else None
+            if (
+                not ref
+                or (
+                    clean_thread
+                    and (not matched or clean_thread not in (matched.get("conversationId"), ref))
+                )
+                or (sharing and not matched)
+            ):
+                return {
+                    "status": "blocked",
+                    "code": "MESSAGE_RECIPIENT_UNVERIFIED",
+                    "sent": False,
+                    "next_steps": [{"label": "Show my connections"}, {"label": "Try another name"}],
+                    "message": "I couldn't verify that guest in Messages. Choose a connected conversation or another way to reach them.",
+                }
+            resolved_person_ref, resolved_name = ref, label
+        elif sharing:
             conversations = msg_state.get("conversations")
             if not isinstance(conversations, list):
                 raise ValueError("conversations unavailable")
@@ -771,9 +808,12 @@ async def propose_send_message(
             resolved_person_ref = matched.get("peerPersonRef")
             if not isinstance(resolved_person_ref, str) or not resolved_person_ref.strip():
                 raise ValueError("recipient unavailable")
-            resolved_name = str(matched.get("peerDisplayName") or resolved_name)
+            if target is None:
+                resolved_name = str(matched.get("peerDisplayName") or resolved_name)
             can_send = (
-                matched.get("canSend") is True if sharing else bool(matched.get("canSend", True))
+                matched.get("canSend") is True
+                if sharing or target
+                else bool(matched.get("canSend", True))
             )
     except Exception as exc:  # noqa: BLE001 - don't guess when the owner feed is unavailable
         logger.warning(
@@ -786,7 +826,7 @@ async def propose_send_message(
             "message": "Messages are temporarily unavailable. Please try again.",
         }
 
-    if clean_recipient and not clean_thread:
+    if clean_recipient and not clean_thread and target is None:
         try:
             circle_state = await _load_circle_chat_state(owner)
             needle = clean_recipient.casefold() if sharing else clean_recipient.lower()
@@ -857,7 +897,9 @@ async def propose_send_message(
     else:
         content = {"body": clean_body}
         summary = f"Ready to send your One direct message to {resolved_name}."
-        if always_allowed(tool_context, "messages.send_direct"):
+        if tap_only:
+            content["trustedActivationRequired"] = True
+        elif target is None and always_allowed(tool_context, "messages.send_direct"):
             content["alwaysAllowed"] = True
 
     proposal_id = f"dm_send_{secrets.token_hex(10)}"
@@ -893,7 +935,7 @@ async def propose_send_message(
         "confirm_label": "Send message",
         "directive": directive,
         "message": (
-            f"{summary} {approval_note('messages.send_direct', 'Send message', tap_only=sharing)} "
+            f"{summary} {approval_note('messages.send_direct', 'Send message', tap_only=tap_only)} "
             "Nothing has been sent yet."
         ),
     }
@@ -908,6 +950,7 @@ async def propose_send_circle_message(
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
+    tap_only = _needs_message_tap(tool_context)
     clean_circle = _clean_text(circle_name, limit=80)
     clean_body = _clean_body(body, limit=2000)
     if not clean_circle:
@@ -983,6 +1026,7 @@ async def propose_send_circle_message(
         "payload": {
             "actionId": "circle_chat.send",
             "type": "circle_chat.send_confirm",
+            **({"trustedActivationRequired": True} if tap_only else {}),
             "proposalId": proposal_id,
             "channel": "one_circle_chat",
             "circleId": resolved_circle_id,
@@ -1010,7 +1054,7 @@ async def propose_send_circle_message(
         "directive": directive,
         "message": (
             f"Ready to post your message to the {resolved_circle_name} circle. "
-            f"{approval_note('circle_chat.send', f'Send to {resolved_circle_name}')} "
+            f"{approval_note('circle_chat.send', f'Send to {resolved_circle_name}', tap_only=tap_only)} "
             "Nothing has been posted yet."
         ),
     }

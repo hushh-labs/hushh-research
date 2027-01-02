@@ -589,6 +589,8 @@ async function schedulePrepared(input: {
   };
 }
 
+export type MailboxUndo = { proposalId: string; expiresAt: string; count: number; action?: "trash" };
+
 export class EmailDeliveryService {
   /** A Mail reply, which its own service prepares, sent later the same way as any other email. */
   static readonly schedulePrepared = schedulePrepared;
@@ -893,7 +895,7 @@ export class EmailDeliveryService {
     input: EmailDeliveryAuth & { proposalId: string },
     /** Asked in the step that sends. False means Gmail is never asked. */
     isCurrent?: () => boolean,
-  ): Promise<{ action: string; count: number; undo?: unknown }> {
+  ): Promise<{ action: string; count: number; undo?: MailboxUndo }> {
     let payload: Record<string, unknown> | null;
     let sent = false;
     const onDispatch = () => { sent = true; };
@@ -938,7 +940,22 @@ export class EmailDeliveryService {
         safeErrorMessage("GMAIL_MAILBOX_OUTCOME_UNKNOWN", 502), 502, "GMAIL_MAILBOX_OUTCOME_UNKNOWN",
       );
     }
-    return { action: stringValue(payload, "action"), count, ...(payload.undo ? { undo: payload.undo } : {}) };
+    const action = stringValue(payload, "action");
+    const undo = asRecord(payload.undo);
+    if ((action === "archive" || action === "trash") && count > 0 && count <= 25 && undo &&
+        typeof undo.proposal_id === "string" && /^gmod_[A-Za-z0-9_-]{8,128}$/.test(undo.proposal_id) &&
+        undo.proposal_id !== input.proposalId && typeof undo.expires_at === "string" &&
+        Date.parse(undo.expires_at) > Date.now()) {
+      // Emails that were already in Trash stay there, so Undo can cover fewer than were changed.
+      const restores = Number.isInteger(undo.count) ? undo.count as number : count;
+      if (restores > 0 && restores <= count) {
+        return { action, count, undo: {
+          proposalId: undo.proposal_id, expiresAt: undo.expires_at, count: restores,
+          ...(action === "trash" ? { action } : {}),
+        } };
+      }
+    }
+    return { action, count };
   }
   static async draft(input: EmailDeliveryAuth & {
     instruction: string;

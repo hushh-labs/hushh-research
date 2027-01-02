@@ -80,7 +80,7 @@ export function ReceiptReferenceRow({ label, value }: { label: string; value: st
   const copy = async () => {
     if (await copyToClipboard(value)) {
       setCopied(true);
-      morphyToast.success("Copied.");
+      window.setTimeout(() => setCopied(false), 1500);
     } else {
       morphyToast.error("Couldn't copy. Try again.");
     }

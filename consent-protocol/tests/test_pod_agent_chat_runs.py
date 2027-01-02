@@ -1593,8 +1593,11 @@ def test_standing_approval_endpoint_is_private_scoped_and_conditional(monkeypatc
 
 
 def test_address_review_uses_keyed_session_and_excludes_deleted_turns(monkeypatch):
+    from copy import deepcopy
+
     from hushh_mcp.one_adk import address_review as review
     from hushh_mcp.one_adk import person_history, person_lookup
+    from hushh_mcp.one_adk.private_chat_state import read_private
 
     owner = _owner()
     owner.require_access = AsyncMock()
@@ -1603,14 +1606,31 @@ def test_address_review_uses_keyed_session_and_excludes_deleted_turns(monkeypatc
     row = {"name": "Lani", "email": "lani@studio.example", "source": "past_meeting"}
     person = person_lookup.PersonLookup(name="Lani", status="address_from_history", history=(row,))
     monkeypatch.setattr(review, "grant", AsyncMock(return_value=("synthetic",)))
-    monkeypatch.setattr(person_history, "_meetings", AsyncMock(return_value={"Lani": [row]}))
+    reader = AsyncMock(return_value={"Lani": [row]})
+    monkeypatch.setattr(person_history, "_meetings", reader)
     import asyncio
 
     assert asyncio.run(review.offer(tool, owner.owner, [person]))
-    session = SimpleNamespace(state=state, events=[SimpleNamespace(invocation_id="live")])
+
+    def answered(turn):
+        return [
+            SimpleNamespace(author="user", invocation_id=turn, content=None),
+            SimpleNamespace(
+                author="one",
+                invocation_id=turn,
+                id=f"answer-{turn}",
+                content=SimpleNamespace(
+                    role="model", parts=[SimpleNamespace(text="Ready", thought=False)]
+                ),
+            ),
+        ]
+
+    session = SimpleNamespace(user_id=owner.owner, id="chat", state=state, events=answered("live"))
     owner.sessions = SimpleNamespace(get_session=AsyncMock(return_value=session))
     monkeypatch.setattr(
-        pod_agent_chat, "_without_deleted_messages", AsyncMock(return_value=(session, [], []))
+        pod_agent_chat,
+        "_without_deleted_messages",
+        AsyncMock(side_effect=lambda owner, chat, current, **kwargs: (current, [], [])),
     )
     client = _client()
     client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
@@ -1620,6 +1640,50 @@ def test_address_review_uses_keyed_session_and_excludes_deleted_turns(monkeypatc
     assert response.json() == {"address": row["email"]}
     assert "no-store" in response.headers["cache-control"]
     owner.require_access.assert_awaited()
-    session.events.clear()
-    assert client.post(endpoint, json=body).status_code == 410
+    reader.reset_mock()
+    partial = answered("live")
+    partial[-1].partial = True
+    for scenario, events in (
+        ("deleted", []),
+        ("later answer", answered("live") + answered("new")),
+        ("later request", answered("live") + answered("new")[:1]),
+        ("unidentified request", answered("live") + answered("")[:1]),
+        ("missing answer", answered("live")[:1]),
+        ("partial answer", partial),
+    ):
+        session.events = events
+        result = client.post(endpoint, json=body)
+        assert result.status_code == 410, (scenario, result.status_code)
+    session.events = answered("live")
+    with monkeypatch.context() as busy:
+        busy.setattr(pod_agent_chat, "turn_is_preparing", lambda *_: True)
+        assert client.post(endpoint, json=body).status_code == 410
+    with monkeypatch.context() as busy:
+        busy.setattr(pod_agent_chat, "_ACTIVE_THREADS", {"chat"})
+        assert client.post(endpoint, json=body).status_code == 410
+    reader.assert_not_awaited()
+
+    # The provider read can outlive the first copy of the session.
+    for change in ("turn", "deleted", "replacement", "narrowed", "owner", "thread"):
+        latest = deepcopy(session)
+        if change == "turn":
+            latest.events.extend(answered("new"))
+        elif change == "deleted":
+            latest.events.clear()
+        elif change == "replacement":
+            read_private(latest.state.get, review.ACTION)[body["handle"]]["choice"] = "changed"
+        elif change == "narrowed":
+            person_lookup.apply_people_scope(
+                SimpleNamespace(state=latest.state, invocation_id="live"), "connections"
+            )
+        elif change == "owner":
+            latest.user_id = "another"
+        else:
+            latest.id = "another"
+        owner.sessions.get_session.side_effect = [session, latest]
+        assert client.post(endpoint, json=body).status_code == 410
+    assert reader.await_count == 6
+    owner.sessions.get_session.side_effect = None
+    owner.require_access.side_effect = HTTPException(403, "Locked")
+    assert client.post(endpoint, json=body).status_code == 403
     assert client.post(endpoint, json={**body, "purpose": "send"}).status_code == 422

@@ -21,7 +21,6 @@ loaded into this runtime.
 from __future__ import annotations
 
 import contextvars
-import inspect
 import json
 import logging
 import os
@@ -201,6 +200,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_MAIL_ANSWER_FINAL,
     after_external_read_tool,
     before_external_read_tool,
+    external_read_active,
 )
 from hushh_mcp.one_adk.feed_attention import (
     block_tools_during_feed_attention,
@@ -1932,6 +1932,8 @@ async def _specialist_turn(
         payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
+    if getattr(result, "filtered_view", False):
+        payload["filtered_view"] = True
     if getattr(result, "more_mail", False):
         payload |= {"more_mail": True, "list_note": MORE_MAIL_NOTE}
     if getattr(result, "drive_links", None):
@@ -2212,8 +2214,15 @@ async def open_gmail_email_draft(
             }
         resolved_to = own_address = owner_addr
 
+    from hushh_mcp.one_adk.turn_dispatch import draft_only as turn_draft_only
+
     # Said either way, "don't send it" counts. Saying it may be sent is not a yes to send it.
-    asked = asked_action(primary_action, True if allow_send is False else draft_only)
+    asked = asked_action(
+        primary_action,
+        True
+        if allow_send is False or turn_draft_only(tool_context, primary_action)
+        else draft_only,
+    )
     action_mode = asked or "send"
     cleaned_schedule = str(scheduled_send_at or "").strip()
     if cleaned_schedule and asked == "save_draft":
@@ -2278,10 +2287,13 @@ async def open_gmail_email_draft(
         "kind": "prompt",
         "payload": payload,
     }
-    draft_result_kwargs: dict[str, Any] = {"prefilled": bool(body.strip())}
-    if "draft_only" in inspect.signature(draft_opened_result).parameters:
-        draft_result_kwargs["draft_only"] = is_draft_only
-    result = await draft_opened_result(user_id, envelope, **draft_result_kwargs)
+    result = await draft_opened_result(
+        user_id,
+        envelope,
+        prefilled=bool(body.strip()),
+        draft_only=is_draft_only,
+    )
+    result["sent"] = False
     # Transient live-only draft fields for the native SSE editable card;
     # external_read_projection replaces the entire tool response with a
     # redaction marker before durable session persistence.
@@ -2354,11 +2366,9 @@ async def open_gmail_email_draft(
         sealed_pid = str(result.get("proposal_id") or "").strip()
         if sealed_pid:
             result["draft"]["proposalId"] = sealed_pid
-        # With more than one email open, only a tap says which one to send.
-        if sealed_pid and not another_email:
             result["message"] = (
-                "An editable draft is open. The person can tap Send on the card, or "
-                "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
+                "An editable draft is open. The owner must review it in the app before sending."
+                + DRAFT_CARD_OWNS_STATUS
             )
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
@@ -2375,28 +2385,15 @@ async def open_gmail_email_draft(
             "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
             "empty To or Subject on the card."
         )
-    if not is_draft_only:
-        # DRAFT_ONLY_FLAGS has said so already when it may not be sent.
-        if isinstance(draft_only, bool):
-            result["draft_only"] = draft_only
-        if isinstance(allow_send, bool):
-            result["allow_send"] = allow_send
-    if (
-        isinstance(offer_revision, int)
-        and not isinstance(offer_revision, bool)
-        and offer_revision >= 0
-    ):
-        result["offer_revision"] = offer_revision
-    elif isinstance(offer_revision, str) and offer_revision.strip():
-        result["offer_revision"] = offer_revision.strip()[:128]
-    if (
-        isinstance(draft_revision, int)
-        and not isinstance(draft_revision, bool)
-        and draft_revision >= 0
-    ):
-        result["draft_revision"] = draft_revision
-    elif isinstance(draft_revision, str) and draft_revision.strip():
-        result["draft_revision"] = draft_revision.strip()[:128]
+    if offer_revision is not None or draft_revision is not None:
+        from hushh_mcp.one_adk.native_chat_output import mail_revision_value
+
+        offer = mail_revision_value(offer_revision, prefix="off_")
+        revision = mail_revision_value(draft_revision, prefix="drf_")
+        if offer is not None:
+            result["offer_revision"] = offer
+        if revision is not None:
+            result["draft_revision"] = revision
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
@@ -2572,14 +2569,22 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     # Only a sole, complete Email delegation may own the final answer. Compound
     # cross-domain batches keep One's normal continuation for their other tools.
     from hushh_mcp.one_adk.search_answer import _ANSWER, EMAIL_TERMINAL_STATUSES, _sole_search
+    from hushh_mcp.one_adk.turn_dispatch import asked_for_more_than_mail
 
     invocation = getattr(tool_context, "_invocation_context", None)
     handoff = _ANSWER.get()
     files = result.pop("drive_links", None) or []
     # Only the person's own full request counts: if One passed on a part of it, One still has
     # the rest to do.
-    mail_only = bool(result.pop("reading_is_all", False)) and _same_words(
-        request, getattr(invocation, "user_content", None)
+    said = getattr(invocation, "user_content", None)
+    # One can append the previous list to the person's question. The specialist
+    # has already filtered that exact list. Preserve its result only if it saw
+    # the whole question and decided there is no other job to do.
+    filtered_view = result.pop("filtered_view", False) is True
+    asked = " ".join(part.text for part in getattr(said, "parts", None) or () if part.text).strip()
+    mail_only = result.pop("reading_is_all", False) is True and (
+        _same_words(request, said)
+        or (filtered_view and bool(asked) and request.startswith((asked + " ", asked + "\n")))
     )
     # A linked file leaves One something to say, so the specialist's words are not the last.
     more_to_say = handoff is None and note_mail_links(
@@ -2592,6 +2597,7 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         and invocation is not None
         and result.get("is_complete")
         and _sole_search(invocation, "ask_email_agent")
+        and not asked_for_more_than_mail(tool_context)
     ):
         # A private pod has no managed handoff below.
         tool_context.state[STATE_MAIL_ANSWER_FINAL] = invocation.invocation_id
@@ -3577,16 +3583,20 @@ def _reconcile_cached_verdict_with_owner_analysis(tool_context: Any, tool_respon
 
 def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
     from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
+    from hushh_mcp.one_adk.turn_dispatch import record_step
 
     if getattr(tool, "name", None) == "get_cached_stock_verdict":
         _reconcile_cached_verdict_with_owner_analysis(tool_context, tool_response)
     record_chat_task_facts(tool, tool_context, tool_response, args=args)
+    record_step(tool, tool_context, tool_response, args)
     if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
         note_direct_mail_read(tool_context, tool_response)
     return after_external_read_tool(tool, args, tool_context, tool_response)
 
 
-def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
+def _before_one_tool(
+    tool: Any, args: dict, tool_context: Any, *, owner_task: bool = False
+) -> dict | None:
     """One's tool gate: a consent answer or feed-attention turn runs no tools; then the read boundary.
 
     Follow-up suggestions read and act on nothing, so the post-read barrier does
@@ -3639,14 +3649,15 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     # Presentation metadata reads nothing; consent/feed blocks still apply.
     if blocked or follow_ups or reaction:
         return blocked
+    boundary = None if owner_task else before_external_read_tool(tool, args, tool_context)
+    if boundary:
+        return boundary
     from hushh_mcp.one_adk.chat_task_state import check_prerequisite_gate
 
+    # Only an admitted call may record a deferred recipient.
     prereq_guard = check_prerequisite_gate(tool, args, tool_context)
     if prereq_guard:
         return prereq_guard
-    boundary = before_external_read_tool(tool, args, tool_context)
-    if boundary:
-        return boundary
     from hushh_mcp.one_adk.plaid_connector_tools import before_plaid_connector_tool
     from hushh_mcp.one_adk.receipt_client_tools import before_receipt_tool
     from hushh_mcp.one_adk.wiki_recall_tools import before_wiki_recall_tool, pod_files_wiki_enabled
@@ -3660,6 +3671,22 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     if not pod_files_wiki_enabled():
         return before_wiki_recall_tool(tool, args, tool_context)
     return None
+
+
+async def _admit_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
+    """Apply the read and consent barriers before requesting a tool-free plan."""
+    from hushh_mcp.one_adk.turn_dispatch import before_dispatch, owner_asked_for_task
+
+    # The model may read first. The reminder the owner asked for beside it is still theirs.
+    owner_task = (
+        getattr(tool, "name", "") == "create_task"
+        and external_read_active(tool_context)
+        and await owner_asked_for_task(args, tool_context)
+    )
+    barrier = _before_one_tool(tool, args, tool_context, owner_task=owner_task)
+    if barrier is not None:
+        return barrier
+    return await before_dispatch(tool, args, tool_context)
 
 
 async def _requester_bundle(owner_id: str, bundle_id: str) -> dict[str, Any] | None:
@@ -3721,6 +3748,7 @@ def build_one_text_agent(
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.live_tool_behavior import LiveToolBehaviorToolset
+    from hushh_mcp.one_adk.mail_ordinals import mail_ordinals_after_model
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
     from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
@@ -3728,6 +3756,10 @@ def build_one_text_agent(
         deduplicate_llm_request_tools,
         scope_live_tools_before_model,
         scope_tools_on_use_before_model,
+    )
+    from hushh_mcp.one_adk.turn_dispatch import (
+        steps_before_model,
+        unfinished_steps,
     )
     from hushh_mcp.one_adk.unfinished_turn import close_unfinished_turns_before_model
     from hushh_mcp.one_adk.wiki_recall_tools import wiki_after_model, wiki_before_model
@@ -3789,9 +3821,9 @@ def build_one_text_agent(
             # A typed "cancel it" ends the prepared card before One answers.
             withdraw_rejected_review,
         ],
-        before_tool_callback=_before_one_tool,
+        before_tool_callback=_admit_one_tool,
         after_tool_callback=_after_one_tool,
-        after_agent_callback=[log_turn_trace, end_reading],
+        after_agent_callback=[log_turn_trace, end_reading, unfinished_steps],
         # Queued messages join at a step boundary; last, so only a real model
         # call that no earlier callback answered takes them (queued_input.py).
         before_model_callback=[
@@ -3802,6 +3834,7 @@ def build_one_text_agent(
             document_period_before_model,
             email_memory_before_model,
             guest_before_model,
+            steps_before_model,
             _scope_location_chat_review,
             # Live audio fixes its tools at connect time, so it keeps the full list.
             scope_live_tools_before_model if is_live_audio else scope_tools_on_use_before_model,
@@ -3819,6 +3852,7 @@ def build_one_text_agent(
         after_model_callback=[
             # First, so every later step sees the answer without its closing line.
             closing_line_after_model,
+            mail_ordinals_after_model,
             finance_after_model,
             timed_one_after_model,
             receipt_after_model,

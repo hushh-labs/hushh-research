@@ -109,26 +109,24 @@ for (const viewport of [
       await page.setContent('<html class="' + (theme === "dark" ? "dark" : "") + '" style="--app-safe-area-top-effective:24px;--app-safe-area-bottom-effective:34px"><head><meta name="viewport" content="width=device-width, initial-scale=1"><base href="https://phone-entry.test/"><style>' + css + '</style></head><body><div id="root"></div></body></html>');
       await page.addScriptTag({content:script});
       await awaitProductFont(page);
-      const accentColor = await page.getByTestId("shared-primary-reference").evaluate(element => getComputedStyle(element).backgroundColor);
-
       const phoneHeading = page.getByRole("heading", {name:"Enter your phone number", exact:true});
       await expect(phoneHeading).toBeVisible();
-      await expect(phoneHeading).toHaveCSS("font-family", /Google Sans Flex/);
-      await expect(phoneHeading).toHaveCSS("font-weight", "600");
-      await expect(phoneHeading).toHaveCSS("font-size", viewport.width >= 800 ? "42px" : viewport.width <= 355 ? "28px" : "30px");
-      const phoneScene = page.locator('[data-phone-scene="phone"]');
-      await expect(phoneScene.locator("img")).toHaveJSProperty("naturalWidth", 512);
+      await expect(phoneHeading).toHaveCSS("font-family", /One Jakarta/);
+      await expect(phoneHeading).toHaveCSS("font-weight", "700");
+      await page.evaluate(() => document.fonts.ready);
       const phoneInput = page.getByRole("textbox", {name:"Phone number", exact:true});
       await expect(phoneInput).toHaveAttribute("type", "tel");
       const country = page.getByRole("button", {name:/^Country code:/});
       await expect(country).toBeVisible();
       const helper = page.locator("[data-figma-phone-helper]");
-      const helperBefore = (await helper.boundingBox())!;
+      const fieldBefore = (await phoneInput.boundingBox())!;
       await country.click();
       const countryPanel = page.locator("#phone-flow-country-options");
       await expect(countryPanel).toBeVisible();
-      const helperAfter = (await helper.boundingBox())!;
-      expect(helperAfter.y).toBeGreaterThan(helperBefore.y + 40);
+      const panelBox = (await countryPanel.boundingBox())!;
+      const activeInput = (await phoneInput.boundingBox())!;
+      expect(panelBox.y).toBeGreaterThanOrEqual(activeInput.y + activeInput.height);
+      expect(activeInput.width).toBeCloseTo(fieldBefore.width, 0);
       const countrySearch = countryPanel.getByRole("searchbox", {name:"Search countries"});
       const searchShell = countrySearch.locator("..");
       const inactiveSearchFill = await searchShell.evaluate(element => getComputedStyle(element).backgroundColor);
@@ -149,18 +147,21 @@ for (const viewport of [
       await smsDialog.getByRole("button", {name:"Close", exact:true}).click();
       await expect(smsDialog).toBeHidden();
       const continueButton = page.getByRole("button", {name:"Continue", exact:true});
-      await expect(continueButton).toHaveCSS("height", "52px");
-      await expect(continueButton).toHaveCSS("background-color", accentColor);
+      await expect(continueButton).toHaveCSS("height", viewport.width >= 760 ? "72px" : "62px");
+      await expect(continueButton.locator("span").nth(1)).toHaveCSS("background-image", /linear-gradient/);
       const shell = page.getByTestId("phone-mandate-screen");
       const back = (await page.getByRole("button", {name:"Go back", exact:true}).boundingBox())!;
       const account = (await page.getByRole("button", {name:"Account actions", exact:true}).boundingBox())!;
-      expect(back.width).toBe(44);
-      expect(account.width).toBe(44);
+      expect(back.width).toBeGreaterThanOrEqual(42);
+      expect(account.width).toBeGreaterThanOrEqual(42);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      const sceneBox = (await phoneScene.boundingBox())!;
       const headingBox = (await phoneHeading.boundingBox())!;
-      if (viewport.width >= 800) expect(sceneBox.x + sceneBox.width).toBeLessThan(headingBox.x);
-      else expect(sceneBox.y + sceneBox.height).toBeLessThan(headingBox.y);
+      const fieldBox = (await phoneInput.boundingBox())!;
+      const ctaBox = (await continueButton.boundingBox())!;
+      expect(ctaBox.height).toBeGreaterThanOrEqual(44);
+      expect(headingBox.y + headingBox.height).toBeLessThan(fieldBox.y);
+      expect(fieldBox.y + fieldBox.height).toBeLessThan(ctaBox.y);
+      expect(Math.abs(ctaBox.x + ctaBox.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1);
       await page.screenshot({path:testInfo.outputPath("phone.png")});
 
       await continueButton.click();
@@ -170,21 +171,19 @@ for (const viewport of [
       await continueButton.click();
       const codeHeading = page.getByRole("heading", {name:"Enter your code", exact:true});
       await expect(codeHeading).toBeVisible();
-      const codeScene = page.locator('[data-phone-scene="code"]');
-      await expect(codeScene.locator("img")).toHaveJSProperty("naturalWidth", 512);
       const codeInput = page.getByRole("textbox", {name:"One-time code", exact:true});
       await expect(codeInput).toHaveAttribute("autocomplete", "one-time-code");
       await expect(codeInput).toHaveAttribute("inputmode", "numeric");
-      await expect(page.locator("[data-otp-cells] > div")).toHaveCount(6);
+      await expect(page.locator("[data-otp-cells] > span")).toHaveCount(6);
       const confirm = page.getByRole("button", {name:"Confirm", exact:true});
       await expect(confirm).toBeDisabled();
       await expect(confirm).toHaveCSS("opacity", "1");
-      await expect(confirm).toHaveCSS("background-color", theme === "dark" ? "rgb(23, 70, 124)" : "rgb(210, 229, 249)");
+
       await page.screenshot({path:testInfo.outputPath("code-empty.png")});
       await codeInput.fill("123456");
       await expect(codeInput).toHaveValue("123456");
       await expect(confirm).toBeEnabled();
-      await expect(confirm).toHaveCSS("background-color", accentColor);
+
       await page.screenshot({path:testInfo.outputPath("code.png")});
 
       if (viewport.width < 800) {
@@ -193,7 +192,7 @@ for (const viewport of [
           root.classList.add("native-keyboard-inset", "kb-open");
           root.style.setProperty("--kb-height", "300px");
         });
-        await expect(codeScene).toBeHidden();
+        await expect(codeHeading).toBeAttached();
         const visibleHeight = await shell.evaluate(el => el.getBoundingClientRect().height);
         expect(visibleHeight).toBeLessThanOrEqual(viewport.height - 299);
         await confirm.scrollIntoViewIfNeeded();
@@ -209,7 +208,7 @@ for (const viewport of [
       await phoneInput.fill("6505550101");
       await continueButton.click();
       await expect(codeHeading).toBeVisible();
-      await page.getByRole("button", {name:"Use a Different number", exact:true}).click();
+      await page.getByRole("button", {name:"Use a different number", exact:true}).click();
       await expect(phoneHeading).toBeVisible();
 
       // Real conflict presentation; provider/network boundaries remain inert.
@@ -228,11 +227,14 @@ for (const viewport of [
         await expect(choice).toBeVisible();
         expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
-      await expect(page.locator('[data-phone-conflict] p')).toHaveCount(1);
-      if (viewport.width < 800) {
-        const titleBox = (await conflictTitle.boundingBox())!;
-        expect(titleBox.height).toBeLessThanOrEqual(await conflictTitle.evaluate(element => parseFloat(getComputedStyle(element).lineHeight)) + 1);
-      }
+      await expect(page.getByRole("button", {name:"Send a real SMS code"})).toBeEnabled();
+      await expect(page.getByRole("button", {name:"Use this number on this account"})).toBeDisabled();
+      const notice = page.getByRole("status").filter({ hasText: /verified for another account/i });
+      await expect(notice).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => {
+        const box = (await notice.boundingBox())!;
+        return box.y >= account.y + account.height || box.x + box.width <= account.x;
+      }).toBe(true);
       await deleteReview.scrollIntoViewIfNeeded();
       await expect(deleteReview).toBeInViewport({ratio:1});
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);

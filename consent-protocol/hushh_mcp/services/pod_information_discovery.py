@@ -437,10 +437,10 @@ class PrivateInformationDiscovery:
             raise PermissionError("information_read_binding_changed")
         return result
 
-    def list_connections(self, *, user_id: str) -> list[dict]:
+    def list_connections(self, *, user_id: str, fresh: bool = False) -> list[dict]:
         if user_id != self.owner:
             raise PermissionError("information_requester_mismatch")
-        return self._read(operation="connections")["people"]
+        return self._read(operation="connections", fresh=fresh)["people"]
 
     def list_pending_incoming(self, *, limit: int = 20) -> list[dict]:
         return self._read(operation="pending_incoming", limit=limit, fresh=True)["pendingIncoming"]

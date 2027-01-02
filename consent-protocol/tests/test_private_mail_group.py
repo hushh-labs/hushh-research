@@ -42,7 +42,6 @@ def _clean(monkeypatch):
     state._volatile._ledgers.clear()
     mail._CHECKED.clear()
     mail._SEARCHED.clear()
-    mail._SAVED_FINDINGS.clear()
     yield
     batches.forget_assessments()
     state._volatile._ledgers.clear()

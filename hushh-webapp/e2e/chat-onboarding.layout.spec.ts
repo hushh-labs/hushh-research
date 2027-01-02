@@ -165,19 +165,25 @@ async function assertInsetFollowUpCard(
   viewportWidth: number,
   bubble: { x: number },
 ) {
-  // Follow-ups render as inline rounded pill buttons aligned to the assistant
-  // column, with 1px solid borders and 10px corner radius.
+  // Follow-ups render inside the Muse "Suggested actions" inset card aligned to
+  // the assistant column, with fixed 10px padding, 1px dashed borders, and
+  // concentric 8px inner button radius (R_inner = max(6px, 18px - 10px)).
   const card = page.getByTestId("agent-follow-up-suggestions");
-  await expect(card).toBeVisible();
+  await expect(card.getByText("Suggested actions", { exact: true })).toBeVisible();
   const cardGeometry = await card.evaluate((node) => {
     const box = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
     return {
       x: box.x,
       right: box.right,
+      paddingLeft: style.paddingLeft,
+      outerRadius: style.borderBottomRightRadius,
     };
   });
   expect(Math.abs(cardGeometry.x - bubble.x)).toBeLessThanOrEqual(6);
   expect(cardGeometry.right).toBeLessThanOrEqual(viewportWidth);
+  expect(cardGeometry.paddingLeft).toBe("10px");
+  expect(cardGeometry.outerRadius).toBe("18px");
 
   const prompts = card.getByRole("button");
   await expect(prompts).toHaveCount(2);
@@ -189,22 +195,26 @@ async function assertInsetFollowUpCard(
       right: box.right,
       height: box.height,
       minHeight: parseFloat(style.minHeight),
+      textAlign: style.textAlign,
       borderWidth: style.borderTopWidth,
       borderStyle: style.borderTopStyle,
       radius: style.borderTopLeftRadius,
+      fill: style.backgroundColor,
     };
   }));
-  const finePointer = await page.evaluate(() => matchMedia("(hover:hover) and (pointer:fine)").matches);
   for (const geometry of geometries) {
-    expect(geometry.x).toBeGreaterThanOrEqual(cardGeometry.x - 1);
+    expect(Math.abs(geometry.x - cardGeometry.x - 10)).toBeLessThanOrEqual(1);
     expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
-    // 44px to tap. Only a wide window with a mouse gets the compact 36px.
-    const floor = viewportWidth >= 640 && finePointer ? 36 : 44;
-    expect(geometry.minHeight).toBeGreaterThanOrEqual(floor);
-    expect(geometry.height).toBeGreaterThanOrEqual(floor - 0.01);
+    expect(geometry.minHeight).toBeGreaterThanOrEqual(44);
+    expect(geometry.height).toBeGreaterThanOrEqual(43.99);
+    expect(geometry.textAlign).toBe("left");
     expect(geometry.borderWidth).toBe("1px");
-    expect(geometry.borderStyle).toBe("solid");
-    expect(geometry.radius).toBe("10px");
+    expect(geometry.borderStyle).toBe("dashed");
+    expect(geometry.radius).toBe("8px");
+    expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
+  }
+  if (viewportWidth < 600) {
+    expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
   }
   await prompts.first().focus();
   await expect(prompts.first()).toBeFocused();

@@ -275,10 +275,8 @@ class _Run:
         read_now=False,
         background=False,
         history_zone=None,
-        unmerged=False,
     ):
         self.history_zone = history_zone
-        self.unmerged = unmerged
         self.background = background
         self.new_reader, self.check = new_reader, check
         self.owner, self.account = owner, account
@@ -389,7 +387,7 @@ class _Run:
             ledger.threads = dict(ledger.threads)
             for thread, (cards, news, dates) in self._early.items():
                 ledger.put(thread, "", now, cards, news, reminders=dates)
-        attention, updates, unverified = ledger.unmerged(now) if self.unmerged else ledger.view(now)
+        attention, updates, unverified = ledger.view(now)
         scan = self.ledger.scan
         pending: dict[str, Any] = {}
         if self.one_request and scan["state"] == "ready" and self._reading is None:
@@ -1730,12 +1728,8 @@ class _Run:
                 self.paused = self.paused or not complete
                 frame = self._frame(complete=complete)
                 if self.ledger.scan["state"] == "ready":
-                    # The count is of what the Mail page lists, whoever asked for this run.
-                    listed = (
-                        self.ledger.view(self.wall())[0] if self.unmerged else frame["attention"]
-                    )
                     banner = {
-                        "needsInput": sum(map(owner_acts, listed)),
+                        "needsInput": sum(map(owner_acts, frame["attention"])),
                         "unverified": bool(frame["incomplete"]),
                     }
                     if banner != self.ledger.banner:
@@ -1799,11 +1793,8 @@ async def brief_batches(
     notification_slot=None,
     read_now=False,
     background=False,
-    unmerged=False,
 ):
     """Frames of what needs the owner in one mailbox, each a full and verified picture.
-
-    `unmerged` keeps every finding apart with its private marks, for this agent's own use only.
 
     The first frame, when anything was saved, is that saved picture and nothing has been asked of
     Gmail yet. Later frames follow each model call. The last has `scan.complete` true when the
@@ -1832,7 +1823,6 @@ async def brief_batches(
         read_now and mail_one_request_enabled(),
         background=background,
         history_zone=history_zone,
-        unmerged=unmerged,
     )
     # Closed with this stream, so a screen that goes away stops the batches still being decided.
     async with aclosing(run.frames()) as frames:

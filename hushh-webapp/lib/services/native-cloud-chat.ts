@@ -1,6 +1,7 @@
 import { readNativeAdkTurn, type NativeAdkTurnOutput } from "@/lib/a2ui/native-adk-visual-stream";
 import { isAgentKnownAwake } from "@/lib/agent/agent-known-awake";
 import { PodNotReachedError, sendWhileAgentWakes, waitForOwnerPod } from "@/lib/agent/owner-pod-wake";
+import { isMailboxReview } from "@/lib/agent/gmail-mailbox-directive-runtime";
 import { isGmailTodoReview } from "@/lib/agent/gmail-todo-directive-runtime";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/finance/portfolio-chat-context";
@@ -554,23 +555,13 @@ export async function streamNativeCloudChat(input: {
       markStarted();
       if (!active() || deliveredDirectives.has(directive.id)) return;
       deliveredDirectives.add(directive.id);
-      if (directive.payload.type === "gmail.create_todos") {
-        if (directive.kind === "action" && isGmailTodoReview(directive.payload)) {
+      const mailbox = directive.payload.type === "gmail.execute_mailbox_proposal";
+      if (mailbox || directive.payload.type === "gmail.create_todos") {
+        if (directive.kind === "action" && (mailbox ? isMailboxReview(directive.payload) : isGmailTodoReview(directive.payload))) {
           handlers.onSpecialistDirective?.({
             delegateAgentId: "agent_email",
             directive: { kind: "action", payload: directive.payload },
-            message: "Review email follow-ups",
-            stateChanged: false,
-          });
-        }
-        return;
-      }
-      if (directive.payload.type === "gmail.execute_mailbox_proposal") {
-        if (directive.kind === "action") {
-          handlers.onSpecialistDirective?.({
-            delegateAgentId: "agent_email",
-            directive: { kind: "action", payload: directive.payload },
-            message: String(directive.payload.summary ?? "Review the Gmail change"),
+            message: mailbox ? "Review your mailbox change" : "Review email follow-ups",
             stateChanged: false,
           });
         }
