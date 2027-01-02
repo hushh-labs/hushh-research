@@ -34,6 +34,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import marketBriefingStyles from "@/components/finance/shared/market-briefing.module.css";
 import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
+import { MarketHomeLoadingSkeleton } from "@/components/finance/shared/finance-loading-skeletons";
 import { ConnectPortfolioCta } from "@/components/finance/cards/connect-portfolio-cta";
 import { FinanceMoneySummaryCard } from "@/components/finance/cards/finance-money-summary-card";
 import { SectorRotationChart, useSectorRotationModel, getMarketSectorPeriodVoiceInventory } from "@/components/finance/cards/sector-rotation-chart";
@@ -1253,14 +1254,7 @@ export function KaiMarketPreviewView() {
           </SurfaceCardContent>
           </SurfaceCard>
 
-          {displayLoading && !hasPayload ? (
-            <div className="mt-9 w-full">
-              <div className="flex flex-col items-center justify-center gap-2 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-4 text-center text-[14px] text-[color:var(--one-fg2)] shadow-[var(--app-card-shadow-standard)]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <p>Loading your market view.</p>
-              </div>
-            </div>
-          ) : null}
+          {displayLoading && !hasPayload ? <MarketHomeLoadingSkeleton /> : null}
 
           {displayError && !hasPayload ? (
             <div className="mt-9 w-full">
@@ -1273,6 +1267,24 @@ export function KaiMarketPreviewView() {
                 </div>
                 <p className="text-[12px] leading-relaxed text-[color:var(--one-fg2)]">
                   {displayError}
+                </p>
+                <Button
+                  variant="none"
+                  effect="fade"
+                  size="sm"
+                  onClick={reloadMarket}
+                >
+                  Retry
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {!displayLoading && !displayError && !hasPayload ? (
+            <div className="mt-9 w-full">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-4 text-left shadow-[var(--app-card-shadow-standard)]">
+                <p role="status" className="text-[14px] text-[color:var(--one-fg2)]">
+                  Market data is temporarily unavailable.
                 </p>
                 <Button
                   variant="none"
