@@ -15,6 +15,7 @@ import {
 } from "@/lib/observability/client";
 import { forgetOtherChatCardLedgers, rememberAnsweredChatCards } from "@/lib/agent/chat-card-ledger";
 import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
+import { selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
 import {
   snapshotValidatedAuthSessionOwner,
   subscribeAuthSessionGeneration,
@@ -151,11 +152,19 @@ function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatH
   };
 }
 
-function persistedEntry(entry: AgentChatHistoryCacheEntry): PersistedAgentChatHistoryEntry {
+function persistedEntry(
+  entry: AgentChatHistoryCacheEntry,
+  userId?: string,
+): PersistedAgentChatHistoryEntry {
   const boundedConversations = entry.conversations.slice(0, CONVERSATION_LIMIT);
   const main = entry.conversations.find(item => item.is_main_chat === true);
   if (main && !boundedConversations.includes(main)) boundedConversations[CONVERSATION_LIMIT - 1] = main;
   const allowedIds = new Set(boundedConversations.map((item) => item.id));
+  const selectedId =
+    userId && boundedConversations.length >= CONVERSATION_LIMIT
+      ? selectedInAppChat(userId)
+      : null;
+  if (selectedId) allowedIds.add(selectedId);
   const messagesByConversation: Record<string, AgentChatMessage[]> = {};
   for (const [convId, msgs] of entry.messagesByConversation.entries()) {
     if (!allowedIds.has(convId) && boundedConversations.length > 0) continue;
@@ -195,7 +204,7 @@ function persistEntryToEncryptedCache(
       ownerId: userId,
       vaultKey,
       namespace: CHAT_HISTORY_IDB_NAMESPACE,
-      value: persistedEntry(entry),
+      value: persistedEntry(entry, userId),
       updatedAt: entry.cachedAt,
     });
     return;
@@ -206,7 +215,7 @@ function persistEntryToEncryptedCache(
     namespace: CHAT_HISTORY_IDB_NAMESPACE,
     // Built when the page is idle: opening a chat never waits for this save,
     // and a lock or clear before then drops it.
-    buildValue: () => generationFor(userId) === generation ? persistedEntry(entry) : null,
+    buildValue: () => generationFor(userId) === generation ? persistedEntry(entry, userId) : null,
     updatedAt: entry.cachedAt,
   });
 }
@@ -491,6 +500,11 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
       const previous = entriesByUser.get(input.userId);
       const messagesByConversation = new Map(previous?.messagesByConversation || []);
       const validIds = new Set(conversations.map((conversation) => conversation.id));
+      const selectedId =
+        conversations.length >= CONVERSATION_LIMIT
+          ? selectedInAppChat(input.userId)
+          : null;
+      if (selectedId) validIds.add(selectedId);
       for (const conversationId of messagesByConversation.keys()) {
         if (!validIds.has(conversationId)) messagesByConversation.delete(conversationId);
       }

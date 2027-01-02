@@ -75,9 +75,48 @@ describe("Chat selection in one browser tab", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(denied);
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(denied);
     expect(chat.selectedInAppChat("owner-a")).toBeNull();
+    expect(chat.isInAppNewChatSelected("owner-a")).toBe(false);
     chat.rememberInAppChat("owner-a", first);
     expect(chat.selectedInAppChat("owner-a")).toBe(first);
+    chat.rememberInAppNewChat("owner-a");
+    expect(chat.isInAppNewChatSelected("owner-a")).toBe(true);
+    expect(chat.selectedInAppChat("owner-a")).toBeNull();
     chat.clearInAppChatSelection("owner-a");
     expect(chat.selectedInAppChat("owner-a")).toBeNull();
+    expect(chat.isInAppNewChatSelected("owner-a")).toBe(false);
+  });
+
+  it("persists an explicit new chat sentinel across reload, isolated by owner, and clears when selecting a chat", async () => {
+    const chat = await reload();
+    chat.rememberInAppChat("owner-b", second);
+    chat.rememberInAppNewChat("owner-a");
+    expect(chat.isInAppNewChatSelected("owner-a")).toBe(true);
+    expect(chat.selectedInAppChat("owner-a")).toBeNull();
+    expect(chat.isInAppNewChatSelected("owner-b")).toBe(false);
+    expect(chat.selectedInAppChat("owner-b")).toBe(second);
+
+    const storedKeys = Array.from({ length: window.sessionStorage.length }, (_, i) => window.sessionStorage.key(i)!);
+    expect(storedKeys.every((key) => !key.includes("owner-a") && !key.includes("owner-b"))).toBe(true);
+    expect(storedKeys.map((key) => window.sessionStorage.getItem(key))).toContain("__new__");
+
+    const reloaded = await reload();
+    expect(reloaded.isInAppNewChatSelected("owner-a")).toBe(true);
+    expect(reloaded.selectedInAppChat("owner-a")).toBeNull();
+    expect(reloaded.isInAppNewChatSelected("owner-b")).toBe(false);
+    expect(reloaded.selectedInAppChat("owner-b")).toBe(second);
+
+    reloaded.rememberInAppChat("owner-a", first);
+    expect(reloaded.isInAppNewChatSelected("owner-a")).toBe(false);
+    expect(reloaded.selectedInAppChat("owner-a")).toBe(first);
+    const afterChatSelect = await reload();
+    expect(afterChatSelect.isInAppNewChatSelected("owner-a")).toBe(false);
+    expect(afterChatSelect.selectedInAppChat("owner-a")).toBe(first);
+
+    afterChatSelect.rememberInAppNewChat("owner-a");
+    afterChatSelect.rememberInAppChat("owner-a", null);
+    const afterClear = await reload();
+    expect(afterClear.isInAppNewChatSelected("owner-a")).toBe(false);
+    expect(afterClear.selectedInAppChat("owner-a")).toBeNull();
+    expect(afterClear.selectedInAppChat("owner-b")).toBe(second);
   });
 });

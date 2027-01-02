@@ -39,7 +39,11 @@ import {
   subscribeWatchedAgentTurns,
   type AgentTurnSettled,
 } from "@/lib/agent/agent-chat-turn-watch";
-import { rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
+import {
+  isInAppNewChatSelected,
+  rememberInAppChat,
+  selectedInAppChat,
+} from "@/lib/agent/in-app-chat-selection";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAgentChatTurnState } from "@/lib/services/agent-chat-client";
@@ -148,7 +152,9 @@ export function AgentChatTurnNotifier(): null {
       for (const turn of listWatchedAgentTurns()) {
         if (turn.ownerId !== ownerId || seen.has(turn.conversationId)) continue;
         seen.add(turn.conversationId);
-        if (!selectedInAppChat(ownerId)) rememberInAppChat(ownerId, turn.conversationId);
+        if (!selectedInAppChat(ownerId) && !isInAppNewChatSelected(ownerId)) {
+          rememberInAppChat(ownerId, turn.conversationId);
+        }
       }
       pollRef.current();
     });

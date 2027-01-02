@@ -210,6 +210,12 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
   bindPinnedMainComposer: (ownerId, context, targetId, mainId) => {
     // Passive history can identify a provisional Main editor, never redirect New or a selection.
     if (targetId !== mainId || get().composerDraft?.explicitNew) return;
+    if (
+      typeof inAppChatSelection.isInAppNewChatSelected === "function" &&
+      inAppChatSelection.isInAppNewChatSelected(ownerId)
+    ) {
+      return;
+    }
     const selected = inAppChatSelection.selectedInAppChat(ownerId);
     if (selected && selected !== targetId) return;
     get().assignComposerConversation(ownerId, context, targetId);

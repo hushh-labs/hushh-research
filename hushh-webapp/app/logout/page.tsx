@@ -23,6 +23,7 @@ import {
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { lastAdmittedOwnerFor, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   purgeLogoutIndexedDatabases,
@@ -105,6 +106,7 @@ export default function LogoutPage() {
         // before wiping browser storage (CASA AL2 6.6.1).
         await AuthService.signOut(owner);
         CacheSyncService.onAuthSignedOut(owner);
+        useOneConversationSession.getState().clearSession();
 
         // Wipe ALL user/session data from localStorage, sessionStorage & IndexedDB.
         clearLocalStorageKeys(storageKeysToClear);
@@ -152,6 +154,7 @@ export default function LogoutPage() {
         clearSessionStorage();
         await purgeLogoutIndexedDatabases();
         CacheSyncService.onAuthSignedOut(owner);
+        useOneConversationSession.getState().clearSession();
         replaceWithHome();
       }
     };
