@@ -3879,22 +3879,21 @@ async def open_gmail_forward_draft(
     from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
         _attach_prepared_draft_proposal,
         asked_action,
-        keep_personal_unsent,
-        keep_unsent,
     )
+    from hushh_mcp.one_adk.pending_email_draft import place_draft  # noqa: PLC0415
 
     asked = asked_action(primary_action, draft_only)
-    unsent = keep_unsent(tool_context, asked, card=f"forward:{message_id}")
-    # Later changes to a forward go through the personal-email tool, so it holds there too.
-    keep_personal_unsent(
-        tool_context,
-        "save_draft" if unsent else "send",
+    # A forward never takes the place of another email: that one has its own Bcc and files.
+    placed = place_draft(
+        tool_context.state,
+        asked=asked,
+        turn=getattr(tool_context, "invocation_id", None),
         to=recipient,
         subject=fwd_subject,
         whole=True,
-        # Asking to send a forward kept unsent lifts that from its own card.
-        another=None if asked == "send" else True,
+        source=f"forward:{message_id}",
     )
+    unsent = placed.unsent
     affordances = resolve_card_affordances(
         resolve_tool_capability("open_gmail_forward_draft"),
         SettledExecutionState(
@@ -3914,8 +3913,9 @@ async def open_gmail_forward_draft(
         "allow_send": allow_send,
         "affordances": affordances.to_dict(),
     }
-    if not allow_send:
-        directive_payload["primary_action"] = "save_draft"
+    # Said when it was asked for too, so the app lifts "do not send" from the card with the server.
+    action = {"primary_action": asked if allow_send else "save_draft"} if asked or unsent else {}
+    directive_payload |= action
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:gmail_email_draft"] = {
         "kind": "prompt",
         "payload": directive_payload,
@@ -3926,6 +3926,7 @@ async def open_gmail_forward_draft(
         user_id=user_id,
         draft_result={},
         draft_only=not allow_send,
+        card_ref=placed.ref,
         **envelope,
     )
     draft_id = (
@@ -3951,11 +3952,13 @@ async def open_gmail_forward_draft(
         "draft_only": not allow_send,
         "allow_send": allow_send,
         "affordances": affordances.to_dict(),
-        **({"primary_action": "save_draft"} if not allow_send else {}),
+        **action,
         "envelope": {"to": recipient, "cc": envelope["cc"], "subject": fwd_subject},
         "draft": {
             "instruction": f"Forward: {fwd_subject}",
             **envelope,
+            "another_email": not placed.revises,
+            **({"card_ref": placed.ref} if placed.ref else {}),
             **({"proposalId": draft_id["proposal_id"]} if draft_id else {}),
         },
         "attachments_omitted": list(attachments),

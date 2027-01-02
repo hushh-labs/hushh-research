@@ -16,7 +16,12 @@ from google.adk.flows.llm_flows.functions import merge_parallel_function_respons
 from google.genai import types
 
 from hushh_mcp.agents.email import chat_tools
-from hushh_mcp.one_adk import agent_tree, email_draft_tool, messages_circle_tools
+from hushh_mcp.one_adk import (
+    agent_tree,
+    email_draft_tool,
+    messages_circle_tools,
+    pending_email_draft,
+)
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
 from hushh_mcp.services import gmail_reply_source_service as reply_source
 from hushh_mcp.services import mail_overview
@@ -56,6 +61,10 @@ def _prepared_the_same_way_every_time(monkeypatch):
     )
     monkeypatch.setattr(
         tools, "secrets", SimpleNamespace(token_hex=lambda _: f"{next(numbers):020x}")
+    )
+    cards = iter(range(1, 99))
+    monkeypatch.setattr(
+        pending_email_draft, "secrets", SimpleNamespace(token_hex=lambda _: f"{next(cards):032x}")
     )
     monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
     monkeypatch.setattr(chat_tools, "_admitted_owner", AsyncMock(return_value=("owner", "chat")))

@@ -281,7 +281,7 @@ def asked_action(primary_action: str, draft_only: bool | None) -> str:
 
 
 def keep_unsent(tool_context: ToolContext, primary_action: str, *, card: str) -> bool:
-    """Whether the owner said not to send this reply or forward, so nothing about it may send.
+    """Whether the owner said not to send this reply, so nothing about it may send.
 
     Changing the draft on screen keeps that, even when the call does not repeat it. Only an
     explicit ``send`` or ``schedule`` lifts it. ``card`` names the draft by the email it is about.
@@ -303,74 +303,6 @@ def keep_unsent(tool_context: ToolContext, primary_action: str, *, card: str) ->
     held = [name for name in names if name != card] + ([card] if unsent else [])
     if raw is not None or held:
         state[STATE_UNSENT_CARDS] = held[-_UNSENT_CARDS_LIMIT:]
-    return unsent
-
-
-def keep_personal_unsent(
-    tool_context: ToolContext,
-    primary_action: str,
-    *,
-    to: str,
-    subject: str,
-    whole: bool = False,
-    another: bool | None = None,
-) -> bool:
-    """``keep_unsent`` for a personal email, which has no id, only who it is to and its subject.
-
-    The rule stays with the draft it was said about, so changing one card never takes it from
-    another. ``whole`` is an email with words of its own, ``another`` one more beside the rest.
-    """
-    from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
-        STATE_PERSONAL_DRAFTS,
-        addresses,
-        card_to_revise,
-        draft_name,
-        drafts_named,
-        kept_unsent,
-        personal_cards,
-        personal_drafts,
-        several_cards_open,
-    )
-
-    asked = str(primary_action or "").strip().lower()
-    state = tool_context.state
-    turn = getattr(tool_context, "invocation_id", None)
-    known = personal_drafts(state.get)
-    name = draft_name(to, subject)
-    cards = [] if another else personal_cards(state.get)
-    card = card_to_revise(cards or [], to, subject)
-    shown = draft_name(card.get("to"), card.get("subject")) if card else {}
-    if card:
-        was_kept = kept_unsent(known, shown)
-    else:
-        # A card is there and cannot be read, so it may be the one to keep.
-        was_kept = cards is None and any(item.get("unsent") is True for item in known)
-    unsent = asked == "save_draft" or (asked not in {"send", "schedule"} and was_kept)
-
-    there = addresses(card.get("to")) if card else set()
-    # The app opens a whole email to somebody else beside the card, which stays as it was.
-    beside = whole and another is None and bool(there) and there.isdisjoint(addresses(to) or there)
-    if card and not beside:
-        replaced = earlier = drafts_named(known, shown)
-        if replaced and not several_cards_open(state.get):
-            # It was the only card, so every other draft from before this turn is closed.
-            replaced = [item for item in known if item in replaced or item.get("turn") != turn]
-    else:
-        again = [item for item in known if name.items() <= item.items()]
-        replaced = earlier = [] if another or cards is None else again
-    others = [item for item in known if item not in replaced]
-    latest = {**name, "unsent": unsent, "turn": turn}
-    state[STATE_PERSONAL_DRAFTS] = [*others, latest][-_UNSENT_CARDS_LIMIT:]
-    prepared = state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
-    if unsent and isinstance(prepared, dict) and prepared:
-        # A typed yes to an earlier version is not a yes to send this one.
-        beside_it = [{key: item.get(key) for key in name} for item in known if item not in earlier]
-        state[_STATE_PREPARED_DRAFT_PROPOSALS] = {
-            pid: entry
-            for pid, entry in prepared.items()
-            if isinstance(entry, dict)
-            and (entry.get("draft_id") or name != entry.get("name") in beside_it)
-        }
     return unsent
 
 
@@ -843,9 +775,9 @@ async def _attach_prepared_draft_proposal(
     thread_id: str = "",
     card_id: str = "",
     draft_only: bool = False,
+    card_ref: str = "",
 ) -> dict[str, Any]:
     """``card_id`` names the card this draft was saved from. The saved draft takes its place."""
-    from hushh_mcp.one_adk.pending_email_draft import draft_name  # noqa: PLC0415
     from hushh_mcp.services.pod_gmail_mailbox import pod_mailbox_actions  # noqa: PLC0415
 
     draft_id = str(draft_result.get("draft_id") or "").strip()
@@ -926,7 +858,7 @@ async def _attach_prepared_draft_proposal(
         "draft_id": draft_id,
         "thread_id": clean_thread_id,
         "envelope_sha256": digest,
-        "name": draft_name(to, subject),
+        "card_ref": card_ref,
         "prepared_in": getattr(tool_context, "invocation_id", None),
         "draft_only_restricted": False,
         "allow_send": True,
@@ -1143,9 +1075,7 @@ async def gmail_manage_drafts(
             if isinstance(res, dict):
                 res.setdefault("sent", False)
                 from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
-                    draft_name,
-                    drafts_named,
-                    personal_drafts,
+                    saves_an_unsent_draft,
                 )
 
                 effective_to = str(to or "").strip()
@@ -1176,12 +1106,12 @@ async def gmail_manage_drafts(
                             card_id=card_id,
                         )
                         # Saving a draft is not a yes to send the one they kept unsent.
-                        or any(
-                            item.get("unsent") is True
-                            for item in drafts_named(
-                                personal_drafts(tool_context.state.get),
-                                draft_name(effective_to, effective_subject),
-                            )
+                        or saves_an_unsent_draft(
+                            tool_context.state.get,
+                            getattr(tool_context, "invocation_id", None),
+                            to=effective_to,
+                            subject=effective_subject,
+                            body=effective_body,
                         )
                     )
                 )
@@ -1253,7 +1183,10 @@ async def gmail_manage_drafts(
                         f"({', '.join(overridden)}). Update the draft first, then confirm and send."
                     ),
                 }
-            from hushh_mcp.one_adk.pending_email_draft import screen_draft_digest  # noqa: PLC0415
+            from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
+                open_drafts,
+                screen_draft_digest,
+            )
 
             raw_pid = str(proposal_id or "").strip()
             stored_map = tool_context.state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
@@ -1331,7 +1264,13 @@ async def gmail_manage_drafts(
                 tool_context,
                 proposal_id=raw_pid,
                 entry=selected_entry,
-                explicit_draft_only=bool(draft_only),
+                # A card kept unsent stays so, even when it was edited to match another draft. One
+                # without an id is known by its words, which are compared with this email below.
+                explicit_draft_only=bool(draft_only)
+                or any(
+                    card.ref and card.unsent
+                    for card in open_drafts(tool_context.state.get, None) or []
+                ),
             )
             send_affordances = _resolve_draft_send_affordances(
                 draft_only_requested=draft_only_restricted

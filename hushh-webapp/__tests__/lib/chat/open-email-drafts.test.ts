@@ -33,6 +33,24 @@ it.each([
   expect(draftToRewrite(both, incoming, options)).toBe(expected);
 });
 
+it("puts an email on the card the agent names, whatever either one says now", () => {
+  const edited = { ...maya, live: { ...maya.live, value: email("kim@example.test", "Brunch") } };
+  const named = (cardRef: string, another?: boolean) =>
+    draftToRewrite([edited, sam], email("sam@example.test", "Report"), { ...later, another, cardRef });
+  expect(named(maya.cardRef)).toBe(edited);
+  expect(named(maya.cardRef, true)).toBe(edited);
+  // A card that is not open is a new one, never the closest match.
+  expect(named(`card_${"0".repeat(32)}`)).toBeNull();
+  expect(named(`card_${"0".repeat(32)}`, false)).toBeNull();
+});
+
+it("gives every card its own id, and keeps the one it is given", () => {
+  expect(maya.cardRef).toMatch(/^card_[0-9a-f]{32}$/);
+  expect(maya.cardRef).not.toBe(sam.cardRef);
+  expect(newEmailDraft({ slot: 1, openedAt: 1, instruction: "", initialValue: null, cardRef: maya.cardRef }).cardRef)
+    .toBe(maya.cardRef);
+});
+
 it("rewrites a reply only when it answers the same email", () => {
   const answers = (slot: number, sourceMailRef: string, replySource: string | null) => newEmailDraft({
     slot, openedAt: slot, instruction: "", replySource, initialValue: { ...email("maya@example.test", "Re: Lunch"), sourceMailRef } });

@@ -2516,3 +2516,32 @@ async def test_a_reminder_asked_with_a_mail_brief_is_saved_before_the_mail_is_re
         pass
     await runner.close()
     assert executed == ["reminder", "read"]
+
+
+def test_a_forwarded_email_is_not_saved_with_the_chat():
+    """Review of PR 12587: the whole email stayed in the saved state and in its event."""
+    from google.adk.events import Event, EventActions
+    from google.adk.sessions import Session
+
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.pending_email_draft import STATE_PERSONAL_DRAFTS
+
+    key = "hussh:pending_directive:gmail_email_draft"
+    state = {
+        key: {"kind": "prompt", "payload": {"envelope": {"body": "PRIVATE_FORWARD"}}},
+        STATE_PERSONAL_DRAFTS: [{"ref": f"card_{'a' * 32}", "unsent": True}],
+    }
+    live = Session(
+        id="s",
+        app_name="one",
+        user_id="owner",
+        state=dict(state),
+        events=[Event(author="one", actions=EventActions(state_delta=dict(state)))],
+    )
+    saved = durable_external_read_projection(live)
+    assert "PRIVATE_FORWARD" not in saved.model_dump_json()
+    # That it may not be sent is kept, and the card on screen still has its email.
+    for kept in (saved.state, saved.events[0].actions.state_delta):
+        assert kept[STATE_PERSONAL_DRAFTS] == state[STATE_PERSONAL_DRAFTS]
+    assert live.state[key] == state[key]
+    assert live.events[0].actions.state_delta[key] == state[key]

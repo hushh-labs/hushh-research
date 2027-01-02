@@ -2272,6 +2272,9 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         draft_out["drive_file_id"] = drive_file_id
     if isinstance(draft_src.get("another_email"), bool):
         draft_out["another_email"] = draft_src["another_email"]
+    card_ref = draft_src.get("card_ref")
+    if isinstance(card_ref, str) and re.fullmatch(r"card_[0-9a-f]{32}", card_ref):
+        draft_out["card_ref"] = card_ref
     proposal_id = draft_src.get("proposalId")
     if isinstance(proposal_id, str) and _MAIL_PROPOSAL_ID_RE.fullmatch(proposal_id):
         draft_out["proposalId"] = proposal_id

@@ -3069,7 +3069,7 @@ export function AgentChatWorkspace({
       chat: { ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current,
         conversationId: keptEmailSlotId(conversationId, open.slot) },
       value: { draft, instruction: open.instruction, options: open.options, openedAt: open.openedAt,
-        cardId: open.cardId ?? undefined, from: [...open.from], replySource: open.replySource ?? undefined,
+        cardId: open.cardId ?? undefined, cardRef: open.cardRef, from: [...open.from], replySource: open.replySource ?? undefined,
         ...(open.leaving ? { leaving: true } : {}), ...(open.fromMail ? { fromMail: true } : {}),
         replyTo: (draft.sourceMailRef && mailReplyBindings.source(draft.sourceMailRef)) || undefined },
     };
@@ -3148,7 +3148,7 @@ export function AgentChatWorkspace({
           reply: { sourceMailRef: draft.sourceMailRef, to: draft.to, subject: draft.subject, expiresInSeconds: 0 } });
       }
       const restored = newEmailDraft({ slot, instruction: kept.instruction, initialValue: draft, options: kept.options,
-        cardId: kept.cardId ?? null, from: kept.from ?? [], leaving: Boolean(kept.leaving), fromMail: Boolean(kept.fromMail),
+        cardId: kept.cardId ?? null, cardRef: kept.cardRef, from: kept.from ?? [], leaving: Boolean(kept.leaving), fromMail: Boolean(kept.fromMail),
         replySource: kept.replySource ?? replyTo?.sourceId ?? null, openedAt: kept.openedAt ?? 0 });
       updateEmailDrafts((drafts) => [...drafts, restored].sort(byOpened));
       return true;
@@ -5738,6 +5738,7 @@ export function AgentChatWorkspace({
     if (rewrites?.cardId && rewrites.cardId !== opened.cardId) markChatCardAnswered(applicationOwnerId, rewrites.cardId);
     const reply = messagesRef.current.find(({ id, role }) => id === opened.anchorMessageId && role === "assistant");
     const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? askedInMailRef.current, from: reply ? replyIds(reply) : [], ...opened,
+      cardRef: opened.cardRef ?? rewrites?.cardRef,
       options: keepUnsent(rewrites, opened.options), slot, openedAt: openedNow(drafts) });
     askedInMailRef.current = false;
     // The newest one is what "make it shorter" is about, so it goes last.
@@ -5793,9 +5794,11 @@ export function AgentChatWorkspace({
   const pendingEmailDraftContext = (besideOtherCard: boolean): PendingEmailDraftContext | null => {
     const contexts = emailDraftsRef.current.flatMap((open) => {
       const reply = open.initialValue?.sourceMailRef ? open.initialValue : null;
-      return buildPendingEmailDraftContext(open.live.value, reply ?? open.envelope, Boolean(reply || open.workflowId),
+      const context = buildPendingEmailDraftContext(open.live.value, reply ?? open.envelope, Boolean(reply || open.workflowId),
         // A renewed reply reference, so a follow-up turn never carries an expired one.
-        (ref) => mailReplyBindings.resolve(ref)?.envelope.sourceMailRef ?? ref) ?? [];
+        (ref) => mailReplyBindings.resolve(ref)?.envelope.sourceMailRef ?? ref);
+      if (!context) return [];
+      return context.sourceBound ? context : { ...context, cardRef: open.cardRef };
     });
     const current = contexts.pop();
     return current ? { ...current, ...(contexts.length ? { others: contexts.reverse() } : {}),
@@ -5823,6 +5826,7 @@ export function AgentChatWorkspace({
         draft,
         ...settled,
         slot: open.slot,
+        cardRef: open.cardRef,
         fromMail: open.fromMail,
         from: [open.cardId ?? "", ...open.from],
         sourceBoundWorkflowId: open.workflowId,
@@ -5904,7 +5908,7 @@ export function AgentChatWorkspace({
     const slot = sent && !emailDraftsRef.current.some((draft) => draft.slot === sent.slot) ? sent.slot : undefined;
     openEmailDraft({ instruction: item.instruction, initialValue: item.draft, deliveryId: item.id,
       anchorMessageId: sent?.anchorMessageId ?? null, workflowId: item.sourceBoundWorkflowId ?? null,
-      from: sent?.from ?? [], fromMail: sent?.fromMail ?? false,
+      from: sent?.from ?? [], fromMail: sent?.fromMail ?? false, cardRef: sent?.cardRef,
       ...(slot === undefined ? {} : { slot }) });
   };
 
@@ -6211,11 +6215,11 @@ export function AgentChatWorkspace({
       }
       if (!payload) return false;
       const open = draftToRewrite(drafts, payload.initialDraft ?? { to: "", subject: "", body: "" },
-        { messageId: assistantMessageId, another: payload.another });
+        { messageId: assistantMessageId, another: payload.another, cardRef: payload.cardRef });
       if (open && isEmailScheduleOpen(open)) return true;
       const mergedDraft = mergeOpenEmailDraft(open?.live.value ?? null, payload.initialDraft,
         payload.driveFileId, payload.cleared);
-      openEmailDraft({ ...offered, instruction: payload.instruction, initialValue: mergedDraft,
+      openEmailDraft({ ...offered, cardRef: payload.cardRef, instruction: payload.instruction, initialValue: mergedDraft,
         options: { primaryAction: payload.primaryAction, scheduledSendAt: payload.scheduledSendAt,
           scheduledSendDisplay: payload.scheduledSendDisplay, credentialWarning: payload.credentialWarning },
         autoDraft: !mergedDraft?.body?.trim(), gmailSend: payload.gmailSend,

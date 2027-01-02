@@ -1657,6 +1657,28 @@ describe("EmailDraftCard", () => {
       expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
     });
 
+    it("reads which card an email goes on, and opens a forward beside the others without one", async () => {
+      const { getGmailEmailDraftPayload } = await import(
+        "@/components/agent/workspace/agent-message-transforms"
+      );
+      const read = (toolName: string, draft: Record<string, unknown>, slots = {}) => {
+        const { another, cardRef } = getGmailEmailDraftPayload({
+          callId: "call-card", actionId: "gmail.draft", slots: { request: "Write it", ...slots },
+          raw: { toolName, result: { status: "draft_opened", draft: {
+            instruction: "Write it", to: "pat@example.com", subject: "Hi", body: "Hello", ...draft } } },
+        })!;
+        return { another, cardRef };
+      };
+      const ref = `card_${"a".repeat(32)}`;
+      expect(read("open_gmail_email_draft", { card_ref: ref })).toEqual({ another: undefined, cardRef: ref });
+      expect(read("open_gmail_email_draft", { card_ref: "card_1" }).cardRef).toBeUndefined();
+      // An agent from before card ids.
+      expect(read("open_gmail_email_draft", {})).toEqual({ another: undefined, cardRef: undefined });
+      expect(read("open_gmail_forward_draft", {})).toEqual({ another: true, cardRef: undefined });
+      expect(read("open_gmail_forward_draft", { card_ref: ref }, { another_email: false }))
+        .toEqual({ another: false, cardRef: ref });
+    });
+
     it("projects draft_only and allow_send=false cleanly through getGmailEmailDraftPayload", async () => {
       const { getGmailEmailDraftPayload } = await import(
         "@/components/agent/workspace/agent-message-transforms"

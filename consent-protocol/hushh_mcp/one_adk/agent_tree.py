@@ -87,7 +87,6 @@ from hushh_mcp.agents.email.workspace_tools import (
     asked_action,
     clear_draft_only_restriction,
     is_revising_draft_only_compose_card,
-    keep_personal_unsent,
     record_draft_only_restriction,
 )
 from hushh_mcp.agents.onboarding.agent import (
@@ -2191,7 +2190,7 @@ async def open_gmail_email_draft(
         resolve_draft,
     )
     from hushh_mcp.one_adk.mail_instruction import DRAFT_CARD_OWNS_STATUS
-    from hushh_mcp.one_adk.pending_email_draft import fields_left_on_card
+    from hushh_mcp.one_adk.pending_email_draft import fields_left_on_card, place_draft
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
         ScheduleTimeError,
@@ -2252,14 +2251,16 @@ async def open_gmail_email_draft(
         # A model-selected ID is only an untrusted draft hint. The owner must
         # review the server-resolved file metadata before any Gmail send.
         payload["drive_file_id"] = file_id
-    is_draft_only = keep_personal_unsent(
-        tool_context,
-        "schedule" if scheduled_iso else asked,
+    placed = place_draft(
+        tool_context.state,
+        asked="schedule" if scheduled_iso else asked,
+        turn=getattr(tool_context, "invocation_id", None),
         to=str(envelope.get("to") or ""),
         subject=subject,
         whole=bool(body.strip()),
         another=another_email,
     )
+    is_draft_only = placed.unsent
     if asked or scheduled_iso:
         payload["primary_action"] = action_mode
     if is_draft_only:
@@ -2288,7 +2289,8 @@ async def open_gmail_email_draft(
         "subject": str(subject or "").strip()[:512],
         "body": str(body or "").strip()[:12_000],
         **({"drive_file_id": file_id} if file_id else {}),
-        # Which card it goes on. The app decides from the words when One did not say.
+        # Which card it goes on. An app that knows no card ids decides from the words.
+        **({"card_ref": placed.ref} if placed.ref else {}),
         **({} if another_email is None else {"another_email": another_email is True}),
     }
     # Said only when it was asked for, so the app can keep a revision unsent.
@@ -2343,6 +2345,7 @@ async def open_gmail_email_draft(
             subject=result["draft"]["subject"],
             body=result["draft"]["body"],
             thread_id="",
+            card_ref=placed.ref,
         )
         sealed_pid = str(result.get("proposal_id") or "").strip()
         if sealed_pid:
@@ -2357,7 +2360,10 @@ async def open_gmail_email_draft(
     if cleared:
         result["cleared"] = cleared
     kept = fields_left_on_card(
-        tool_context.state.get, {**result["draft"], "another_email": another_email}, cleared
+        tool_context.state.get,
+        {**result["draft"], "another_email": another_email or not placed.card},
+        cleared,
+        placed.card,
     )
     if kept:
         result["message"] += (
