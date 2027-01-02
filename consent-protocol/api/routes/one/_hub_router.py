@@ -97,6 +97,7 @@ from .runtime_standby import router as runtime_standby_router
 from .sandbox_claims import router as sandbox_claims_router
 from .scheduled_mail_drain import router as scheduled_mail_drain_router
 from .shared_files import router as shared_files_router
+from .shopping_comparison import router as shopping_comparison_router
 from .source_journal import router as source_journal_router
 from .todo_suggestions import router as todo_suggestions_router
 from .usage import router as usage_router
@@ -164,6 +165,7 @@ router.include_router(information_requests_router)
 router.include_router(insurance_agents_router)
 router.include_router(marketplace_catalog_router)
 router.include_router(marketplace_requests_router)
+router.include_router(shopping_comparison_router)
 router.include_router(pkm_packets_router)
 router.include_router(directory_claims_router)
 router.include_router(packet_orders_router)
