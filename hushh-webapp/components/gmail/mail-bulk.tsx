@@ -32,6 +32,7 @@ function outcomeCopy(action: MailInboxAction, undoing: boolean, { done, failed, 
     `${done.length.toLocaleString()} ${undoing ? "put back" : WORDS[action]!.done}.`,
     lost ? `${lost.toLocaleString()} not confirmed. Check Gmail.` : "",
     same ? `${same.toLocaleString()} not changed.` : "",
+    why === "outdated" ? "Your agent needs an update." : "",
   ].filter(Boolean).join(" ");
 }
 

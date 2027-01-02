@@ -206,18 +206,16 @@ export const MailInboxService = {
     if (!chosen.length || chosen.length > MAIL_PAGE_SIZE)
       throw new RangeError(`Choose 1 to ${MAIL_PAGE_SIZE} conversations.`);
     signal.throwIfAborted();
-    const prepare = (terms: { undo?: true }) => post(
+    const exact = undo && (action === "trash" || action === "untrash");
+    const prepared = await post(
       "actions/gmail/mailbox",
-      { action, account: box.account, connection: box.connection, sources: chosen, ...terms },
+      { action, account: box.account, connection: box.connection, sources: chosen, ...(exact ? { undo: true } : {}) },
       signal,
       () => !signal.aborted,
     );
-    const exact = undo && (action === "trash" || action === "untrash");
-    let prepared = await prepare(exact ? { undo: true } : {});
-    // An older agent refuses the word it does not know. Nothing has changed yet, so it is asked its own way.
-    if (exact && prepared.status === 422) prepared = await prepare({});
     if (!prepared.ok) {
-      if (prepared.status === 404)
+      // An older agent refuses the word it does not know. It could only move the whole conversation, which is more than this takes back.
+      if (prepared.status === 404 || (exact && prepared.status === 422))
         throw new MailInboxNotAvailableError("Your private agent needs an update to change mail here.");
       throw knownFailure(await failureCode(prepared)) ?? new Error("Couldn't make this change. Try again.");
     }

@@ -1256,6 +1256,18 @@ describe("Inbox actions", () => {
     expect(subjects()[1]).toBe("work subject 2");
   });
 
+  it("leaves the row in Trash and says why when the agent is too old to undo exactly", async () => {
+    mail.act.mockImplementationOnce(async (_box, action, sources) => ({ action, done: [...sources], failed: [] }))
+      .mockImplementationOnce(async () => { throw new MailInboxNotAvailableError("old"); });
+    show();
+    await screen.findByText("1 to 50 of 120");
+    fireEvent.click(tool("work subject 2", "Delete"));
+    await waitFor(() => expect(mail.act).toHaveBeenCalledTimes(1));
+    act(undo);
+    await waitFor(() => expect(mail.toast.error).toHaveBeenCalledWith("Your agent needs an update to do that. Nothing changed.", expect.anything()));
+    expect(subjects()[1]).toBe("work subject 3");
+  });
+
   it("takes back both of two quick changes when neither reached Gmail", async () => {
     mail.act.mockImplementation(async () => { throw new Error("synthetic"); });
     show();
