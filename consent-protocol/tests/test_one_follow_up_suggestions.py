@@ -459,3 +459,111 @@ async def test_follow_ups_dedupe_trailing_prose_next_steps_and_yield_to_approval
     assert model_card.calls == 1
     assert _results(events_card) == []
     assert "Tap Confirm." in _text(events_card)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("granted", [True, False])
+async def test_waiting_meeting_review_owns_live_and_restored_follow_ups(monkeypatch, granted):
+    """A waiting meeting cannot bypass address review. Missing grants still allow a safe retry."""
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from google.adk.sessions import Session
+
+    from hushh_mcp.one_adk import address_review, chat_task_state, people_offers, person_history
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.one_adk.pending_chat_reviews import active_reviews
+    from hushh_mcp.one_adk.person_lookup import PersonLookup
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+    from tests.test_action_card_history import _answer, _opened, _tool, _user
+
+    state = {
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        "hussh:user_id": "owner",
+        "hussh:conversation_id": "conv-1",
+    }
+    ctx = SimpleNamespace(state=state, invocation_id="one")
+    chat_task_state.save_held_task(
+        state,
+        chat_task_state.HeldTask(
+            connector="calendar",
+            goal="create_calendar_event",
+            people=[{"name": "Neelesh", "status": "not_found"}],
+            event={"title": "Team sync"},
+            missing_field="guests: Neelesh",
+            expires_at=time.time() + 3600,
+        ),
+        invocation_id="prior",
+    )
+    person = PersonLookup(
+        "Neelesh",
+        "address_from_history",
+        history=(
+            {
+                "name": "Neelesh",
+                "source": person_history.PAST_MEETING,
+                "email": "test@example.invalid",
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        address_review, "grant", AsyncMock(return_value=("acct", "grant") if granted else ())
+    )
+    emitted = await address_review.offer(ctx, "owner", [person])
+    result = people_offers.connection_next_steps(
+        ctx,
+        {"status": "ok", "people": [person.public()]},
+        address_review_emitted=emitted,
+        request_connection=True,
+    )
+    assert emitted is granted and result["active_task_bridge"]["connector"] == "calendar"
+    assert len(result["next_steps"]) == 2
+    tool = _tool(
+        "one",
+        "list_my_connections",
+        result,
+        **{address_review.DIRECTIVE: state[address_review.DIRECTIVE]},
+    )
+    answer = _answer("one", "I found a possible address.")
+
+    async def stream():
+        # Other reads must not synthesize alternatives beside the review either.
+        yield _tool("one", "run_portfolio_optimizer", {"status": "ok"}, call_id="finance")
+        yield tool
+        yield answer
+
+    live = b"".join(
+        [
+            frame
+            async for frame in native_chat_frames(
+                stream,
+                owner_id="owner",
+                conversation_id="conv-1",
+                require_access=AsyncMock(),
+                settle=AsyncMock(),
+                admission=PodUpgradeAdmission(log_resolver=lambda: None),
+                incarnation="review-chips",
+            )
+        ]
+    ).decode()
+    session = durable_external_read_projection(
+        Session(
+            app_name="one",
+            user_id="owner",
+            id="conv-1",
+            state=state,
+            events=[_user("one", "Connect with Neelesh"), tool, answer],
+        )
+    )
+    reopened = _opened(session.events)[-1]
+    assert ("address" in await active_reviews(session, "owner", "conv-1")) is granted
+    assert (address_review.ACTION in live) is granted
+    assert (FOLLOW_UP_TOOL_NAME in live) is not granted
+    restored = reopened.get("metadata", {}).get("nextActions", [])
+    assert len(restored) == (0 if granted else 2)
+    if not granted:
+        assert [step["label"] for step in restored] == result["next_steps"]
+        assert all(step["label"] in live for step in restored)
+    assert "test@example.invalid" not in live + json.dumps(reopened)

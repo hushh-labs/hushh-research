@@ -826,6 +826,10 @@ def project_conversation_history(
                     for part in getattr(turn_event.content, "parts", None) or []
                     if part.function_response
                 ]
+                from hushh_mcp.one_adk.people_reply import turn_outcome, was_projected
+
+                if not was_projected(event, text) and (fact := turn_outcome(results)):
+                    text = fact
                 if any(offers_file(result) for result in results):
                     metadata = {**(metadata or {}), "fileOffered": True}
                 # Only the newest answer still has a choice open, and an answer built

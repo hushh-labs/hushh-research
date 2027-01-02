@@ -22,6 +22,7 @@ from hushh_mcp.one_adk.account_status import missing_accounts
 from hushh_mcp.one_adk.drive_offer import may_offer, show_steps_beside
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.follow_up_suggestions import normalize_next_steps, shown_next_steps
+from hushh_mcp.one_adk.people_reply import project_answer
 from hushh_mcp.one_adk.reply_card_reconciler import (
     collect_turn_emitted_actions,
     extract_follow_up_labels,
@@ -96,17 +97,19 @@ def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
     if getattr(llm_response, "partial", False):
         if content is not None:
             _hold_back(invocation, content)
+            project_answer(callback_context, llm_response)
         return
     _HELD.pop(invocation, None)
     if content is None:
         return
     asked = _take_lines(content)
+    # Projection owns the text. The same card and closing-call rules still apply.
+    projected = project_answer(callback_context, llm_response)
     made = {part.function_call.name for part in content.parts or [] if part.function_call}
     if not made <= _BESIDE or callback_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return
 
     blocking_card = has_blocking_review_card_in_turn(callback_context)
-    emitted_actions = collect_turn_emitted_actions(callback_context)
 
     if blocking_card and _NEXT_CALL in made:
         # Suppress competing follow-up chips when a blocking approval/review card owns the turn.
@@ -147,7 +150,7 @@ def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
             calls.append(types.FunctionCall(name=_NEXT_CALL, args={"suggestions": asked["next"]}))
 
     shown_follow_up_labels: tuple[str, ...] = ()
-    if not blocking_card:
+    if not blocking_card and not projected:
         raw_follow_up_args: Any = None
         if _NEXT_CALL in made:
             for part in content.parts or []:
@@ -166,15 +169,17 @@ def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
             if shown is not None:
                 shown_follow_up_labels = extract_follow_up_labels(shown)
 
-    for part in content.parts or []:
-        if part.thought or not isinstance(part.text, str) or not part.text:
-            continue
-        part.text = reconcile_reply_text(
-            part.text,
-            emitted_actions=emitted_actions,
-            has_follow_ups=bool(shown_follow_up_labels),
-            follow_up_labels=shown_follow_up_labels,
-        )
+    if not projected:
+        emitted_actions = collect_turn_emitted_actions(callback_context)
+        for part in content.parts or []:
+            if part.thought or not isinstance(part.text, str) or not part.text:
+                continue
+            part.text = reconcile_reply_text(
+                part.text,
+                emitted_actions=emitted_actions,
+                has_follow_ups=bool(shown_follow_up_labels),
+                follow_up_labels=shown_follow_up_labels,
+            )
 
     if calls:
         # The app wrote these calls, so they carry no signature of the model's. When the card cannot

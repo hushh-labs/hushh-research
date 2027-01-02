@@ -737,8 +737,36 @@ async def propose_send_message(
     resolved_name = clean_recipient
     can_send = True
     try:
+        from hushh_mcp.one_adk.people_context import message_target
+
+        target = await message_target(tool_context, owner, clean_recipient)
         msg_state = await _load_messages_state(owner)
-        if sharing:
+        if target is not None:
+            # The conversation is a channel, not a second chance to guess a person.
+            ref, label = target
+            candidates = [
+                c
+                for c in msg_state.get("conversations") or []
+                if isinstance(c, dict) and ref and c.get("peerPersonRef") == ref
+            ]
+            matched = candidates[0] if len(candidates) == 1 else None
+            if (
+                not ref
+                or (
+                    clean_thread
+                    and (not matched or clean_thread not in (matched.get("conversationId"), ref))
+                )
+                or (sharing and not matched)
+            ):
+                return {
+                    "status": "blocked",
+                    "code": "MESSAGE_RECIPIENT_UNVERIFIED",
+                    "sent": False,
+                    "next_steps": [{"label": "Show my connections"}, {"label": "Try another name"}],
+                    "message": "I couldn't verify that guest in Messages. Choose a connected conversation or another way to reach them.",
+                }
+            resolved_person_ref, resolved_name = ref, label
+        elif sharing:
             conversations = msg_state.get("conversations")
             if not isinstance(conversations, list):
                 raise ValueError("conversations unavailable")
@@ -771,9 +799,12 @@ async def propose_send_message(
             resolved_person_ref = matched.get("peerPersonRef")
             if not isinstance(resolved_person_ref, str) or not resolved_person_ref.strip():
                 raise ValueError("recipient unavailable")
-            resolved_name = str(matched.get("peerDisplayName") or resolved_name)
+            if target is None:
+                resolved_name = str(matched.get("peerDisplayName") or resolved_name)
             can_send = (
-                matched.get("canSend") is True if sharing else bool(matched.get("canSend", True))
+                matched.get("canSend") is True
+                if sharing or target
+                else bool(matched.get("canSend", True))
             )
     except Exception as exc:  # noqa: BLE001 - don't guess when the owner feed is unavailable
         logger.warning(
@@ -786,7 +817,7 @@ async def propose_send_message(
             "message": "Messages are temporarily unavailable. Please try again.",
         }
 
-    if clean_recipient and not clean_thread:
+    if clean_recipient and not clean_thread and target is None:
         try:
             circle_state = await _load_circle_chat_state(owner)
             needle = clean_recipient.casefold() if sharing else clean_recipient.lower()
@@ -857,7 +888,7 @@ async def propose_send_message(
     else:
         content = {"body": clean_body}
         summary = f"Ready to send your One direct message to {resolved_name}."
-        if always_allowed(tool_context, "messages.send_direct"):
+        if target is None and always_allowed(tool_context, "messages.send_direct"):
             content["alwaysAllowed"] = True
 
     proposal_id = f"dm_send_{secrets.token_hex(10)}"
