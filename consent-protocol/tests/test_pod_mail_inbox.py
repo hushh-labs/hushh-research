@@ -941,11 +941,11 @@ def test_the_page_and_the_change_open_only_for_the_owners_session(gmail, client,
     assert gmail.requests == []
 
 
-async def _ask_one(client, action: str, **terms: Any) -> dict[str, Any]:
+async def _ask_one(client, action: str, context: Any = None, **terms: Any) -> dict[str, Any]:
     """One prepares the change in chat, and the owner confirms the card."""
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
 
-    context = h.tool_context()
+    context = context or h.tool_context()
     context.state["hussh:mail_read_offer"] = terms.pop("offer", None)
     answer = await propose_gmail_mailbox_change(context, action=action, **terms)
     card = context.state.get("hussh:pending_directive:gmail_mailbox")
@@ -1291,7 +1291,8 @@ async def test_a_scope_that_cannot_be_honored_is_refused(gmail, client, terms):
 async def test_a_whole_conversation_comes_back_from_trash(gmail, client):
     credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
     gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["TRASH"]}, {"labelIds": ["INBOX"]})
-    terms = {"offer": _day_offer("tm1"), "ordinals": [41], "scope": "thread"}
+    chat = h.tool_context()
+    terms = {"context": chat, "offer": _day_offer("tm1"), "ordinals": [41], "scope": "thread"}
     assert (await _ask_one(client, "untrash", **terms))["count"] == 2
     assert await _ask_one(client, "untrash", **terms, confirmed=True) == {
         "status": "untrashed",
@@ -1299,6 +1300,88 @@ async def test_a_whole_conversation_comes_back_from_trash(gmail, client):
     }
     assert not any("TRASH" in labels for labels in gmail.labels("t"))
     assert (await _ask_one(client, "untrash", **terms))["status"] == "no_match"
+
+
+@pytest.mark.parametrize(
+    "now",
+    [["TRASH", "TRASH"], ["INBOX", "INBOX"], ["INBOX", "TRASH"]],
+    ids=["one more", "none left", "another one"],
+)
+async def test_a_restore_covers_only_the_emails_that_were_confirmed(gmail, client, now):
+    """Review of PR 12587: an email put in Trash after the question came back with the rest."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["INBOX"]})
+    chat = h.tool_context()
+    terms = {"context": chat, "offer": _day_offer("tm1"), "ordinals": [41], "scope": "thread"}
+    assert (await _ask_one(client, "untrash", **terms))["count"] == 1
+    for message, label in zip(gmail.threads["t"], now, strict=True):
+        message["labelIds"] = [label]
+    again = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert gmail.writes() == []
+    if "TRASH" not in now:
+        assert again["status"] == "no_match"
+        return
+    assert again["status"] == "confirmation_required" and again["count"] == now.count("TRASH")
+    assert "not the emails they were asked about" in again["message"]
+    done = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert done == {"status": "untrashed", "count": now.count("TRASH")}
+
+
+async def test_a_restore_needs_a_yes_of_its_own(gmail, client):
+    """One cannot answer its own question, and a yes is good for one restore in one mailbox."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["TRASH"]})
+    chat = h.tool_context()
+    chat.invocation_id = "first"
+    terms = {"context": chat, "offer": _day_offer("tm1"), "ordinals": [41]}
+    for confirmed in (True, False, True):
+        asked = await _ask_one(client, "untrash", **terms, confirmed=confirmed)
+        assert asked["status"] == "confirmation_required" and gmail.writes() == []
+    chat.invocation_id = "second"
+    # A yes to one email is not a yes to the one now in its place, or to another mailbox.
+    for offer in (_day_offer("tm2"), _day_offer("tm1", account="google-z")):
+        held = dict(chat.state)
+        other = await _ask_one(client, "untrash", **{**terms, "offer": offer}, confirmed=True)
+        assert other["status"] == "confirmation_required" and gmail.writes() == []
+        chat.state.clear()
+        chat.state.update(held)
+    assert (await _ask_one(client, "untrash", **terms, confirmed=True))["status"] == "untrashed"
+    used = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert used["status"] == "confirmation_required" and len(gmail.writes()) == 1
+
+
+async def test_a_restore_goes_only_to_the_mailbox_it_was_asked_about(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]})
+    terms = {"context": h.tool_context(), "offer": _day_offer("tm1", account="google-z")}
+    await _ask_one(client, "untrash", **terms, ordinals=[41])
+    answer = await _ask_one(client, "untrash", **terms, ordinals=[41], confirmed=True)
+    assert answer["status"] == "failed" and gmail.writes() == []
+
+
+@pytest.mark.parametrize(
+    ("faults", "status", "count", "says"),
+    [
+        ([None, 429], "partially_executed", 1, "Recovered 1 of 2"),
+        ([None, 500], "outcome_unknown", 1, "may or may not"),
+        ([429, 500], "outcome_unknown", 0, "may or may not"),
+        ([429, 429], "failed", None, "Nothing was changed"),
+    ],
+)
+async def test_a_restore_says_how_far_it_got(gmail, client, faults, status, count, says):
+    """Review of PR 12587: one email was back and One said that the restore had failed."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["TRASH"]})
+    for n, fault in enumerate(faults, 1):
+        if fault:
+            gmail.broken["POST", f"/messages/tm{n}/untrash"] = fault
+    offer = _day_offer("tm1", "tm2")
+    terms = {"context": h.tool_context(), "offer": offer, "ordinals": [41, 42]}
+    await _ask_one(client, "untrash", **terms)
+    answer = await _ask_one(client, "untrash", **terms, confirmed=True)
+    assert (answer["status"], answer.get("count")) == (status, count)
+    assert says in answer["message"]
+    assert ["TRASH" in labels for labels in gmail.labels("t")] == [bool(f) for f in faults]
 
 
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
@@ -1313,9 +1396,10 @@ async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
         owner_id=h.OWNER_UID,
         conversation_id="conv-l6",
     )
-    asked = await _ask_one(client, "untrash", offer=offer, ordinals=[1])
+    terms = {"context": h.tool_context(), "offer": offer, "ordinals": [1]}
+    asked = await _ask_one(client, "untrash", **terms)
     assert asked["status"] == "confirmation_required" and gmail.labels("t") == [{"TRASH"}]
-    done = await _ask_one(client, "untrash", offer=offer, ordinals=[1], confirmed=True)
+    done = await _ask_one(client, "untrash", **terms, confirmed=True)
     assert done == {"status": "untrashed", "count": 1}
     assert "TRASH" not in gmail.labels("t")[0]
 

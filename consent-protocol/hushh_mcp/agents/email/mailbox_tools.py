@@ -36,6 +36,8 @@ _STATE_MAIL_READ_OFFER = "hussh:mail_read_offer"
 # only here, to the owner's card, and are never returned to the tool-bearing
 # model: untrusted mail text must not steer One's next tool call.
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive:gmail_mailbox"
+# The emails the owner was asked about before they leave Trash.
+_STATE_RESTORE_REVIEW = "hussh:mail_restore_review"
 _SPARED = "-is:starred -is:important"
 # The most emails one change may touch, and the longest list a chat shows them in.
 _MAX_CHANGED = 25
@@ -277,6 +279,36 @@ async def _whole_conversations(
     return found, None
 
 
+def _ask_to_restore(
+    tool_context: ToolContext, message_ids: tuple[str, ...], account: str | None, confirmed: bool
+) -> dict[str, Any] | None:
+    """What to ask before these emails leave Trash, or None once the owner agreed to exactly them.
+
+    A yes is good for one restore, for the emails that were asked about, in a later message than
+    the question. A conversation that gained or lost an email since then is asked about again.
+    """
+    review = {"message_ids": sorted(message_ids), "account": account}
+    asked = tool_context.state.get(_STATE_RESTORE_REVIEW)
+    turn = getattr(tool_context, "invocation_id", None)
+    same = isinstance(asked, dict) and all(asked.get(key) == review[key] for key in review)
+    if confirmed is True and same and not (turn and asked.get("turn") == turn):
+        tool_context.state[_STATE_RESTORE_REVIEW] = None
+        return None
+    if not same:
+        tool_context.state[_STATE_RESTORE_REVIEW] = {**review, "turn": turn}
+    changed = "These are not the emails they were asked about. " if asked and not same else ""
+    return {
+        "status": "confirmation_required",
+        "action": "untrash",
+        "count": len(message_ids),
+        "message": (
+            f"Nothing was recovered yet. {changed}Ready to recover {len(message_ids)} email(s) "
+            "from Trash. Ask the person to confirm, then call again with confirmed=True after "
+            "they reply."
+        ),
+    }
+
+
 _FRIENDLY_ACTION_MAP: dict[str, tuple[str, str]] = {
     "star": ("add_label", "STARRED"),
     "unstar": ("remove_label", "STARRED"),
@@ -384,23 +416,13 @@ async def propose_gmail_mailbox_change(
             )
             if whole_error is not None:
                 return whole_error
-        if not confirmed:
-            return {
-                "status": "confirmation_required",
-                "action": "untrash",
-                "count": len(offered_ids),
-                "message": (
-                    f"Ready to recover {len(offered_ids)} email(s) from Trash. "
-                    "Ask the person to confirm, then call again with confirmed=True."
-                ),
-            }
+        if (
+            ask := _ask_to_restore(tool_context, offered_ids, offered_account, confirmed)
+        ) is not None:
+            return ask
         try:
-            from hushh_mcp.services.gmail_labels_drafts_settings_service import (
-                get_gmail_labels_drafts_settings_service,
-            )
-
-            return await get_gmail_labels_drafts_settings_service().untrash_messages(
-                user_id=user_id, message_ids=offered_ids
+            outcome = await get_gmail_mailbox_actions().untrash(
+                user_id=user_id, message_ids=offered_ids, account=offered_account or ""
             )
         except GmailApiError as exc:
             if exc.code == "GMAIL_MODIFY_PERMISSION_REQUIRED":
@@ -408,6 +430,20 @@ async def propose_gmail_mailbox_change(
             if exc.code in {"GMAIL_NOT_CONNECTED", "GMAIL_REAUTH_REQUIRED"}:
                 return _todo_read_error(exc)
             return {"status": "failed", "message": exc.message}
+        count, total = outcome["count"], outcome["total"]
+        if outcome["status"] == "executed":
+            return {"status": "untrashed", "count": count}
+        if outcome["status"] == "partially_executed":
+            message = (
+                f"Recovered {count} of {total} emails from Trash. Gmail refused the other "
+                f"{total - count}, which were not changed. Offer to try again."
+            )
+        else:
+            message = (
+                f"Gmail confirmed {count} of {total} emails recovered from Trash. The others may or "
+                "may not have been. Ask the person to check Trash in Gmail before trying again."
+            )
+        return {**outcome, "message": message}
 
     if raw_action in _FRIENDLY_ACTION_MAP:
         resolved_action, resolved_label = _FRIENDLY_ACTION_MAP[raw_action]

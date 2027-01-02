@@ -243,6 +243,16 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
             logger.warning("gmail_mailbox.completed_receipt_cleanup_pending")
         return {"status": "executed", "action": proposal["action"], "count": len(message_ids)}
 
+    async def untrash(
+        self, *, user_id: str, message_ids: Sequence[str], account: str
+    ) -> dict[str, Any]:
+        """Take emails the owner just confirmed out of Trash, in the mailbox they were read from."""
+        token = await self._gmail.get_modify_access_token(
+            user_id=user_id, expected_google_sub=account
+        )
+        outcome = await self._apply(token, "untrash", list(message_ids), None)
+        return {"total": len(message_ids), **outcome}
+
     async def _mark_failed(self, user_id: str, proposal_id: str) -> None:
         await self._sql(
             """UPDATE gmail_mailbox_action_proposals SET status = 'failed'
