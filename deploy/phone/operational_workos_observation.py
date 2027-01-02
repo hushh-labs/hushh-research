@@ -179,6 +179,64 @@ def _backend_owner(
     )
 
 
+def _maintenance_opened_origin(tag, fields, tag_run, owner, continuation, ports):
+    """Follow a later website-only release to the recorded maintenance launch.
+
+    That launch opened through a separate reviewed run, so its own receipt stays
+    pending_activation and ordinary backend inheritance refuses it. Only a pinned
+    launch that still serves its exact image qualifies. Its sealed pre-deploy
+    receipt supplies the original pointer, which load() authenticates again.
+    """
+    _artifact, _content, release = _archive_document(
+        continuation, owner, tag_run, "prod-release-status.json", ports
+    )
+    pointer = release.get("backend_origin")
+    if release.get("scope") != "frontend" or not isinstance(pointer, dict):
+        return None
+    import production_receipt
+
+    identity = tuple(pointer.get(key) for key in ("run_id", "source", "revision"))
+    if identity not in {
+        (run_id, source, revision)
+        for run_id, _attempt, source, revision in production_receipt._MAINTENANCE_OPENED_RELEASES
+    }:
+        return None
+    run_id, source, revision = identity
+    require(
+        tag_run.get("status") == "completed"
+        and tag_run.get("conclusion") == "success"
+        and ports["governed"](tag_run, REPOSITORY, "production")
+        and release.get("status") == "healthy"
+        and release.get("sha") == tag["commit"]
+        and "phone_rollback" not in release
+        and release.get("predeploy", {}).get("backend_revision") == revision
+        and release.get("final", {})
+        == {key: fields[key] for key in ("backend_revision", "frontend_revision")}
+        and fields["backend_revision"] == revision
+    )
+    qualified = production_receipt.qualify_release(
+        run_id=run_id, sha=source, revision=revision
+    )
+    live = (
+        production_receipt.cloud_document("revisions", revision).get("metadata") or {}
+    )
+    run = owner.uncached_api(REPOSITORY, f"runs/{run_id}")
+    artifact, _content, observed = _archive_document(
+        continuation, owner, run, "phone-rollback/workos-before.json", ports
+    )
+    require(
+        "maintenance_opened_release" in qualified
+        and bool(pointer.get("uid"))
+        and live.get("uid") == pointer["uid"]
+        and run.get("run_attempt") == qualified["run_attempt"]
+        and artifact.get("id") == qualified["artifact_id"]
+        and observed.get("qualification") == "passed"
+        and owner.uncached_api(REPOSITORY, f"runs/{tag_run['id']}") == tag_run
+        and owner.uncached_api(REPOSITORY, f"runs/{run_id}") == run
+    )
+    return observed["operational_observation"]["origin"]
+
+
 def _healthy_origin(tag, proof, owner):
     continuation = importlib.import_module("production_activation_continuation")
     healthy, _ = proof.reference.split(tag["message"], tag["commit"])
@@ -188,6 +246,13 @@ def _healthy_origin(tag, proof, owner):
         fields["run"],
     )
     require(match is not None)
+    ports = _ports(owner)
+    tag_run = owner.uncached_api(REPOSITORY, f"runs/{match[1]}")
+    opened = _maintenance_opened_origin(
+        tag, fields, tag_run, owner, continuation, ports
+    )
+    if opened is not None:
+        return opened
     anchors = []
     with tempfile.TemporaryDirectory(prefix="workos-healthy-observation-") as directory:
         found = owner.find_release(
@@ -208,8 +273,6 @@ def _healthy_origin(tag, proof, owner):
         and release.get("final", {}).get("frontend_revision")
         == fields["frontend_revision"]
     )
-    tag_run = owner.uncached_api(REPOSITORY, f"runs/{match[1]}")
-    ports = _ports(owner)
     backend_run_id, run, backend_release = _backend_owner(
         found, release, fields, anchors, match[1], tag_run, owner, continuation, ports
     )

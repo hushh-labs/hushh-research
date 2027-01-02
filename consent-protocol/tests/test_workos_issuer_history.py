@@ -1644,3 +1644,111 @@ def test_repeated_service_completion_counts_once_and_only_when_identical():
     ):
         with pytest.raises(ValueError, match="workos_service_completion_unqualified"):
             validate(first, bad)
+
+
+# What it guards: the next release can follow a website-only release back to the
+# maintenance-opened launch, and nothing else gets through that door.
+@pytest.mark.parametrize(
+    "defect",
+    [
+        None,
+        "other_launch",
+        "other_backend_serving",
+        "tag_source",
+        "frontend_revision",
+        "ungoverned",
+        "launch_refused",
+        "revision_uid",
+        "other_artifact",
+        "unqualified_receipt",
+        "run_changed",
+    ],
+)
+def test_website_only_release_follows_only_the_recorded_maintenance_launch(monkeypatch, defect):
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))
+    module = importlib.import_module("operational_workos_observation")
+    launch = importlib.import_module("production_receipt")
+    (run_id, attempt, source, revision), pinned = next(
+        iter(launch._MAINTENANCE_OPENED_RELEASES.items())
+    )
+    web_sha, web_revision = "e" * 40, "hushh-webapp-00999-web"
+    origin = {"run_id": "40884680280", "run_attempt": 1}
+    pointer = {
+        "run_id": "1" if defect == "other_launch" else run_id,
+        "source": source,
+        "revision": revision,
+        "uid": "uid-1",
+        "service_uid": "service-1",
+    }
+    final = {"backend_revision": revision, "frontend_revision": web_revision}
+    release = {
+        "status": "healthy",
+        "scope": "frontend",
+        "sha": "d" * 40 if defect == "tag_source" else web_sha,
+        "predeploy": {
+            "backend_revision": revision,
+            "frontend_revision": pinned["frontend_revision"],
+        },
+        "final": {**final, "frontend_revision": "hushh-webapp-00998-old"}
+        if defect == "frontend_revision"
+        else final,
+        "backend_origin": pointer,
+    }
+    fields = {
+        **final,
+        **(
+            {"backend_revision": "consent-protocol-00999-new"}
+            if defect == "other_backend_serving"
+            else {}
+        ),
+    }
+    web_run = {"id": 99, "status": "completed", "conclusion": "success", "run_attempt": 1}
+    api_run = {"id": int(run_id), "run_attempt": attempt, "conclusion": "failure"}
+    reads = {"runs/99": [web_run], f"runs/{run_id}": [api_run, api_run]}
+    if defect == "run_changed":
+        reads[f"runs/{run_id}"] = [api_run, {**api_run, "run_attempt": 2}]
+    receipt = {
+        "qualification": "refused" if defect == "unqualified_receipt" else "passed",
+        "operational_observation": {"origin": origin},
+    }
+
+    def document(_continuation, _owner, run, name, _ports):
+        if run is web_run:
+            assert name == "prod-release-status.json"
+            return {"id": 5}, b"", release
+        assert name == "phone-rollback/workos-before.json"
+        return {"id": 8 if defect == "other_artifact" else 7}, b"", receipt
+
+    def qualify(**identity):
+        assert identity == {"run_id": run_id, "sha": source, "revision": revision}
+        if defect == "launch_refused":
+            raise ValueError("phone_rollback_production_revision_not_serving")
+        return {"run_attempt": attempt, "artifact_id": 7, "maintenance_opened_release": {}}
+
+    monkeypatch.setattr(module, "_archive_document", document)
+    monkeypatch.setattr(launch, "qualify_release", qualify)
+    monkeypatch.setattr(
+        launch,
+        "cloud_document",
+        lambda *_: {"metadata": {"uid": "uid-2" if defect == "revision_uid" else "uid-1"}},
+    )
+
+    class Owner:
+        @staticmethod
+        def uncached_api(_repository, path):
+            return reads[path].pop(0)
+
+    def follow():
+        governed = {"governed": lambda *_: defect != "ungoverned"}
+        return module._maintenance_opened_origin(
+            {"commit": web_sha}, fields, web_run, Owner, None, governed
+        )
+
+    if defect is None:
+        assert follow() == origin
+    elif defect == "other_launch":
+        assert follow() is None  # the ordinary inheritance check still decides
+    else:
+        with pytest.raises(ValueError):
+            follow()
