@@ -127,11 +127,11 @@ _DEADLINE_NOTHING_READ = (
 
 class MailReadPlan(BaseModel):
     # Asked for by name: the model may leave out what is optional. "my 3 newest" then read one
-    # email, and "What can wait?" got the whole brief, urgent emails too.
+    # email, "What can wait?" got the whole brief, urgent emails too, and One told a brief twice.
     model_config = ConfigDict(
         extra="forbid",
         strict=True,
-        json_schema_extra={"required": ["operation", "brief_view", "limit"]},
+        json_schema_extra={"required": ["operation", "brief_view", "limit", "reading_is_all"]},
     )
     operation: Literal[
         "mail_brief",
@@ -1360,7 +1360,8 @@ async def _saved_answer(
         )
     return {
         **result,
-        # Private bridge hint, never part of the public connector receipt.
+        # Private bridge hints, never part of the public connector receipt.
+        "saved_brief": True,
         "filtered_view": scope in {"can_wait", "done_or_stale"} and anchor is not None,
         "reading_is_all": plan.reading_is_all,
         "rows": rows,

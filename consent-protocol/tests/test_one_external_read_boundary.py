@@ -2631,11 +2631,47 @@ async def test_a_brief_beside_a_reminder_is_shown_once_and_whole(monkeypatch, sa
     mail_ordinals_after_model(ctx, event)
     assert "".join(part.text or "" for part in event.content.parts) == shown
     assert _opened(_saved([*events, event]))[-1]["content"] == shown
+    # A joke needs no tool: it is kept too when One repeats the rows beside it.
+    ctx.session.events = [events[0], events[2]]
+    event = _answer("t", said)
+    mail_ordinals_after_model(ctx, event)
+    assert "".join(part.text or "" for part in event.content.parts) == shown
     # A later line of the same turn adds to it and does not show it again.
     ctx.session.events = [*events, event]
     later = _answer("t", "Anything else?")
     mail_ordinals_after_model(ctx, later)
     assert later.content.parts[0].text == "Anything else?"
+
+
+@pytest.mark.parametrize(
+    ("said", "surface", "brief", "told"),
+    [
+        ("Brief me on my mail and tell me a joke", "typed_chat", True, True),
+        ("Brief me on my mail", "typed_chat", True, False),
+        ("Brief me on my mail and tell me a joke", "voice", True, False),
+        # One answers from a search in its own few words.
+        ("Brief me on my mail and tell me a joke", "typed_chat", False, False),
+    ],
+)
+async def test_one_is_told_a_brief_is_on_screen_whenever_it_speaks_after_it(
+    monkeypatch, said, surface, brief, told
+):
+    """Jan 2: beside a joke, One wrote the whole brief again with the subjects missing."""
+    from hushh_mcp.one_adk.mail_ordinals import SHOWN_KEY
+
+    answer = {"status": "ok", "is_complete": True, "text": _BRIEF, "reading_is_all": True}
+    answer["saved_brief"] = brief
+    monkeypatch.setattr(agent_tree, "_specialist_turn", AsyncMock(return_value=answer))
+    monkeypatch.setattr("hushh_mcp.one_adk.search_answer._sole_search", lambda *_: True)
+    content = types.Content(role="user", parts=[types.Part(text=said)])
+    context = SimpleNamespace(
+        state={STATE_EXECUTION_SURFACE: surface, STATE_USER_ID: "owner"},
+        actions=SimpleNamespace(skip_summarization=None),
+        _invocation_context=SimpleNamespace(invocation_id="t", user_content=content),
+    )
+    result = await agent_tree.ask_email_agent("Brief me on my mail", context)
+    assert (SHOWN_KEY in result) is told
+    assert "saved_brief" not in result
 
 
 def test_a_forwarded_email_is_not_saved_with_the_chat():

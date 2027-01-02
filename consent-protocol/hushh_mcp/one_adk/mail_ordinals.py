@@ -17,7 +17,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
 )
 
 _STAMP = "mailOrdinalDigest"
-# Set on a mail answer the app puts on screen itself, beside another thing the owner asked for.
+# Set on a mail answer the app puts on screen itself when One still has something to say.
 SHOWN_KEY = "already_on_screen"
 SHOWN_NOTE = (
     "The app shows this mail answer in full, above your words. Do not introduce, repeat or sum it "
@@ -107,7 +107,9 @@ def mail_ordinals_after_model(callback_context: Any, llm_response: Any) -> None:
     surface = supplied.strip() if complete and isinstance(supplied, str) else ""
     # Calls must still run. Only the specialist can pair a label with an action.
     # Another job may share the very same line as a model-supplied Mail link.
-    if mixed or any(part.function_call for part in parts) or not surface:
+    # So may an answer that needed no tool, once One was told the mail is on screen.
+    alone = not (mixed or result.get(SHOWN_KEY) or any(part.function_call for part in parts))
+    if not alone or not surface:
         other = text.replace(surface, " ") if _has_link(surface) else text
         # When the model repeats the brief with different links, stripping
         # the rows alone strands a second set of empty headings. Keep every

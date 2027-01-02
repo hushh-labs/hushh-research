@@ -1932,6 +1932,8 @@ async def _specialist_turn(
         payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
+    if getattr(result, "saved_brief", False):
+        payload["saved_brief"] = True
     if getattr(result, "filtered_view", False):
         payload["filtered_view"] = True
     if getattr(result, "more_mail", False):
@@ -2582,6 +2584,7 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     # has already filtered that exact list. Preserve its result only if it saw
     # the whole question and decided there is no other job to do.
     filtered_view = result.pop("filtered_view", False) is True
+    saved_brief = result.pop("saved_brief", False) is True
     asked = " ".join(part.text for part in getattr(said, "parts", None) or () if part.text).strip()
     mail_only = result.pop("reading_is_all", False) is True and (
         _same_words(request, said)
@@ -2629,12 +2632,15 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         tool_context.actions.skip_summarization = True
     if result.get("status") == "ok":
         result["not_counted"] = _MAIL_READ_NOT_COUNTED
+        # The app draws a brief itself. One that speaks after it is told so, whatever else was
+        # asked, or it writes the brief again. A search stays One's to answer in a few words.
         if (
-            tool_context.state.get(STATE_MAIL_ANSWER_FINAL)
+            tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+            and tool_context.state.get(STATE_MAIL_ANSWER_FINAL)
             != getattr(invocation, "invocation_id", "")
             and result.get("is_complete")
-            and asked_beside_mail(tool_context)
             and proof(str(result.get("text") or ""))
+            and (saved_brief or asked_beside_mail(tool_context))
         ):
             result[SHOWN_KEY] = SHOWN_NOTE
     return result
