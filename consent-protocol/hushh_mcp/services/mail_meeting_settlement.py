@@ -20,6 +20,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, NamedTuple
+from zoneinfo import ZoneInfo
 
 from hushh_mcp.services import mail_card_copy
 from hushh_mcp.services.calendar_email_followup_relevance import title_tokens
@@ -52,11 +53,14 @@ class Ask(NamedTuple):
     title: str
     asked_at: datetime
     day: date | None = None
+    slot: tuple[datetime, datetime] | None = None
+    unverified_interval: bool = False
 
 
-def _day(due: Any) -> date | None:
-    """The day the request named, when the brief read one."""
-    value = due.get("date") if isinstance(due, dict) else None
+def meeting_day(item: dict[str, Any]) -> date | None:
+    """Only a meeting date, never the deadline for a reply."""
+    due = item.get("due") or {}
+    value = item.get("meeting_day") or (due.get("date") if due.get("role") == "event" else None)
     try:
         return date.fromisoformat(str(value)[:10]) if value else None
     except ValueError:
@@ -71,6 +75,18 @@ def _moment(value: Any) -> datetime | None:
     except ValueError:
         return None
     return when if when.tzinfo else None
+
+
+def proposed_slot(item: dict[str, Any]) -> tuple[datetime, datetime] | None:
+    proposal = item.get("meeting_proposal") or {}
+    try:
+        zone = ZoneInfo(proposal["time_zone"])
+        day = proposal["date"]
+        start = datetime.fromisoformat(f"{day}T{proposal['start']}").replace(tzinfo=zone)
+        end = datetime.fromisoformat(f"{day}T{proposal['end']}").replace(tzinfo=zone)
+        return (start, end) if start < end else None
+    except (KeyError, ValueError, TypeError):
+        return None
 
 
 def open_asks(frame: dict[str, Any]) -> list[Ask]:
@@ -93,7 +109,9 @@ def open_asks(frame: dict[str, Any]) -> list[Ask]:
                         str(source.get("from") or ""),
                         str(item.get("title") or ""),
                         asked_at,
-                        _day(item.get("due")),
+                        meeting_day(item),
+                        proposed_slot(item),
+                        bool(item.get("unverified_interval")),
                     )
                 )
     return asks
@@ -121,6 +139,12 @@ def answers(ask: Ask, event: dict[str, Any], now: datetime) -> bool:
     # An older booking counts only once it has happened at a time it was given after they asked.
     # Still ahead, it is the meeting they want moved; passed and untouched, it was missed.
     if not booked_since and not (held and updated and updated >= ask.asked_at):
+        return False
+    # A verified interval outranks a title. Two sessions with the same
+    # people and title at different times cannot settle each other.
+    if ask.slot:
+        return (start, end) == ask.slot
+    if ask.unverified_interval or (ask.day and start.date() != ask.day):
         return False
     names = title_tokens(ask.person) | title_tokens(ask.sender.split("@")[0])
     topic = title_tokens(ask.title) - names - _GENERIC
@@ -244,14 +268,24 @@ async def _grants(owner: str, mailbox: str) -> tuple[tuple[str, ...], ...]:
     connected = [row for row in status.get("accounts") or [] if row.get("connected")]
     if not connected:
         return ()
-    same = [row for row in connected if str(row.get("google_email") or "").lower() == mailbox]
+    # A request in a named mailbox cannot be closed by another account's events.
+    # Older callers with no mailbox can still explicitly use their default.
+    same = [
+        row
+        for row in connected
+        if (
+            str(row.get("google_email") or "").strip().lower() == mailbox
+            if mailbox
+            else row.get("account_id") == "default"
+        )
+    ]
     grants: list[tuple[str, ...]] = []
-    # The calendar of the mailbox the request came to; the default one when none matches.
-    for account_id in [row["account_id"] for row in same] or ["default"]:
+    for account_id in [row["account_id"] for row in same]:
         connection = root.connections.for_calendar_account(account_id)
         binding = await connection.read_grant_binding(user_id=owner, service="calendar")
-        if binding:
-            grants.append((account_id, *binding))
+        if not binding:
+            return ()
+        grants.append((account_id, *binding))
     return tuple(grants)
 
 
@@ -293,11 +327,15 @@ async def _read(
             events.extend(page.get("events") or [])
             cursor = page.get("next_page_token")
             if not cursor:
+                if page.get("truncated") or page.get("complete") is False:
+                    raise PermissionError("calendar_incomplete")
                 break
+        if cursor:
+            raise PermissionError("calendar_incomplete")
     return events
 
 
-def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
+def calendar_lookup(owner: str, mailbox: str | None, *, fresh: bool = False) -> Lookup:
     """Reads for one brief, shared for a few minutes so reopening Mail lists no meetings again."""
     address = str(mailbox or "").strip().lower()
     asked: list[asyncio.Task] = []
@@ -305,6 +343,8 @@ def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
     async def lookup(sender: str, since: datetime) -> list[dict[str, Any]]:
         # Named by the grant asked for, so a reconnect or disconnect never reuses a read.
         # Asked once for the whole brief, and again only after a grant has changed.
+        if fresh and not address:
+            raise PermissionError("calendar_unavailable")
         if not asked:
             asked.append(asyncio.get_running_loop().create_task(_grants(owner, address)))
             asked[0].add_done_callback(_consume)
@@ -312,6 +352,8 @@ def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
         try:
             grants = await asyncio.wait_for(asyncio.shield(asking), WAIT_SECONDS)
             if not grants:
+                if fresh:
+                    raise PermissionError("calendar_unavailable")
                 return []
             # From the start of that day, so every request made on it is covered by one read.
             day = since.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -320,7 +362,9 @@ def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
             for old in [old for old, (at, _) in _seen.items() if now - at > CACHE_SECONDS]:
                 del _seen[old]
             loop = asyncio.get_running_loop()
-            kept = _seen.get(key)
+            # An answer in Chat may retire an obligation. Use a current
+            # Calendar read, not an earlier Mail screen's cached event.
+            kept = None if fresh else _seen.get(key)
             if (
                 kept is None
                 or kept[1].get_loop() is not loop
@@ -346,8 +390,12 @@ def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
             # Reconnected or disconnected since: these meetings are not this request's to close.
             forget(owner)
             asked.clear()
+            if fresh:
+                raise PermissionError("calendar_changed")
             return []
         # Dropped while waiting (a meeting cancelled or moved): the request stays open.
+        if fresh and dropped != _dropped:
+            raise PermissionError("calendar_changed")
         return events if dropped == _dropped else []
 
     return lookup

@@ -77,7 +77,9 @@ class NewMailReader(GmailMetadataReader):
                 if came:
                     newest = max(came, key=lambda m: int(m.get("internalDate") or 0))
                     item = self._message_item(newest, "inbox")
-                    rows.append({**item, "message_id": newest["id"]})
+                    rows.append(
+                        {**item, "message_id": newest["id"], "thread_id": newest.get("threadId")}
+                    )
             rows.sort(key=lambda row: str(row["received_at"] or ""), reverse=True)
             return rows[:NEW_SHOWN], len(wanted) > NEW_SHOWN
 
