@@ -9,6 +9,9 @@
 .one-ui.intro-phone * {
   box-sizing: border-box;
 }
+.one-ui.intro-phone h1 {
+  font-family: inherit !important;
+}
 .one-ui.intro-phone a {
   color: #353432;
 }
@@ -824,20 +827,18 @@
   transform: scale(var(--h, 1));
   transform-origin: 50% 0;
 }
-@media (max-width: 520px) {
+.one-ui.intro-phone .screen {
+  min-height: max(100vh, calc(158px + 582px * var(--k, 1)));
+}
+@supports (height: 100svh) {
   .one-ui.intro-phone .screen {
-    width: 100% !important;
-    height: 100% !important;
-    min-height: max(100vh, calc(158px + 582px * var(--k, 1))) !important;
-  }
-  @supports (height: 100svh) {
-    .one-ui.intro-phone .screen {
-      min-height: max(100svh, calc(158px + 582px * var(--k, 1))) !important;
-    }
+    min-height: max(100svh, calc(158px + 582px * var(--k, 1)));
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .one-ui.intro-phone * {
+  .one-ui.intro-phone *,
+  .one-ui.intro-phone .wind canvas {
     animation: none !important;
+    transition: none !important;
   }
 }

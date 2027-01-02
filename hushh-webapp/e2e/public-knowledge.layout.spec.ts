@@ -102,6 +102,18 @@ for (const width of [390, 1280]) {
           : name === "post" ? "/blog/financial-health-at-the-speed-of-consent" : "/welcome?tab=" + name;
         await load(page, route);
         const panel = page.getByRole("tabpanel").first();
+        if (name === "welcome") {
+          const intro = page.locator("[data-agent-one-intro]");
+          const flags = intro.locator("canvas");
+          // Even without a CSS clock the flags must be painted once after the sprite loads.
+          await expect.poll(() => flags.evaluate(canvas => {
+            const layer = canvas as HTMLCanvasElement;
+            const pixels = layer.getContext("2d")!.getImageData(0, 0, layer.width, layer.height);
+            return new Uint32Array(pixels.data.buffer).some(pixel => pixel !== 0);
+          })).toBe(true);
+          await expect.poll(() => flags.evaluate(canvas => canvas.getAnimations().length)).toBe(0);
+          await expect(intro.getByRole("link", { name: "Create your One", exact: true })).toBeInViewport();
+        }
         if (route.startsWith("/welcome?")) {
           const header = panel.locator(".app-page-header-region header").first();
           await header.waitFor({ timeout: 4000 });
