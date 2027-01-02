@@ -410,8 +410,13 @@ def _asks_owner(state_key: str | None, raw: Any) -> bool:
     return (
         state_key is not None
         and isinstance(payload, dict)
-        and payload.get("needsConfirmation") is True
-        and _extract_directive_action_key(payload) is not None
+        and (
+            payload.get("type") in ("gmail.execute_mailbox_proposal", "calendar.invitations")
+            or (
+                payload.get("needsConfirmation") is True
+                and _extract_directive_action_key(payload) is not None
+            )
+        )
     )
 
 

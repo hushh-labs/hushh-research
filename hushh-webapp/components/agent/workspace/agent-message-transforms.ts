@@ -79,6 +79,7 @@ export const AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS = 8 * 60_000;
 
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import type { MailboxUndo } from "@/lib/services/email-delivery-service";
 import type { CalendarUndo } from "@/lib/agent/calendar-undo";
 import type { ConnectorContinuationWirePayload } from "@/lib/connections/connector-adapter-registry";
 import type { LocationConversationScope } from "@/lib/agent/main-chat-location-conversation";
@@ -156,6 +157,8 @@ export type AgentMessage = {
   autoAllowed?: AlwaysAllowCategory;
   /** The Calendar change this line reports can still be put back with one tap. */
   calendarUndo?: CalendarUndo;
+  mailboxUndo?: MailboxUndo;
+  guestChange?: boolean;
   /** The owner's calendar changed after the schedule in this message was read. */
   calendarOutdated?: boolean;
   streamEvents?: AgentVisibleStreamEvent[];

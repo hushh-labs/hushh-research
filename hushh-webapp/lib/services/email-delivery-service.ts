@@ -584,6 +584,8 @@ async function schedulePrepared(input: {
   };
 }
 
+export type MailboxUndo = { proposalId: string; expiresAt: string; count: number };
+
 export class EmailDeliveryService {
   /** A Mail reply, which its own service prepares, sent later the same way as any other email. */
   static readonly schedulePrepared = schedulePrepared;
