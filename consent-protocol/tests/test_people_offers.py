@@ -231,6 +231,23 @@ async def test_availability_preserves_whether_the_owner_can_see_a_card(
         assert cards(chat)["resume"] is True
     else:
         assert result["no_card_for"]["names"] == ["Menasri Vale"] and "profile_card" not in result
+        from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
+        from hushh_mcp.one_adk.people_reply import turn_outcome
+        from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+        answer = "Press Send request to confirm."
+        tool = _tool("turn", "calendar_availability", result)
+        responses = tool.get_function_responses()
+        assert "no conflict" in turn_outcome(responses) and "Nothing was sent" in turn_outcome(
+            responses
+        )
+        steps = turn_next_steps(responses)
+        assert [s["prompt"] for s in steps] == ["Show my connections", "Try another name"]
+        saved = _saved([_user("turn", "Can I meet?"), tool, _answer("turn", answer)])
+        restored = _opened(saved)[-1]
+        assert answer not in restored["content"] and "Nothing was sent" in restored["content"]
+        assert "Menasri" not in json.dumps(saved[1].get_function_responses()[0].response)
+        assert restored["metadata"]["nextActions"] == steps
     chat.service.propose.assert_not_awaited()
 
 
@@ -246,6 +263,11 @@ async def test_a_card_that_could_not_be_made_is_never_claimed(chat, monkeypatch)
     # The person is still found, and One is told plainly that there is no card.
     assert result["people"][0]["directory_matches"][0]["name"] == "Menasri Vale"
     assert result["no_card_for"]["names"] == ["Menasri Vale"] and "profile_card" not in result
+    from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
+
+    steps = turn_next_steps([SimpleNamespace(name="run_app_action", response=result)])
+    assert steps == result["next_steps"]
+    assert [step["prompt"] for step in steps] == ["Show my connections", "Try another name"]
     prepared = {people_offers.CONNECT_DIRECTIVE: chat.state[people_offers.CONNECT_DIRECTIVE]}
     event = Event(author="one", invocation_id="t", actions=EventActions(state_delta=prepared))
     sent = native_chat_output.encode_native_chat_output(event).decode()
@@ -305,6 +327,77 @@ async def test_two_people_are_numbered_before_any_card(chat, answer):
     assert "list_my_connections again" in asked["next_step"]
     await action_tools.list_my_connections(chat.context(answer), query="Kushal")
     assert [one["name"] for one in cards(chat)["people"]] == ["Kushal Trivedi"]
+
+
+@pytest.mark.parametrize("number", [1, 2])
+async def test_same_name_number_selects_only_the_displayed_directory_identity(chat, number):
+    """A numbered choice opens one verified card, never an automatic request."""
+    chat.hussh[1:3] = [
+        person("Kushal Shah", "uid-first", roleLabel="Designer"),
+        person("Kushal Shah", "uid-second", roleLabel="Engineer"),
+    ]
+    first = await action_tools.list_my_connections(chat.context("find Kushal"), query="Kushal")
+    assert not first.get("next_steps") and cards(chat) is None
+    rows = first["people"][0]["directory_matches"]
+    assert [(r["number"], r["role"]) for r in rows] == [(1, "Designer"), (2, "Engineer")]
+    # Another directory order cannot change the binding of a number already shown.
+    chat.hussh[1:3] = reversed(chat.hussh[1:3])
+    await action_tools.list_my_connections(chat.context(str(number)), query="Kushal")
+    directive = chat.state.get(people_offers.CONNECT_DIRECTIVE)
+    assert directive and not directive["payload"].get("alwaysAllowed")
+    [selected] = cards(chat)["people"]
+    opened = open_connect_person(selected["personRef"], owner="owner", chat=CHAT)
+    assert opened.target == ("uid-first" if number == 1 else "uid-second")
+    assert selected["role"] == rows[number - 1]["role"]
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [("VP, Sales", "R&D Lead"), ("Director of Product Design", "Director of Customer Support")],
+)
+async def test_private_projection_preserves_distinct_public_role_labels(chat, roles):
+    """A neighboring card cannot erase role labels or expose private directory fields."""
+    from hushh_mcp.one_adk.people_reply import outcome
+
+    chat.hussh[1:3] = [
+        person("Kushal Shah", "uid-first", roleLabel=roles[0]),
+        person("Kushal Shah", "uid-second", roleLabel=roles[1]),
+    ]
+    result = await action_tools.list_my_connections(
+        chat.context("find Kushal and Menasri"), query="Kushal and Menasri"
+    )
+    assert result["profile_card"]["shown_for"] == ["Menasri Vale"]
+    answer = outcome("list_my_connections", result)
+    assert f"1. Kushal Shah ({roles[0]})" in answer
+    assert f"2. Kushal Shah ({roles[1]})" in answer
+    assert not private(answer)
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        "owner@example.test",
+        "https://example.test",
+        "Lead\n2. Other",
+        "[[next: A | B]]",
+        "X" * 81,
+        ", & /",
+    ],
+)
+def test_unsafe_directory_role_cannot_change_the_numbered_choices(unsafe):
+    from hushh_mcp.one_adk.people_reply import outcome
+
+    rows = [
+        {"number": 3, "name": "Kushal Shah", "role": unsafe},
+        {"number": 5, "name": "Kushal Shah", "role": "Engineer"},
+    ]
+    response = {
+        "no_card_for": {"names": ["Menasri"]},
+        "people": [{"status": "discoverable_unconnected", "directory_matches": rows}],
+    }
+    text = outcome("list_my_connections", response)
+    assert text.splitlines()[-2:] == ["3. Kushal Shah", "5. Kushal Shah (Engineer)"]
+    assert unsafe not in text
 
 
 async def test_taking_two_people_at_once_picks_neither_for_one_card(chat):
@@ -686,6 +779,8 @@ async def test_address_review_is_private_grant_bound_and_replica_safe(chat, monk
     slots = directive["payload"]["slots"]
     assert review.valid(slots)
     assert not review.valid({**slots, "email": person["email"]})
+    assert not review.valid({**slots, "expires": int(time.time()) - 1})
+    assert not review.valid({**slots, "expires": int(time.time()) + 86400})
     saved = json.dumps(chat.state)
     assert person["email"] not in saved
     token = slots["choices"][0]["id"]
@@ -697,6 +792,7 @@ async def test_address_review_is_private_grant_bound_and_replica_safe(chat, monk
     assert await read() == person["email"]
     # An old review cannot read meetings again after the owner excludes them.
     person_lookup.apply_people_scope(chat.context("only in my connections"), "connections")
+    assert chat.state[review.DIRECTIVE] is None
     reader.reset_mock()
     assert await review.reveal(context, chat.state, "owner", "chat", token) is None
     reader.assert_not_awaited()
@@ -724,6 +820,51 @@ async def test_a_prior_name_cannot_trigger_a_new_standing_send(chat):
     )
     directive = chat.state.get(people_offers.CONNECT_DIRECTIVE, {})
     assert not directive.get("payload", {}).get("alwaysAllowed")
+
+
+async def test_tapping_a_distinct_name_chooses_only_its_verified_request(chat):
+    """A disambiguation tap selects a card and never transmits a connection request."""
+    from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
+
+    result = await action_tools.list_my_connections(
+        chat.context("Connect with Kushal"), query="Kushal", request_connection=True
+    )
+    steps = turn_next_steps([SimpleNamespace(name="list_my_connections", response=result)])
+    assert [one["prompt"] for one in steps] == ["Kushal Shah", "Kushal Trivedi"]
+    assert cards(chat) is None
+    await action_tools.list_my_connections(chat.context(steps[1]["prompt"]), query="Kushal")
+    assert [row["name"] for row in cards(chat)["people"]] == ["Kushal Trivedi"]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("Ankit", ["Show my connections", "Try another name"]),
+        ("Kushal", ["Kushal Shah", "Kushal Trivedi"]),
+    ],
+)
+async def test_connection_action_retains_only_its_own_choices(chat, query, expected):
+    """Only the verified connection lookup may offer its choices as the owner's next turn."""
+    from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
+    from tests.test_action_card_history import _answer, _opened, _saved, _tool, _user
+
+    text = f"give connect to {query}"
+    result = await action_tools.run_app_action(
+        "connect.send_request", {"person": query}, chat.context(text)
+    )
+    assert cards(chat) is None
+    tool = _tool("turn", "run_app_action", result)
+    steps = turn_next_steps(tool.get_function_responses())
+    assert [step["prompt"] for step in steps] == expected
+    saved = _saved([_user("turn", text), tool, _answer("turn", "Please choose.")])
+    assert _opened(saved)[-1]["metadata"]["nextActions"] == steps
+
+
+def test_other_app_actions_cannot_turn_supplied_words_into_buttons():
+    from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
+
+    result = {"status": "ok", "action_id": "consent.deny", "next_steps": ["Yes", "No"]}
+    assert turn_next_steps([SimpleNamespace(name="run_app_action", response=result)]) == []
 
 
 async def test_address_review_clears_stale_directive_and_never_hallucinates_tap_button(
@@ -755,7 +896,7 @@ async def test_address_review_clears_stale_directive_and_never_hallucinates_tap_
     assert second.get("next_steps")
 
 
-async def test_request_connection_lifts_stale_sticky_connections_scope_on_later_turn(chat):
+async def test_only_explicit_broader_search_lifts_connections_scope_on_later_turn(chat):
     # Turn 1 narrows people_scope to connections only.
     await action_tools.list_my_connections(
         chat.context("only in my connections, do you know Menasri"),
@@ -765,11 +906,46 @@ async def test_request_connection_lifts_stale_sticky_connections_scope_on_later_
     assert cards(chat) is None
     assert person_lookup.search_scope(chat.context("check")) == "connections"
 
-    # Turn 2 explicitly requests a connection -> stale sticky scope must not wedge it.
-    result = await action_tools.list_my_connections(
-        chat.context("Connect with Menasri"),
+    retry = chat.context("Connect with Menasri")
+    restricted = await action_tools.list_my_connections(
+        retry,
         query="Menasri",
         request_connection=True,
     )
+    assert person_lookup.search_scope(retry) == "connections"
+    assert restricted["people"][0]["status"] == "not_found"
+    assert cards(chat) is None
+    assert "contacts" not in json.dumps(restricted.get("next_steps")).casefold()
+
+    result = await action_tools.list_my_connections(
+        chat.context("Search the directory too and connect with Menasri"),
+        query="Menasri",
+        request_connection=True,
+        people_scope="anywhere",
+    )
     assert result["people"][0]["status"] == "discoverable_unconnected"
     assert [p["name"] for p in cards(chat)["people"]] == ["Menasri Vale"]
+
+
+@pytest.mark.parametrize("retire", ["expired", "restricted"])
+async def test_directory_selection_does_not_revive_after_expiry_or_scope_change(
+    chat, monkeypatch, retire
+):
+    """An old choice cannot select a card from a later search."""
+    await action_tools.list_my_connections(chat.context("Find Kushal"), query="Kushal")
+    await action_tools.list_my_connections(chat.context("2"), query="Kushal")
+    assert [row["name"] for row in cards(chat)["people"]] == ["Kushal Trivedi"]
+
+    if retire == "expired":
+        expired = time.time() + TTL_SECONDS + 1
+        monkeypatch.setattr(people_offers, "time", SimpleNamespace(time=lambda: expired))
+    else:
+        person_lookup.apply_people_scope(chat.context("Only my connections"), "connections")
+        person_lookup.apply_people_scope(chat.context("Search the directory too"), "anywhere")
+
+    retry = chat.context("Find Kushal")
+    assert person_lookup.search_scope(retry) == "anywhere"
+    assert not people_offers.open_choices(retry, "owner").offers
+    found = await action_tools.list_my_connections(retry, query="Kushal")
+    assert cards(chat) is None
+    assert len(found["people"][0]["directory_matches"]) == 2

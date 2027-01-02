@@ -184,3 +184,50 @@ async def test_circle_chat_tools_exclude_system_circles_while_roster_keeps_them(
     assert trusted_send["status"] == "not_found"
     assert trusted_roster["status"] == "ok"
     assert trusted_roster["circle_name"] == "Trusted Circle"
+
+
+@pytest.mark.asyncio
+async def test_an_approved_guest_never_becomes_a_different_message_recipient(monkeypatch):
+    """A matching display name cannot override the guest's verified person reference."""
+    from hushh_mcp.one_adk import email_draft_recipients, people_context
+
+    context = _ctx()
+    context.state["hussh:conversation_id"] = "one"
+    rows = [
+        {"displayName": "Girisangar J", "publicPersonRef": "right", "email": "giri@example.invalid"}
+    ]
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _: rows)
+    monkeypatch.setattr(mct, "always_allowed", lambda *_: True)
+    people_context.remember_person(
+        context,
+        "owner-1",
+        "Giri",
+        "giri@example.invalid",
+        "Girisangar J",
+        connection=True,
+        person_ref="right",
+    )
+    conv = {
+        "peerPersonRef": "wrong",
+        "peerDisplayName": "Giri Other",
+        "conversationId": "wrong-chat",
+        "canSend": True,
+    }
+    with mct.pod_messages_circle_scope(
+        messages_port=_FakeMessagesPort({"conversations": [conv]}),
+        circle_chat_port=_FakeCirclePort({"circles": []}),
+    ):
+        result = await mct.propose_send_message("Giri", "Hi", context)
+        assert (
+            result["recipient_person_ref"] == "right"
+            and not result["sent"]
+            and result["conversation_id"] is None
+        )
+        assert "alwaysAllowed" not in result["directive"]["payload"]
+        assert (await mct.propose_send_message("Giri", "Hi", context, thread_id="wrong-chat"))[
+            "status"
+        ] == "blocked"
+        rows[0]["publicPersonRef"] = "different"
+        assert (await mct.propose_send_message("Giri", "Hi", context))["status"] == "blocked"
+        rows.clear()
+        assert (await mct.propose_send_message("Giri", "Hi", context))["status"] == "blocked"
