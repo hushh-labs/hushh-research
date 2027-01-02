@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
 
 import { consumePuppyPodStream } from "@/lib/services/puppy-pod-stream";
+import { NATIVE_REJOIN_DELAYS_MS } from "@/lib/services/stream-rejoin-timing";
 
 /**
  * The browser half of real-time Puppy streaming.
@@ -103,4 +104,108 @@ it("sends a saved revision without browser history or vault material and returns
     conversationId: "thread", puppyDeviceId: "mac", puppyThreadRevision: 4,
     runtimeProvider: "puppy", message: "continue",
   });
+});
+
+it("rejoins after the last complete frame without resending the question", async () => {
+  const { streamDirectPuppyTurn } = await import("@/lib/services/puppy-pod-stream");
+  const first = heldStream();
+  const second = heldStream();
+  const open = vi.fn(async (_body: string, _signal: AbortSignal, _id: string, dispatch: () => void) => {
+    dispatch();
+    return first.response;
+  });
+  const rejoin = vi.fn(async () => second.response);
+  const onToken = vi.fn();
+  const result = streamDirectPuppyTurn({
+    hushhId: "pod", puppyDeviceId: "computer", conversationId: "thread", message: "hello",
+    history: [], onToken,
+  }, { open, rejoin, stop: async () => false });
+  first.push(frame("thinking", { text: "thinking" }));
+  first.push(frame("token", { text: "one" }));
+  first.push(frame("token", { text: "two" }).slice(0, 10));
+  first.end();
+  second.push(frame("token", { text: "two" }));
+  second.push(frame("done", { model: "local", modelReported: true }));
+  await expect(result).resolves.toMatchObject({ model: "local" });
+  expect(open).toHaveBeenCalledOnce();
+  expect(rejoin).toHaveBeenCalledWith(open.mock.calls[0][2], 2, expect.anything());
+  expect(onToken.mock.calls).toEqual([["one"], ["two"]]);
+});
+
+it("detaches a closed view without sending Stop", async () => {
+  const { PUPPY_VIEW_CLOSED } = await import("@/lib/services/puppy-pod-stream");
+  const controller = new AbortController();
+  const cancel = vi.fn(async () => true);
+  const pending = consumePuppyPodStream({
+    signal: controller.signal, open: async () => heldStream().response, onToken: vi.fn(), cancel,
+  });
+  await flush();
+  controller.abort(PUPPY_VIEW_CLOSED);
+  await expect(pending).rejects.toBe(PUPPY_VIEW_CLOSED);
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it("resumes a silent phone stream on foreground without another model call", async () => {
+  const first = heldStream();
+  const second = heldStream();
+  const open = vi.fn(async (_signal: AbortSignal, dispatch: () => void) => {
+    dispatch();
+    return first.response;
+  });
+  const rejoin = vi.fn(async () => second.response);
+  const pending = consumePuppyPodStream({ open, rejoin, onToken: vi.fn() });
+  await flush();
+  document.dispatchEvent(new Event("visibilitychange"));
+  await flush();
+  expect(rejoin).not.toHaveBeenCalled(); // Heard from just now, so it is left alone.
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 20_000);
+  document.dispatchEvent(new Event("visibilitychange"));
+  now.mockRestore();
+  second.push(frame("done", { model: "local", modelReported: true }));
+  await expect(pending).resolves.toMatchObject({ model: "local" });
+  expect(open).toHaveBeenCalledOnce();
+  expect(rejoin).toHaveBeenCalledWith(0, expect.anything());
+});
+
+it("gets every try again after each drop, however often the phone loses its connection", async () => {
+  const drops = NATIVE_REJOIN_DELAYS_MS.length + 2;
+  const answer = (text: string) => {
+    const stream = heldStream();
+    stream.push(frame("token", { text }));
+    stream.end();
+    return stream.response;
+  };
+  let joins = 0;
+  const rejoin = vi.fn(async () => {
+    if (++joins <= drops) return answer(String(joins));
+    const last = heldStream();
+    last.push(frame("done", { model: "local", modelReported: true }));
+    return last.response;
+  });
+  const onToken = vi.fn();
+  await expect(consumePuppyPodStream({
+    open: async (_signal, dispatch) => { dispatch(); return answer("0"); }, rejoin, onToken,
+  })).resolves.toMatchObject({ model: "local" });
+  expect(onToken).toHaveBeenCalledTimes(drops + 1);
+});
+
+it.each([
+  ["restarts", [503, 404]],
+  ["is older and can't rejoin", [405]],
+])("ends a half reply as failed, and never asks again, when the agent %s", async (_why, statuses) => {
+  const first = heldStream();
+  const open = vi.fn(async (_signal: AbortSignal, dispatch: () => void) => {
+    dispatch();
+    return first.response;
+  });
+  const answers = [...statuses];
+  const rejoin = vi.fn(async () => new Response(null, { status: answers.shift() }));
+  const onToken = vi.fn();
+  const pending = consumePuppyPodStream({ open, rejoin, onToken });
+  first.push(frame("token", { text: "Half a" }));
+  first.end();
+  await expect(pending).rejects.toThrow("PUPPY_STREAM_INTERRUPTED");
+  expect(open).toHaveBeenCalledOnce();
+  expect(rejoin).toHaveBeenCalledTimes(statuses.length);
+  expect(onToken.mock.calls).toEqual([["Half a"]]);
 });

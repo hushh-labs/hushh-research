@@ -9,6 +9,7 @@ import { AgentHistorySidebar } from "@/components/agent/agent-history-sidebar";
 import { ClipboardList, Cpu, Download, FileText, Globe, Lock } from "@/components/icons";
 import { BOTTOM_NAVIGATION_ICONS } from "@/components/icons/bottom-navigation-icons";
 import { LOCAL_PAGE_TITLES } from "@/components/local-one/local-page";
+import { LocalRelayControl } from "@/components/local-one/local-relay-control";
 import { asConversation, useLocalChatSearch } from "@/components/local-one/use-local-chat-search";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import type { LocalPageName } from "@/lib/desktop/local-pages";
@@ -100,6 +101,7 @@ export function LocalSidebar({
         onRenameConversation={onRenameChat}
         onDeleteConversation={onDeleteChat}
       />
+      <LocalRelayControl />
       <div className="grid shrink-0 gap-0.5 border-t border-[color:var(--one-chat-divider)] px-2.5 py-2 [@media(max-height:760px)]:grid-cols-[repeat(2,minmax(0,auto))] [@media(max-height:760px)]:px-1.5">
         <SidebarRow icon={ClipboardList} label="Tasks" small onClick={onTasks} />
         <SidebarRow icon={FileText} label="Your files" small active={page === "files"} onClick={onFiles} />

@@ -18,6 +18,7 @@ import {
   type PuppyTurnPhase,
   type PuppyTurnStage,
 } from "@/lib/agent/puppy-turn-copy";
+import { PUPPY_VIEW_CLOSED } from "@/lib/services/puppy-pod-stream";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 
 export type PuppyChatTurn = {
@@ -277,7 +278,7 @@ export function usePuppyTurn({
   const { stage, setStage, elapsedSeconds, enterStage } = useTurnStage(busy);
   const requestRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => requestRef.current?.abort(), []);
+  useEffect(() => () => requestRef.current?.abort(PUPPY_VIEW_CLOSED), []);
   // One synchronous source of truth, so a send reads the transcript it extends.
   const update = useCallback<TurnUpdate>((change) => {
     turnsRef.current = change(turnsRef.current);

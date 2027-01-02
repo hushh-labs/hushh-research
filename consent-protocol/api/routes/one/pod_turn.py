@@ -23,6 +23,7 @@ source wiring alone does not establish deployed recall or lifecycle completion.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -39,7 +40,13 @@ from api.routes.one.pod_turn_memory_authority import commit_gate
 from api.routes.one.pod_turn_memory_authority import (
     memory_commit_allowed as _memory_commit_allowed,  # noqa: F401 - compatibility export
 )
-from api.routes.one.pod_turn_stream import TurnKey, cancel_stream_turn, stream_turn_events
+from api.routes.one.pod_turn_stream import (
+    TooManyReaders,
+    TurnKey,
+    cancel_stream_turn,
+    rejoin_stream_turn,
+    stream_turn_events,
+)
 from api.routes.one.pod_turn_target import (
     TurnTarget,
     owner_ai_refusal,
@@ -1124,6 +1131,51 @@ async def pod_puppy_probe(
     return {"state": "unavailable"}
 
 
+def _vault_binding(owner: str, request_id: str) -> bytes:
+    from hushh_mcp.services.chat_key import current_request_chat_key
+
+    holder = current_request_chat_key()
+    key = holder.key_for(owner) if holder else None
+    if not key:
+        raise HTTPException(403, detail={"code": "CHAT_KEY_REQUIRED"})
+    return hashlib.sha256(key + request_id.encode()).digest()
+
+
+@router.get("/turn/stream")
+async def pod_turn_rejoin_route(
+    request_id: str = Query(
+        alias="requestId", min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
+    ),
+    puppy_device_id: str = Query(alias="puppyDeviceId", min_length=1, max_length=128),
+    after: int = Query(ge=0),
+    saved: bool = Query(False),
+    authorization: Optional[str] = Header(default=None),
+) -> StreamingResponse:
+    """Read an existing turn only. No request body, admission or inference."""
+    _require_enabled()
+    authority, claims = _direct_turn_session(authorization)
+    await authority.require_held()
+    binding = None
+    if saved:
+        owner = puppy_conversations.PodChatContext(authorization)
+        await owner.require_access()
+        binding = _vault_binding(owner.owner, request_id)
+    try:
+        stream = rejoin_stream_turn(
+            _turn_key(authority, claims, puppy_device_id, request_id), after, binding
+        )
+    except TooManyReaders:
+        # A dropped connection stops counting within seconds, so the app tries again.
+        raise HTTPException(503, detail={"code": "PUPPY_BUSY"}) from None
+    if stream is None:
+        raise HTTPException(404, detail={"code": "PUPPY_TURN_UNAVAILABLE"})
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "private, no-store, no-transform", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.post("/turn/stream")
 async def pod_turn_stream_route(
     payload: PodTurnRequest = Body(...),
@@ -1164,6 +1216,7 @@ async def pod_turn_stream_route(
         stream_turn_events(
             turn,
             public_error=_stream_error,
+            vault_binding=_vault_binding(saved.owner.owner, str(x_request_id)) if saved else None,
             cancellation_key=_turn_key(authority, claims, payload.puppy_device_id, x_request_id)
             if isinstance(x_request_id, str)
             else None,

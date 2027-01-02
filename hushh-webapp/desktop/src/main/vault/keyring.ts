@@ -12,7 +12,7 @@ const BACKENDS: Partial<Record<NodeJS.Platform, string>> = {
 };
 
 /** The key store of this computer, in the words of lib/desktop/keyring-policy.ts. */
-function backend() {
+export function keyringBackend() {
   if (process.platform !== "linux")
     return safeStorage.isEncryptionAvailable() ? BACKENDS[process.platform] : "unknown";
   const chosen = safeStorage.getSelectedStorageBackend();
@@ -21,11 +21,11 @@ function backend() {
 }
 
 /** Whether a secret written with safeStorage is really encrypted on this computer. */
-export const keepsSecrets = () => evaluateKeyringBackend(backend()).allowed;
+export const keepsSecrets = () => evaluateKeyringBackend(keyringBackend()).allowed;
 
 export function addKeyring(desktop: Desktop) {
   desktop.answer("keyring:status", () => {
-    const verdict = evaluateKeyringBackend(backend());
+    const verdict = evaluateKeyringBackend(keyringBackend());
     return {
       backend: verdict.backend,
       secureAvailable: verdict.allowed,

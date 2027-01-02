@@ -19,7 +19,11 @@ const shared = {
 await Promise.all([
   build({
     ...shared,
-    entryPoints: { main: "src/main/index.ts", agent: "src/main/agent/process.ts" },
+    entryPoints: {
+      main: "src/main/index.ts",
+      agent: "src/main/agent/process.ts",
+      model: "src/main/models/model-process.ts",
+    },
     format: "esm",
     outExtension: { ".js": ".mjs" },
   }),

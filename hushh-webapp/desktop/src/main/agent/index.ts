@@ -9,13 +9,15 @@ import path from "node:path";
 import type { LocalNotice } from "../../../../lib/desktop/agent";
 import type { DesktopCalls } from "../../../../lib/desktop/calls";
 import type { Desktop } from "../desktop";
-import { modelFolders } from "../models";
+import type { ModelHost } from "../models/model-host";
+import { serializeEngineError, type EngineBridgeFromMain, type EngineBridgeToMain } from "../models/model-protocol";
 import type { LocalModels } from "../models/local-models";
+import { modelFolders } from "../models";
 import { voiceFolder } from "../voice";
 import { addBackup } from "./backup";
 import type { AgentCall, FromAgent } from "./process";
 
-const CALLS: Exclude<AgentCall, "engine:stop" | "listening:stop" | "vault:back-up" | "vault:restore">[] = [
+const CALLS: Exclude<AgentCall, "listening:stop" | "vault:back-up" | "vault:restore">[] = [
   "vault:status",
   "vault:create",
   "vault:unlock",
@@ -70,26 +72,89 @@ const NOTICES: Partial<Record<LocalNotice, string>> = {
 };
 
 /** Starts the agent's process when it is needed, and ends it to lock the vault. */
-export function addAgent(desktop: Desktop, models: LocalModels, voice: LocalModels) {
+export function addAgent(desktop: Desktop, modelHost: ModelHost, voice: LocalModels) {
   const folder = path.join(app.getPath("userData"), "vault");
   let running: UtilityProcess | null = null;
-  let server: number | null = null;
   let locking: Promise<void> | null = null;
   let lastId = 0;
   const vault = { unlocked: false };
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  const agentStreams = new Map<number, AbortController>();
+  const agentEngine = modelHost.engineFor("agent");
+
+  function postToAgent(agent: UtilityProcess, message: EngineBridgeFromMain) {
+    if (running === agent) agent.postMessage(message);
+  }
+
+  function handleEngineBridge(agent: UtilityProcess, message: EngineBridgeToMain) {
+    if ("engineRpc" in message) {
+      const { id, method, args } = message.engineRpc;
+      const run = async () => {
+        if (method === "model:list") return agentEngine.listModels();
+        if (method === "model:load") return agentEngine.loadModel(String(args[0] ?? ""));
+        if (method === "model:unload") return agentEngine.unloadModel(String(args[0] ?? ""));
+        if (method === "model:capacity") return agentEngine.getCapacity();
+        return agentEngine.healthCheck();
+      };
+      void run().then(
+        (value) => postToAgent(agent, { engineReply: { id, value } }),
+        (error) => postToAgent(agent, { engineReply: { id, error: serializeEngineError(error) } }),
+      );
+      return;
+    }
+    const { streamId, op } = message.engineStream;
+    if (op === "cancel") {
+      const controller = agentStreams.get(streamId);
+      if (controller) {
+        agentStreams.delete(streamId);
+        controller.abort(new Error("CANCELLED"));
+      }
+      return;
+    }
+    const { request } = message.engineStream;
+    const controller = new AbortController();
+    agentStreams.set(streamId, controller);
+    void (async () => {
+      try {
+        for await (const chunk of agentEngine.streamChat({
+          ...request,
+          signal: controller.signal,
+        })) {
+          if (controller.signal.aborted || running !== agent) break;
+          postToAgent(agent, { engineChunk: { streamId, chunk } });
+        }
+        if (!controller.signal.aborted && running === agent) {
+          postToAgent(agent, { engineDone: { streamId } });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && running === agent) {
+          postToAgent(agent, { engineError: { streamId, error: serializeEngineError(error) } });
+        }
+      } finally {
+        if (agentStreams.get(streamId) === controller) agentStreams.delete(streamId);
+      }
+    })();
+  }
+
+  function abortAgentStreams() {
+    for (const controller of agentStreams.values()) {
+      controller.abort(new Error("AGENT_STOPPED"));
+    }
+    agentStreams.clear();
+    modelHost.cancelOwner("agent");
+  }
 
   function start() {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const { dataDir, engineDir } = modelFolders();
     const agent = utilityProcess.fork(
       path.join(app.getAppPath(), "out/agent.mjs"),
-      [path.join(folder, "one.db"), dataDir, engineDir, voiceFolder()],
+      [path.join(folder, "one.db"), modelFolders().engineDir, voiceFolder()],
       { serviceName: "One agent" },
     );
     agent.on("message", (message: FromAgent) => {
-      if ("engine" in message) return models.setEngine(message.engine);
-      if ("server" in message) return (server = message.server);
+      if ("engineRpc" in message || "engineStream" in message) {
+        return handleEngineBridge(agent, message);
+      }
       if ("event" in message) {
         if (message.event === "vault:state") vault.unlocked = message.message === "unlocked";
         if (message.event === "agent:notice") notify(message.message);
@@ -102,12 +167,13 @@ export function addAgent(desktop: Desktop, models: LocalModels, voice: LocalMode
     });
     agent.on("exit", () => {
       running = null;
-      server = null;
       vault.unlocked = false;
+      abortAgentStreams();
       for (const call of waiting.values()) call.reject(new Error("AGENT_STOPPED"));
       waiting.clear();
-      models.setEngine({ state: "off", processor: null });
       desktop.tell("vault:state", "locked");
+      // After a crash nothing else ends the model server, or clears what it remembers of the chats.
+      locking ??= modelHost.releaseForVaultLock().catch(() => {}).finally(() => (locking = null));
     });
     return agent;
   }
@@ -137,26 +203,17 @@ export function addAgent(desktop: Desktop, models: LocalModels, voice: LocalMode
     });
   }
 
-  /** The model server goes first: left to end by itself, it crashes on a Mac. */
-  function end(agent: UtilityProcess) {
-    try {
-      if (server) process.kill(server, "SIGKILL");
-    } catch {
-      // It has already ended.
-    }
-    server = null;
-    agent.kill();
-  }
-
   function lock() {
     const agent = running;
-    if (!agent) return locking ?? Promise.resolve();
+    if (!agent) return locking ?? modelHost.releaseForVaultLock();
     locking ??= (async () => {
+      abortAgentStreams();
       const ended = new Promise((resolve) => agent.once("exit", resolve));
       const late = new Promise((resolve) => setTimeout(resolve, LOCK_LIMIT));
       await Promise.race([send(agent, "vault:lock", []).catch(() => {}), late]);
-      end(agent);
+      agent.kill();
       await ended;
+      await modelHost.releaseForVaultLock();
       locking = null;
     })();
     return locking;
@@ -167,10 +224,6 @@ export function addAgent(desktop: Desktop, models: LocalModels, voice: LocalMode
   desktop.answer("vault:lock", lock as DesktopCalls["vault:lock"]);
 
   addBackup(desktop, folder, ask);
-
-  models.releaseEngine = async () => {
-    if (running) await send(running, "engine:stop", []);
-  };
 
   voice.releaseEngine = async () => {
     if (running) await send(running, "listening:stop", []);
@@ -184,6 +237,9 @@ export function addAgent(desktop: Desktop, models: LocalModels, voice: LocalMode
       if (contents === desktop.window?.webContents) void lock();
     }),
   );
-  desktop.onQuit(() => running && end(running));
+  desktop.onQuit(() => {
+    abortAgentStreams();
+    running?.kill();
+  });
   return vault;
 }

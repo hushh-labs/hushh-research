@@ -13,11 +13,19 @@ import { addBank } from "./bank";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
 import { addLocation } from "./location";
-import { addModels } from "./models";
+import { addModelHost, addModels } from "./models";
 import { addNotifications } from "./notifications";
 import { registerPageScheme, servePages } from "./pages";
 import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
+import {
+  addRelay,
+  detectTrayAvailability,
+  probeLinuxStatusNotifierWatcher,
+  shouldHideOnClose,
+} from "./relay";
+import type { RelayController } from "./relay";
+import { RELAY_SETTING_LABEL, type RelayConnectionState, type RelayTrayAvailability } from "../../../lib/desktop/relay";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
 import { addVoice } from "./voice";
@@ -25,8 +33,6 @@ import { lastPlace, measureShift, rememberPlace } from "./window-place";
 import { keepOnOne, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
-/** Many Linux desktops have no tray, so a hidden window could not be found again. */
-const HIDES_ON_CLOSE = process.platform !== "linux";
 const root = app.getAppPath();
 const packaged = (inApp: string, inRepo: string) =>
   path.join(root, app.isPackaged ? inApp : inRepo);
@@ -36,9 +42,12 @@ const icon = packaged("play-store-icon-512.png", "../assets/android/play-store-i
 const desktop = new Desktop();
 const account = addAccount(desktop);
 const returns = addReturns(desktop);
+let relay: RelayController | null = null;
+let tray: Tray | null = null; // A tray that is garbage collected disappears.
+let trayAvailability: RelayTrayAvailability = { supported: false, reason: null };
 let notifications: ReturnType<typeof addNotifications>;
-let tray: Tray; // A tray that is garbage collected disappears.
 let quitting = false;
+let quitFinished = false;
 
 app.enableSandbox();
 // Without it, Linux has no voices for reading aloud.
@@ -56,8 +65,15 @@ else app.quit();
 function start() {
   app.on("second-instance", () => desktop.show());
   app.on("activate", () => desktop.show());
-  app.on("before-quit", () => (quitting = true));
-  app.on("will-quit", () => desktop.quit());
+  app.on("before-quit", (event) => {
+    quitting = true;
+    if (quitFinished) return;
+    event.preventDefault();
+    void desktop.quitAsync().finally(() => {
+      quitFinished = true;
+      app.quit();
+    });
+  });
   app.on("window-all-closed", () => app.quit());
 
   void app.whenReady().then(() => {
@@ -81,9 +97,64 @@ function turnOffSpelling(pages: Session) {
 function addParts() {
   addKeyring(desktop);
   addBank(desktop);
-  const vault = addAgent(desktop, addModels(desktop), addVoice(desktop));
+  const models = addModels(desktop);
+  const modelHost = addModelHost(desktop, models);
+  const vault = addAgent(desktop, modelHost, addVoice(desktop));
+  relay = addRelay({
+    desktop,
+    models,
+    modelHost,
+    vault,
+    getTrayAvailability: () => trayAvailability,
+    onStatus: () => updateTrayMenu(),
+  });
   addProfile(desktop, vault);
   notifications = addNotifications(desktop, account, icon);
+}
+
+const RELAY_LABELS: Record<RelayConnectionState, string> = {
+  disabled: "Phone AI: Off",
+  unpaired: "Phone AI: Not paired",
+  connecting: "Phone AI: Connecting",
+  connected: "Phone AI: Ready",
+  busy: "Phone AI: Answering",
+  standby: "Phone AI: Standby",
+  offline: "Phone AI: Offline",
+  revoked: "Phone AI: Removed",
+  error: "Phone AI: Unavailable",
+};
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const status = relay?.status();
+  const stateLabel = status ? RELAY_LABELS[status.state] : "Phone AI: Off";
+  const isUnpaired = !status?.paired;
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open One", click: () => desktop.show() },
+      { type: "separator" },
+      { label: stateLabel, enabled: false },
+      {
+        label: isUnpaired
+          ? account.userId
+            ? "Pair this computer for phone AI"
+            : "Sign in to enable phone AI"
+          : RELAY_SETTING_LABEL,
+        type: isUnpaired ? "normal" : "checkbox",
+        ...(isUnpaired ? {} : { checked: status?.enabled ?? false }),
+        click: (item) => {
+          if (isUnpaired) {
+            desktop.show();
+            desktop.tell("relay:pair-requested", true);
+            return;
+          }
+          void relay?.setEnabled(item.checked);
+        },
+      },
+      { type: "separator" },
+      { label: "Quit One", click: () => app.quit() },
+    ]),
+  );
 }
 
 function openWindow() {
@@ -107,7 +178,13 @@ function openWindow() {
   window.on("page-title-updated", (event) => event.preventDefault());
   window.on("close", (event) => {
     rememberPlace(window);
-    if (quitting || !HIDES_ON_CLOSE) return;
+    const phone = relay?.status();
+    const hide = shouldHideOnClose({
+      platform: process.platform,
+      relayEnabled: Boolean(phone?.enabled && phone.paired),
+      trayAvailable: trayAvailability.supported,
+    });
+    if (quitting || !hide) return;
     event.preventDefault();
     window.hide();
   });
@@ -115,16 +192,31 @@ function openWindow() {
 }
 
 function addMenus() {
-  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: MAC ? 18 : 24 }));
-  tray.setToolTip("One");
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: "Open One", click: () => desktop.show() },
-      { type: "separator" },
-      { label: "Quit One", click: () => app.quit() },
-    ]),
-  );
-  if (!MAC) tray.on("click", () => desktop.show());
+  let created = false;
+  try {
+    tray = new Tray(nativeImage.createFromPath(icon).resize({ width: MAC ? 18 : 24 }));
+    tray.setToolTip("One");
+    if (!MAC) tray.on("click", () => desktop.show());
+    created = true;
+  } catch {
+    tray = null;
+  }
+  trayAvailability = detectTrayAvailability({
+    platform: process.platform,
+    trayCreated: created,
+    hasStatusNotifierWatcher: process.platform !== "linux",
+  });
+  updateTrayMenu();
+  if (process.platform === "linux" && created) {
+    void probeLinuxStatusNotifierWatcher().then((hasWatcher) => {
+      trayAvailability = detectTrayAvailability({
+        platform: process.platform,
+        trayCreated: created,
+        hasStatusNotifierWatcher: hasWatcher,
+      });
+      updateTrayMenu();
+    });
+  }
 
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([

@@ -441,9 +441,11 @@ test("a reply whose tools changed something isn't made again", async () => {
   await assert.rejects(agent.regenerate((await ask(agent, "Add a task")).id), /REPLY_KEPT/);
 });
 
-test("chats are renamed, and found by their words or their title", async () => {
+test("chats are renamed, and found by their words or their title", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 0, 1) });
   const { agent } = await start(scripted([say("Bergen has\nmany stairs.")], [say("Fine.")]));
   const bergen = await ask(agent, "Where to go?");
+  t.mock.timers.tick(1000);
   const other = await ask(agent, "Hello");
   await agent.renameChat(other.chatId, "  My   stairs plan ");
   const found = await agent.searchChats("Stairs");

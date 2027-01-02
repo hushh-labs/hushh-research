@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   user: null as { uid: string; email: string } | null,
   params: new URLSearchParams(),
   approve: vi.fn(),
+  pair: vi.fn(),
   navigate: vi.fn(),
   signOut: vi.fn(),
   google: vi.fn(),
@@ -15,7 +16,7 @@ vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: mocks.user, loading: false, signOut: mocks.signOut }),
 }));
 vi.mock("@/lib/services/api-service", () => ({
-  ApiService: { approveDesktopSignIn: mocks.approve },
+  ApiService: { authorizeTrustedDevice: mocks.pair, approveDesktopSignIn: mocks.approve },
 }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: {} }));
 vi.mock("@/lib/utils/browser-navigation", () => ({ assignWindowLocation: mocks.navigate }));
@@ -112,5 +113,24 @@ it("hands the app Google's code for its private agent, without a One sign-in", a
     ),
   );
   expect(mocks.google).toHaveBeenCalledWith(client, ["openid", "email"], expect.any(Function));
+  expect(mocks.approve).not.toHaveBeenCalled();
+});
+
+it("approves a desktop key only after a click and returns the pairing code to loopback", async () => {
+  const pair = "A".repeat(122) + "==";
+  mocks.params.set("pair", pair);
+  mocks.params.set("platform", "windows");
+  mocks.pair.mockResolvedValue(new Response(JSON.stringify({
+    redirect_url: `http://127.0.0.1:49152/done?code=tdc_synthetic&state=${STATE}`,
+  })));
+  render(<Page />);
+  expect(mocks.pair).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Pair computer" }));
+  await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(
+    `http://127.0.0.1:49152/done?code=tdc_synthetic&state=${STATE}`,
+  ));
+  expect(mocks.pair).toHaveBeenCalledWith(expect.objectContaining({
+    device_public_key: pair, platform: "windows", code_challenge: CHALLENGE, state: STATE,
+  }));
   expect(mocks.approve).not.toHaveBeenCalled();
 });

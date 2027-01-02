@@ -5,6 +5,7 @@ import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge } from "./models";
 import type { LocalAgentBridge } from "./agent";
 import type { LocalLibraryBridge } from "./library";
+import type { DesktopRelayBridge } from "./relay";
 import type { LocalVaultBridge } from "./vault";
 import type { DesktopBankBridge } from "./bank";
 import type { DesktopLocationBridge } from "./location";
@@ -36,6 +37,7 @@ export interface DesktopBridge {
   readonly account: DesktopAccountBridge;
   /** Missing when this build has no model engine. */
   readonly models?: LocalModelsBridge;
+  readonly relay?: DesktopRelayBridge;
   getExecutionTarget(): Promise<DesktopExecutionTarget>;
   setExecutionTarget(target: DesktopExecutionTarget): Promise<DesktopExecutionTarget>;
   getLocalPrincipalState(): Promise<DesktopLocalPrincipalState>;

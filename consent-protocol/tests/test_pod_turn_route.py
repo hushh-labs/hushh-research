@@ -1111,12 +1111,31 @@ async def test_streamed_puppy_turn_uses_app_admission_and_emits_one_terminal(
         return {"text": "Hello world", "provider": "puppy", "runtimeMode": "puppy_relay"}
 
     monkeypatch.setattr(pod_turn, "_run_direct_turn", _run)
-    response = await pod_turn.pod_turn_stream_route(payload, authorization=f"Bearer {app_token}")
+    response = await pod_turn.pod_turn_stream_route(
+        payload, authorization=f"Bearer {app_token}", x_request_id="rejoin-once"
+    )
     frames = [frame async for frame in response.body_iterator]
     assert sum("event: token" in frame for frame in frames) == 2
     assert sum("event: done" in frame for frame in frames) == 1
     assert "Hello " in frames[0] and "world" in frames[1]
     assert '"text"' not in frames[-1]
+
+    async def rejoin(bearer):
+        return await pod_turn.pod_turn_rejoin_route(
+            "rejoin-once", "tdv_mac_stream", 1, False, f"Bearer {bearer}"
+        )
+
+    async def never_run(*args, **kwargs):
+        raise AssertionError("A rejoin must never call the model")
+
+    monkeypatch.setattr(pod_turn, "_run_direct_turn", never_run)
+    replay = await rejoin(app_token)
+    assert [frame async for frame in replay.body_iterator] == frames[1:]
+    other, _ = await local_authority["admit"]("tdv_other_phone", "web")
+    for bearer, status in ((other, 404), (device_token, 403)):
+        with pytest.raises(HTTPException) as refused:
+            await rejoin(bearer)
+        assert refused.value.status_code == status
 
 
 async def _assert_cancel_subject_refusals(local_authority, body, token):
@@ -1128,7 +1147,7 @@ async def _assert_cancel_subject_refusals(local_authority, body, token):
 
 
 @pytest.mark.parametrize("stop_transport", ["disconnect", "explicit"])
-async def test_streamed_puppy_disconnect_cancels_the_turn(
+async def test_streamed_puppy_only_explicit_stop_cancels_the_turn(
     enabled, monkeypatch, local_authority, stop_transport
 ):
     import asyncio
@@ -1185,18 +1204,22 @@ async def test_streamed_puppy_disconnect_cancels_the_turn(
         response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, ignore)
     )
     try:
-        if stop_transport == "explicit":
-            await asyncio.wait_for(started.wait(), timeout=2)
-            body = pod_turn.PodTurnCancellation(request_id=request_id, puppy_device_id=key[1])
-            await _assert_cancel_subject_refusals(local_authority, body, token)
+        if stop_transport == "disconnect":
+            await asyncio.wait_for(serving, timeout=2)
             assert link.busy_request_id == request_id
-            stops = await asyncio.gather(
-                *(
-                    pod_turn.pod_turn_cancel_route(body, authorization=f"Bearer {token}")
-                    for _ in range(2)
-                )
+            # An update still waits for the reply, though nobody reads it.
+            assert (await admission.status(incarnation="cancel-fixture"))["activeWork"] == 1
+        await asyncio.wait_for(started.wait(), timeout=2)
+        body = pod_turn.PodTurnCancellation(request_id=request_id, puppy_device_id=key[1])
+        await _assert_cancel_subject_refusals(local_authority, body, token)
+        assert link.busy_request_id == request_id
+        stops = await asyncio.gather(
+            *(
+                pod_turn.pod_turn_cancel_route(body, authorization=f"Bearer {token}")
+                for _ in range(2)
             )
-            assert all(result == {"state": "stopped"} for result in stops)
+        )
+        assert all(result == {"state": "stopped"} for result in stops)
         await asyncio.wait_for(serving, timeout=2)
     finally:
         if not serving.done():
@@ -1540,3 +1563,106 @@ async def test_revoking_a_device_ends_its_direct_turn(
             assert refused.value.status_code == 403
     finally:
         turn.cancel()
+
+
+@pytest.mark.parametrize("removed", ["tdv_app_kept", "tdv_mac_kept"])
+@pytest.mark.parametrize("finished", [False, True])
+async def test_removing_either_device_ends_a_reply_and_forgets_what_was_kept(
+    enabled, monkeypatch, local_authority, removed, finished
+):
+    import asyncio
+
+    from api.routes.one import pod_session, pod_turn_stream
+    from hushh_mcp.services import puppy_broker
+
+    monkeypatch.setattr(pod_turn_stream, "_REPLAYS", {})
+    broker = puppy_broker.PuppyBroker()
+    monkeypatch.setattr(puppy_broker, "BROKER", broker)
+    authority = local_authority["authority"]
+    token, _ = await local_authority["admit"]("tdv_app_kept", "web")
+    await local_authority["admit"]("tdv_mac_kept", "macos")
+    key = ("ha1_turn_owner", "tdv_mac_kept")
+    sent, closed = [], []
+
+    async def send(frame):
+        sent.append(frame["type"])
+
+    async def close(code, _reason):
+        closed.append(code)
+
+    link = await broker.register(key, send=send, close=close, epoch=1)
+    request_id = f"kept-{removed}-{finished}"
+
+    async def _run(*_args, on_token=None, **_kwargs):
+        await on_token("private words")
+        await on_token("more private words")
+        if not finished:
+            frame = {"type": "inference.request", "requestId": request_id, "deviceId": key[1]}
+            async for answer in broker.dispatch(key, frame):
+                raise HTTPException(409, detail={"code": answer["code"]})
+        return {"model": "local"}
+
+    monkeypatch.setattr(pod_turn, "_run_direct_turn", _run)
+
+    async def rejoin():
+        return await pod_turn.pod_turn_rejoin_route(request_id, key[1], 0, False, f"Bearer {token}")
+
+    response = await pod_turn.pod_turn_stream_route(
+        PodTurnRequest(message="hi", runtime_provider="puppy", puppy_device_id=key[1]),
+        authorization=f"Bearer {token}",
+        x_request_id=request_id,
+    )
+    reader = response.body_iterator
+    assert "private words" in await anext(reader)
+    producers = list(pod_turn_stream._STREAM_TURN_TASKS)
+    assert (await rejoin()).status_code == 200
+
+    await authority.revoke_subject(removed)
+    await pod_session._close_subject_links(removed)
+    rest = [frame async for frame in reader]
+    assert len(rest) == 1 and "event: error" in rest[0] and "private words" not in rest[0]
+    assert ("PUPPY_REVOKED" in rest[0]) == (removed == key[1])
+    await asyncio.wait_for(asyncio.gather(*producers, return_exceptions=True), 2)
+    assert link.busy_request_id is None
+    if removed == key[1]:
+        assert closed == [1008]  # The computer stops its model when its link closes.
+    elif not finished:
+        assert sent == ["inference.request", "inference.cancel"]
+
+    # Adding the same device again must not bring the old reply back.
+    platform = "macos" if removed == key[1] else "web"
+    fresh, _ = await local_authority["admit"](removed, platform, version=2)
+    if platform == "web":
+        token = fresh
+    with pytest.raises(HTTPException) as refused:
+        await rejoin()
+    assert refused.value.status_code == 404
+
+
+async def test_the_time_limit_ends_a_reply_nobody_reads(enabled, monkeypatch, local_authority):
+    import asyncio
+
+    from api.routes.one import pod_turn_stream
+
+    monkeypatch.setattr(pod_turn, "POD_TURN_ROUTE_TIMEOUT_SECONDS", 0.05)
+    token, _ = await local_authority["admit"]("tdv_app_limit", "web")
+    started = asyncio.Event()
+
+    async def _run_core(**_kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(pod_turn, "run_pod_turn", _run_core)
+    response = await pod_turn.pod_turn_stream_route(
+        PodTurnRequest(message="hi", runtime_provider="puppy", puppy_device_id="tdv_mac"),
+        authorization=f"Bearer {token}",
+        x_request_id="limit",
+    )
+    reading = asyncio.create_task(anext(response.body_iterator))
+    await asyncio.wait_for(started.wait(), 2)
+    producers = list(pod_turn_stream._STREAM_TURN_TASKS)
+    reading.cancel()
+    await asyncio.wait_for(asyncio.gather(*producers), 2)
+    replay = await pod_turn.pod_turn_rejoin_route("limit", "tdv_mac", 0, False, f"Bearer {token}")
+    frames = [frame async for frame in replay.body_iterator]
+    assert len(frames) == 1 and "POD_TURN_TIMEOUT" in frames[0]

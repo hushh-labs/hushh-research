@@ -74,10 +74,6 @@ export class LlamaServer {
     });
   }
 
-  get pid() {
-    return this.process.pid ?? null;
-  }
-
   get running() {
     return !this.ended;
   }

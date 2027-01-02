@@ -139,6 +139,17 @@ const bridge: Partial<DesktopBridge> = {
     access: call("location:access"),
     change: call("location:change"),
   },
+  relay: {
+    getStatus: call("relay:status"),
+    onStatus: on("relay:status"),
+    onPairRequested: (listener) => on("relay:pair-requested")(() => listener()),
+    setEnabled: call("relay:set-enabled"),
+    setOpenAtLogin: call("relay:set-open-at-login"),
+    markOpenAtLoginOffered: call("relay:mark-open-at-login-offered"),
+    reconnect: call("relay:reconnect"),
+    pair: call("relay:pair"),
+    unpair: call("relay:unpair"),
+  },
   notifications: {
     prepare: call("notifications:prepare"),
     start: call("notifications:start"),
