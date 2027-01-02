@@ -1746,6 +1746,66 @@ def test_no_number_of_kept_drafts_gives_send_back_to_an_old_one() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_yes_to_one_saved_draft_is_not_one_for_another_in_its_conversation(
+    monkeypatch,
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def gmail(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "sent-1", "threadId": "t"})
+
+    _setup_pod_runtime(monkeypatch, transport=httpx.MockTransport(gmail))
+    ids = iter(("a", "b", "c"))
+
+    async def create(**kwargs: Any) -> dict[str, Any]:
+        return {"status": "draft_saved", "draft_id": next(ids), "thread_id": "t"}
+
+    async def update(*, draft_id: str, body: str, **kwargs: Any) -> dict[str, Any]:
+        email = {"to": "ada@example.com", "subject": "Re: Plan", "_prepared": {"body": body}}
+        return {"status": "draft_saved", "draft_id": draft_id, "thread_id": "t", **email}
+
+    service = SimpleNamespace(create_draft=create, update_draft=update)
+    monkeypatch.setattr(
+        workspace_tools, "get_gmail_labels_drafts_settings_service", lambda: service
+    )
+    chat = SimpleNamespace(
+        invocation_id="turn-1",
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            workspace_tools._STATE_DRAFT_OFFER: ["a", "b"],
+        },
+    )
+    manage = workspace_tools.gmail_manage_drafts
+    email = {"to": "ada@example.com", "subject": "Re: Plan", "thread_id": "t"}
+    for body in ("First", "Second"):
+        await manage(chat, action="create", **email, body=body, draft_only=True)
+    # Another copy of a reply kept unsent is kept unsent too, until the owner says otherwise.
+    assert (await manage(chat, action="create", **email, body="Third"))["allow_send"] is False
+
+    released = await manage(chat, action="update", ordinal=1, body="First!", draft_only=False)
+    assert released["allow_send"] is True
+    assert (await manage(chat, action="update", ordinal=2, body="2nd"))["allow_send"] is False
+    again = await manage(chat, action="update", ordinal=1, body="First, again")
+    assert again["allow_send"] is True
+    chat.invocation_id = "turn-2"
+    answer = await manage(chat, action="send_prepared", proposal_id=again["proposal_id"])
+    assert answer["status"] == "sent", answer
+    assert len(sent) == 1
+
+
+def test_a_yes_to_a_reply_leaves_the_drafts_saved_in_its_conversation_unsent() -> None:
+    chat = SimpleNamespace(state={})
+    workspace_tools.record_draft_only_restriction(chat, draft_id="d1", thread_id="t")
+    workspace_tools.record_draft_only_restriction(chat, thread_id="t")
+    kept = workspace_tools._is_target_draft_only_restricted
+    workspace_tools.clear_draft_only_restriction(chat, thread_id="t")
+    assert kept(chat, draft_id="d1", thread_id="t")
+    # The reply itself can be revised and still be sent.
+    assert not kept(chat, thread_id="t")
+
+
+@pytest.mark.asyncio
 async def test_a_deleted_draft_is_forgotten_only_once_gmail_deleted_it(monkeypatch) -> None:
     service = SimpleNamespace(delete_draft=AsyncMock(side_effect=GmailApiError("down")))
     monkeypatch.setattr(workspace_tools, "_owner_id", AsyncMock(return_value=OWNER))

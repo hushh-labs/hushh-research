@@ -502,7 +502,12 @@ def _kept_drafts(tool_context: ToolContext) -> list[dict[str, Any]]:
 
 
 def _is_named(item: dict[str, Any], names: dict[str, str]) -> bool:
-    """Whether a record goes by any of these names. ``proposal`` is a send it took back."""
+    """Whether a record goes by any of these names. ``proposal`` is a send it took back.
+
+    One conversation can hold several saved drafts, so two drafts are told apart by their own ids.
+    """
+    if item.get("draft") and names.get("draft"):
+        return bool(item["draft"] == names["draft"])
     return any(
         value
         and (value in item.get("proposals", ()) if kind == "proposal" else item.get(kind) == value)
@@ -644,9 +649,20 @@ def clear_draft_only_restriction(
             "thread": clean_thread_id,
             "envelope": clean_digest,
         }
-        tool_context.state[_STATE_DRAFT_ONLY_RESTRICTIONS] = [
-            item for item in _kept_drafts(tool_context) if item and not _is_named(item, names)
-        ]
+        kept_drafts = []
+        for item in _kept_drafts(tool_context):
+            if item and not _is_named(item, names):
+                kept_drafts.append(item)
+            elif item.get("draft") and not clean_draft_id:
+                # A yes to send the reply in this conversation is not one for a draft saved in it.
+                kept_drafts.append(
+                    {
+                        name: held
+                        for name, held in item.items()
+                        if name not in {"thread", "envelope"}
+                    }
+                )
+        tool_context.state[_STATE_DRAFT_ONLY_RESTRICTIONS] = kept_drafts
 
     if clean_thread_id:
         binding = tool_context.state.get(_STATE_REPLY_DRAFT_BINDING)
@@ -1113,9 +1129,9 @@ async def gmail_manage_drafts(
                     else (
                         False
                         if draft_only is False
+                        # Its id is new, so only its conversation can say what it is a copy of.
                         else _is_target_draft_only_restricted(
                             tool_context,
-                            draft_id=created_draft_id,
                             thread_id=resolved_thread_id,
                             card_id=card_id,
                         )
