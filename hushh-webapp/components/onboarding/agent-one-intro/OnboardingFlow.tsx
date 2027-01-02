@@ -1,6 +1,6 @@
 'use client';
 
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { MouseEvent } from 'react';
 import ScreenFrame from '@/components/one-ui/lib/ScreenFrame';
 import * as intro from '@/components/one-ui/screens/onboarding/Intro';
 import { to } from '@/components/one-ui/nav';
@@ -14,6 +14,7 @@ export interface AgentOneOnboardingFlowProps {
   /** Everything stands still where it is, for as long as nobody can see it. */
   motionPaused?: boolean | undefined;
   onStep: (step: number) => void;
+  loginHref?: string | undefined;
   onFinish: () => void;
 }
 
@@ -23,8 +24,6 @@ const links = {
   2: to('Carousel2'),
   3: to('Carousel3'),
   4: to('Carousel4'),
-  skip: ROUTES.LOGIN,
-  start: ROUTES.LOGIN,
 };
 
 export function storyStep(hash: string) {
@@ -41,6 +40,7 @@ export function AgentOneOnboardingFlow({
   motionEnabled = true,
   motionPaused = false,
   onStep,
+  loginHref = ROUTES.LOGIN,
   onFinish,
 }: AgentOneOnboardingFlowProps) {
   const story = stories.find((n) => n === step);
@@ -55,33 +55,19 @@ export function AgentOneOnboardingFlow({
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!story || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    if (event.key === 'ArrowLeft' && story > 1) {
-      event.preventDefault();
-      onStep(story - 1);
-    } else if (event.key === 'ArrowRight' && story < 4) {
-      event.preventDefault();
-      onStep(story + 1);
-    }
-  }
-
   return (
     <div
       className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]"
-      role={story ? 'region' : undefined}
-      aria-label={story ? 'Meet Agent One' : undefined}
       data-agent-one-onboarding="true"
       data-agent-one-intro={!story ? 'true' : undefined}
       data-motion={motionEnabled ? 'on' : 'off'}
       data-motion-paused={motionPaused ? 'true' : undefined}
       onClick={story ? undefined : handleSplash}
-      onKeyDown={handleKeyDown}
     >
       {story ? (
         <Carousel
           step={story}
-          links={links}
+          links={{ ...links, skip: loginHref, start: loginHref }}
           onNavigate={(key) => typeof key === 'number' ? onStep(key) : onFinish()}
         />
       ) : (

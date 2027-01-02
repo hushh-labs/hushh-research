@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { claimFixedTopSurface } from '@hushh/morphy/ui/ambient-chrome';
 import { CarouselDesktop } from './CarouselDesktop';
 import { CarouselPhone } from './CarouselPhone';
@@ -27,23 +27,53 @@ type Props = {
 
 /** The four screens that show what One does, for a person who is not signed in. */
 export function Carousel({ step, links, onNavigate }: Props) {
+  const ride = useRef<RideHandle>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const pendingExit = useRef<(() => void) | undefined>(undefined);
+  const region = useRef<HTMLDivElement>(null);
+  const [arrival, setArrival] = useState<Arrival>();
+  const [lap, setLap] = useState(0);
+  const subscribe = useCallback((changed: () => void) => watch(() => {
+    // Phone and desktop have different tracks. Never replay the old handoff.
+    setArrival(undefined);
+    pendingExit.current?.();
+    changed();
+  }), []);
   const desktop = useSyncExternalStore<boolean | null>(
-    watch,
+    subscribe,
     () => window.matchMedia(DESKTOP).matches,
     () => null,
   );
-  const ride = useRef<RideHandle>(null);
-  const timer = useRef<number | undefined>(undefined);
-  const departing = useRef(false);
-  const [arrival, setArrival] = useState<Arrival>();
-  const [lap, setLap] = useState(0);
   useLayoutEffect(() => claimFixedTopSurface('light'), []);
 
-  // A step jump or a layout change cancels the previous ride and its reset.
+  // Moving to another story cancels the exit, including its login callback.
   useLayoutEffect(() => {
-    departing.current = false;
+    pendingExit.current = undefined;
+    timer.current = undefined;
     return () => clearTimeout(timer.current);
-  }, [step, desktop]);
+  }, [step]);
+
+  // When welcome or a resized keyboard unmounts, keep the arrow keys working.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) region.current?.focus({ preventScroll: true });
+  }, [desktop, step]);
+
+  function move(next: Step) {
+    if (next === step) return;
+    setArrival(ride.current?.leave(next));
+    onNavigate(next, links[next]);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (event.key === 'ArrowLeft' && step > 1) {
+      event.preventDefault();
+      move((step - 1) as Step);
+    } else if (event.key === 'ArrowRight' && step < 4) {
+      event.preventDefault();
+      move((step + 1) as Step);
+    }
+  }
 
   // Our router owns login attribution. Keep the document capture listener
   // from following the real login link before One's exit has finished.
@@ -52,28 +82,38 @@ export function Carousel({ step, links, onNavigate }: Props) {
     onClick: (event) => {
       if (!isPlainClick(event)) return;
       event.preventDefault();
-      if (typeof key === 'number') {
-        if (key === step) return;
-        setArrival(ride.current?.leave(key));
-        onNavigate(key, links[key]);
+      if (typeof key === 'number') return move(key);
+      if (timer.current !== undefined) return;
+      if (pendingExit.current) {
+        if (key === 'skip') pendingExit.current();
         return;
       }
-      if (departing.current) return;
-      departing.current = true;
       const finish = () => {
-        onNavigate(key, links[key]);
+        // Rotation and Skip can finish early, before the last animation frame.
+        if (timer.current !== undefined) return;
+        pendingExit.current = undefined;
         // A failed route change leaves an operable CTA.
         timer.current = window.setTimeout(() => {
-          departing.current = false;
+          timer.current = undefined;
+          setArrival(undefined);
           setLap((count) => count + 1);
         }, AGAIN);
+        onNavigate(key, links[key]);
       };
-      if (key === 'skip' || lessMotion().matches || !ride.current || !Element.prototype.getAnimations) finish();
-      else ride.current.speedOff(finish);
+      if (key === 'skip' || lessMotion().matches || !ride.current || !Element.prototype.getAnimations) {
+        finish();
+      } else {
+        pendingExit.current = finish;
+        ride.current.speedOff(finish);
+      }
     },
   });
 
   if (desktop === null) return <div className={s.blank} />;
   const Screen = desktop ? CarouselDesktop : CarouselPhone;
-  return <Screen arrival={arrival} step={step} link={link} lap={lap} ride={ride} />;
+  return (
+    <div ref={region} role="region" aria-label="Meet Agent One" tabIndex={-1} onKeyDown={handleKeyDown}>
+      <Screen arrival={arrival} step={step} link={link} lap={lap} ride={ride} />
+    </div>
+  );
 }

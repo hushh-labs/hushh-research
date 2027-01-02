@@ -261,7 +261,7 @@ function HomeContent() {
   // confirms the visitor is signed out. The readiness beacon mounts last.
   const welcome = (
     <div className="contents" data-guest-entry-fallback={loading ? "" : undefined}>
-      <IntroStep onLogin={() => router.push(buildLoginHrefWithAttribution(loginUrl))} />
+      <IntroStep loginHref={loginUrl} onLogin={() => router.push(buildLoginHrefWithAttribution(loginUrl))} />
       {!loading && (
         <NativeTestBeacon
           routeId="/"
