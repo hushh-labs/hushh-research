@@ -37,6 +37,8 @@ _STATE_DRAFT_OFFER = "hussh:mail_draft_offer"
 _STATE_SCHEDULED_OFFER = "hussh:mail_scheduled_offer"
 _STATE_PREPARED_DRAFT_PROPOSALS = "hussh:mail_prepared_draft_proposals"
 _UNSENT_CARDS_LIMIT = 20
+# Some replies kept unsent are no longer on the list, so a reply it does not name may be one.
+_FORGOTTEN_CARDS = "*"
 _STATE_DRAFT_ONLY_RESTRICTIONS = "hussh:mail_draft_only_restrictions"
 _STATE_REPLY_DRAFT_BINDING = "hussh:mail_reply_draft_binding"
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive:gmail_mailbox"
@@ -295,14 +297,20 @@ def keep_unsent(tool_context: ToolContext, primary_action: str, *, card: str) ->
     state = tool_context.state
     raw = state.get(STATE_UNSENT_CARDS)
     names = raw if isinstance(raw, list) else []
+    forgotten = _FORGOTTEN_CARDS in names
+    may_send = f"send:{card}"
     unsent = asked == "save_draft" or (
         asked not in {"send", "schedule"}
-        and card in names
+        and (card in names or (forgotten and may_send not in names))
         and bool(state.get(STATE_PENDING_EMAIL_DRAFT))
     )
-    held = [name for name in names if name != card] + ([card] if unsent else [])
+    held = [name for name in names if name not in {card, may_send, _FORGOTTEN_CARDS}]
+    if unsent or forgotten:
+        held.append(card if unsent else may_send)
+    while len(held) + forgotten > _UNSENT_CARDS_LIMIT:
+        forgotten |= not held.pop(0).startswith("send:")
     if raw is not None or held:
-        state[STATE_UNSENT_CARDS] = held[-_UNSENT_CARDS_LIMIT:]
+        state[STATE_UNSENT_CARDS] = [_FORGOTTEN_CARDS] * forgotten + held
     return unsent
 
 

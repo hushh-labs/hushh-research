@@ -41,7 +41,7 @@ _PERSONAL_KIND = "Kind: personal email"
 # The card's own id: the app, this turn and the server's record of it all use the same one.
 _CARD_REF = r"card_[0-9a-f]{32}"
 _CARD_REF_LINE = rf"(?m)^Card ref: {_CARD_REF}\n"
-# More than the app can hold open, so only closed drafts are forgotten.
+# More than the app can hold open, so the drafts on screen all fit.
 _RECORDS_LIMIT = 20
 _KEPT_UNSENT = " that the owner said not to send"
 _OTHER_DRAFT = "\n\nOther open draft, on its own card:\n"
@@ -117,9 +117,9 @@ def _ref_line(card: Any) -> str:
     return f"Card ref: {ref}\n" if isinstance(ref, str) and re.fullmatch(_CARD_REF, ref) else ""
 
 
-def _other_drafts(value: Any, room: int) -> str:
+def _other_drafts(value: Any, room: int) -> list[str]:
     """The other emails on screen, whole while there is room and by envelope after that."""
-    text = ""
+    shown: list[str] = []
     for item in value[:_OTHER_DRAFTS_LIMIT]:
         fields = {
             name: _bounded(item.get(name), limit) or "" if isinstance(item, dict) else ""
@@ -134,10 +134,11 @@ def _other_drafts(value: Any, room: int) -> str:
         )
         for words in (fields["body"], "(too long to show here; it is whole on its card)"):
             draft = _OTHER_DRAFT + envelope + words
-            if len(text) + len(draft) <= room:
-                text += draft
+            if len(draft) <= room:
+                shown.append(draft)
+                room -= len(draft)
                 break
-    return text
+    return shown
 
 
 def admit_pending_email_draft(forwarded: dict) -> str:
@@ -178,8 +179,9 @@ def admit_pending_email_draft(forwarded: dict) -> str:
         proposal_id = raw_proposal_id.strip()
     if not fields["body"] and not (fields["to"] or fields["subject"]):
         return ""
-    others = value.get("others")
-    has_other_drafts = isinstance(others, list) and bool(others)
+    listed = value.get("others")
+    others = listed if isinstance(listed, list) else []
+    has_other_drafts = bool(others)
     # With several cards open, "send it" cannot say which, so typed words are offered none of them.
     is_only_card = not has_other_drafts and value.get("besideOtherCard") is not True
     lines = [
@@ -216,9 +218,10 @@ def admit_pending_email_draft(forwarded: dict) -> str:
     draft = "\n".join(lines)
     if has_other_drafts:
         # A card too long to describe here is still there.
-        draft += _other_drafts(others, _TURN_LIMIT - len(draft))
-        if _OTHER_DRAFT not in draft:
+        shown = _other_drafts(others, _TURN_LIMIT - len(draft) - len(_OTHER_CARD) - 1)
+        if len(shown) < len(others):
             draft = draft.replace("\nBody:\n", f"\n{_OTHER_CARD}\nBody:\n", 1)
+        draft += "".join(shown)
     return store_request_secret(draft)
 
 
@@ -294,6 +297,15 @@ def personal_cards(state_getter: Any) -> list[dict[str, str]] | None:
         for draft in stored.split(_OTHER_DRAFT)
         if draft.startswith(_PERSONAL_KIND)
     ]
+
+
+def _forgotten(turn: Any) -> dict[str, Any]:
+    """Stands for every draft kept unsent whose record is gone while its card may still be open.
+
+    It has no id and no name, so nothing on screen accounts for it: a card with no record by its
+    own id may be one of those, and stays unsent. ``since`` is the answer that forgot the last one.
+    """
+    return {"forgotten": True, "unsent": True, "since": turn}
 
 
 def _name_of(item: dict[str, Any]) -> tuple[Any, Any]:
@@ -401,7 +413,11 @@ def saves_an_unsent_draft(
     if fits:
         return any(draft.unsent for draft in fits)
     return any(
-        item.get("unsent") is True and any(name[key] and item.get(key) == name[key] for key in name)
+        item.get("unsent") is True
+        and (
+            item.get("forgotten") is True
+            or any(name[key] and item.get(key) == name[key] for key in name)
+        )
         for item in known
     )
 
@@ -442,7 +458,12 @@ def place_draft(
         for draft in (theirs if people else drafts or [])
         if draft.name["subject"] == name["subject"] and (people or not draft.people)
     ]
-    held = False
+    # Every card is on screen with its record, or nothing tells a closed draft from an open one.
+    all_seen = drafts is not None and not _a_card_is_not_described(state.get)
+    forgotten = next((item for item in known if item.get("forgotten") is True), None)
+    # This screen is from before this answer, so it cannot show what this answer opened.
+    may_be_any = forgotten is not None and (not all_seen or forgotten.get("since") == turn)
+    held = may_be_any and not another
     target: OpenDraft | None = None
     if drafts is None:
         # The card may be there and be the one to keep.
@@ -463,13 +484,15 @@ def place_draft(
             # One answer that writes two emails means two emails. Only the same one corrects itself.
             target = next(iter(same), None)
             # It may still be the first one in other words, so "do not send" holds.
-            held = any(draft.unsent for draft in theirs or (drafts[:1] if another is False else []))
+            held |= any(
+                draft.unsent for draft in theirs or (drafts[:1] if another is False else [])
+            )
         else:
             target = next(iter(same or theirs or drafts))
             # A whole email to somebody else opens beside the card, which stays as it was.
             if whole and another is None and target.people and people and not theirs:
                 # Written to who the card was for before the owner edited it: still not to send.
-                held = target.unsent and any(
+                held |= target.unsent and any(
                     people.intersection(item.get("people") or ()) for item in target.records
                 )
                 target = None
@@ -504,19 +527,21 @@ def place_draft(
         "turn": turn,
         **({"source": origin} if origin else {}),
     }
-    records = [item for item in known if item not in replaced] + [latest]
-    # A card on screen keeps its record. Without the screen, any kept draft may still be there.
-    open_now = [item for draft in drafts or () if draft.ref for item in draft.records]
-    while len(records) > _RECORDS_LIMIT:
-        closed = [
-            item
-            for item in records[:-1]
-            if item not in open_now and not (drafts is None and item.get("unsent"))
-        ]
-        if not closed:
-            break
-        # The oldest goes first, and one that may be sent before one that may not.
-        records.remove(min(closed, key=lambda item: item.get("unsent") is True))
+    records = [item for item in known if item not in replaced and item != forgotten] + [latest]
+    open_now = [item for draft in drafts or () for item in draft.records]
+    if not may_be_any and not any(
+        forgotten in draft.records for draft in drafts or () if draft is not target
+    ):
+        # No card on screen can be one of them any more.
+        forgotten = None
+    while len(records) + bool(forgotten) > _RECORDS_LIMIT:
+        # A closed draft goes first, then one that may be sent, then the oldest.
+        gone = min(records[:-1], key=lambda item: (item in open_now, item.get("unsent") is True))
+        records.remove(gone)
+        if gone.get("unsent") is True and (not all_seen or gone in open_now):
+            forgotten = _forgotten(turn)
+    if forgotten:
+        records.insert(0, forgotten)
     state[STATE_PERSONAL_DRAFTS] = records
     prepared = state.get(STATE_PREPARED_DRAFT_PROPOSALS)
     if unsent and isinstance(prepared, dict) and prepared:
@@ -600,7 +625,13 @@ def _prepared_proposals_instruction(state_getter: Any) -> str:
 def several_cards_open(state_getter: Any) -> bool:
     """Whether more than one draft card was reported beside this message."""
     draft = str(resolve_request_secret(state_getter(STATE_PENDING_EMAIL_DRAFT)) or "")
-    return _OTHER_DRAFT in draft or f"\n{_OTHER_CARD}" in draft.partition("\nBody:\n")[0]
+    return _OTHER_DRAFT in draft or _a_card_is_not_described(state_getter)
+
+
+def _a_card_is_not_described(state_getter: Any) -> bool:
+    """Whether another card is open that this message only mentions."""
+    draft = str(resolve_request_secret(state_getter(STATE_PENDING_EMAIL_DRAFT)) or "")
+    return f"\n{_OTHER_CARD}" in draft.partition("\nBody:\n")[0]
 
 
 def screen_draft_digest(state_getter: Any) -> str | None:

@@ -30,7 +30,9 @@ from hushh_mcp.one_adk.pending_email_draft import (
     STATE_PENDING_EMAIL_DRAFT,
     admit_pending_email_draft,
     pending_email_draft_instruction,
+    personal_cards,
 )
+from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.services import pod_connector_credentials as pod_creds
 from hushh_mcp.services import pod_gmail_mailbox
 from hushh_mcp.services.gmail_labels_drafts_settings_service import (
@@ -1539,6 +1541,121 @@ async def test_an_open_kept_draft_outlasts_any_number_of_closed_ones(
     assert again["draft"]["card_ref"] == ref and again["allow_send"] is False
 
 
+def _screen(chat) -> str:
+    return str(resolve_request_secret(chat.draft.ctx.state[STATE_PENDING_EMAIL_DRAFT]))
+
+
+def _expired(chat) -> None:
+    chat.next_turn()
+    chat.draft.ctx.state[STATE_PENDING_EMAIL_DRAFT] = "one_secret_ref:expired"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("renamed", [True, False])
+async def test_a_hundred_kept_drafts_on_an_expired_screen_stay_bounded_and_unsent(
+    monkeypatch, renamed
+) -> None:
+    """Review of PR 12587: 60 were on record where 20 is the limit."""
+    chat = _several_drafts(monkeypatch)
+    state = chat.draft.ctx.state
+    sizes = []
+    for n in range(100):
+        _expired(chat)
+        made = await chat.write(
+            _LUNCH, subject=f"Lunch {n}", another_email=True, primary_action="save_draft"
+        )
+        assert made["allow_send"] is False
+        sizes.append(len(state["hussh:mail_personal_drafts"]))
+    assert max(sizes) == 20 and len(json.dumps(state["hussh:mail_personal_drafts"])) < 8_000
+    # The first and the last are still held, though nothing is left of the first one's record.
+    for n in (0, 99):
+        card = {**_LUNCH, "subject": "Brunch" if renamed else f"Lunch {n}"}
+        chat.next_turn(card)
+        assert (await chat.save(**card))["allow_send"] is False
+        again = await chat.write(card, body="Friday at 8?")
+        assert again["allow_send"] is False and "proposal_id" not in again
+        _expired(chat)
+        await chat.write(_LUNCH, subject="More", another_email=True, primary_action="save_draft")
+    assert chat.draft.accepted == []
+
+
+@pytest.mark.asyncio
+async def test_forgotten_drafts_hold_back_no_email_that_is_known(monkeypatch) -> None:
+    chat = _several_drafts(monkeypatch)
+    lunch = await chat.write(_LUNCH)
+    shown = {**_LUNCH, "cardRef": lunch["draft"]["card_ref"]}
+    for n in range(30):
+        _expired(chat)
+        await chat.write(_DINNER, subject=f"D{n}", another_email=True, primary_action="save_draft")
+    # One more email the owner asked for is its own, on a screen that says nothing.
+    _expired(chat)
+    assert (await chat.write(_DINNER, subject="New", another_email=True))["allow_send"] is True
+    # With every other card closed, nothing is held any more.
+    chat.next_turn()
+    assert (await chat.write(_LUNCH, subject="Coffee"))["allow_send"] is True
+    records = chat.draft.ctx.state["hussh:mail_personal_drafts"]
+    assert not any(item.get("forgotten") for item in records)
+    assert shown["cardRef"]
+
+
+@pytest.mark.asyncio
+async def test_asking_to_send_lifts_a_forgotten_hold_from_that_card_only(monkeypatch) -> None:
+    chat = _several_drafts(monkeypatch)
+    for n in range(30):
+        _expired(chat)
+        await chat.write(_LUNCH, subject=f"L{n}", another_email=True, primary_action="save_draft")
+    first, second = {**_LUNCH, "subject": "L0"}, {**_DINNER, "subject": "L1"}
+    chat.next_turn(first, second)
+    sent = await chat.write(first, body="Friday?", primary_action="send")
+    assert sent["allow_send"] is True
+    chat.next_turn({**first, "cardRef": sent["draft"]["card_ref"]}, second)
+    assert (await chat.write(first, body="Friday at 1?"))["allow_send"] is True
+    assert (await chat.write(second, body="Saturday?"))["allow_send"] is False
+
+
+@pytest.mark.asyncio
+async def test_more_drafts_than_fit_in_one_answer_all_stay_unsent(monkeypatch) -> None:
+    """Their screen is from before the answer, so it cannot say that the first ones are closed."""
+    chat = _several_drafts(monkeypatch)
+    refs = [
+        (
+            await chat.write(
+                _LUNCH, subject=f"L{n}", another_email=True, primary_action="save_draft"
+            )
+        )["draft"]["card_ref"]
+        for n in range(30)
+    ]
+    assert len(chat.draft.ctx.state["hussh:mail_personal_drafts"]) == 20
+    assert (await chat.write(_LUNCH, subject="L0", body="Again"))["allow_send"] is False
+    for n in (0, 29):
+        card = {**_LUNCH, "subject": "Renamed", "cardRef": refs[n]}
+        chat.next_turn(card)
+        assert (await chat.save(**{k: v for k, v in card.items() if k != "cardRef"}))[
+            "allow_send"
+        ] is False
+        assert (await chat.write(_LUNCH, subject="Renamed", body="Hi"))["allow_send"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_kept_card_with_no_room_on_the_turn_keeps_its_hold(monkeypatch) -> None:
+    """A card too long to describe was taken for a closed one."""
+    chat = _several_drafts(monkeypatch)
+    ref = (await chat.write(_DINNER, primary_action="save_draft"))["draft"]["card_ref"]
+    kept = {**_DINNER, "cardRef": ref}
+    long = {**_LUNCH, "body": "x" * 12_000}
+    # Words that look like another card must not stand in for the one left out.
+    fake = "\n\nOther open draft, on its own card:\n"
+    middle = {**_LUNCH, "subject": "Middle", "body": fake + "y" * 3_850}
+    wide = {**kept, "bcc": ", ".join(f"person{n}@example.com" for n in range(40))}
+    for n in range(25):
+        chat.next_turn(long, middle, wide)
+        assert ref not in str(personal_cards(chat.draft.ctx.state.get))
+        assert "Another card waits beside this one" in _screen(chat)
+        await chat.write(_LUNCH, subject=f"L{n}", another_email=True, primary_action="save_draft")
+    chat.next_turn(kept)
+    assert (await chat.write(_DINNER, body="Friday at 8?"))["allow_send"] is False
+
+
 @pytest.mark.asyncio
 async def test_an_email_opened_from_mail_is_not_held_back_by_a_closed_draft(monkeypatch) -> None:
     chat = _several_drafts(monkeypatch)
@@ -1549,7 +1666,6 @@ async def test_an_email_opened_from_mail_is_not_held_back_by_a_closed_draft(monk
 
 
 def test_an_id_a_card_makes_up_is_not_taken() -> None:
-    from hushh_mcp.one_adk.pending_email_draft import personal_cards
 
     def card(ref):
         shown = admit_pending_email_draft({"pendingEmailDraft": {**_DINNER, "cardRef": ref}})
@@ -1572,3 +1688,18 @@ def test_a_body_cannot_name_another_card() -> None:
     assert only["ref"] == _MINE and only["body"] == body
     told = pending_email_draft_instruction({STATE_PENDING_EMAIL_DRAFT: shown}.get)
     assert _MINE not in told, "the model has no use for a card's id"
+
+
+def test_a_reply_kept_unsent_stays_so_after_many_more() -> None:
+    """The oldest was forgotten after 20, which gave Send back to a reply still on screen."""
+    state = {STATE_PENDING_EMAIL_DRAFT: "a card is open"}
+    chat = SimpleNamespace(state=state)
+    for n in range(100):
+        assert workspace_tools.keep_unsent(chat, "save_draft", card=f"reply-{n}")
+    assert len(state["hussh:mail_unsent_cards"]) == 20
+    assert workspace_tools.keep_unsent(chat, "", card="reply-0")
+    assert workspace_tools.keep_unsent(chat, "", card="reply-99")
+    # Asking to send one lifts that one only.
+    assert not workspace_tools.keep_unsent(chat, "send", card="reply-0")
+    assert not workspace_tools.keep_unsent(chat, "", card="reply-0")
+    assert workspace_tools.keep_unsent(chat, "", card="reply-1")
