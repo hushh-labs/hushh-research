@@ -7,11 +7,12 @@ import { SegmentedPill } from "@hushh/morphy/ui/segmented-pill";
 
 vi.mock("@/lib/capacitor/app-haptics", () => ({ appHaptic: vi.fn() }));
 
-function Picker() {
+function Picker({ measured = false }: { measured?: boolean }) {
   const [value, setValue] = useState("Chat");
   return (
     <SegmentedPill
       liquidGlide
+      measureScrubSeats={measured}
       ripple={false}
       hapticFeedback={false}
       options={["Chat", "Feed", "Connect"].map(label => ({ label, value: label }))}
@@ -21,9 +22,9 @@ function Picker() {
   );
 }
 
-function setup(reduced = false) {
+function setup(reduced = false, measured = false) {
   vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
-  render(<Picker />);
+  render(<Picker measured={measured} />);
   const group = screen.getByRole("radiogroup");
   const indicator = group.querySelector<HTMLElement>("[data-segment-indicator]")!;
   const cancel = vi.fn();
@@ -98,6 +99,21 @@ describe("SegmentedPill liquid glide", () => {
     expect(indicator.style.transition).toBe("");
     expect(indicator.style.transform).toContain("200%");
     expect(indicator.style.transform).not.toContain("scale3d");
+  });
+
+  it("scrubs to the visible tab on the far side of a voice key", () => {
+    const { indicator, pointer } = setup(true, true);
+    indicator.style.width = "80px";
+    const buttons = screen.getAllByRole("radio");
+    const boxes = [4, 84, 224].map((x, i) =>
+      vi.spyOn(buttons[i]!, "getBoundingClientRect").mockReturnValue(new DOMRect(x, 0, 80, 52)));
+    pointer("pointerdown", 44, 0);
+    pointer("pointermove", 124, 20);
+    expect(indicator.style.transform).toContain("100%");
+    pointer("pointermove", 187, 45);
+    pointer("pointerup", 187, 52);
+    expect(buttons[1]).toHaveAttribute("aria-checked", "true");
+    for (const box of boxes) expect(box).toHaveBeenCalledTimes(1);
   });
 
   it("snaps a cancelled drag back under reduced motion", () => {

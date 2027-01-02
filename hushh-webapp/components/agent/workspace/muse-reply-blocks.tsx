@@ -3,6 +3,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -766,7 +767,10 @@ export function MuseReplyBlocks({
   onTouchHold?: (text: string, trigger: HTMLElement, anchor?: MessageMenuPoint | null) => void;
   footer?: ReactNode;
 }) {
-  const blocks = oneBubble ? wholeAssistantReplyBlock(text) : splitAssistantReplyBlocks(text);
+  const blocks = useMemo(
+    () => oneBubble ? wholeAssistantReplyBlock(text) : splitAssistantReplyBlocks(text),
+    [oneBubble, text],
+  );
   if (blocks.length === 0) {
     return footer ? (
       <div className={cn("one-muse-bubble w-fit max-w-full min-w-0", ONE_CHAT_MUSE_BUBBLE_CLASSNAME)}>
