@@ -848,3 +848,204 @@ def test_pinned_retired_secret_version_successor_qualifies_and_fails_closed(monk
         )
         is None
     )
+
+
+def test_maintenance_opened_26_12_19_release_qualifies_strictly_and_fails_closed(
+    monkeypatch,
+):
+    import production_receipt as pr  # noqa: PLC0415
+
+    sha = "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
+    run_id = "53180473492"
+    opening_run_id = "53190926663"
+    revision = "consent-protocol-00515-vax"
+    frontend = "hushh-webapp-00217-kr2"
+    digest = "gcr.io/hushh-pda/consent-protocol@sha256:57dd3c331c1e66466afae98ba03cfcf133086092135999aab3088af12bdc1ff2"
+
+    def make_state():
+        return {
+            "runs": {
+                run_id: {
+                    "id": int(run_id),
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "event": "workflow_dispatch",
+                    "path": ".github/workflows/deploy-production.yml",
+                    "head_branch": "main",
+                    "head_sha": "a7ab3e7038ba9db3652b32a1134530e8edd408c2",
+                },
+                opening_run_id: {
+                    "id": int(opening_run_id),
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "event": "workflow_dispatch",
+                    "path": ".github/workflows/deploy-production.yml",
+                    "head_branch": "main",
+                    "head_sha": "801b33c9c8696ac82bbc36f1325627bf5a6aa193",
+                },
+            },
+            "receipt": {
+                "status": "pending_activation",
+                "sha": sha,
+                "candidate": {"backend_revision": revision, "frontend_revision": frontend},
+                "final": {"backend_revision": revision, "frontend_revision": frontend},
+            },
+            "artifact": {"id": 18419809868},
+            "opening_security": {
+                "verdict": "clear",
+                "source": {
+                    "repository": "hushh-labs/hushh-research",
+                    "run_id": int(opening_run_id),
+                    "attempt": 1,
+                    "workflow_path": ".github/workflows/deploy-production.yml",
+                    "application_sha": sha,
+                },
+            },
+            "revision_doc": {
+                "metadata": {
+                    "name": revision,
+                    "labels": {
+                        "deploy-sha": sha,
+                        "github-run-id": run_id,
+                        "deploy-env": "production",
+                        "deploy-source": "deploy-production",
+                    },
+                },
+                "spec": {"containers": [{"image": digest}]},
+                "status": {
+                    "imageDigest": digest,
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            },
+            "service_doc": {
+                "status": {
+                    "traffic": [
+                        {"revisionName": revision, "percent": 100},
+                        {"revisionName": "consent-protocol-00503-rap", "tag": "stage"},
+                    ]
+                }
+            },
+        }
+
+    def install(state):
+        monkeypatch.setattr(pr, "_authority", lambda rid: copy.deepcopy(state["runs"][rid]))
+        monkeypatch.setattr(
+            pr,
+            "_original_receipt",
+            lambda _auth, _rid: (copy.deepcopy(state["receipt"]), copy.deepcopy(state["artifact"])),
+        )
+        monkeypatch.setattr(
+            pr,
+            "_opening_security_document",
+            lambda _rid, _att: copy.deepcopy(state["opening_security"]),
+        )
+        monkeypatch.setattr(
+            pr,
+            "cloud_document",
+            lambda kind, name: (
+                copy.deepcopy(state["revision_doc"])
+                if kind == "revisions" and name == revision
+                else copy.deepcopy(state["service_doc"])
+                if kind == "services" and name == "consent-protocol"
+                else (_ for _ in ()).throw(KeyError((kind, name)))
+            ),
+        )
+
+    # Exact pinned case passes.
+    state = make_state()
+    install(state)
+    qualified = pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+    assert qualified["run_id"] == run_id
+    assert qualified["source"] == sha
+    assert qualified["revision"] == revision
+    assert qualified["maintenance_opened_release"]["opening_run_id"] == opening_run_id
+
+    # Negative controls: every single deviation must fail closed.
+    # 1. Generic failed run (different run id) refuses.
+    bad = make_state()
+    bad["runs"]["53999999999"] = {**bad["runs"][run_id], "id": 53999999999}
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_run_unqualified"):
+        pr.qualify_release(run_id="53999999999", sha=sha, revision=revision)
+
+    # 2. Different attempt refuses.
+    bad = make_state()
+    bad["runs"][run_id]["run_attempt"] = 2
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_run_unqualified"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+
+    # 3. Different SHA refuses.
+    bad = make_state()
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_run_unqualified"):
+        pr.qualify_release(run_id=run_id, sha="b" * 40, revision=revision)
+
+    # 4. Different revision refuses.
+    bad = make_state()
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_run_unqualified"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00516-xxx")
+
+    # 5. Wrong image digest refuses.
+    bad = make_state()
+    bad["revision_doc"]["status"]["imageDigest"] = (
+        "gcr.io/hushh-pda/consent-protocol@sha256:" + "0" * 64
+    )
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+
+    # 6. Revision not serving 100% public traffic refuses.
+    bad = make_state()
+    bad["service_doc"]["status"]["traffic"] = [{"revisionName": revision, "percent": 50}]
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_serving"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+
+    # 7. Opening run not success refuses.
+    bad = make_state()
+    bad["runs"][opening_run_id]["conclusion"] = "failure"
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_run_unqualified"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+
+    # 8. Opening run wrong application_sha refuses.
+    bad = make_state()
+    bad["opening_security"]["source"]["application_sha"] = "c" * 40
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_opening_run_mismatch"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+
+    # 9. Receipt not pending_activation or wrong candidate/final frontend refuses.
+    bad = make_state()
+    bad["receipt"]["status"] = "blocked"
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+
+    bad = make_state()
+    bad["receipt"]["final"]["frontend_revision"] = "hushh-webapp-00999-zzz"
+    install(bad)
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)
+
+    # 10. Mid-flight refresh change on opening run refuses.
+    bad = make_state()
+    install(bad)
+    calls = {"opening": 0}
+    orig_auth = pr._authority
+
+    def flaky_auth(rid):
+        row = orig_auth(rid)
+        if rid == opening_run_id:
+            calls["opening"] += 1
+            if calls["opening"] >= 2:
+                row["conclusion"] = "failure"
+        return row
+
+    monkeypatch.setattr(pr, "_authority", flaky_auth)
+    with pytest.raises(ValueError, match="phone_rollback_production_attempt_changed"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision=revision)

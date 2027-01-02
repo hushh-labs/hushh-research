@@ -355,10 +355,173 @@ def _qualify_secret_version_successor(
     }
 
 
+# Verified maintenance-opened production launch whose initial run ended
+# pending_activation after deploying 26.12.19 (run 53180473492 attempt 1)
+# and whose maintenance window was opened cleanly by run 53190926663.
+_MAINTENANCE_OPENED_RELEASES: dict[tuple[str, int, str, str], dict] = {
+    (
+        "53180473492",
+        1,
+        "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+        "consent-protocol-00515-vax",
+    ): {
+        "frontend_revision": "hushh-webapp-00217-kr2",
+        "image_digest": "gcr.io/hushh-pda/consent-protocol@sha256:57dd3c331c1e66466afae98ba03cfcf133086092135999aab3088af12bdc1ff2",
+        "opening_run_id": "53190926663",
+        "opening_run_attempt": 1,
+    }
+}
+
+
+def _opening_security_document(opening_run_id: str, opening_attempt: int) -> dict:
+    _proof, continuation, owner = _continuation_owners()
+    listing = owner.api(REPOSITORY, f"runs/{opening_run_id}/artifacts?per_page=100")
+    artifacts = listing.get("artifacts")
+    if (
+        not isinstance(artifacts, list)
+        or listing.get("total_count") != len(artifacts)
+        or len(artifacts) > 100
+    ):
+        raise ValueError("phone_rollback_production_opening_artifact_invalid")
+    expected_name = f"deployment-security-{opening_run_id}-{opening_attempt}"
+    matches = [
+        row
+        for row in artifacts
+        if isinstance(row, dict)
+        and row.get("name") == expected_name
+        and row.get("expired") is False
+    ]
+    if len(matches) != 1:
+        raise ValueError("phone_rollback_production_opening_artifact_invalid")
+    archive = continuation.receipts.immutable_archive(
+        REPOSITORY,
+        matches[0],
+        run_command=owner.retention.run_command,
+        timeout=30,
+    )
+    body = continuation.receipts._status_bytes(
+        archive, "deployment-security.json", allow_legacy_production=True
+    )
+    if len(body) > 1024 * 1024:
+        raise ValueError("phone_rollback_production_opening_artifact_invalid")
+    doc = json.loads(body)
+    if not isinstance(doc, dict):
+        raise ValueError("phone_rollback_production_opening_artifact_invalid")
+    return doc
+
+
+def _qualify_maintenance_opened_release(
+    *,
+    authority: dict,
+    run_id: str,
+    sha: str,
+    revision: str,
+) -> tuple[dict, dict, dict, dict]:
+    attempt = authority.get("run_attempt")
+    pinned = _MAINTENANCE_OPENED_RELEASES.get((run_id, attempt, sha, revision))
+    if pinned is None:
+        raise ValueError("phone_rollback_production_run_unqualified")
+    _require_authority(authority, run_id, reconciled_publication=True)
+    receipt, artifact = _original_receipt(authority, run_id)
+    expected_frontend = pinned["frontend_revision"]
+    if (
+        receipt.get("status") != "pending_activation"
+        or receipt.get("sha") != sha
+        or receipt.get("candidate", {}).get("backend_revision") != revision
+        or receipt.get("final", {}).get("backend_revision") != revision
+        or receipt.get("candidate", {}).get("frontend_revision") != expected_frontend
+        or receipt.get("final", {}).get("frontend_revision") != expected_frontend
+    ):
+        raise ValueError("phone_rollback_production_revision_not_accepted")
+    current = cloud_document("revisions", revision)
+    c_meta, c_spec, c_status = (
+        current.get(key) or {} for key in ("metadata", "spec", "status")
+    )
+    c_labels = c_meta.get("labels") or {}
+    c_containers = c_spec.get("containers") or []
+    if (
+        c_meta.get("name") != revision
+        or len(c_containers) != 1
+        or str(c_status.get("imageDigest") or "") != pinned["image_digest"]
+        or str(c_containers[0].get("image") or "") != pinned["image_digest"]
+        or not any(
+            row.get("type") == "Ready" and str(row.get("status")).lower() == "true"
+            for row in c_status.get("conditions", [])
+        )
+        or c_labels.get("deploy-sha") != sha
+        or c_labels.get("github-run-id") != run_id
+        or c_labels.get("deploy-env") != "production"
+        or c_labels.get("deploy-source") != "deploy-production"
+    ):
+        raise ValueError("phone_rollback_production_revision_not_accepted")
+    service = cloud_document("services", SERVICE)
+    traffic = (service.get("status") or {}).get("traffic") or []
+    if not any(
+        isinstance(row, dict)
+        and row.get("revisionName") == revision
+        and row.get("percent") == 100
+        and not row.get("tag")
+        for row in traffic
+    ):
+        raise ValueError("phone_rollback_production_revision_not_serving")
+    opening_run_id = pinned["opening_run_id"]
+    opening_attempt = pinned["opening_run_attempt"]
+    opening = _authority(opening_run_id)
+    _require_authority(opening, opening_run_id)
+    if opening.get("run_attempt") != opening_attempt:
+        raise ValueError("phone_rollback_production_run_unqualified")
+    security_doc = _opening_security_document(opening_run_id, opening_attempt)
+    source = security_doc.get("source") or {}
+    if (
+        security_doc.get("verdict") != "clear"
+        or source.get("repository") != REPOSITORY
+        or source.get("run_id") != int(opening_run_id)
+        or source.get("attempt") != opening_attempt
+        or source.get("workflow_path") != ".github/workflows/deploy-production.yml"
+        or source.get("application_sha") != sha
+    ):
+        raise ValueError("phone_rollback_production_opening_run_mismatch")
+    return receipt, artifact, opening, pinned
+
+
 def qualify_release(*, run_id: str, sha: str, revision: str) -> dict:
     if not re.fullmatch(r"[1-9][0-9]*", run_id):
         raise ValueError("phone_rollback_production_run_invalid")
     authority = _authority(run_id)
+    if (
+        run_id,
+        authority.get("run_attempt"),
+        sha,
+        revision,
+    ) in _MAINTENANCE_OPENED_RELEASES and authority.get("conclusion") == "failure":
+        _receipt, artifact, opening, pinned = _qualify_maintenance_opened_release(
+            authority=authority, run_id=run_id, sha=sha, revision=revision
+        )
+        refreshed = _authority(run_id)
+        refreshed_opening = _authority(pinned["opening_run_id"])
+        if (
+            refreshed.get("run_attempt") != authority["run_attempt"]
+            or refreshed.get("status") != "completed"
+            or refreshed.get("conclusion") != "failure"
+            or refreshed_opening.get("run_attempt") != pinned["opening_run_attempt"]
+            or refreshed_opening.get("status") != "completed"
+            or refreshed_opening.get("conclusion") != "success"
+            or refreshed_opening.get("head_sha") != opening.get("head_sha")
+        ):
+            raise ValueError("phone_rollback_production_attempt_changed")
+        return {
+            "run_id": run_id,
+            "run_attempt": authority["run_attempt"],
+            "artifact_id": artifact["id"],
+            "source": sha,
+            "revision": revision,
+            "maintenance_opened_release": {
+                "opening_run_id": pinned["opening_run_id"],
+                "opening_run_attempt": pinned["opening_run_attempt"],
+                "image_digest": pinned["image_digest"],
+                "frontend_revision": pinned["frontend_revision"],
+            },
+        }
     _require_authority(authority, run_id)
     receipt, artifact = _original_receipt(authority, run_id)
     accepted_revision = receipt.get("final", {}).get("backend_revision")
