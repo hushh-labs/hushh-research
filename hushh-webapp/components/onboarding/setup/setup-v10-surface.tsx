@@ -149,8 +149,10 @@ export function SetupV10Surface({
   className,
   contentClassName,
 }: SetupV10SurfaceProps) {
+  // Keep the vault flow mounted while it holds the newly issued recovery key.
+  const recovery = stage === "recovery";
   return (
-    <main className={cn(styles.surface, className)} data-setup-v10-stage={stage}>
+    <main className={recovery ? styles.recovery : cn(styles.surface, className)} data-setup-v10-stage={stage}>
       {onBack || onMenu ? (
         <div className={styles.chrome}>
           {onBack ? (
@@ -168,9 +170,9 @@ export function SetupV10Surface({
           ) : null}
         </div>
       ) : null}
-      <div className={styles.layout}>
-        <div className={styles.art} data-setup-v10-art><SetupV10Scene stage={stage} /></div>
-        <section className={cn(styles.content, contentClassName)} aria-label="Setup form" data-setup-v10-content>
+      <div className={recovery ? undefined : styles.layout}>
+        {!recovery && <div className={styles.art} data-setup-v10-art><SetupV10Scene stage={stage} /></div>}
+        <section className={recovery ? undefined : cn(styles.content, contentClassName)} aria-label="Setup form" data-setup-v10-content>
           {children}
         </section>
       </div>

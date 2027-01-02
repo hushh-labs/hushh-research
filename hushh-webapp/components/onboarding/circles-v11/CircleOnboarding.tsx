@@ -4,10 +4,13 @@ import React, {useCallback,useEffect,useId,useRef,useState} from 'react';
 import Image from 'next/image';
 import {BadgeCheck} from '@/components/icons';
 import {AddPeopleAction} from '@/components/app-ui/add-people-action';
-import {GoogleIcon} from '@hushh/morphy/ui/social-icons';
 import type {CircleOnboardingProps,OnboardingPerson,ViewName} from './types';
 import {Icon} from './Icons';
-import {CircleScene} from './CircleScene';
+import { ActionRow } from "../../one-ui/onboarding/ActionRow";
+import { Screen } from "../../one-ui/onboarding/Screen";
+import { Key } from "../../one-ui/onboarding/Key";
+import { googleContacts, people, heart, invite } from "../../one-ui/onboarding/icons";
+import s from "../../one-ui/onboarding/onboarding.module.css";
 import './circles.css';
 
 function initials(name:string){return name.split(/\s+/).filter(Boolean).slice(0,2).map(word=>word[0]?.toUpperCase()).join('')||'?';}
@@ -18,17 +21,9 @@ function PersonAvatar({person}:{person:OnboardingPerson}){
  return <Root type={person.isSelf ? undefined : "button"} aria-label={person.isSelf ? undefined : `View ${person.displayName}'s profile`} onClick={person.isSelf ? undefined : event=>{event.preventDefault();event.stopPropagation();openPersonProfilePreview({userId:person.userId},event.currentTarget);}} className="oc-person-avatar">{person.photoUrl && !imageFailed ? <Image src={person.photoUrl} alt="" width={42} height={42} unoptimized referrerPolicy="no-referrer" onError={()=>setImageFailed(true)}/> : initials(person.displayName)}{person.isRia?<span className="oc-person-verified" aria-label="Verified advisor"><BadgeCheck size={13} aria-hidden="true"/></span>:null}</Root>;
 }
 
-function ActionRow({icon,tone,title,description,trailing,onClick,disabled=false}: {icon:'users'|'trusted'|'invite';tone:'blue'|'rose'|'amber';title:string;description:string;trailing:string;onClick:()=>void;disabled?:boolean}){
- return <button className="oc-action-row" type="button" onClick={onClick} disabled={disabled} aria-label={`${title}, ${trailing}`}>
-    <span className={`oc-row-icon oc-row-icon--${tone}`}><Icon name={icon} size={22}/></span>
-    <span className="oc-row-copy"><strong>{title}</strong><small>{description}</small></span>
-    <span className="oc-row-trailing">{trailing}<Icon name="arrow" size={15}/></span>
-  </button>;
-}
-
 /** The host owns circle, contact, invite, and route mutations. */
 export function CircleOnboarding(props:CircleOnboardingProps){
- const {displayName,members=[],rosterMembers=members,trustedMembers=[],circleReady=false,circleName='Contacts',source='google',canFindContacts=false,matching=false,matchCount=null,preview=false,busy=false,assetBaseUrl='/circles',assetMap,theme='auto',layout='auto',className=''}=props;
+ const {displayName,members=[],rosterMembers=members,trustedMembers=[],circleReady=false,circleName='Contacts',source='google',canFindContacts=false,matching=false,matchCount=null,preview=false,busy=false,theme='auto',layout='auto',className=''}=props;
  const [localView,setLocalView]=useState<ViewName>('home');
  const view=props.view??localView;
  const onViewChangeRef=useRef(props.onViewChange);
@@ -77,37 +72,41 @@ export function CircleOnboarding(props:CircleOnboardingProps){
  },[view,props.nestedDialogOpen,close]);
  const doContinue=async()=>{if(actionBusy)return;setLocalBusy(true);setNotice('');try{await props.onContinue();if(preview)setFinished(true);}catch{announce('Couldn’t continue. Please try again.');}finally{setLocalBusy(false);}};
  const sourceLabel=source==='device'?'Find people from my phone':'Find people with Google Contacts';
- const greeting=displayName?.trim().split(/\s+/)[0];
+ const firstName=displayName?.trim().split(/\s+/, 1)[0];
+ const greeting=firstName && Array.from(firstName).length <= 18 ? firstName : "";
  const summary=matching?'We’re checking your contacts. You can continue at any time.':
    typeof matchCount==='number'&&matchCount>0?`${matchCount} ${matchCount===1?'person you know is':'people you know are'} already on One.`:
    members.length>0?`${members.length} ${members.length===1?'person you know is':'people you know are'} already on One.`:
    'Bring your people along, whenever you’re ready.';
- const mascot=assetMap?.answering??`${assetBaseUrl.replace(/\/$/,'')}/answering-poster.png`;
  if(finished) return <div className={`oc-root oc-${theme} oc-${layout} ${className}`} data-theme={theme} data-layout={layout} data-screen="finished"><section className="oc-finished">
    <span className="oc-done-icon"><Icon name="check" size={26}/></span><h1>Ready for One.</h1><p>The preview ends here. In your app, this action opens One.</p>
    {preview?<button className="oc-button oc-button--primary" onClick={()=>setFinished(false)}>Review again <Icon name="arrow" size={18}/></button>:null}
  </section></div>;
- const rowItems=[
-  {icon:'users' as const,tone:'blue' as const,title:circleName,description:circleReady?'See who’s in your shared circle.':'Your shared circle is being prepared.',trailing:'Manage',fn:()=>open('contacts'),disabled:!circleReady},
-  {icon:'trusted' as const,tone:'rose' as const,title:'Trusted',description:'Choose the people closest to you.',trailing:'Choose',fn:()=>open('trusted')},
-  {icon:'invite' as const,tone:'amber' as const,title:'Invite someone',description:'Bring someone new to One.',trailing:'Invite',fn:()=>open('invite')},
- ];
  return <div className={`oc-root oc-${theme} oc-${layout} ${className}`} data-theme={theme} data-layout={layout} data-screen="welcome" data-testid="circle-onboarding">
-   <div className="oc-stage">
-     <section className="oc-art" aria-label="Agent One illustration"><CircleScene src={mascot}/></section>
-     <section className="oc-content" aria-label="Set up your people">
-       <header className="oc-head"><h1>Welcome to One{greeting?`, ${greeting}`:''}<span className="oc-dot">.</span></h1><p>{summary}</p></header>
-       {members.length>0?<div className="oc-connected"><div className="oc-connected-avatars">{members.slice(0,3).map(person=><PersonAvatar key={person.userId} person={person}/>)}</div><div><strong>People you know</strong><span>{matchCount??members.length} already on One</span></div><button onClick={()=>open('contacts')} type="button">See all <Icon name="arrow" size={16}/></button></div>:null}
-       <div className="oc-choices" aria-label="Circle options">{rowItems.map((item,i)=><ActionRow key={i} {...item} onClick={item.fn} disabled={item.disabled}/>)}</div>
+   <Screen first="Welcome to" word={greeting ? `One, ${greeting}.` : "One."} blue
+     sub={firstName && !greeting ? <><b dir="auto" className={s.name}>{firstName}</b><br />{summary}</> : summary}
+     action={<Key tone="black" disabled={actionBusy} onClick={()=>void doContinue()}>
+       {actionBusy ? "One moment" : "Continue to One"}
+     </Key>}>
+     <div className={s.rows} aria-label="Circle options">
+       <ActionRow icon={people} disabled={!circleReady || actionBusy} aria-label={`${circleName}, Manage`}
+         detail={circleReady ? "See who’s in your shared circle." : "Your shared circle is being prepared."}
+         onClick={()=>open("contacts")}>{circleName}</ActionRow>
+       <ActionRow icon={heart} disabled={actionBusy} aria-label="Trusted, Choose"
+         detail="Choose the people closest to you." onClick={()=>open("trusted")}>Trusted</ActionRow>
+       <ActionRow icon={invite} disabled={actionBusy} aria-label="Invite someone, Invite"
+         detail="Bring someone new to One." onClick={()=>open("invite")}>Invite someone</ActionRow>
+       {canFindContacts && <ActionRow
+         icon={source==="device" ? <Icon name="phone" size={24} strokeWidth={2}/> : googleContacts}
+         aria-label={sourceLabel} disabled={actionBusy} detail="Find people you already know."
+         onClick={()=>open("find")}>{source==="device" ? "Phone contacts" : "Google Contacts"}</ActionRow>}
+     </div>
+       {members.length>0?<div className="oc-connected" data-connected-contacts><div className="oc-connected-avatars">{members.slice(0,3).map(person=><PersonAvatar key={person.userId} person={person}/>)}</div><div><strong>People you know</strong><span>{matchCount??members.length} already on One</span></div><button onClick={()=>open('contacts')} type="button">See all <Icon name="arrow" size={16}/></button></div>:null}
        {props.overflowCount?<p className="oc-status">{props.overflowCount} more people are connected. Contacts holds 99 people plus you.</p>:null}
        {props.statusMessage?<p className="oc-status" role="status">{props.statusMessage}</p>:null}
        {props.circleError?<div className="oc-status" role="status">{props.circleError} <button type="button" onClick={()=>void invoke(props.onRetryCircle)}>Retry circle setup</button></div>:null}
-       {canFindContacts?<button className="oc-find-link" type="button" disabled={actionBusy} onClick={()=>open('find')}>{source==='device'?<Icon name="phone" size={19} strokeWidth={2}/>:<GoogleIcon size={19}/>} {sourceLabel}<Icon name="arrow" size={17}/></button>:null}
-       <div className="oc-footer"><button className="oc-button oc-button--primary" type="button" disabled={actionBusy} onClick={()=>void doContinue()}>{actionBusy?'One moment':'Continue to One'}<Icon name="arrow" size={19}/></button>
-       {preview?<p className="oc-preview-note">Interactive preview. No contacts or accounts are accessed.</p>:null}
-       </div>
-     </section>
-   </div>
+     {preview && <p className="oc-preview-note">Interactive preview. No contacts or accounts are accessed.</p>}
+   </Screen>
    {view!=='home'?<div className="oc-scrim" onPointerDown={(e)=>{if(e.target===e.currentTarget)close();}}><section className="oc-sheet" role="dialog" aria-modal="true" aria-labelledby={sheetHeadingId} ref={dialogRef} data-view={view}>
     <div className="oc-sheet-grabber" aria-hidden="true"/><div className="oc-sheet-top"><button type="button" className="oc-sheet-back" aria-label="Close details" onClick={close} disabled={actionBusy}><Icon name="back" size={19}/></button><span className="oc-sheet-step">YOUR PEOPLE</span><span className="oc-sheet-top-spacer"/></div>
     {view==='contacts'?<div className="oc-sheet-body"><h2 id={sheetHeadingId}>{circleName}</h2><p className="oc-panel-lede">Members can see each other. Your saved info stays separate.</p>

@@ -117,7 +117,7 @@
 .inlineSearch input { width: 100%; min-width: 0; min-height: 36px; height: auto; padding-block: 6px; border: 0; outline: 0; background: transparent; color: #1d1d1f; font-family: var(--font-app-body); font-size: var(--type-input-value-size, var(--one-type-body-size)); }
 :global(.dark) .inlineSearch input { color: #f5f5f7; }
 .search:is(:hover, :focus-within),
-.inlineSearch:is(:hover, :focus-within) {
+.inlineSearch:focus-within {
   background: color-mix(in oklab, var(--app-accent) 6%, var(--app-secondary-surface));
   border-color: var(--app-accent-border);
 }
