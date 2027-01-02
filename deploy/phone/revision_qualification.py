@@ -345,7 +345,9 @@ def inspect_cold(*, sha: str, image: str, run_id: str) -> dict:
                 if response.status != 200:
                     raise ValueError("phone_fallback_health_failed")
             break
-        except URLError:
+        except (URLError, TimeoutError):
+            # A slow cold start can time out while reading, which urllib does not
+            # wrap in URLError. Both stay inside the same bounded retry budget.
             if attempt + 1 >= COLD_HEALTH_ATTEMPTS:
                 raise
             time.sleep(COLD_HEALTH_RETRY_DELAY)
