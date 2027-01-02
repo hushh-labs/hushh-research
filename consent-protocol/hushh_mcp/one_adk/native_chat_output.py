@@ -255,6 +255,31 @@ def _extract_directive_action_key(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def _visible_invitations(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Keep all ordinals in private state, send only the rows the owner is answering."""
+    review = payload.get("review")
+    if not isinstance(review, dict) or not isinstance(review.get("rows"), list):
+        return payload
+    rows = review["rows"]
+    asked = review.get("asked")
+    if asked:
+        if not isinstance(asked, list) or not all(isinstance(ref, str) for ref in asked):
+            return None
+        refs = set(asked)
+        rows = [row for row in rows if isinstance(row, dict) and row.get("ref") in refs]
+        if len(rows) != len(refs):
+            return None
+        review = {**review, "rows": rows, "total": len(rows)}
+    elif not review.get("focus"):
+        # Never turn advice into preselected decisions, including on older apps.
+        fields = ("ref", "revision", "proof", "suggested_decision", "suggested_scope", "reason")
+        rows = [
+            {key: row[key] for key in fields if key in row} for row in rows if isinstance(row, dict)
+        ]
+        review = {**review, "rows": rows}
+    return {**payload, "review": review}
+
+
 def _validate_client_directive(
     raw: Any, *, state_key: str | None = None
 ) -> tuple[str, dict[str, Any]] | None:
@@ -295,6 +320,11 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
+        if calendar_state_type == "calendar.invitations":
+            visible = _visible_invitations(payload)
+            if visible is None:
+                return None
+            payload = visible
         action_key = calendar_state_type
     else:
         action_key = _extract_directive_action_key(payload)
@@ -420,6 +450,22 @@ def _asks_owner(state_key: str | None, raw: Any) -> bool:
     )
 
 
+def _encode_directive(
+    event_prefix: str, kind: str, payload: dict[str, Any]
+) -> tuple[str, dict[str, Any], str]:
+    canonical = json.dumps(
+        {"kind": kind, "payload": payload},
+        sort_keys=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
+    directive = {"id": directive_id, "kind": kind, "payload": payload}
+    encoded = json.dumps(directive, allow_nan=False, separators=(",", ":"))
+    return canonical, directive, encoded
+
+
 def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
     """The reviews this event can show, and whether one it prepared cannot be shown."""
     if event.partial is True:
@@ -468,21 +514,26 @@ def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
             lost = lost or _asks_owner(state_key, raw_candidate)
             continue
         kind, sanitized_payload = validated
-        canonical = json.dumps(
-            {"kind": kind, "payload": sanitized_payload},
-            sort_keys=True,
-            allow_nan=False,
-            separators=(",", ":"),
-        )
+        canonical, directive, encoded = _encode_directive(event_prefix, kind, sanitized_payload)
+        if (
+            len(encoded) > _MAX_CLIENT_DIRECTIVE_BYTES
+            and sanitized_payload.get("type") == "calendar.invitations"
+            and isinstance(review := sanitized_payload.get("review"), dict)
+            and not review.get("asked")
+            and not review.get("focus")
+            and isinstance(review.get("rows"), list)
+        ):
+            # Long escaped explanations can crowd out all 50 signed rows. Omit
+            # only those explanations on the sanitized copy, then recheck the cap.
+            for row in review["rows"]:
+                if isinstance(row, dict):
+                    row.pop("reason", None)
+            canonical, directive, encoded = _encode_directive(event_prefix, kind, sanitized_payload)
         if canonical in shown:
             # State keeps only the last call of a kind, so the results decide the order.
             if state_key is None:
                 shown[canonical] = shown.pop(canonical)
             continue
-        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
-        directive = {"id": directive_id, "kind": kind, "payload": sanitized_payload}
-        encoded = json.dumps(directive, allow_nan=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > _MAX_CLIENT_DIRECTIVE_BYTES or any(
             marker in encoded for marker in markers
         ):

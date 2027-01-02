@@ -1068,3 +1068,25 @@ it("restores only read-only replies and checks today's event before showing Join
     vi.unstubAllGlobals();
   }
 });
+
+it("never selects unsolicited recommendations or other invitations beside a focused decline", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const events = ["Huddle", "Standup"].map((title, i) => ({
+    ...pending, title, review_ref: String(i).repeat(64), review_revision: "a".repeat(64), series_available: true,
+  }));
+  const rows = events.map((event, i) => ({ ref: event.review_ref, revision: event.review_revision,
+    proof: "b".repeat(64), decision: i ? "declined" as const : "accepted" as const, reason: "Advice" }));
+  const review = { card: "1893456000." + "c".repeat(24), chat: "chat", total: 2, rows };
+  const session = { owner: "owner", account: "default", start: "2030-10-01", end: "2030-11-01", zone: "UTC", review, current: () => true };
+  const props = { events, complete: true, getIdToken: async () => "test", onBusyChange: () => undefined };
+  const { rerender } = render(<CalendarSeriesReview session={session} {...props}/>);
+  expect(screen.queryByRole("button", { name: "Apply 2 replies" })).toBeNull();
+  rerender(<CalendarSeriesReview session={{ ...session, review: { ...review, focus: rows[1]!.ref } }} {...props} />);
+  expect(screen.queryByRole("button", { name: "Open invitation: Huddle" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open invitation: Standup" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Apply 1 reply" })).toBeNull();
+  rerender(<CalendarSeriesReview session={{ ...session, review: { ...review, asked: [rows[1]!.ref] } }} {...props} />);
+  expect(screen.queryByRole("button", { name: "Open invitation: Huddle" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open invitation: Standup" })).toBeVisible();
+  expect(mock.pod).not.toHaveBeenCalled();
+});
