@@ -133,7 +133,7 @@ describe("One agent roster live indicators", () => {
     ).toBe(false);
   });
 
-  it("dates saved Location counts and only shows the validated owner's outbound shares", () => {
+  it("shows only active outbound share counts for the validated owner without relative timestamps", () => {
     publishValidatedAuthSessionOwner("u-loc-owner");
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     const futureIso = new Date(Date.now() + 3_600_000).toISOString();
@@ -181,7 +181,16 @@ describe("One agent roster live indicators", () => {
       clock.mockReturnValue(Date.now() + 180_000);
       expect(resolveCachedAgentMetrics("u-loc-owner").location).toEqual({
         value: "1",
-        label: "share 3m ago",
+        label: "share",
+      });
+      CacheService.getInstance().set(
+        CACHE_KEYS.ONE_LOCATION_STATE("u-loc-owner"),
+        locationState({ ownerGrants: [] }),
+        60_000,
+      );
+      expect(resolveCachedAgentMetrics("u-loc-owner").location).toEqual({
+        value: "0",
+        label: "shares",
       });
       publishValidatedAuthSessionOwner("other");
       expect(resolveCachedAgentMetrics("u-loc-owner").location).toBeUndefined();
@@ -294,5 +303,41 @@ describe("One agent roster live indicators", () => {
       value: "2",
       label: "actions",
     });
+  });
+
+  it("pluralizes multiple distinct active outbound location shares without relative timestamps", () => {
+    publishValidatedAuthSessionOwner("u-loc-plural");
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    CacheService.getInstance().set(
+      CACHE_KEYS.ONE_LOCATION_STATE("u-loc-plural"),
+      locationState({
+        ownerGrants: [
+          {
+            id: "g-recipient-1",
+            ownerUserId: "u-loc-plural",
+            recipientUserId: "u-recipient-1",
+            status: "active",
+            expiresAt: futureIso,
+          } as any,
+          {
+            id: "g-recipient-2",
+            ownerUserId: "u-loc-plural",
+            recipientUserId: "u-recipient-2",
+            status: "active",
+            expiresAt: futureIso,
+          } as any,
+        ],
+      }),
+      60_000,
+    );
+
+    try {
+      expect(resolveCachedAgentMetrics("u-loc-plural").location).toEqual({
+        value: "2",
+        label: "shares",
+      });
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+    }
   });
 });

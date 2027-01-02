@@ -44,15 +44,345 @@ import {
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { cn } from "@/lib/utils";
 
+export type MessageMenuMode = "popover" | "sheet";
+
+export type MessageMenuPoint = {
+  x: number;
+  y: number;
+};
+
+type MessageMenuAnchor =
+  | { kind: "element"; element: HTMLElement; align: "left" | "right" }
+  | { kind: "point"; point: MessageMenuPoint };
+
+type MessageMenuCloseListener = (openedBy: symbol) => void;
+const messageMenuCloseListeners = new Set<MessageMenuCloseListener>();
+
+function subscribeMessageMenuClose(listener: MessageMenuCloseListener): () => void {
+  messageMenuCloseListeners.add(listener);
+  return () => {
+    messageMenuCloseListeners.delete(listener);
+  };
+}
+
+function broadcastMessageMenuOpen(openedBy: symbol): void {
+  for (const listener of messageMenuCloseListeners) {
+    listener(openedBy);
+  }
+}
+
+function supportsNativeShare(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.share === "function";
+}
+
+function computeAnchoredMenuStyle(
+  anchor: MessageMenuAnchor,
+  menuEl: HTMLElement | null,
+): CSSProperties {
+  const menuWidth = menuEl?.offsetWidth || 232;
+  const menuHeight = menuEl?.offsetHeight || 260;
+  const viewportMargin = 12;
+  const bottomSafeInset = 148;
+  const topSafeInset = 72;
+  const gap = 6;
+
+  if (anchor.kind === "element") {
+    const rect = anchor.element.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - bottomSafeInset;
+    const spaceAbove = rect.top - topSafeInset;
+    const openUpward = spaceBelow < menuHeight + gap && spaceAbove > spaceBelow;
+    const preferredLeft =
+      anchor.align === "left" ? rect.left : rect.right - menuWidth;
+    const clampedLeft = Math.max(
+      viewportMargin,
+      Math.min(preferredLeft, window.innerWidth - menuWidth - viewportMargin),
+    );
+
+    if (openUpward) {
+      return {
+        position: "fixed",
+        left: clampedLeft,
+        bottom: Math.max(viewportMargin, window.innerHeight - rect.top + gap),
+        zIndex: 1100,
+      };
+    }
+    return {
+      position: "fixed",
+      left: clampedLeft,
+      top: Math.max(
+        viewportMargin,
+        Math.min(rect.bottom + gap, window.innerHeight - menuHeight - viewportMargin),
+      ),
+      zIndex: 1100,
+    };
+  }
+
+  const { x, y } = anchor.point;
+  const clampedLeft = Math.max(
+    viewportMargin,
+    Math.min(x, window.innerWidth - menuWidth - viewportMargin),
+  );
+  const spaceBelow = window.innerHeight - y - viewportMargin;
+  const spaceAbove = y - viewportMargin;
+  const openUpward = spaceBelow < menuHeight + gap && spaceAbove > spaceBelow;
+
+  if (openUpward) {
+    return {
+      position: "fixed",
+      left: clampedLeft,
+      bottom: Math.max(viewportMargin, window.innerHeight - y + gap),
+      zIndex: 1200,
+    };
+  }
+  return {
+    position: "fixed",
+    left: clampedLeft,
+    top: Math.max(
+      viewportMargin,
+      Math.min(y + gap, window.innerHeight - menuHeight - viewportMargin),
+    ),
+    zIndex: 1200,
+  };
+}
+
+type MessageMenuAction =
+  | { kind: "reply"; label: "Reply"; onSelect: () => void }
+  | { kind: "copy"; label: "Copy"; onSelect: () => void }
+  | { kind: "select"; label: "Select"; onSelect: () => void }
+  | { kind: "copy-all"; label: "Copy whole message"; onSelect: () => void }
+  | { kind: "like"; label: "Like"; active: boolean; onSelect: () => void }
+  | { kind: "dislike"; label: "Dislike"; active: boolean; onSelect: () => void }
+  | { kind: "retry"; label: "Regenerate"; disabled: boolean; onSelect: () => void }
+  | { kind: "report"; label: string; active: boolean; onSelect: () => void }
+  | { kind: "share"; label: "Share"; onSelect: () => void }
+  | { kind: "delete"; label: string; title: string; onSelect: () => void };
+
+type BuildMessageMenuActionsInput = {
+  mode: MessageMenuMode;
+  role: "user" | "assistant";
+  text: string;
+  fullText?: string;
+  includeReply: boolean;
+  rating: "up" | "down" | null;
+  reported: boolean;
+  retryDisabled: boolean;
+  onReply?: () => void;
+  onCopy: (content: string) => void;
+  onOpenSelect?: () => void;
+  onRate?: (rating: "up" | "down" | null) => void;
+  onRetry?: () => void;
+  onReport?: () => void;
+  onShare?: () => void;
+  onDelete?: () => void;
+};
+
+function buildMessageMenuActions({
+  mode,
+  role,
+  text,
+  fullText,
+  includeReply,
+  rating,
+  reported,
+  retryDisabled,
+  onReply,
+  onCopy,
+  onOpenSelect,
+  onRate,
+  onRetry,
+  onReport,
+  onShare,
+  onDelete,
+}: BuildMessageMenuActionsInput): {
+  primary: MessageMenuAction[];
+  destructive: Extract<MessageMenuAction, { kind: "delete" }> | null;
+} {
+  const primary: MessageMenuAction[] = [];
+  const hasText = Boolean(text);
+  const liked = rating === "up";
+  const disliked = rating === "down";
+
+  if (includeReply && onReply && hasText) {
+    primary.push({ kind: "reply", label: "Reply", onSelect: onReply });
+  }
+  if (hasText) {
+    primary.push({ kind: "copy", label: "Copy", onSelect: () => onCopy(text) });
+  }
+  if (mode === "sheet" && hasText && onOpenSelect) {
+    primary.push({ kind: "select", label: "Select", onSelect: onOpenSelect });
+  }
+  if (fullText && hasText && fullText.trim() !== text.trim()) {
+    primary.push({
+      kind: "copy-all",
+      label: "Copy whole message",
+      onSelect: () => onCopy(fullText),
+    });
+  }
+  if (role === "assistant" && onRate) {
+    primary.push({
+      kind: "like",
+      label: "Like",
+      active: liked,
+      onSelect: () => onRate(liked ? null : "up"),
+    });
+    primary.push({
+      kind: "dislike",
+      label: "Dislike",
+      active: disliked,
+      onSelect: () => onRate(disliked ? null : "down"),
+    });
+  }
+  if (role === "assistant" && onRetry) {
+    primary.push({
+      kind: "retry",
+      label: "Regenerate",
+      disabled: retryDisabled,
+      onSelect: onRetry,
+    });
+  }
+  if (onReport) {
+    primary.push({
+      kind: "report",
+      label: reported ? "Reported" : "Report response",
+      active: reported,
+      onSelect: onReport,
+    });
+  }
+  if (role === "assistant" && hasText && onShare && supportsNativeShare()) {
+    primary.push({ kind: "share", label: "Share", onSelect: onShare });
+  }
+
+  const destructive: Extract<MessageMenuAction, { kind: "delete" }> | null = onDelete
+    ? {
+        kind: "delete",
+        label: DELETE_EXCHANGE_LABEL,
+        title: DELETE_EXCHANGE_TOOLTIP,
+        onSelect: onDelete,
+      }
+    : null;
+
+  return { primary, destructive };
+}
+
+const MESSAGE_ACTION_CARD_CLASSNAME =
+  "min-w-[14.5rem] w-full max-w-[17rem] rounded-[1rem] border border-border bg-background p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]";
+
+const MESSAGE_ACTION_ITEM_CLASSNAME =
+  "relative flex min-h-11 w-full touch-manipulation items-center gap-3 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]";
+
+function renderMessageActionIcon(action: MessageMenuAction) {
+  switch (action.kind) {
+    case "reply":
+      return <ArrowBendUpLeft size={18} aria-hidden="true" />;
+    case "copy":
+    case "copy-all":
+      return <Copy size={18} aria-hidden="true" />;
+    case "select":
+      return <FileText className="h-[18px] w-[18px]" aria-hidden="true" />;
+    case "like":
+      return <ThumbsUp size={18} weight={action.active ? "fill" : "regular"} aria-hidden="true" />;
+    case "dislike":
+      return <ThumbsDown size={18} weight={action.active ? "fill" : "regular"} aria-hidden="true" />;
+    case "retry":
+      return <RotateCcw className="h-[18px] w-[18px]" aria-hidden="true" />;
+    case "report":
+      return <Flag className="h-[18px] w-[18px]" weight={action.active ? "fill" : "regular"} aria-hidden="true" />;
+    case "share":
+      return <Share2 className="h-[18px] w-[18px]" aria-hidden="true" />;
+    case "delete":
+      return <Trash2 className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />;
+    default: {
+      const _exhaustive: never = action;
+      return _exhaustive;
+    }
+  }
+}
+
+function MessageActionList({
+  primary,
+  destructive,
+  showCancel,
+  onCancel,
+  className,
+}: {
+  primary: MessageMenuAction[];
+  destructive: Extract<MessageMenuAction, { kind: "delete" }> | null;
+  showCancel: boolean;
+  onCancel?: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      data-message-actions-card=""
+      className={cn(MESSAGE_ACTION_CARD_CLASSNAME, className)}
+    >
+      {primary.map((action) => {
+        const isToggle = action.kind === "like" || action.kind === "dislike";
+        const isActive = isToggle ? action.active : false;
+        const isDisabled = action.kind === "retry" ? action.disabled : false;
+        return (
+          <button
+            key={action.kind}
+            type="button"
+            aria-pressed={isToggle ? isActive : undefined}
+            disabled={isDisabled}
+            onClick={action.onSelect}
+            className={cn(
+              MESSAGE_ACTION_ITEM_CLASSNAME,
+              isActive ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
+              isDisabled && "disabled:pointer-events-none disabled:opacity-45",
+            )}
+          >
+            {renderMessageActionIcon(action)}
+            <span>{action.label}</span>
+            <MaterialRipple variant="none" effect="fade" disableHover disabled={isDisabled} className="z-0" />
+          </button>
+        );
+      })}
+      {destructive ? (
+        <div className={cn(primary.length > 0 && "mt-1 border-t border-border/70 pt-1")}>
+          <button
+            type="button"
+            aria-label={destructive.label}
+            title={destructive.title}
+            onClick={destructive.onSelect}
+            className="relative flex min-h-11 w-full touch-manipulation items-center gap-3 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
+          >
+            {renderMessageActionIcon(destructive)}
+            <span>{destructive.label}</span>
+            <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
+          </button>
+        </div>
+      ) : null}
+      {showCancel && onCancel ? (
+        <div className="mt-1 border-t border-border/70 pt-1">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="relative flex min-h-11 w-full touch-manipulation items-center gap-3 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-muted-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
+          >
+            <X size={18} aria-hidden="true" />
+            <span>Cancel</span>
+            <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type MuseBlockActionMenuProps = {
   id: string;
   label: string;
   text: string;
+  fullText?: string;
   role: "user" | "assistant";
   messageId: string;
   conversationId?: string | null;
   menuAlign?: "left" | "right";
   rating?: "up" | "down" | null;
+  reported?: boolean;
+  onReport?: () => void;
   onRate?: (rating: "up" | "down" | null) => void;
   onRetry?: () => void;
   retryDisabled?: boolean;
@@ -64,11 +394,14 @@ export function MuseBlockActionMenu({
   id,
   label,
   text,
+  fullText,
   role,
   messageId,
   conversationId,
   menuAlign = "right",
   rating = null,
+  reported = false,
+  onReport,
   onRate,
   onRetry,
   retryDisabled = false,
@@ -77,11 +410,37 @@ export function MuseBlockActionMenu({
 }: MuseBlockActionMenuProps) {
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
+  const ownerRef = useRef(Symbol("muse-block-action-menu"));
+  const openRef = useRef(open);
+  openRef.current = open;
   const actionsRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const liked = rating === "up";
-  const disliked = rating === "down";
+
+  // Close if Activity hides this retained row while the portal is open.
+  useLayoutEffect(
+    () => () => {
+      if (openRef.current) setOpen(false);
+    },
+    [],
+  );
+
+  useBackLayer(
+    typeof window !== "undefined" ? window.location.pathname : "",
+    open ? 100 : 0,
+    () => {
+      setOpen(false);
+      return true;
+    },
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const owner = ownerRef.current;
+    return subscribeMessageMenuClose((openedBy) => {
+      if (openedBy !== owner) setOpen(false);
+    });
+  }, [open]);
 
   useLayoutEffect(() => {
     if (!open || typeof window === "undefined") {
@@ -92,41 +451,12 @@ export function MuseBlockActionMenu({
     if (!trigger) return;
 
     const updatePosition = () => {
-      const rect = trigger.getBoundingClientRect();
-      const menuEl = menuRef.current;
-      const menuWidth = menuEl?.offsetWidth || 224;
-      const menuHeight = menuEl?.offsetHeight || 260;
-      const viewportMargin = 12;
-      const bottomSafeInset = 148;
-      const topSafeInset = 72;
-      const gap = 6;
-
-      const spaceBelow = window.innerHeight - rect.bottom - bottomSafeInset;
-      const spaceAbove = rect.top - topSafeInset;
-      const openUpward = spaceBelow < menuHeight + gap && spaceAbove > spaceBelow;
-
-      const preferredLeft =
-        menuAlign === "left" ? rect.left : rect.right - menuWidth;
-      const clampedLeft = Math.max(
-        viewportMargin,
-        Math.min(preferredLeft, window.innerWidth - menuWidth - viewportMargin),
+      setMenuStyle(
+        computeAnchoredMenuStyle(
+          { kind: "element", element: trigger, align: menuAlign },
+          menuRef.current,
+        ),
       );
-
-      if (openUpward) {
-        setMenuStyle({
-          position: "fixed",
-          left: clampedLeft,
-          bottom: Math.max(viewportMargin, window.innerHeight - rect.top + gap),
-          zIndex: 1100,
-        });
-      } else {
-        setMenuStyle({
-          position: "fixed",
-          left: clampedLeft,
-          top: Math.min(rect.bottom + gap, window.innerHeight - menuHeight - viewportMargin),
-          zIndex: 1100,
-        });
-      }
     };
 
     updatePosition();
@@ -162,13 +492,24 @@ export function MuseBlockActionMenu({
     };
   }, [open]);
 
-  const handleCopy = async () => {
+  const handleCopy = async (content: string) => {
     setOpen(false);
     try {
-      await copyTextToClipboard(text);
+      await copyTextToClipboard(content);
       morphyToast.success("Copied.");
     } catch {
       morphyToast.error(role === "user" ? "Could not copy message." : "Could not copy response.");
+    }
+  };
+
+  const handleShare = async () => {
+    setOpen(false);
+    if (supportsNativeShare()) {
+      try {
+        await navigator.share({ text });
+      } catch {
+        // User dismissed native share sheet.
+      }
     }
   };
 
@@ -186,6 +527,38 @@ export function MuseBlockActionMenu({
     setOpen(false);
     onDeleteMessage?.(messageId);
   };
+
+  const { primary, destructive } = buildMessageMenuActions({
+    mode: "popover",
+    role,
+    text,
+    fullText,
+    includeReply: false,
+    rating,
+    reported,
+    retryDisabled,
+    onCopy: (content) => void handleCopy(content),
+    onRate: onRate
+      ? (next) => {
+          setOpen(false);
+          onRate(next);
+        }
+      : undefined,
+    onRetry: onRetry
+      ? () => {
+          setOpen(false);
+          onRetry();
+        }
+      : undefined,
+    onReport: onReport
+      ? () => {
+          setOpen(false);
+          onReport();
+        }
+      : undefined,
+    onShare: () => void handleShare(),
+    onDelete: onDeleteMessage ? handleDelete : undefined,
+  });
 
   return (
     <div
@@ -213,7 +586,13 @@ export function MuseBlockActionMenu({
         type="button"
         aria-label={`More actions for ${label}`}
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          setOpen((value) => {
+            const next = !value;
+            if (next) broadcastMessageMenuOpen(ownerRef.current);
+            return next;
+          });
+        }}
         className={cn(
           "relative grid h-9 w-9 touch-manipulation place-items-center overflow-hidden rounded-full text-muted-foreground transition-[color,background-color,opacity] duration-150 motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2",
           open
@@ -231,83 +610,12 @@ export function MuseBlockActionMenu({
               role="group"
               aria-label={`Actions for ${label}`}
               style={menuStyle ?? { position: "fixed", visibility: "hidden", zIndex: 1100 }}
-              className="min-w-[14rem] max-w-[16.5rem] rounded-[0.875rem] border border-border bg-background p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
             >
-              <button
-                type="button"
-                onClick={() => void handleCopy()}
-                className="relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
-              >
-                <Copy size={17} aria-hidden="true" />
-                <span>Copy</span>
-                <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-              </button>
-              {onRate ? (
-                <>
-                  <button
-                    type="button"
-                    aria-pressed={liked}
-                    onClick={() => {
-                      setOpen(false);
-                      onRate(liked ? null : "up");
-                    }}
-                    className={cn(
-                      "relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
-                      liked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
-                    )}
-                  >
-                    <ThumbsUp size={17} weight={liked ? "fill" : "regular"} aria-hidden="true" />
-                    <span>Like</span>
-                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={disliked}
-                    onClick={() => {
-                      setOpen(false);
-                      onRate(disliked ? null : "down");
-                    }}
-                    className={cn(
-                      "relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
-                      disliked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
-                    )}
-                  >
-                    <ThumbsDown size={17} weight={disliked ? "fill" : "regular"} aria-hidden="true" />
-                    <span>Dislike</span>
-                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                  </button>
-                </>
-              ) : null}
-              {onRetry ? (
-                <button
-                  type="button"
-                  disabled={retryDisabled}
-                  onClick={() => {
-                    setOpen(false);
-                    onRetry();
-                  }}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <RotateCcw className="h-[17px] w-[17px]" aria-hidden="true" />
-                  <span>Regenerate</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover disabled={retryDisabled} className="z-0" />
-                </button>
-              ) : null}
-              {onDeleteMessage ? (
-                <div className="mt-1 border-t border-border/70 pt-1">
-                  <button
-                    type="button"
-                    aria-label={DELETE_EXCHANGE_LABEL}
-                    title={DELETE_EXCHANGE_TOOLTIP}
-                    onClick={handleDelete}
-                    className="relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
-                  >
-                    <Trash2 className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
-                    <span>{DELETE_EXCHANGE_LABEL}</span>
-                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                  </button>
-                </div>
-              ) : null}
+              <MessageActionList
+                primary={primary}
+                destructive={destructive}
+                showCancel={false}
+              />
             </div>,
             document.body,
           )
@@ -318,17 +626,20 @@ export function MuseBlockActionMenu({
 
 type MuseBlockRowProps = {
   block: MuseReplyBlock;
+  fullText?: string;
   messageId: string;
   conversationId?: string | null;
   showMenu: boolean;
   rating?: "up" | "down" | null;
+  reported?: boolean;
+  onReport?: () => void;
   onRate?: (rating: "up" | "down" | null) => void;
   onRetry?: () => void;
   retryDisabled?: boolean;
   onChatAction?: (prompt: string) => void;
   onReplyMessage?: (detail: OneChatReplyMessageDetail) => void;
   onDeleteMessage?: (messageId: string) => void;
-  onTouchHold?: (text: string, trigger: HTMLElement) => void;
+  onTouchHold?: (text: string, trigger: HTMLElement, anchor?: MessageMenuPoint | null) => void;
   /** The last block of a reply that is still being written. */
   writing?: boolean;
   showCursor?: boolean;
@@ -337,10 +648,13 @@ type MuseBlockRowProps = {
 
 function MuseBlockRow({
   block,
+  fullText,
   messageId,
   conversationId,
   showMenu,
   rating,
+  reported,
+  onReport,
   onRate,
   onRetry,
   retryDisabled,
@@ -352,7 +666,9 @@ function MuseBlockRow({
   showCursor = false,
   footer,
 }: MuseBlockRowProps) {
-  const holdProps = useTouchLongPress(onTouchHold ? trigger => onTouchHold(block.plainText, trigger) : undefined);
+  const holdProps = useTouchLongPress(
+    onTouchHold ? (trigger, anchor) => onTouchHold(block.plainText, trigger, anchor) : undefined,
+  );
 
   return (
     <div
@@ -386,11 +702,14 @@ function MuseBlockRow({
           id={block.id}
           label={block.label}
           text={block.plainText}
+          fullText={fullText}
           role="assistant"
           messageId={messageId}
           conversationId={conversationId}
           menuAlign="right"
           rating={rating}
+          reported={reported}
+          onReport={onReport}
           onRate={onRate}
           onRetry={onRetry}
           retryDisabled={retryDisabled}
@@ -407,12 +726,15 @@ function MuseBlockRow({
 
 export function MuseReplyBlocks({
   text,
+  fullText,
   messageId,
   conversationId,
   isStreaming,
   showCursor,
   showBlockMenus,
   rating,
+  reported,
+  onReport,
   onRate,
   onRetry,
   retryDisabled,
@@ -424,20 +746,24 @@ export function MuseReplyBlocks({
   oneBubble = true,
 }: {
   text: string;
+  /** Keeps the whole reply in one bubble instead of one for each part. */
   oneBubble?: boolean;
+  fullText?: string;
   messageId: string;
   conversationId?: string | null;
   isStreaming: boolean;
   showCursor: boolean;
   showBlockMenus: boolean;
   rating?: "up" | "down" | null;
+  reported?: boolean;
+  onReport?: () => void;
   onRate?: (rating: "up" | "down" | null) => void;
   onRetry?: () => void;
   retryDisabled?: boolean;
   onChatAction?: (prompt: string) => void;
   onReplyMessage?: (detail: OneChatReplyMessageDetail) => void;
   onDeleteMessage?: (messageId: string) => void;
-  onTouchHold?: (text: string, trigger: HTMLElement) => void;
+  onTouchHold?: (text: string, trigger: HTMLElement, anchor?: MessageMenuPoint | null) => void;
   footer?: ReactNode;
 }) {
   const blocks = oneBubble ? wholeAssistantReplyBlock(text) : splitAssistantReplyBlocks(text);
@@ -456,10 +782,13 @@ export function MuseReplyBlocks({
         <MuseBlockRow
           key={block.id}
           block={block}
+          fullText={fullText ?? text}
           messageId={messageId}
           conversationId={conversationId}
           showMenu={showBlockMenus}
           rating={rating}
+          reported={reported}
+          onReport={onReport}
           onRate={onRate}
           onRetry={onRetry}
           retryDisabled={retryDisabled}
@@ -476,7 +805,9 @@ export function MuseReplyBlocks({
   );
 }
 
-export function useTouchLongPress(onHold?: (trigger: HTMLElement) => void) {
+export function useTouchLongPress(
+  onHold?: (trigger: HTMLElement, anchor?: MessageMenuPoint | null) => void,
+) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const originRef = useRef({ x: 0, y: 0 });
   const openedRef = useRef(false);
@@ -510,7 +841,7 @@ export function useTouchLongPress(onHold?: (trigger: HTMLElement) => void) {
       const trigger = event.currentTarget;
       timerRef.current = setTimeout(() => {
         openedRef.current = true;
-        onHold(trigger);
+        onHold(trigger, null);
       }, 500);
     },
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
@@ -522,7 +853,8 @@ export function useTouchLongPress(onHold?: (trigger: HTMLElement) => void) {
     onPointerUp: cancel,
     onPointerCancel: cancel,
     onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
-      if (!isMobileHoldViewport()) {
+      const mobile = isMobileHoldViewport();
+      if (!mobile) {
         // The browser's own menu still serves links, pictures, fields and selected
         // text, and Shift always reaches it.
         if (event.shiftKey || window.getSelection()?.toString() ||
@@ -530,7 +862,10 @@ export function useTouchLongPress(onHold?: (trigger: HTMLElement) => void) {
       }
       event.preventDefault();
       cancel();
-      onHold(event.currentTarget);
+      onHold(
+        event.currentTarget,
+        mobile ? null : { x: event.clientX, y: event.clientY },
+      );
     },
     onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
       if (openedRef.current) {
@@ -546,6 +881,8 @@ export type LongPressTarget = {
   trigger: HTMLElement;
   text: string;
   role: "user" | "assistant";
+  /** Present for desktop right-click so both desktop entry points use one anchored popover. */
+  anchor?: MessageMenuPoint | null;
 };
 
 export function MessageLongPressSheet({
@@ -577,10 +914,10 @@ export function MessageLongPressSheet({
   const [dismissed, setDismissed] = useState<LongPressTarget | null>(null);
   const [selection, setSelection] = useState<LongPressTarget | null>(null);
   const [selectionError, setSelectionError] = useState("");
+  const [popoverStyle, setPopoverStyle] = useState<CSSProperties | null>(null);
+  const ownerRef = useRef(Symbol("message-long-press-sheet"));
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const liked = rating === "up";
-  const disliked = rating === "down";
   const onClose = () => setDismissed(request);
   useBackLayer(window.location.pathname, dismissed === request ? 0 : 100, () => { onClose(); return true; });
   const { target, closing, rootRef, panelRef } = useExitPresence(
@@ -598,6 +935,17 @@ export function MessageLongPressSheet({
     },
   );
   const selecting = selection === request;
+  const isAnchoredPopover = Boolean(target?.anchor) && !selecting;
+
+  useEffect(() => {
+    if (closing) return;
+    const owner = ownerRef.current;
+    broadcastMessageMenuOpen(owner);
+    return subscribeMessageMenuClose((openedBy) => {
+      if (openedBy !== owner) setDismissed(request);
+    });
+  }, [request, closing]);
+
   useLayoutEffect(() => {
     // Activity can discard an interrupted close without running its normal
     // focus restoration. Release the row's target in both cases.
@@ -608,13 +956,36 @@ export function MessageLongPressSheet({
     if (target && !closing && !selecting) panelRef.current?.focus({ preventScroll: true });
   }, [target, closing, selecting, panelRef]);
 
+  useLayoutEffect(() => {
+    if (!target?.anchor || selecting || typeof window === "undefined") {
+      setPopoverStyle(null);
+      return;
+    }
+    const anchor = target.anchor;
+    const updatePosition = () => {
+      setPopoverStyle(
+        computeAnchoredMenuStyle({ kind: "point", point: anchor }, panelRef.current),
+      );
+    };
+    updatePosition();
+    const raf = window.requestAnimationFrame(updatePosition);
+    return () => window.cancelAnimationFrame(raf);
+  }, [target, selecting, panelRef]);
+
   useEffect(() => {
     if (closing) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setDismissed(request);
     };
+    const onResize = () => {
+      if (request.anchor) setDismissed(request);
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+    };
   }, [request, closing]);
 
   useEffect(() => {
@@ -654,18 +1025,62 @@ export function MessageLongPressSheet({
   };
 
   const handleShare = async () => {
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    if (supportsNativeShare()) {
       try {
         await navigator.share({ text: target.text });
       } catch {
         // User dismissed native share sheet.
       }
-    } else {
-      await handleCopy(target.text);
-      return;
     }
     onClose();
   };
+
+  const { primary, destructive } = buildMessageMenuActions({
+    mode: isAnchoredPopover ? "popover" : "sheet",
+    role: target.role,
+    text: target.text,
+    fullText,
+    includeReply: true,
+    rating,
+    reported,
+    retryDisabled,
+    onReply: onReply
+      ? () => {
+          onReply(target.text);
+          onClose();
+        }
+      : undefined,
+    onCopy: (content) => void handleCopy(content),
+    onOpenSelect: () => {
+      setSelectionError("");
+      setSelection(request);
+    },
+    onRate: onRate
+      ? (next) => {
+          onRate(next);
+          onClose();
+        }
+      : undefined,
+    onRetry: onRetry
+      ? () => {
+          onRetry();
+          onClose();
+        }
+      : undefined,
+    onReport: onReport
+      ? () => {
+          onReport();
+          onClose();
+        }
+      : undefined,
+    onShare: () => void handleShare(),
+    onDelete: onDelete
+      ? () => {
+          onDelete();
+          onClose();
+        }
+      : undefined,
+  });
 
   // Everything but the card is outside, the empty space beside it included. The
   // layer takes the tap itself, so nothing under it is pressed.
@@ -689,7 +1104,13 @@ export function MessageLongPressSheet({
       aria-hidden={closing || undefined}
       style={{ pointerEvents: closing ? "none" : undefined }}
       data-testid="one-message-long-press-sheet"
-      className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/55 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
+      data-message-menu-mode={isAnchoredPopover ? "popover" : "sheet"}
+      className={cn(
+        "fixed inset-0 z-[1200]",
+        isAnchoredPopover
+          ? "bg-transparent"
+          : "flex items-center justify-center bg-black/55 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]",
+      )}
       onClick={(event) => {
         // A portal's events also reach the message it belongs to.
         event.stopPropagation();
@@ -715,7 +1136,17 @@ export function MessageLongPressSheet({
         data-state={closing ? "closed" : "open"}
         aria-modal="true"
         aria-label={selecting ? "Select message text" : "Message actions"}
-        className="flex max-h-full w-full max-w-[25rem] flex-col items-start gap-2.5 overflow-auto"
+        style={
+          isAnchoredPopover
+            ? (popoverStyle ?? { position: "fixed", visibility: "hidden", zIndex: 1200 })
+            : undefined
+        }
+        className={cn(
+          "outline-none focus:outline-none",
+          isAnchoredPopover
+            ? "w-max max-w-[calc(100vw-24px)]"
+            : "flex max-h-full w-full max-w-[25rem] flex-col items-start gap-2.5 overflow-auto",
+        )}
       >
         {selecting ? (
           <div data-message-actions-card="" className="flex w-full flex-col gap-3 rounded-[1.25rem] border border-border bg-background p-4 shadow-[0_12px_36px_rgba(0,0,0,0.24)]">
@@ -769,177 +1200,36 @@ export function MessageLongPressSheet({
               </button>
             </div>
           </div>
+        ) : isAnchoredPopover ? (
+          <MessageActionList
+            primary={primary}
+            destructive={destructive}
+            showCancel={false}
+          />
         ) : (
           <>
-            {target.text ? <div
+            {target.text ? (
+              <div
+                className={cn(
+                  "max-w-full px-4 py-3 text-sm leading-6 [overflow-wrap:anywhere]",
+                  target.role === "user"
+                    ? "self-end rounded-[18px_18px_6px_18px] bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
+                    : "rounded-[6px_18px_18px_18px] bg-background text-foreground",
+                )}
+              >
+                {target.text}
+              </div>
+            ) : null}
+            <MessageActionList
+              primary={primary}
+              destructive={destructive}
+              showCancel
+              onCancel={onClose}
               className={cn(
-                "max-w-full px-4 py-3 text-sm leading-6 [overflow-wrap:anywhere]",
-                target.role === "user"
-                  ? "self-end rounded-[18px_18px_6px_18px] bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
-                  : "rounded-[6px_18px_18px_18px] bg-background text-foreground",
-              )}
-            >
-              {target.text}
-            </div> : null}
-            <div
-              data-message-actions-card=""
-              className={cn(
-                "w-full max-w-[17rem] rounded-[1rem] border border-border bg-background p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.24)]",
+                "shadow-[0_12px_36px_rgba(0,0,0,0.24)]",
                 target.role === "user" && "self-end",
               )}
-            >
-              {onReply && target.text ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onReply(target.text);
-                    onClose();
-                  }}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
-                >
-                  <ArrowBendUpLeft size={20} aria-hidden="true" />
-                  <span>Reply</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                </button>
-              ) : null}
-              {target.text ? <>
-              <button
-                type="button"
-                onClick={() => void handleCopy(target.text)}
-                className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
-              >
-                <Copy size={20} aria-hidden="true" />
-                <span>Copy</span>
-                <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectionError("");
-                  setSelection(request);
-                }}
-                className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
-              >
-                <FileText className="h-5 w-5" aria-hidden="true" />
-                <span>Select</span>
-                <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-              </button>
-              </> : null}
-              {fullText && fullText.trim() !== target.text.trim() ? (
-                <button
-                  type="button"
-                  onClick={() => void handleCopy(fullText)}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
-                >
-                  <Copy size={20} aria-hidden="true" />
-                  <span>Copy whole message</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                </button>
-              ) : null}
-              {target.role === "assistant" && onRate ? (
-                <>
-                  <button
-                    type="button"
-                    aria-pressed={liked}
-                    onClick={() => {
-                      onRate(liked ? null : "up");
-                      onClose();
-                    }}
-                    className={cn(
-                      "relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]",
-                      liked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
-                    )}
-                  >
-                    <ThumbsUp size={20} weight={liked ? "fill" : "regular"} aria-hidden="true" />
-                    <span>Like</span>
-                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={disliked}
-                    onClick={() => {
-                      onRate(disliked ? null : "down");
-                      onClose();
-                    }}
-                    className={cn(
-                      "relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]",
-                      disliked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
-                    )}
-                  >
-                    <ThumbsDown size={20} weight={disliked ? "fill" : "regular"} aria-hidden="true" />
-                    <span>Dislike</span>
-                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                  </button>
-                </>
-              ) : null}
-              {target.role === "assistant" && onRetry ? (
-                <button
-                  type="button"
-                  disabled={retryDisabled}
-                  onClick={() => {
-                    onRetry();
-                    onClose();
-                  }}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <RotateCcw className="h-5 w-5" aria-hidden="true" />
-                  <span>Regenerate</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover disabled={retryDisabled} className="z-0" />
-                </button>
-              ) : null}
-              {onReport ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onReport();
-                    onClose();
-                  }}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
-                >
-                  <Flag className="h-5 w-5" weight={reported ? "fill" : "regular"} aria-hidden="true" />
-                  <span>{reported ? "Reported" : "Report response"}</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                </button>
-              ) : null}
-              {target.role === "assistant" && target.text ? (
-                <button
-                  type="button"
-                  onClick={() => void handleShare()}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
-                >
-                  <Share2 className="h-5 w-5" aria-hidden="true" />
-                  <span>Share</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                </button>
-              ) : null}
-              {onDelete ? (
-                <button
-                  type="button"
-                  aria-label={DELETE_EXCHANGE_LABEL}
-                  title={DELETE_EXCHANGE_TOOLTIP}
-                  onClick={() => {
-                    onDelete();
-                    onClose();
-                  }}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10"
-                >
-                  <Trash2 className="h-5 w-5 shrink-0" aria-hidden="true" />
-                  <span>{DELETE_EXCHANGE_LABEL}</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                </button>
-              ) : null}
-              <div className="mt-1.5 border-t border-border pt-1.5">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-muted-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] hover:text-foreground"
-                >
-                  <X size={20} aria-hidden="true" />
-                  <span>Cancel</span>
-                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
-                </button>
-              </div>
-            </div>
+            />
           </>
         )}
       </div>
