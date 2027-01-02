@@ -1256,7 +1256,7 @@ export function KaiMarketPreviewView() {
 
           {displayLoading && !hasPayload ? <MarketHomeLoadingSkeleton /> : null}
 
-          {displayError && !hasPayload ? (
+          {!displayLoading && displayError && !hasPayload ? (
             <div className="mt-9 w-full">
               <div className="space-y-3 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-4 text-left shadow-[var(--app-card-shadow-standard)]">
                 <div className="flex items-center gap-2 text-[color:var(--one-down)]">
@@ -1272,6 +1272,7 @@ export function KaiMarketPreviewView() {
                   variant="none"
                   effect="fade"
                   size="sm"
+                  disabled={displayRefreshing}
                   onClick={reloadMarket}
                 >
                   Retry
@@ -1290,6 +1291,7 @@ export function KaiMarketPreviewView() {
                   variant="none"
                   effect="fade"
                   size="sm"
+                  disabled={displayRefreshing}
                   onClick={reloadMarket}
                 >
                   Retry
@@ -1411,8 +1413,12 @@ export function KaiMarketPreviewView() {
     ...(metric.detailPanel ? { web: true, run: () => setSelectedOverviewMetricId(metric.id || metric.label) } : {}),
   })) });
   if (displayLoading && !hasPayload) sections.push({ key: "market-loading", rows: [{ key: "loading", label: "Loading your market view.", pending: true }] });
-  if (displayError) sections.push({ key: "market-error", rows: [
+  if (displayError && (!displayLoading || hasPayload)) sections.push({ key: "market-error", rows: [
     { key: "error", label: hasPayload ? "Showing saved data. Couldn't refresh just now." : "Failed to load market home", detail: hasPayload ? undefined : displayError },
+    { key: "retry", label: "Retry", enabled: !displayRefreshing, run: reloadMarket },
+  ] });
+  if (!displayLoading && !displayError && !hasPayload) sections.push({ key: "market-unavailable", rows: [
+    { key: "unavailable", label: "Market data is temporarily unavailable." },
     { key: "retry", label: "Retry", enabled: !displayRefreshing, run: reloadMarket },
   ] });
   if (hasPayload) {

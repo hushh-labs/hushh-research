@@ -12,6 +12,7 @@ import {
 } from "@/components/app-ui/app-page-shell";
 import { SurfaceStack } from "@/components/app-ui/surfaces";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
+import { Skeleton } from "@/components/ui/skeleton";
 import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
 import { StocksBrowserSkeleton } from "@/components/finance/shared/finance-loading-skeletons";
 import { PageHeader } from "@/components/app-ui/page-sections";
@@ -53,7 +54,14 @@ const stocksLoading = (
     />
     <AppPageContentRegion className="min-w-0 max-w-full">
       <SurfaceStack compact className="min-w-0 max-w-full">
-        <StocksBrowserSkeleton />
+        <section
+          aria-label="US Stocks"
+          className="pb-[calc(var(--bottom-chrome-stack-height,148px)+40px)]"
+        >
+          <StocksBrowserSkeleton
+            toolbarActions={<Skeleton className="h-11 w-[96px] shrink-0 rounded-full" />}
+          />
+        </section>
       </SurfaceStack>
     </AppPageContentRegion>
   </div>
