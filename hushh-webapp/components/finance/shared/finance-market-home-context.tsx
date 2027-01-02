@@ -403,7 +403,7 @@ function useKaiMarketHomeController() {
 
   return {
     payload,
-    loading: !payload && baselineResource.loading,
+    loading: !payload && (baselineResource.loading || personalizedResource.loading),
     refreshing: baselineResource.refreshing || personalizedResource.refreshing,
     error: sanitizeMarketHomeError(
       payload
