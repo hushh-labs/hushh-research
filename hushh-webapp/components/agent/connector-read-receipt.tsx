@@ -108,6 +108,12 @@ function formatMailSourceDate(value: string | null): string | null {
   }
 }
 
+export function isVisibleConnectorReadReceipt(experience: ConnectorReadExperience): boolean {
+  const drive = experience.connector === "drive";
+  const liveMailSources = !drive && Boolean(experience.liveSources?.length);
+  return drive || experience.status !== "ok" || Boolean(experience.truncated) || liveMailSources;
+}
+
 export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileDriveNotes,
   onDownloadDriveNotes, driveCompilation, onMailQuickAction }: {
   experience: ConnectorReadExperience;
@@ -121,7 +127,7 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
   const needsConnection = connectorReadNeedsConnection(experience.status);
   const drive = experience.connector === "drive";
   const liveMailSources = !drive && experience.liveSources?.length ? experience.liveSources : null;
-  if (!drive && experience.status === "ok" && !experience.truncated && !liveMailSources) return null;
+  if (!isVisibleConnectorReadReceipt(experience)) return null;
   return (
     <section aria-label={drive ? "Drive read details" : "Mail read details"} className="min-w-0 space-y-2 text-sm text-muted-foreground">
       {(!drive && experience.status === "ok") ? null : <div className="flex items-center gap-2">
