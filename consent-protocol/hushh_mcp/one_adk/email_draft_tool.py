@@ -318,18 +318,58 @@ async def draft_envelope(
 
 
 async def draft_opened_result(
-    user_id: str, envelope: dict[str, Any], *, prefilled: bool
+    user_id: str,
+    envelope: dict[str, Any],
+    *,
+    prefilled: bool,
+    draft_only: bool = False,
 ) -> dict[str, Any]:
-    """The draft-opened result: resolved envelope, matched names and send readiness.
+    """The draft-opened result: resolved envelope, matched names, affordances, and readiness.
 
     One reads this result for the current turn, and the live card takes its
-    recipients and send readiness from it. Durable history keeps neither this
-    call's draft fields nor its result: ``external_read_projection`` empties
-    the call's arguments and replaces its result with a redaction marker before
+    recipients, draft-only affordances, and send readiness from it. Durable history
+    keeps neither this call's draft fields nor its result: ``external_read_projection``
+    empties the call's arguments and replaces its result with a redaction marker before
     a session is stored. The request text and any Drive file ID remain in the
     pending directive (``hussh:pending_directive:gmail_email_draft``), which is
     stored with the session.
     """
+    from hushh_mcp.one_adk.capability_contract import (  # noqa: PLC0415
+        SettledExecutionState,
+        resolve_card_affordances,
+        resolve_tool_capability,
+    )
+
+    is_draft_only = bool(draft_only)
+    # The editable Mail draft card collects and validates any missing To, Subject,
+    # or Body fields directly before sending. Missing fields must NOT set
+    # allow_send=False; only an explicit draft_only request removes Send/Schedule.
+    affordances = resolve_card_affordances(
+        resolve_tool_capability("open_gmail_email_draft"),
+        SettledExecutionState(
+            draft_only_requested=is_draft_only,
+            resolved_clarifications=frozenset({"recipient", "subject_or_body"}),
+            supports_draft_save=True,
+            send_label="Send",
+            save_draft_label="Save draft",
+        ),
+    )
+    if is_draft_only:
+        return {
+            "status": "draft_opened",
+            "prefilled": prefilled,
+            "envelope": {key: envelope[key] for key in ("to", "cc", "bcc")},
+            "recipients": envelope["recipients"],
+            "gmail_send": None,
+            "primary_action": "save_draft",
+            "draft_only": True,
+            "allow_send": False,
+            "affordances": affordances.to_dict(),
+            "message": (
+                "An editable draft is open. It is draft-only: review, edit, or tap "
+                "Save draft to save it to Gmail Drafts without sending."
+            ),
+        }
     gmail_send = await gmail_send_readiness(user_id)
     return {
         "status": "draft_opened",
@@ -337,6 +377,9 @@ async def draft_opened_result(
         "envelope": {key: envelope[key] for key in ("to", "cc", "bcc")},
         "recipients": envelope["recipients"],
         "gmail_send": gmail_send,
+        "draft_only": False,
+        "allow_send": True,
+        "affordances": affordances.to_dict(),
         "message": draft_opened_message(gmail_send),
     }
 

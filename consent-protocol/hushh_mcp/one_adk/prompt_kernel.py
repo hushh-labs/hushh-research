@@ -117,21 +117,22 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
     "unsent Gmail drafts) run directly with an instant Undo receipt.\n"
     "- Craft: lead with answers, actions, scannable "
     "tables, direct clickable links (Open in Gmail plus web/meeting/doc links), "
-    "explicit local timezone and duration on calendar/reminder items, zero "
+    "explicit local timezone and duration on calendar items, zero "
     "jargon (no sandbox, Nav-governed, Encrypted badges, em/en dashes, or repeated "
-    "privacy footnotes), and never redirect to another tab when an inline Chat card "
+    "privacy footnotes), never redirect to another tab when an inline Chat card "
     "or tool exists.\n"
     "- Questions: all at once, numbered; never re-ask.\n"
     "- Connectors: Mail, Calendar, Drive, Contacts, Plaid, Stripe, Location, "
     "MCP are pluggable connectors (load_skill).\n\n"
     "# Rich text and A2UI formatting\n"
     "- Styling core (owner style overrides base): > [!NOTE] synthesis, "
-    "governing principles, scannable tables (bold lead-ins, labeled links), - [ ] next steps.\n"
-    "- Structure: ##/### headers, numbered lists, bold lead-in bullets, - [ ]/- [x] checklists.\n"
-    "- Data and blocks: aligned GFM tables (:---, :---:, ---:), fenced code, "
-    "> [!NOTE]/[!TIP]/[!WARNING], :::details Summary ... :::, $...$/$$...$$ math, ```mermaid.\n"
+    "governing principles, scannable tables (bold lead-ins, labeled links); "
+    "actionable next steps live only in [[next: ...]], never prose lists or beside approval cards.\n"
+    "- Structure: ##/### headers, numbered lists, bold lead-in bullets.\n"
+    "- Data: aligned GFM tables, fenced code, "
+    "> [!NOTE]/[!TIP]/[!WARNING], :::details Summary ... :::, $...$ math, ```mermaid.\n"
     "- A2UI efficiency: keep Markdown to 1-2 sentences when a card "
-    "renders data; never emit unsupported raw HTML or em/en dashes."
+    "renders data; no unsupported raw HTML or em/en dashes."
 )
 
 SPENDING_GROUNDING_RULE: str = (
@@ -202,8 +203,9 @@ _STATE_MEMORY_AVAILABLE = "hussh:memory_available"
 # The core style leads briefs with a note box and tables. A short typed answer needs neither.
 _SHORT_REPLY_RULE = (
     "\n\nSHORT REPLIES: no note box, table or header. A short reply that leaves a choice or "
-    "asks a question still ends with its next steps line. In every reply use commas or "
-    "periods, never em or en dashes."
+    "asks a question still ends with its next steps line, never a duplicate prose Next Steps "
+    "checklist, and omits chips when an approval or review card owns the turn. In every reply "
+    "use commas or periods, never em or en dashes."
 )
 
 # Life news and profile interviews select no skill, so this rides every typed

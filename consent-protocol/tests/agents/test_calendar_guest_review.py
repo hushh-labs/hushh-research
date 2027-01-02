@@ -153,11 +153,16 @@ async def test_settling_each_guest_produces_one_review_with_all_of_them(chat):
     done = await chat.say(
         "Drew is drew@example.net", attendees=["Drew <drew@example.net>"], hour=18
     )
-    assert done["status"] == "confirmation_required"
     assert chat.invited() == ["ari@example.com", "bo@studio.example", "drew@example.net"]
-    # A later change of time still invites all three.
-    assert (await chat.say("7 PM instead", hour=19))["status"] == "confirmation_required"
+    # A new time keeps all three guests on the draft without sending an invitation.
+    revised = await chat.say("7 PM instead", hour=19)
     assert len(chat.invited()) == 3
+    for review in (done, revised):
+        assert review["status"] == "confirmation_required"
+        assert review["message"].startswith("Draft only.")
+        assert review["confirm_label"] in review["message"]
+    assert not chat.state[CARD]["payload"].get("autoExecute")
+    chat.service.execute.assert_not_awaited()
 
 
 async def test_only_an_event_with_no_guests_is_added_without_a_question(chat):
@@ -409,7 +414,7 @@ async def test_an_early_lookup_keeps_to_my_connections_when_asked(chat, monkeypa
     monkeypatch.setattr(person_lookup, "_directory", directory)
     text = "meet Ari and Drew, only my connections"
     chat.reader.people[text] = ["Ari", "Drew"]
-    asked = await chat.say(text, attendee_names=["Ari", "Drew"])
+    asked = await chat.say(text, attendee_names=["Ari", "Drew"], people_scope="connections")
     assert asked["status"] == "input_required"
     directory.assert_not_awaited()
 
@@ -436,3 +441,67 @@ async def test_a_number_that_could_be_a_choice_is_read(chat):
     read = len(chat.reader.requests)
     await chat.say("make it 2", hour=14)
     assert len(chat.reader.requests) == read + 1
+
+
+async def test_missing_lookup_key_never_crashes_and_preserves_settled_guests(monkeypatch):
+    from hushh_mcp.one_adk import chat_task_state
+
+    rows = [
+        {"displayName": "Girisangar J", "email": "giri@example.com", "publicPersonRef": "giri"},
+        {"displayName": "Sharu Khan", "email": "sharu@example.com", "publicPersonRef": "sharu"},
+    ]
+    chat = Chat(monkeypatch, rows)
+    first_msg = "Book a meeting tomorrow with Girisangar, Sharukh, and Ankit"
+    chat.reader.people[first_msg] = ["Girisangar", "Sharukh", "Ankit"]
+    first = await chat.say(
+        first_msg,
+        attendee_names=["Girisangar", "Sharukh", "Ankit"],
+    )
+    assert first["status"] == "input_required"
+    task = chat_task_state.get_held_task(chat.state.get)
+    assert task is not None and task.connector == "calendar"
+    assert any(p["name"] == "Girisangar J" and p["status"] == "settled" for p in task.people)
+
+    # Even if lookup_people drops a normalized key on retry, guest_review falls back cleanly.
+    original_lookup = guest_review.lookup_people
+
+    async def partial_lookup(owner, names, **kwargs):
+        res = await original_lookup(owner, names, **kwargs)
+        return [item for item in res if item.name != "Sharu Khan"]
+
+    monkeypatch.setattr(guest_review, "lookup_people", partial_lookup)
+    chat.reader.chosen["Yes, invite Sharu Khan"] = ["Sharu Khan"]
+    second = await chat.say(
+        "Yes, invite Sharu Khan",
+        attendee_names=["Girisangar J", "Sharu Khan", "Ankit"],
+    )
+    assert second["status"] == "input_required"
+    statuses = {p["name"]: p["status"] for p in second["people"]}
+    assert statuses["Girisangar"] == "matched_unique"
+    assert statuses["Sharu Khan"] == "matched_unique"
+    assert statuses["Ankit"] == "not_found"
+
+    held_after = chat_task_state.get_held_task(chat.state.get)
+    assert held_after is not None
+    settled_names = {p["name"] for p in held_after.people if p["status"] == "settled"}
+    assert {"Girisangar J", "Sharu Khan"} <= settled_names
+    assert held_after.missing_field == "guests: Ankit"
+
+
+async def test_unexpected_guest_review_error_recovers_without_losing_settled_guests(monkeypatch):
+    from hushh_mcp.one_adk import chat_task_state
+
+    chat = Chat(monkeypatch)
+    await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew"])
+    monkeypatch.setattr(
+        guest_review,
+        "lookup_people",
+        AsyncMock(side_effect=RuntimeError("synthetic edge failure")),
+    )
+    recovered = await chat.say("add Drew", attendee_names=["Ari", "Drew"])
+    assert recovered["status"] == "input_required"
+    assert recovered["reason_code"] == "calendar_guest_review_recovered"
+    assert recovered["waiting"] == ["Drew"]
+    held = chat_task_state.get_held_task(chat.state.get)
+    assert held is not None
+    assert any(p["name"] == "Ari Vale" and p["status"] == "settled" for p in held.people)

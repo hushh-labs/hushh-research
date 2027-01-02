@@ -56,6 +56,12 @@ export type MainLocationProposal = {
   checkInMessage?: string;
   sourceOwner?: string;
   autoStopOnArrival?: boolean;
+  explicitPublicLinkRequested?: true;
+  affordances?: {
+    allow_public_link?: boolean;
+    requires_explicit_tap?: boolean;
+    rendered_actions?: string[];
+  };
 };
 export type MainLocationContinuation = {
   step: "visibility" | "audience" | "duration" | "review" | "receipt";
@@ -73,6 +79,7 @@ export type MainLocationContinuation = {
   includeEta?: boolean;
   destination?: string;
   autoStopOnArrival?: boolean;
+  explicitPublicLinkRequested?: true;
 };
 
 // Earlier private-pod images can still return the authored route action.
@@ -91,7 +98,7 @@ const legacyLocationNavigation = new Map<string, Omit<MainLocationProposal, "id"
   ["location.open_circles", { action: "manage_circles" }],
   ["location.open_create_circle", { action: "manage_circles" }],
   ["location.open_join_circle", { action: "manage_circles" }],
-  ["location.open_temporary_link", { action: "share_public" }],
+  ["location.open_temporary_link", { action: "share_public", explicitPublicLinkRequested: true }],
   ["location.open_links", { action: "manage_links" }],
   ["location.open_check_in", { action: "check_in" }],
   ["location.open_shared_with_me", { action: "list_shares", direction: "incoming" }],
@@ -161,7 +168,10 @@ export function locationReviewForLegacyAction(actionId: string, path: string, sl
     if (slots.enabled === "on") action = "enable_auto_approve";
     if (slots.enabled === "off") action = "disable_auto_approve";
   }
-  const draft: Omit<MainLocationProposal, "id"> = { action };
+  const draft: Omit<MainLocationProposal, "id"> = {
+    action,
+    ...(action === "share_public" ? { explicitPublicLinkRequested: true as const } : {}),
+  };
   if (actionId === "location.delete_saved_location") {
     draft.placeOp = "delete";
     const placeLabel = locationNameHint(slots.label ?? slots.place ?? slots.name);
@@ -335,6 +345,28 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(checkInMessage ? { checkInMessage } : {}),
     ...(sourceOwner ? { sourceOwner } : {}),
     ...(input.autoStopOnArrival === true ? { autoStopOnArrival: true } : {}),
+    ...(input.explicitPublicLinkRequested === true || input.explicit_public_link_requested === true
+      ? { explicitPublicLinkRequested: true as const }
+      : {}),
+    ...(input.affordances && typeof input.affordances === "object"
+      ? {
+          affordances: {
+            ...(typeof (input.affordances as Record<string, unknown>).allow_public_link === "boolean"
+              ? { allow_public_link: (input.affordances as Record<string, unknown>).allow_public_link as boolean }
+              : {}),
+            ...(typeof (input.affordances as Record<string, unknown>).requires_explicit_tap === "boolean"
+              ? { requires_explicit_tap: (input.affordances as Record<string, unknown>).requires_explicit_tap as boolean }
+              : {}),
+            ...(Array.isArray((input.affordances as Record<string, unknown>).rendered_actions)
+              ? {
+                  rendered_actions: ((input.affordances as Record<string, unknown>).rendered_actions as unknown[]).filter(
+                    (entry): entry is string => typeof entry === "string",
+                  ),
+                }
+              : {}),
+          },
+        }
+      : {}),
   };
   // Skipping the question is only ever for changes that end or reduce access. A new end time
   // is judged again by the card, which knows when each share ends now.

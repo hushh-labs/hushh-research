@@ -76,10 +76,13 @@ async def test_a_move_tells_guests_once_and_the_same_move_again_is_silent(calend
     gym(calendar, attendees=[ME, ARI])
     _, moved = await change(calendar, "reschedule", **KEEP, **FIVE)
     assert told(sent) == [("PATCH", "all")]
-    assert sent[0]["body"].keys() == {"start", "end"} and "undo" in moved
+    assert sent[0]["body"].keys() == {"start", "end"}
+    # Once Google accepts a guest-notifying write, Undo is no longer offered.
+    assert "undo" not in moved
+    assert moved["dispatch_state"] == "sent"
+    assert moved["affordances"]["allow_undo"] is False
     _, again = await change(calendar, "reschedule", **KEEP, **FIVE)
     assert again["status"] == "confirmed" and again["event"]["id"] == "gym"
-    # Nothing happened, so there is nothing to put back.
     assert "undo" not in again
     assert told(sent) == [("PATCH", "all")]
 
@@ -110,10 +113,17 @@ async def test_the_owners_own_reminder_is_saved_without_telling_guests(calendar,
     gym(calendar, attendees=[ME, ARI])
     _, done = await change(calendar, "reschedule", **KEEP, add_reminder_minutes=[30])
     assert told(sent) == [("PATCH", "none")] and sent[0]["body"].keys() == {"reminders"}
-    # Putting the reminder back is just as quiet, and the button does not claim otherwise.
-    assert done["undo"]["tells_guests"] is False
-    await run(calendar, done["undo"]["proposal_id"])
-    assert told(sent) == [("PATCH", "none")] * 2
+    # Any event with guests offers no post-dispatch Undo (even when silent to guests).
+    assert "undo" not in done
+    assert done["affordances"]["allow_undo"] is False
+
+    # A guestless private event keeps Undo and puts its reminder back silently.
+    gym(calendar)
+    _, private_done = await change(calendar, "reschedule", **KEEP, add_reminder_minutes=[30])
+    assert private_done["affordances"]["allow_undo"] is True
+    assert private_done["undo"]["tells_guests"] is False
+    await run(calendar, private_done["undo"]["proposal_id"])
+    assert told(sent) == [("PATCH", "none")] * 3
     assert calendar.google.events["gym"]["reminders"]["overrides"] == [
         {"method": "popup", "minutes": 5}
     ]
@@ -147,9 +157,12 @@ async def test_the_first_guest_added_to_a_meeting_gets_the_invitation(calendar, 
 
 async def test_a_cancel_and_its_undo_each_tell_guests_once(calendar, sent):
     gym(calendar, attendees=[ME, ARI])
-    _, done = await change(calendar, "cancel", event_id="gym")
-    await run(calendar, done["undo"]["proposal_id"])
-    assert told(sent) == [("DELETE", "all"), ("POST", "all")]
+    review, done = await change(calendar, "cancel", event_id="gym")
+    assert "undoable" not in review
+    assert "undo" not in done
+    assert done["dispatch_state"] == "sent"
+    assert done["affordances"]["allow_undo"] is False
+    assert told(sent) == [("DELETE", "all")]
 
 
 async def test_an_event_with_no_guests_never_asks_google_to_email_anyone(calendar, sent):

@@ -4,8 +4,10 @@ import type { ReactNode } from "react";
 
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { Badge } from "@/components/ui/badge";
-import { humanizeConsentScope } from "@/lib/consent/consent-display";
-import { formatRequestedAt } from "@/lib/consent/consent-owner-copy";
+import {
+  formatRequestedAt,
+  plainEnglishConsentTrailLabel,
+} from "@/lib/consent/consent-owner-copy";
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import { cn } from "@/lib/utils";
 
@@ -197,20 +199,28 @@ export function sortedTrailEvents(trail: ConsentTrailRecord) {
 export function buildConsentTrailEventItems(
   events: readonly ConsentTrailEventRecord[],
   keyPrefix: string,
+  options?: { omitScopeLabel?: boolean },
 ): ConsentHistoryTrailEvent[] {
-  return events.map((event, eventIndex) => ({
-    key: `${event.request_id || event.id || keyPrefix}-${event.action || event.status}-${event.issued_at || eventIndex}`,
-    label: formatLifecycleEventLabel(event),
-    detail:
-      [
-        event.scope_description ||
-          (event.scope ? humanizeConsentScope(event.scope) : null),
-        formatRequestedAt(event.issued_at || event.expires_at),
-      ]
-        .filter(Boolean)
-        .join(" · ") || "Event recorded",
-    tone: event.status || event.action || null,
-  }));
+  return events.map((event, eventIndex) => {
+    const scopeLabel = options?.omitScopeLabel
+      ? null
+      : plainEnglishConsentTrailLabel({
+          scope: event.scope,
+          label: event.scope_description,
+        });
+    return {
+      key: `${event.request_id || event.id || keyPrefix}-${event.action || event.status}-${event.issued_at || eventIndex}`,
+      label: formatLifecycleEventLabel(event),
+      detail:
+        [
+          scopeLabel,
+          formatRequestedAt(event.issued_at || event.expires_at),
+        ]
+          .filter(Boolean)
+          .join(" · ") || "Event recorded",
+      tone: event.status || event.action || null,
+    };
+  });
 }
 
 export function ConsentHistoryEventTrail({

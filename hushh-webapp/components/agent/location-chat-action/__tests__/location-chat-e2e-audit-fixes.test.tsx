@@ -244,4 +244,24 @@ describe("Location Chat E2E Audit Regression Fixes (F1-F12)", () => {
     expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull();
     expect(mockStopEmergency).not.toHaveBeenCalled();
   });
+
+  it("keeps Stop all review card instead of auto-executing includeSos:false when getState fails", async () => {
+    mockGetState.mockRejectedValueOnce(new Error("Temporary network error"));
+    render(
+      <LocationChatE2eActions
+        proposal={{
+          id: "88888888-8888-4888-8888-888888888888",
+          action: "stop",
+          stopAll: true,
+          autoExecute: true,
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Stop all shares" })).toBeTruthy();
+    expect(mockRevokeAll).not.toHaveBeenCalled();
+  });
 });

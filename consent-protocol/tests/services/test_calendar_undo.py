@@ -224,16 +224,18 @@ async def test_an_event_changed_since_is_not_overwritten(calendar):
 
 async def test_an_undo_says_when_it_will_email_guests(calendar):
     gym(calendar, attendees=[ME, ARI])
-    _, done = await change(calendar, "reschedule", event_id="gym", time_zone="Asia/Kolkata", **FIVE)
-    assert done["undo"]["tells_guests"] is True
-    quiet, done = await change(calendar, "cancel", event_id="gym", send_updates=False)
-    assert done["undo"]["tells_guests"] is False
-    calendar.google.mailed.clear()
-    booked = (await run(calendar, done["undo"]["proposal_id"]))["event"]
-    assert [a["email"] for a in calendar.google.events[booked["id"]]["attendees"]] == [
-        "ari@example.com"
-    ]
-    assert calendar.google.mailed == []
+    review, done = await change(
+        calendar, "reschedule", event_id="gym", time_zone="Asia/Kolkata", **FIVE
+    )
+    assert "undoable" not in review
+    assert "undo" not in done
+    assert done["dispatch_state"] == "sent"
+    assert done["affordances"]["allow_undo"] is False
+
+    quiet_review, quiet_done = await change(calendar, "cancel", event_id="gym", send_updates=False)
+    assert "undoable" not in quiet_review
+    assert "undo" not in quiet_done
+    assert quiet_done["affordances"]["allow_undo"] is False
 
 
 @pytest.mark.parametrize(
@@ -271,3 +273,33 @@ async def test_only_chat_asks_for_an_undo(calendar):
     review = await calendar.propose(user_id="me", action="cancel", payload={"event_id": "gym"})
     assert "undoable" not in review
     assert "undo" not in await run(calendar, review["proposal_id"])
+
+
+def test_cancelling_a_secondary_calendar_event_suppresses_book_again_undo():
+    from hushh_mcp.services import calendar_undo
+
+    private_event = {
+        "id": "team-1",
+        "status": "confirmed",
+        "summary": "Team Solo Hold",
+        "organizer": {"self": True},
+        "attendees": [],
+        "start": {"dateTime": "2099-10-01T16:00:00+05:30", "timeZone": "Asia/Kolkata"},
+        "end": {"dateTime": "2099-10-01T17:00:00+05:30", "timeZone": "Asia/Kolkata"},
+    }
+    assert calendar_undo.can_be_undone("cancel", {"calendar_id": "primary"}, private_event) is True
+    assert (
+        calendar_undo.can_be_undone(
+            "cancel", {"calendar_id": "team@group.calendar.google.com"}, private_event
+        )
+        is False
+    )
+    affordances, _ = calendar_undo.settled_execution_affordances(
+        action="cancel",
+        plan={"calendar_id": "team@group.calendar.google.com", "offer_undo": True},
+        before=private_event,
+        after={"id": "team-1", "status": "cancelled"},
+        dispatched_to_guests=False,
+    )
+    assert affordances.allow_undo is False
+    assert affordances.rendered_actions == ()

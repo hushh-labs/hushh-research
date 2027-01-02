@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hushh_mcp.services.calendar_invitation_review import digest, review_ref, sign_review
 from hushh_mcp.services.calendar_invitations import can_reply, own_attendee
+from hushh_mcp.services.calendar_series_reply import ANSWERED, NOT_CHECKED, SeriesReply, SeriesScope
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.pod_commit_log import PodLogConflict
 from hushh_mcp.services.pod_log_fold import fold_kinds
@@ -23,6 +24,9 @@ _HEX = r"^[a-f0-9]{64}$"
 _MAX_WINDOW = timedelta(days=93)
 _ACCOUNT = r"^(default|[a-f0-9]{32}|[A-Za-z0-9_-]{24})$"
 _CARD_SECONDS = 1800
+# One date is one write. More dates also read the series and write each later date.
+_ONE_DATE_SECONDS = 9
+_SERIES_SECONDS = 23
 
 
 class Reply(BaseModel):
@@ -31,7 +35,7 @@ class Reply(BaseModel):
     revision: str = Field(pattern=_HEX)
     proof: str = Field(pattern=_HEX)
     response: Literal["accepted", "declined", "tentative", "needsAction"]
-    scope: Literal["instance", "series"]
+    scope: SeriesScope
     note: str = Field(default="", max_length=500, pattern=r"^[^\r\n\x00-\x1f]*$")
     acknowledge_conflicts: bool = False
     attempt: int = Field(default=0, ge=0, le=8)
@@ -163,6 +167,8 @@ def _outcome(row):
     shown = {k: row[k] for k in ("status", "attempt", "response", "scope")}
     if row.get("undoes"):
         shown["undoes"] = row["undoes"]
+    if row.get("dates"):
+        shown["dates"] = row["dates"]
     return shown
 
 
@@ -216,8 +222,16 @@ async def claim(log, owner, batch):
     raise ReviewRefused(503)
 
 
-async def write_one(schedule, owner, binding, email, event, item, before_write):
-    """Check the reviewed answer on this occurrence and, only for a series, its master."""
+def _batch_seconds(batch):
+    """Room for every reply, inside the door's own 42 seconds."""
+    return 19 if all(item.scope == "instance" for item in batch.items) else 24
+
+
+async def write_one(schedule, owner, binding, email, event, item, before_write, dates=None):
+    """Check the reviewed answer on this occurrence and, only for a series, its master.
+
+    ``dates`` receives what a reply to more than one date did, once its first write is confirmed.
+    """
     cal = schedule.calendar
     if not event or not event.get("can_respond"):
         return "changed"
@@ -253,10 +267,21 @@ async def write_one(schedule, owner, binding, email, event, item, before_write):
         or live.get("recurringEventId") != event.get("recurring_event_id")
     ):
         return "changed"
-    if item.scope == "series":
-        target = live.get("recurringEventId")
-        if not target or not event.get("series_available"):
+    occurrence, series = live, None
+    if item.scope != "instance":
+        if not live.get("recurringEventId") or not event.get("series_available"):
             return "changed"
+        series = SeriesReply(
+            schedule,
+            user_id=owner,
+            calendar_id=calendar_id,
+            email=email,
+            binding=binding,
+            response=item.response,
+            before_write=before_write,
+        )
+    if series and item.scope == "series":
+        target = live["recurringEventId"]
         live = await read(target)
         if (
             not live.get("recurrence")
@@ -264,6 +289,14 @@ async def write_one(schedule, owner, binding, email, event, item, before_write):
             or digest(live["etag"]) != event.get("master_revision")
         ):
             return "changed"
+        try:
+            await series.remember(live)
+        except GoogleConnectionError as exc:
+            # Nothing was sent. The owner can choose other dates and reply again.
+            if dates is not None and exc.reason_code in (ANSWERED, NOT_CHECKED):
+                why = "answered" if exc.reason_code == ANSWERED else "unchecked"
+                dates.update({"scope": item.scope, "refused": why})
+            return "failed"
     patch = schedule.attendance_patch(
         live, item.response, email, verified_series=item.scope == "series"
     )
@@ -316,6 +349,10 @@ async def write_one(schedule, owner, binding, email, event, item, before_write):
         or (note and mine.get("comment") != note)
     ):
         return "unknown"
+    if series and dates is not None:
+        dates.update(await series.finish(item.scope, occurrence))
+        if not series.confirmed:
+            return "unknown"
     return item.response
 
 
@@ -353,6 +390,8 @@ async def execute(
                 return
             row = pending[key].copy()
             sent = False
+            dates: dict[str, object] = {}
+            limit = _ONE_DATE_SECONDS if item.scope == "instance" else _SERIES_SECONDS
 
             async def check():
                 nonlocal sent
@@ -360,7 +399,7 @@ async def execute(
                 sent = True
 
             try:
-                async with semaphore, asyncio.timeout(9):
+                async with semaphore, asyncio.timeout(limit):
                     if current is None:
                         result = "failed"
                     elif item.response == "accepted" and not snapshot["complete"]:
@@ -374,6 +413,7 @@ async def execute(
                             current.get(item.ref),
                             item,
                             check,
+                            dates,
                         )
             except asyncio.CancelledError:
                 # The overall deadline can expire while waiting for a worker.
@@ -384,11 +424,11 @@ async def execute(
                 result = "changed"
             except Exception:
                 result = "unknown" if sent else "failed"
-            pending[key] = {**row, "status": result}
+            pending[key] = {**row, "status": result, **({"dates": dates} if dates else {})}
 
         tasks = [asyncio.create_task(apply(i)) for i in batch.items]
         try:
-            await asyncio.wait(tasks, timeout=19)
+            await asyncio.wait(tasks, timeout=_batch_seconds(batch))
         finally:
             for task in tasks:
                 if not task.done():

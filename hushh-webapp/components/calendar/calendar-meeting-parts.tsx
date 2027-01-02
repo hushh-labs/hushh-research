@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Calendar, Check, CheckCircle, ChevronDown, Clock, Copy, Users, X } from "@/components/icons";
 import { DialogTitle } from "@/components/ui/dialog";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
@@ -25,22 +25,24 @@ export function MeetingHeader({ title, when, date, status, compact, children }: 
   </header>;
 }
 
+/** Only explicit activation picks an answer. Arrow keys just move focus. */
+export function moveRadioFocus(event: KeyboardEvent<HTMLElement>) {
+  const direction = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 :
+    ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
+  if (!direction) return;
+  const answers = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:enabled'));
+  const index = answers.indexOf(event.target as HTMLButtonElement);
+  if (index < 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  answers[(index + direction + answers.length) % answers.length]?.focus();
+}
+
 export function MeetingReplyRow({ children }: { children: ReactNode }) {
   return <div className={styles.replyRow}>
     <CheckCircle aria-hidden size={21} />
     <span>Going?</span>
-    <div className={styles.segments} role="radiogroup" aria-label="Going?" onKeyDown={event => {
-      // Only explicit activation sends an RSVP. Arrow keys just move focus.
-      const direction = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 :
-        ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
-      if (!direction) return;
-      const answers = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:enabled'));
-      const index = answers.indexOf(event.target as HTMLButtonElement);
-      if (index < 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      answers[(index + direction + answers.length) % answers.length]?.focus();
-    }}>{children}</div>
+    <div className={styles.segments} role="radiogroup" aria-label="Going?" onKeyDown={moveRadioFocus}>{children}</div>
   </div>;
 }
 

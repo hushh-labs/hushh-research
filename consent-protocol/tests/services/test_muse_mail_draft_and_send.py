@@ -348,7 +348,8 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
         thread_id="thr-99",
     )
     assert created["status"] == "draft_saved"
-    assert created["draft_only"] is True
+    assert created["draft_only"] is False
+    assert created["allow_send"] is True
     assert created["sent"] is False
     assert created["draft_id"] == "r-brief-1"
     assert created["thread_id"] == "thr-99"
@@ -363,7 +364,8 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
         body="Refined reply for your review.",
     )
     assert updated["status"] == "draft_saved"
-    assert updated["draft_only"] is True
+    assert updated["draft_only"] is False
+    assert updated["allow_send"] is True
     assert updated["sent"] is False
     assert updated["proposal_id"].startswith("gmod_")
     assert updated["proposal_id"] != first_pid
@@ -783,7 +785,8 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
     )
     assert opened["status"] == "draft_opened"
     assert opened["sent"] is False
-    assert opened["draft_only"] is True
+    assert opened["draft_only"] is False
+    assert opened["allow_send"] is True
     pid = opened.get("proposal_id", "")
     assert pid.startswith("gmod_")
     assert opened["draft"]["proposalId"] == pid
@@ -1132,3 +1135,77 @@ async def test_saving_another_email_leaves_the_card_open(monkeypatch) -> None:
     )
     assert _mail_draft_tool_response("gmail_manage_drafts", saved) is None
     assert await draft.typed(key) == "sent"
+
+
+def test_pending_email_draft_instruction_supports_typed_send_drops_edited_proposal_id_and_uses_no_em_dashes() -> (
+    None
+):
+    valid_pid = "gmod_CleanTypedSendProposal1234"
+    digest = envelope_sha256(
+        to=["alex@example.com"],
+        cc=[],
+        bcc=[],
+        subject="Launch note",
+        body="Ready for review.",
+        thread_id="",
+    )
+    state_map = {
+        "hussh:mail_prepared_draft_proposals": {
+            valid_pid: {
+                "proposal_id": valid_pid,
+                "draft_id": "saved-draft-1",
+                "envelope_sha256": digest,
+            }
+        }
+    }
+
+    # Unedited draft card forwards proposalId and matches sealed digest: clean follow-up "Send", "Send it", "Confirm and send" allowed
+    unedited_ref = admit_pending_email_draft(
+        {
+            "pendingEmailDraft": {
+                "to": "alex@example.com",
+                "cc": "",
+                "bcc": "",
+                "subject": "Launch note",
+                "body": "Ready for review.",
+                "proposalId": valid_pid,
+                "sourceBound": False,
+            }
+        }
+    )
+    unedited_instruction = pending_email_draft_instruction(
+        {**state_map, STATE_PENDING_EMAIL_DRAFT: unedited_ref}.get
+    )
+    assert f"Proposal ID: {valid_pid}" in unedited_instruction
+    assert "'Send'" in unedited_instruction
+    assert "'Send it'" in unedited_instruction
+    assert "'Confirm and send'" in unedited_instruction
+    assert "Review and send" in unedited_instruction
+    assert "—" not in unedited_instruction
+
+    # Fallback instruction (saved Gmail draft without open browser card) also lists 'Send' and uses zero em dashes
+    saved_only_instruction = pending_email_draft_instruction(state_map.get)
+    assert valid_pid in saved_only_instruction
+    assert "'Send'" in saved_only_instruction
+    assert "—" not in saved_only_instruction
+
+    # Even if browser still forwards the old proposalId after the owner edited the body, fail closed and strip Proposal ID
+    edited_ref = admit_pending_email_draft(
+        {
+            "pendingEmailDraft": {
+                "to": "alex@example.com",
+                "cc": "",
+                "bcc": "",
+                "subject": "Launch note",
+                "body": "Edited after sealing.",
+                "proposalId": valid_pid,
+                "sourceBound": False,
+            }
+        }
+    )
+    edited_instruction = pending_email_draft_instruction(
+        {**state_map, STATE_PENDING_EMAIL_DRAFT: edited_ref}.get
+    )
+    assert valid_pid not in edited_instruction
+    assert "send_prepared" not in edited_instruction
+    assert "—" not in edited_instruction

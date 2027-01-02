@@ -101,11 +101,11 @@ def test_numbers_name_the_emails_shown():
 
 
 def test_two_requests_in_one_email_share_one_item_with_no_bullet():
-    """UAT 26 Dec: the second request showed as a stray sub-bullet."""
+    """UAT 26 Dec + P0 #4: count numbered emails (2) while retaining both distinct asks under #1."""
     second = {**card("m1", "Send the file"), "id": "card-m1-again"}
     text = brief([box([card("m1", "Pick a date"), second, card("m2", "Sign it")])]).text
     listed = text.split("**Needs your attention**\n")[1].splitlines()
-    assert text.startswith("3 things need you.")
+    assert text.startswith("2 things need you.")
     assert [line[:3] for line in listed[:3]] == ["1. ", "   ", "2. "]
     assert listed[0].endswith("  ")  # A Markdown line break, not a new list.
     assert listed[1].startswith("   [Send the file](#one-mail-read-1)")

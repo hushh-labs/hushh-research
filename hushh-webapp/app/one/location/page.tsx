@@ -176,12 +176,20 @@ import { HushhContacts, HushhLocation } from "@/lib/capacitor";
 import type { HushhLocationPermissionState } from "@/lib/capacitor";
 import { ContactDiscoverabilityConsentDialog } from "@/components/connections/contact-discoverability-consent-dialog";
 import {
+  formatPhoneLastFourHint,
+  hasHumanPersonName,
+  isContactOnlyPersonName,
+} from "@/lib/connections/person-label";
+import {
   googleContactsAvailability,
 } from "@/lib/contacts/google-people-source";
 import {
   preloadGoogleContactsAuth,
 } from "@/lib/contacts/google-contacts-token";
-import { resolveContactSourceProbeFailure } from "@/lib/contacts/contact-source-availability";
+import {
+  resolveContactSourceProbeFailure,
+  shouldUseGoogleContactsFallbackBeforeProbe,
+} from "@/lib/contacts/contact-source-availability";
 import { createContactSyncAccountPhoneResolver } from "@/lib/contacts/contact-sync-identity";
 import { useContactDiscoverabilityConsent } from "@/lib/contacts/use-contact-discoverability-consent";
 import { isWeb } from "@/lib/capacitor/platform";
@@ -1037,9 +1045,15 @@ function looksLikeInternalIdentifier(value: string): boolean {
   );
 }
 
-function safePersonLabel(value?: string | null, fallback = "One user"): string {
+function safePersonLabel(value?: string | null, fallback = "One member"): string {
   const label = String(value || "").trim();
-  if (!label || looksLikeInternalIdentifier(label)) return fallback;
+  if (
+    !label ||
+    looksLikeInternalIdentifier(label) ||
+    isContactOnlyPersonName(label)
+  ) {
+    return fallback;
+  }
   return label;
 }
 
@@ -1049,7 +1063,7 @@ function recipientLabel(recipient: OneLocationRecipient): string {
 
 /**
  * A single readable line under a recipient's name, for the walkthrough
- * panel's subject row -- a masked phone once contact sync has it, otherwise
+ * panel's subject row -- a human phone hint once contact sync has it, otherwise
  * whatever headline the recipient set. Deliberately not
  * `recommendationSearchText`: that string exists for fuzzy matching and
  * reads as a lowercase keyword blob, not something to show someone.
@@ -1057,7 +1071,12 @@ function recipientLabel(recipient: OneLocationRecipient): string {
 function recipientSubjectDetail(
   recipient: OneLocationRecipient,
 ): string | null {
-  return recipient.maskedPhone || recipient.profileHeadline || null;
+  return (
+    formatPhoneLastFourHint(recipient.maskedPhone) ||
+    recipient.maskedPhone ||
+    recipient.profileHeadline ||
+    null
+  );
 }
 
 function recommendationTierLabel(tier?: string | null): string {
@@ -1126,7 +1145,7 @@ function recipientRecommendationLine(recipient: OneLocationRecipient): string {
     visibleRecommendationReasons(recipient)[0]?.label ||
     (recipient.canReceiveLocation
       ? "Ready for private location sharing"
-      : "Location receiving unavailable")
+      : "Needs to open One")
   );
 }
 
@@ -1156,8 +1175,23 @@ function rankRecipientsForRecommendation(
   recipients: OneLocationRecipient[],
   contactMatchedUserIds: Set<string> = new Set(),
 ): OneLocationRecipient[] {
+  const compareReadinessAndIdentity = (
+    a: OneLocationRecipient,
+    b: OneLocationRecipient,
+  ): number => {
+    const aReady = isShareReadyRecipient(a);
+    const bReady = isShareReadyRecipient(b);
+    if (aReady !== bReady) return aReady ? -1 : 1;
+    const aNamed = hasHumanPersonName(a);
+    const bNamed = hasHumanPersonName(b);
+    if (aNamed !== bNamed) return aNamed ? -1 : 1;
+    return 0;
+  };
+
   if (contactMatchedUserIds.size > 0) {
     return [...recipients].sort((a, b) => {
+      const priority = compareReadinessAndIdentity(a, b);
+      if (priority !== 0) return priority;
       const aScore =
         (a.recommendationScore ?? 0) +
         (contactMatchedUserIds.has(a.userId) ? 8 : 0);
@@ -1168,23 +1202,19 @@ function rankRecipientsForRecommendation(
       const aRank = a.recommendationRank ?? Number.MAX_SAFE_INTEGER;
       const bRank = b.recommendationRank ?? Number.MAX_SAFE_INTEGER;
       if (aRank !== bRank) return aRank - bRank;
-      if (a.canReceiveLocation !== b.canReceiveLocation) {
-        return a.canReceiveLocation ? -1 : 1;
-      }
       return recipientLabel(a).localeCompare(recipientLabel(b));
     });
   }
 
   return [...recipients].sort((a, b) => {
+    const priority = compareReadinessAndIdentity(a, b);
+    if (priority !== 0) return priority;
     const aRank = a.recommendationRank ?? Number.MAX_SAFE_INTEGER;
     const bRank = b.recommendationRank ?? Number.MAX_SAFE_INTEGER;
     if (aRank !== bRank) return aRank - bRank;
     const aScore = a.recommendationScore ?? 0;
     const bScore = b.recommendationScore ?? 0;
     if (aScore !== bScore) return bScore - aScore;
-    if (a.canReceiveLocation !== b.canReceiveLocation) {
-      return a.canReceiveLocation ? -1 : 1;
-    }
     return recipientLabel(a).localeCompare(recipientLabel(b));
   });
 }
@@ -7321,8 +7351,18 @@ export function OneLocationAgentPageContent({
       return;
     }
 
+    let cancelled = false;
+    const isGrantActiveNow = (grantId: string) => {
+      if (cancelled || !automaticPrivatePublishingAllowedRef.current) return false;
+      if (hasQueuedLocationStop(auth.userId, grantId)) return false;
+      if (!auth.userId) return true;
+      const snapshot = OneLocationStateResource.readPresentation(auth.userId);
+      const current = snapshot?.ownerGrants?.find((row) => row.id === grantId);
+      return !current || current.status === "active";
+    };
+
     const publishActiveGrants = async () => {
-      if (livePublishInFlightRef.current) return;
+      if (cancelled || livePublishInFlightRef.current) return;
       if (!automaticPrivatePublishingAllowedRef.current) return;
       if (
         typeof document !== "undefined" &&
@@ -7344,7 +7384,7 @@ export function OneLocationAgentPageContent({
         // Nothing measured this session. The watch will deliver; a recipient
         // watching a live dot must never be shown a remembered coordinate,
         // and there is nothing here to tell the owner.
-        if (!point) return;
+        if (cancelled || !point) return;
         if (!automaticPrivatePublishingAllowedRef.current) return;
         // Every grant is published independently. Sharing this loop's failure
         // between recipients is what made "share with several people" look
@@ -7355,7 +7395,7 @@ export function OneLocationAgentPageContent({
         // else ever updated again.
         await Promise.all(
           continuousOwnerGrants.map(async (grant) => {
-            if (!automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) return;
+            if (!isGrantActiveNow(grant.id)) return;
             const recipient = recipientForGrant(grant);
             if (!recipient?.keyId || !recipient.publicKeyJwk) {
               // The grant is frozen against one recipient key and the backend
@@ -7374,8 +7414,11 @@ export function OneLocationAgentPageContent({
                 recipient,
                 "foreground_interval",
                 point,
+                () => !isGrantActiveNow(grant.id),
+                () => isGrantActiveNow(grant.id),
               );
             } catch (error) {
+              if (!isGrantActiveNow(grant.id)) return;
               console.warn(
                 "[OneLocationAgent] Live update failed for one recipient:",
                 error,
@@ -7411,7 +7454,10 @@ export function OneLocationAgentPageContent({
       LIVE_LOCATION_UPDATE_INTERVAL_MS,
     );
     void publishActiveGrants();
-    return () => window.clearInterval(interval);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
   }, [
     continuousOwnerGrants,
     auth.userId,
@@ -7599,19 +7645,32 @@ export function OneLocationAgentPageContent({
         // made the movement gate re-fire the same failing publish forever.
         await Promise.all(
           continuousOwnerGrants.map(async (grant) => {
-            if (!automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) return;
+            const isGrantActiveNow = () => {
+              if (cancelled || !automaticPrivatePublishingAllowedRef.current || hasQueuedLocationStop(auth.userId, grant.id)) {
+                return false;
+              }
+              if (!auth.userId) return true;
+              const snapshot = OneLocationStateResource.readPresentation(auth.userId);
+              const current = snapshot?.ownerGrants?.find((row) => row.id === grant.id);
+              return !current || current.status === "active";
+            };
+            if (!isGrantActiveNow()) return;
             const recipient = recipientForGrant(grant);
             if (!recipient?.keyId || !recipient.publicKeyJwk) return;
             try {
               const driven = await drivePointForGrant(grant, point);
               const pointForGrant = pickupPointForGrant(grant, driven);
+              if (!isGrantActiveNow()) return;
               await publishEnvelopeWithRetry(
                 grant,
                 recipient,
                 "foreground_interval",
                 pointForGrant,
+                () => !isGrantActiveNow(),
+                isGrantActiveNow,
               );
             } catch (error) {
+              if (!isGrantActiveNow()) return;
               console.warn(
                 "[OneLocationAgent] Live movement update failed for one recipient:",
                 error,
@@ -8370,7 +8429,9 @@ export function OneLocationAgentPageContent({
 
   // Lets the "Check more" remedy re-run the sync (and so reopen the web
   // Contact Picker) without the callback having to reference itself.
-  const handleSyncContactSignalRef = useRef<(() => Promise<void>) | null>(null);
+  const handleSyncContactSignalRef = useRef<
+    ((options?: { chooseGoogleAccount?: boolean }) => Promise<void>) | null
+  >(null);
 
   /**
    * True from the moment we hand somebody to the OS settings app for contact
@@ -8459,6 +8520,7 @@ export function OneLocationAgentPageContent({
   // Safari can block a popup when script loading happens after that gesture.
   const [contactsStepAvailable, setContactsStepAvailable] = useState(true);
   const [googleContactsFallback, setGoogleContactsFallback] = useState(false);
+  const contactSourceProbeSettledRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
     const googleConfigured = googleContactsAvailability() === "connectable";
@@ -8472,6 +8534,7 @@ export function OneLocationAgentPageContent({
     void HushhContacts.getPermissionState()
       .then((state) => {
         if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
         const useGoogle = state?.state === "unavailable" && googleConfigured;
         setGoogleContactsFallback(useGoogle);
         setContactsStepAvailable(state?.state !== "unavailable" || useGoogle);
@@ -8479,6 +8542,7 @@ export function OneLocationAgentPageContent({
       })
       .catch(() => {
         if (cancelled) return;
+        contactSourceProbeSettledRef.current = true;
         const fallback = resolveContactSourceProbeFailure({
           native: !isWeb(),
           googleConfigured,
@@ -8582,7 +8646,12 @@ export function OneLocationAgentPageContent({
       if (
         options?.chooseGoogleAccount ||
         googleContactsFallback ||
-        googleContactSync.phase !== "idle"
+        googleContactSync.phase !== "idle" ||
+        (!contactSourceProbeSettledRef.current &&
+          shouldUseGoogleContactsFallbackBeforeProbe({
+            native: !isWeb(),
+            googleConfigured: googleContactsAvailability() === "connectable",
+          }))
       ) {
         const result = await runGoogleContactSync({
           routeId: "one_location", resolveIdToken: () => auth.user!.getIdToken(),
@@ -8820,31 +8889,46 @@ export function OneLocationAgentPageContent({
     }
   }, [contactInvitations.enabled, contactInvitations.candidates.length, setContactSyncResultsOpen, openContactInvitations, prepareContactInvitation]);
 
-  const handleSyncContactSignal = useCallback(async () => {
-    if (!auth.user?.getIdToken) {
-      const message = "Sign in before syncing contacts.";
-      setContactSignal((current) => ({
-        ...current,
-        status: "error",
-        error: message,
-      }));
-      toast.error(message);
-      return;
-    }
-    if (!requestContactCheck()) return;
-    if (googleContactsFallback || googleContactSync.phase !== "idle") {
-      await runGoogleContactSync({
-        routeId: "one_location", resolveIdToken: () => auth.user!.getIdToken(),
-        accountEmail: auth.user.email, accountPhoneNumber,
-        resolveAccountPhoneNumber: createContactSyncAccountPhoneResolver({
-          initiatingUserId: contactSyncUserId,
-          getCurrentIdentity: () => contactSyncIdentityRef.current,
-          hydrateAccountPhoneNumber: auth.resolveVerifiedPhoneNumber,
-        }),
-        beginInvites: beginContactInvites,
-      });
-      return;
-    }
+  const handleSyncContactSignal = useCallback(
+    async (options?: { chooseGoogleAccount?: boolean }) => {
+      if (!auth.user?.getIdToken) {
+        const message = "Sign in before syncing contacts.";
+        setContactSignal((current) => ({
+          ...current,
+          status: "error",
+          error: message,
+        }));
+        toast.error(message);
+        return;
+      }
+      if (!requestContactCheck()) return;
+      if (
+        options?.chooseGoogleAccount ||
+        googleContactsFallback ||
+        googleContactSync.phase !== "idle" ||
+        (!contactSourceProbeSettledRef.current &&
+          shouldUseGoogleContactsFallbackBeforeProbe({
+            native: !isWeb(),
+            googleConfigured: googleContactsAvailability() === "connectable",
+          }))
+      ) {
+        await runGoogleContactSync({
+          routeId: "one_location",
+          resolveIdToken: () => auth.user!.getIdToken(),
+          accountEmail: auth.user.email,
+          accountPhoneNumber,
+          resolveAccountPhoneNumber: createContactSyncAccountPhoneResolver({
+            initiatingUserId: contactSyncUserId,
+            getCurrentIdentity: () => contactSyncIdentityRef.current,
+            hydrateAccountPhoneNumber: auth.resolveVerifiedPhoneNumber,
+          }),
+          beginInvites: beginContactInvites,
+          ...(options?.chooseGoogleAccount
+            ? { promptAccountPicker: true as const }
+            : {}),
+        });
+        return;
+      }
     if (contactSyncInFlightRef.current) return;
     contactSyncInFlightRef.current = true;
     const onInviteCandidates = beginContactInvites();
@@ -15484,8 +15568,8 @@ export function OneLocationAgentPageContent({
           onOpenChange={setContactSyncResultsOpen}
           result={contactSyncResult}
           syncing={busy === "contactSync"}
-          onSyncAgain={async () => {
-            const result = await handleSyncOnboardingContacts();
+          onSyncAgain={async (options) => {
+            const result = await handleSyncOnboardingContacts(options);
             if (result.status === "failed") toast.error(result.message);
           }}
           onInvite={handleInviteContactCandidates}

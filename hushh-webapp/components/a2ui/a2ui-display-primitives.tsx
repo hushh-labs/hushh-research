@@ -246,6 +246,28 @@ function buildMailRowPresentation(
   };
 }
 
+function resolveMetricValueTypographyClass(val: string, itemCount: number): string {
+  const trimmed = val.trim();
+  const isCompactNumeric = /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(trimmed);
+  const wrapClass = isCompactNumeric && trimmed.length <= 14 ? "whitespace-nowrap" : "break-words";
+  const baseClass = "mt-1.5 font-semibold text-foreground tabular-nums";
+  if (itemCount === 1) {
+    return cn(
+      baseClass,
+      "leading-[1.2] tracking-[-0.02em]",
+      trimmed.length > 14 ? "text-[0.9375rem] sm:text-[1.0625rem]" : "text-[1.125rem] sm:text-[1.25rem]",
+      wrapClass,
+    );
+  }
+  const sizeClass =
+    trimmed.length > 14
+      ? "text-[0.8125rem] sm:text-[0.9375rem] tracking-[-0.015em]"
+      : trimmed.length >= 11
+        ? "text-[0.875rem] sm:text-[1rem] tracking-[-0.02em]"
+        : "text-[0.9375rem] sm:text-[1.0625rem] tracking-[-0.02em]";
+  return cn(baseClass, "leading-[1.25]", sizeClass, wrapClass);
+}
+
 function SurfaceTable({
   label,
   columns,
@@ -345,21 +367,37 @@ function SurfaceTable({
       .filter((cell) => cell !== null && String(cell).trim().length > 0);
     return nonNull.length > 0 && nonNull.every((cell) => isA2uiNumericValue(cell));
   });
+  const isScrollable = visible.length > 10;
   return (
-    <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
-      <SurfaceDataTableShell className="max-w-full overflow-x-auto overflow-y-visible rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
+    <div
+      className="min-w-0 space-y-2"
+      data-slot="a2ui-data-table"
+      data-scrollable={isScrollable ? "true" : undefined}
+    >
+      <SurfaceDataTableShell
+        className={cn(
+          "max-w-full overflow-hidden rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none",
+          isScrollable &&
+            "[&_[data-slot=table-container]]:max-h-[24rem] [&_[data-slot=table-container]]:overflow-y-auto [&_[data-slot=table-container]]:overscroll-y-contain [&_[data-slot=table-container]]:scrollbar-thin",
+        )}
+      >
         <Table
           id={tableId}
           aria-label={label}
-          className="w-full min-w-0 table-auto"
+          className="w-full min-w-0 table-auto text-[12px] leading-[1.35] sm:text-[13px] sm:leading-[1.4]"
         >
-          <TableHeader>
-            <TableRow className="bg-foreground/[0.025] dark:bg-white/[0.03]">
+          <TableHeader
+            className={cn(
+              isScrollable &&
+                "sticky top-0 z-10 bg-[color:color-mix(in_oklab,var(--foreground)_9%,var(--background))] shadow-[inset_0_-1px_0_var(--app-card-border-standard)]",
+            )}
+          >
+            <TableRow className={cn(!isScrollable && "bg-foreground/[0.025] dark:bg-white/[0.03]")}>
               {columns.map((column, index) => (
                 <TableHead
                   key={index}
                   className={cn(
-                    "whitespace-normal sm:whitespace-normal break-words text-one-caption font-semibold text-muted-foreground",
+                    "h-8 px-2 py-1.5 sm:px-2.5 whitespace-normal sm:whitespace-normal break-words text-[11px] font-medium text-muted-foreground",
                     numericCols[index] && "whitespace-nowrap sm:whitespace-nowrap text-right",
                   )}
                 >
@@ -380,8 +418,9 @@ function SurfaceTable({
                     <TableCell
                       key={columnIndex}
                       className={cn(
-                        "align-top tabular-nums whitespace-normal sm:whitespace-normal break-words [overflow-wrap:anywhere]",
-                        numericCols[columnIndex] && "whitespace-nowrap sm:whitespace-nowrap text-right font-semibold",
+                        "px-2 py-2 sm:px-2.5 align-top text-[12px] leading-[1.35] sm:text-[13px] sm:leading-[1.4] tabular-nums whitespace-normal sm:whitespace-normal break-words [overflow-wrap:anywhere]",
+                        numericCols[columnIndex] &&
+                          "whitespace-nowrap sm:whitespace-nowrap text-right font-medium tracking-[-0.015em] text-foreground",
                       )}
                     >
                       {safeUrl ? (
@@ -789,65 +828,62 @@ export function renderA2uiDisplayPrimitive(
       );
     }
     case "MetricStrip": {
+      const itemCount = node.items.length;
       const gridColsClass =
-        node.items.length === 1
+        itemCount === 1
           ? "grid-cols-1"
-          : node.items.length === 2
-            ? "grid-cols-1 sm:grid-cols-2"
-            : node.items.length === 3
-              ? "grid-cols-1 sm:grid-cols-3"
-              : "grid-cols-1 sm:grid-cols-4";
+          : itemCount === 2
+            ? "grid-cols-2"
+            : itemCount === 3
+              ? "grid-cols-2 @[28rem]:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @[28rem]:[&>*:last-child:nth-child(odd)]:col-span-1"
+              : "grid-cols-2 @[36rem]:grid-cols-4";
       return (
-        <div
-          data-slot="a2ui-metric-strip"
-          className={cn("grid gap-3", gridColsClass)}
-        >
-          {node.items.map((item, idx) => {
-            const rawVal = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
-            const val =
-              surface.dataModel?.surfaceKind === "market_quotes"
-                ? formatMarketQuoteCurrencyValue(item.label, rawVal)
-                : rawVal;
-            const delta = humanizeA2uiCopy(readA2uiString(surface, item.delta));
-            const inferredRole =
-              item.semanticRole ??
-              (delta && /^\+/.test(delta.trim())
-                ? "success"
-                : delta && /^[-−]/.test(delta.trim()) && !/^--/.test(delta.trim())
-                  ? "danger"
-                  : undefined);
-            const role = inferredRole ? resolveSemanticRoleClasses(inferredRole) : null;
-            return (
-              <div
-                key={`${item.label}-${idx}`}
-                className="min-w-0 rounded-[12px] bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
-              >
-                <p className="text-one-caption font-normal text-muted-foreground [overflow-wrap:anywhere]">
-                  {humanizeA2uiKeyLabel(item.label)}
-                </p>
+        <div data-slot="a2ui-metric-strip" className="@container min-w-0">
+          <div className={cn("grid gap-2.5 sm:gap-3", gridColsClass)}>
+            {node.items.map((item, idx) => {
+              const rawVal = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
+              const val =
+                surface.dataModel?.surfaceKind === "market_quotes"
+                  ? formatMarketQuoteCurrencyValue(item.label, rawVal)
+                  : rawVal;
+              const delta = humanizeA2uiCopy(readA2uiString(surface, item.delta));
+              const inferredRole =
+                item.semanticRole ??
+                (delta && /^\+/.test(delta.trim())
+                  ? "success"
+                  : delta && /^[-−]/.test(delta.trim()) && !/^--/.test(delta.trim())
+                    ? "danger"
+                    : undefined);
+              const role = inferredRole ? resolveSemanticRoleClasses(inferredRole) : null;
+              return (
                 <div
-                  className={cn(
-                    "mt-1.5 font-semibold text-one-title text-foreground tabular-nums",
-                    /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
-                      ? "whitespace-nowrap"
-                      : "break-words",
-                  )}
+                  key={`${item.label}-${idx}`}
+                  data-slot="a2ui-metric-tile"
+                  className="min-w-0 rounded-[12px] bg-foreground/[0.03] p-3 sm:p-3.5 dark:bg-white/[0.04]"
                 >
-                  {val}
-                </div>
-                {delta ? (
-                  <p
-                    className={cn(
-                      "mt-1 text-one-caption font-semibold tabular-nums [overflow-wrap:anywhere]",
-                      role ? role.glyph : "text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]",
-                    )}
-                  >
-                    {delta}
+                  <p className="text-[11px] leading-[1.35] sm:text-[12px] font-medium text-muted-foreground [overflow-wrap:anywhere]">
+                    {humanizeA2uiKeyLabel(item.label)}
                   </p>
-                ) : null}
-              </div>
-            );
-          })}
+                  <div
+                    data-slot="a2ui-metric-value"
+                    className={resolveMetricValueTypographyClass(val, itemCount)}
+                  >
+                    {val}
+                  </div>
+                  {delta ? (
+                    <p
+                      className={cn(
+                        "mt-1 text-[11px] leading-[1.35] sm:text-[12px] font-medium tracking-[-0.01em] tabular-nums [overflow-wrap:anywhere]",
+                        role ? role.glyph : "text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]",
+                      )}
+                    >
+                      {delta}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
       );
     }

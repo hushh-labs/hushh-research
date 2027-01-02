@@ -183,17 +183,31 @@ async def _saved_mail(
     if held is None:
         return None
     boxes, _key = held
+    usable = [box for box in boxes if box.picture and not getattr(box, "refresh_failed", False)]
+    if not usable:
+        return None
     choices = owner_choices(resolve_request_secret(tool_context.state.get(STATE_MAIL_CHOICES)))
-    items, needing = day_mail(boxes, choices, now, _MAX_MAIL)
-    unread = [mailbox_hint(box.address) for box in boxes if not box.picture]
-    behind = any(box.picture and not box.current for box in boxes)
+    items, needing = day_mail(usable, choices, now, _MAX_MAIL)
+    unread = [
+        mailbox_hint(box.address)
+        for box in boxes
+        if not box.picture or getattr(box, "refresh_failed", False)
+    ]
+    unreconciled = any(not getattr(box, "reconciled", True) for box in usable)
+    partial_cov = any(
+        bool((box.picture.get("coverage") or {}).get("may_be_partial")) for box in usable
+    )
+    behind = unreconciled or partial_cov or any(not box.current for box in usable)
+    incomplete = bool(unread or behind)
     return {
-        "status": "partly_checked" if unread else "checked",
-        "mailboxes_checked": len(boxes) - len(unread),
-        "needing_the_owner": needing,
+        "status": "partly_checked" if incomplete else "checked",
+        "mailboxes_checked": len(usable),
+        # Never report zero outstanding when coverage is incomplete or unreconciled.
+        **({"needing_the_owner": needing} if needing > 0 or not incomplete else {}),
         "untrusted_external_content": items,
         **({"mailboxes_not_checked": unread} if unread else {}),
         **({"newest_mail_not_read_yet": True} if behind else {}),
+        **({"coverage_incomplete": True} if incomplete else {}),
     }
 
 

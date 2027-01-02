@@ -27,6 +27,7 @@ from hushh_mcp.one_adk.action_card_history import (
     action_card,
 )
 from hushh_mcp.one_adk.approval_policy import CHAT_CONNECTION_ACTIONS
+from hushh_mcp.one_adk.capability_contract import CardAffordances
 from hushh_mcp.one_adk.card_answer import ACTION_ID as CARD_ANSWER_ACTION
 from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
 from hushh_mcp.one_adk.file_offer import FILE_OFFER_TOOL_NAME, offers_file
@@ -63,6 +64,12 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_vault_blob_release_surface,
     build_verified_advisors_surface,
     validate_surface_message,
+)
+from hushh_mcp.one_adk.reply_card_reconciler import (
+    collect_event_emitted_actions,
+    extract_follow_up_labels,
+    has_blocking_review_card_in_event,
+    reconcile_reply_text,
 )
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.calendar_event_facts import clashes
@@ -779,6 +786,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name in _CONNECTOR_STATUS_TOOLS:
+            if tool_name == "manage_connector" and payload.get("card_already_shown") is True:
+                return []
             if tool_name == "inspect_private_connectors" and status == "curated_setup":
                 return []  # Curated OAuth lives in Connectors, never on a custom MCP card.
             if status in {"not_supported", "blocked"}:
@@ -2110,6 +2119,73 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
     return value.strip()[:limit]
 
 
+_OPAQUE_MAIL_REV_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
+)
+
+
+def _mail_revision_value(raw: Any) -> str | int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int) and raw >= 0:
+        return raw
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if (
+            (cleaned.startswith("off_") or cleaned.startswith("drf_"))
+            and 12 <= len(cleaned) <= 68
+            and all(ch in _OPAQUE_MAIL_REV_CHARS for ch in cleaned)
+        ):
+            return cleaned
+    return None
+
+
+def _attach_mail_draft_interop(
+    payload: dict[str, Any], out: dict[str, Any], *, is_reply: bool = False
+) -> None:
+    """Project typed draft-only flags and bounded opaque/integer revisions cleanly."""
+    raw_draft = payload.get("draft")
+    draft_src: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else {}
+    is_restricted = (
+        payload.get("draft_only") is True
+        or payload.get("allow_send") is False
+        or draft_src.get("draft_only") is True
+        or draft_src.get("allow_send") is False
+    )
+    if is_restricted:
+        out["draft_only"] = True
+        out["allow_send"] = False
+        out["primary_action"] = "save_draft"
+        out.pop("gmail_send", None)
+        out.pop("scheduled_send_at", None)
+        out.pop("scheduled_send_display", None)
+        if not is_reply and isinstance(out.get("draft"), dict):
+            out["draft"].pop("proposalId", None)
+        raw_aff = payload.get("affordances")
+        if isinstance(raw_aff, dict):
+            out["affordances"] = {
+                "allow_send": False,
+                "allow_save_draft": bool(raw_aff.get("allow_save_draft", True)),
+                "rendered_actions": (
+                    [str(a) for a in raw_aff["rendered_actions"][:4] if isinstance(a, str)]
+                    if isinstance(raw_aff.get("rendered_actions"), list)
+                    else ["save_draft"]
+                ),
+            }
+    raw_offer_rev = payload.get("offer_revision")
+    if raw_offer_rev is None:
+        raw_offer_rev = draft_src.get("offer_revision")
+    offer_rev = _mail_revision_value(raw_offer_rev)
+    if offer_rev is not None:
+        out["offer_revision"] = offer_rev
+    raw_draft_rev = payload.get("draft_revision")
+    if raw_draft_rev is None:
+        raw_draft_rev = draft_src.get("draft_revision")
+    draft_rev = _mail_revision_value(raw_draft_rev)
+    if draft_rev is not None:
+        out["draft_revision"] = draft_rev
+
+
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
     """Project bounded live-only fields that open, or close, the interactive EmailDraftCard."""
     if tool_name not in _MAIL_DRAFT_TOOLS and tool_name != _TYPED_MAIL_SEND_TOOL:
@@ -2158,6 +2234,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
         if scheduled_display:
             out["scheduled_send_display"] = scheduled_display
+        _attach_mail_draft_interop(payload, out, is_reply=True)
         return out
 
     if tool_name == "open_gmail_information_request_reply":
@@ -2235,6 +2312,7 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         ]
         if omitted:
             out["attachments_omitted"] = omitted
+    _attach_mail_draft_interop(payload, out, is_reply=False)
     return out
 
 
@@ -2315,6 +2393,9 @@ def encode_native_chat_output(
     *,
     location_chat_review: bool = False,
     held_schedules: list[HeldSchedule] | None = None,
+    emitted_actions: Collection[str] | None = None,
+    affordances: Sequence[CardAffordances] = (),
+    state: Any = None,
 ) -> bytes:
     """Project an admitted One event without exposing provider or session state.
 
@@ -2327,6 +2408,11 @@ def encode_native_chat_output(
     parts: list[dict[str, Any]] = []
     frames: list[str] = []
     content = getattr(event, "content", None)
+    event_directives = [] if event.partial else client_directives(event)
+    blocking_in_event = (
+        False if event.partial else has_blocking_review_card_in_event(event, event_directives)
+    )
+    has_tool_responses = False
     for part in (content.parts or []) if content is not None else []:
         if part.thought:
             continue
@@ -2335,8 +2421,9 @@ def encode_native_chat_output(
         response = part.function_response
         if event.partial or response is None:
             continue
+        has_tool_responses = True
         if response.name == FOLLOW_UP_TOOL_NAME:
-            if shown := shown_next_steps(response.response):
+            if not blocking_in_event and (shown := shown_next_steps(response.response)):
                 parts.append({"functionResponse": {"name": FOLLOW_UP_TOOL_NAME, "response": shown}})
             continue
         if response.name == FILE_OFFER_TOOL_NAME:
@@ -2474,6 +2561,37 @@ def encode_native_chat_output(
         parts.append(
             {"functionResponse": {"name": unshown, "response": {"status": CARD_UNAVAILABLE}}}
         )
+    if not event.partial and parts:
+        event_follow_up_labels: list[str] = []
+        for item in parts:
+            fn_resp = item.get("functionResponse")
+            if isinstance(fn_resp, dict) and fn_resp.get("name") == FOLLOW_UP_TOOL_NAME:
+                event_follow_up_labels.extend(extract_follow_up_labels(fn_resp.get("response")))
+        event_has_follow_ups = bool(event_follow_up_labels)
+        should_reconcile_actions = (
+            emitted_actions is not None
+            or bool(affordances)
+            or bool(event_directives)
+            or bool(unshown)
+            or has_tool_responses
+        )
+        reconcile_actions: frozenset[str] | None = None
+        if should_reconcile_actions:
+            combined_actions = set(
+                collect_event_emitted_actions(event, event_directives, affordances, state=state)
+            )
+            if emitted_actions is not None:
+                combined_actions.update(emitted_actions)
+            reconcile_actions = frozenset(combined_actions)
+        if event_has_follow_ups or reconcile_actions is not None:
+            for item in parts:
+                if isinstance(item.get("text"), str):
+                    item["text"] = reconcile_reply_text(
+                        item["text"],
+                        emitted_actions=reconcile_actions,
+                        has_follow_ups=event_has_follow_ups,
+                        follow_up_labels=event_follow_up_labels,
+                    )
     if parts:
         frames.append(_output_frame(event, parts))
     frames.extend(_client_directive_frames(event))

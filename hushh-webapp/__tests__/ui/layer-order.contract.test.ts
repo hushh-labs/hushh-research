@@ -52,7 +52,7 @@ const CONSUMERS: ReadonlyArray<{
   },
   {
     file: "components/agent/agent-connections-drawer.tsx",
-    tokens: ["z-(--z-sheet-overlay)", "z-(--z-sheet)"],
+    tokens: ["RetainedSidePane"],
     forbidden: [/z-\[52[03]\]/],
   },
   {
@@ -146,21 +146,27 @@ describe("layer ladder", () => {
   describe("chat history drawer on iOS (WKWebView)", () => {
     it("portals the modal drawer above the chat header and the bottom bar", () => {
       // The scrim covers the viewport and the drawer stays above shell chrome.
-      // The panel now shares Profile's safe-area-aware inset frame; its actual
-      // geometry is verified in connections-drawer.layout.spec.ts. Keep layer
-      // authority here without tying it to the former edge-to-edge geometry.
+      // AgentConnectionsDrawer now shares RetainedSidePane directly with ProfilePane
+      // so left and right side panes run identical portal, scrim, and compositor
+      // mechanics while keeping data-agent-history-scrim and data-agent-history-drawer.
       const drawer = read("components/agent/agent-connections-drawer.tsx");
-      const portal = drawer.slice(drawer.indexOf("data-agent-history-scrim") - 200);
-      expect(portal).toMatch(/createPortal\(\s*<>/);
-      expect(portal).toMatch(/<\/>,\s*document\.body,?\s*\)/);
-      const scrim = portal.slice(0, portal.indexOf("onClick"));
-      const panel = portal.slice(portal.indexOf("data-agent-history-drawer"));
-      expect(scrim).toContain('"fixed inset-0"');
-      expect(panel).toContain("fixed z-(--z-sheet)");
+      expect(drawer).toContain("<RetainedSidePane");
+      expect(drawer).toContain('side="left"');
+      expect(drawer).toContain('"data-agent-history-scrim"');
+      expect(drawer).toContain('"data-agent-history-drawer"');
       // The old geometry fails here: no edge is tied to the header or the bar.
       expect(drawer).not.toMatch(/--agent-chat-header-height/);
       expect(drawer).not.toMatch(/--app-bottom-shell-height/);
       expect(drawer).not.toMatch(/\babsolute\b/);
+
+      const retained = read("components/app-ui/retained-side-pane.tsx");
+      const portal = retained.slice(retained.indexOf("createPortal("));
+      expect(portal).toMatch(/createPortal\(\s*<>/);
+      expect(portal).toMatch(/<\/>,\s*document\.body,?\s*\)/);
+      const scrim = portal.slice(0, portal.indexOf("onClick"));
+      const panel = portal.slice(portal.indexOf("data-retained-side-pane="));
+      expect(scrim).toContain("fixed inset-0 z-(--z-sheet-overlay)");
+      expect(panel).toContain("fixed z-(--z-sheet)");
 
       // At the body, the sheet tier outranks the chrome it now covers.
       const header = read("components/agent/agent-chat-workspace.tsx").match(
@@ -190,8 +196,8 @@ describe("layer ladder", () => {
         [];
       expect(canonical).toHaveLength(3);
 
-      const drawer = read("components/agent/agent-connections-drawer.tsx");
-      const scrim = drawer.slice(drawer.indexOf("data-agent-history-scrim"));
+      const retained = read("components/app-ui/retained-side-pane.tsx");
+      const scrim = retained.slice(retained.indexOf("data-retained-side-pane-scrim"));
       const scrimClasses = scrim.slice(0, scrim.indexOf("onClick"));
       for (const token of canonical) expect(scrimClasses).toContain(token);
       expect(scrimClasses).toContain("z-(--z-sheet-overlay)");
