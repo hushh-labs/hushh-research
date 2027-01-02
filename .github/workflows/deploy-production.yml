@@ -1053,9 +1053,17 @@ jobs:
                   -f consent-protocol/db/migrations/506_one_owner_preference_budget.sql ||
                   -f consent-protocol/db/migrations/507_information_subscriptions.sql ||
                   -f consent-protocol/db/migrations/508_mixed_writer_erasure_hooks.sql ) ]]; then
-            [[ "${{ inputs.scope }}" == all &&
-               "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
-               "$frontend_sha" == 35ce1508753ecd6464f134ce9fbc4a88e4f4289d ]] || {
+            post_508_baseline=false
+            if [[ "$backend_sha" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{40}$ ]] &&
+               git cat-file -e "${backend_sha}:consent-protocol/db/migrations/508_mixed_writer_erasure_hooks.sql" 2>/dev/null &&
+               git cat-file -e "${frontend_sha}:consent-protocol/db/migrations/508_mixed_writer_erasure_hooks.sql" 2>/dev/null; then
+              post_508_baseline=true
+            fi
+            [[ "${{ inputs.scope }}" == all && (
+                 "$post_508_baseline" == true ||
+                 ( "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
+                   "$frontend_sha" == 35ce1508753ecd6464f134ce9fbc4a88e4f4289d )
+               ) ]] || {
               echo "::error::Unreviewed scope or public baseline for the 508 dark train."
               exit 1
             }

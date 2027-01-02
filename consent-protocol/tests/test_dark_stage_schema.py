@@ -236,6 +236,63 @@ def test_legacy_writer_prevents_live_replay(posture, phase, promote, allowed):
     assert (result.returncode == 0) is allowed
 
 
+@pytest.mark.parametrize(
+    ("backend_sha", "frontend_sha", "scope", "allowed"),
+    [
+        # Both serving sides past the 508 cutover (26.12.19) with scope=all: allowed.
+        (
+            "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+            "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+            "all",
+            True,
+        ),
+        # Scope must stay all even after 508.
+        (
+            "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+            "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+            "backend",
+            False,
+        ),
+        # Mixed pre-508 and post-508 serving baselines must refuse.
+        (
+            "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+            "35ce1508753ecd6464f134ce9fbc4a88e4f4289d",
+            "all",
+            False,
+        ),
+        (
+            "8ad5c7d4e86d38f8876633a4213a88c0e4abba63",
+            "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+            "all",
+            False,
+        ),
+        # Empty, unreadable, or unknown SHAs must fail closed.
+        ("", "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52", "all", False),
+        ("a654071b0ca0bc48a19446cc2ccde48ae0ddbf52", "", "all", False),
+        ("0" * 40, "0" * 40, "all", False),
+        ("not-a-sha", "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52", "all", False),
+    ],
+)
+def test_post_508_serving_baseline_stage_dark_guard(backend_sha, frontend_sha, scope, allowed):
+    workflow = (ROOT / ".github/workflows/deploy-production.yml").read_text()
+    start = workflow.index("# 26.12.5 writers")
+    script = workflow[start : workflow.index('echo "backend_sha=', start)]
+    script = script.replace("${{ inputs.promote_dark_train }}", "false")
+    script = script.replace("${{ inputs.scope }}", scope)
+    result = subprocess.run(  # noqa: S603
+        ["/bin/bash", "-euc", script],
+        cwd=ROOT,
+        check=False,
+        env={
+            "backend_sha": backend_sha,
+            "frontend_sha": frontend_sha,
+            "TRAFFIC_POSTURE": "stage_dark",
+            "PHONE_DEPLOY_PHASE": "standard",
+        },
+    )
+    assert (result.returncode == 0) is allowed
+
+
 async def test_push_expansion_rejects_live_catalog_drift():
     """Replay real DDL only on a fresh local cluster, never on a configured database."""
     import asyncpg
