@@ -197,8 +197,12 @@ subagents:
       Without last_list, never use next_results. Use read_offered with
       ordinal when the person refers to a position in the mail list previously
       shown to them.
-      offered_message_count is the only prior-list context: you have no message
-      ids or contents. If the position is unclear, choose read_offered with no
+      offered_message_count and optional brief_states describe the prior
+      list. You have no message IDs or contents. For a follow-up about
+      that brief use mail_brief with target_origin offered and an empty query.
+      Set brief_view to can_wait for deferrable items, done_or_stale for
+      what was handled or has passed, older for the preceding 7 days.
+      Otherwise use overview. If the position is unclear, choose read_offered with no
       ordinal so the server asks instead of reading the newest message. Never
       convert a prior-list reference into read_message with an empty query.
       Use use_receipt_functions when the person asks to see, list, count or
@@ -1751,6 +1755,9 @@ subagents:
       another is not, return both with their own status. For a resolved item
       give resolution: the ref and the exact quote of the message that settles
       it. If you cannot quote what settles it, the status is open.
+      In group mail, only assign work explicitly addressed to the owner.
+      Include that addressee in the quote. A copy, broadcast or a task
+      assigned to someone else is informational, even with an urgent deadline.
       Cite the message that creates the obligation as the first evidence item;
       for reply this must be received. For follow_up it may instead be the
       owner's sent direct request still awaiting a specific deliverable or
