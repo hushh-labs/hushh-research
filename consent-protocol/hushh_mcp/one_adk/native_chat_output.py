@@ -255,6 +255,32 @@ def _extract_directive_action_key(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def _visible_invitations(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Keep all ordinals in private state, send only the rows the owner is answering."""
+    review = payload.get("review")
+    if not isinstance(review, dict) or not isinstance(review.get("rows"), list):
+        return payload
+    rows = review["rows"]
+    asked = review.get("asked")
+    if asked:
+        if not isinstance(asked, list) or not all(isinstance(ref, str) for ref in asked):
+            return None
+        refs = set(asked)
+        rows = [row for row in rows if isinstance(row, dict) and row.get("ref") in refs]
+        if len(rows) != len(refs):
+            return None
+        review = {**review, "rows": rows, "total": len(rows)}
+    elif not review.get("focus"):
+        # Never turn advice into preselected decisions, including on older apps.
+        rows = [
+            {key: row[key] for key in ("ref", "revision", "proof") if key in row}
+            for row in rows
+            if isinstance(row, dict)
+        ]
+        review = {**review, "rows": rows}
+    return {**payload, "review": review}
+
+
 def _validate_client_directive(
     raw: Any, *, state_key: str | None = None
 ) -> tuple[str, dict[str, Any]] | None:
@@ -295,6 +321,11 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
+        if calendar_state_type == "calendar.invitations":
+            visible = _visible_invitations(payload)
+            if visible is None:
+                return None
+            payload = visible
         action_key = calendar_state_type
     else:
         action_key = _extract_directive_action_key(payload)
