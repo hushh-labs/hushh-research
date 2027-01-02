@@ -19,7 +19,7 @@ import json
 import re
 import ssl
 from collections import Counter
-from collections.abc import Awaitable, Callable, Container, Sequence
+from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from email.utils import getaddresses
 from itertools import zip_longest
@@ -2137,36 +2137,49 @@ class GmailMetadataReader:
 
         return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=8.0)
 
-    async def resolve_thread_message_ids(
-        self,
-        thread_ids: Sequence[str],
-        *,
-        max_items: int = 25,
-    ) -> tuple[str, ...]:
-        """Expand verified server-offered thread IDs into all member message IDs (capped)."""
-        raw_tids = tuple(t for t in thread_ids if isinstance(t, str) and _ID.fullmatch(t))
-        if not raw_tids:
+    async def whole_conversations(
+        self, message_ids: Sequence[str], thread_ids: Mapping[str, str]
+    ) -> dict[str, list[str]]:
+        """Every email in the conversations of these server-offered emails, with its labels.
+
+        ``thread_ids`` are the conversations already known, by email. The rest are looked up. It
+        raises when one cannot be read, so part of a conversation is never taken for all of it.
+        """
+        wanted = list(dict.fromkeys(message_ids))
+        if not wanted or any(
+            not isinstance(v, str) or not _ID.fullmatch(v) for v in (*wanted, *thread_ids.values())
+        ):
             raise GmailMetadataError("invalid_argument")
 
-        async def body(client: httpx.AsyncClient, token: str) -> tuple[str, ...]:
-            expanded: list[str] = []
-            for tid in raw_tids[:10]:
-                payload = await self._get(
-                    client,
-                    token,
-                    f"/threads/{tid}",
-                    {"format": "minimal", "fields": "id,messages(id)"},
-                    recheck=False,
-                )
-                for msg in payload.get("messages") or []:
-                    mid = msg.get("id") if isinstance(msg, dict) else None
-                    if isinstance(mid, str) and _ID.fullmatch(mid) and mid not in expanded:
-                        expanded.append(mid)
-                        if len(expanded) >= max_items:
-                            return tuple(expanded)
-            return tuple(expanded)
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, list[str]]:
+            async def read(path: str, fields: str) -> dict[str, Any]:
+                request = {"format": "minimal", "fields": fields}
+                return await self._get(client, token, path, request, recheck=False)
 
-        result: tuple[str, ...] = await self._session(body, reads_bodies=False)
+            await self.require_current()
+            threads = dict(thread_ids)
+            unknown = [identity for identity in wanted if identity not in threads]
+            for identity, found in zip(
+                unknown,
+                await in_listing_order(unknown, lambda i: read(f"/messages/{i}", "id,threadId")),
+                strict=True,
+            ):
+                threads[identity] = str(found.get("threadId") or "")
+                if found.get("id") != identity or not _ID.fullmatch(threads[identity]):
+                    raise GmailMetadataError("invalid_response")
+            labels: dict[str, list[str]] = {}
+            for payload in await in_listing_order(
+                list(dict.fromkeys(threads[identity] for identity in wanted)),
+                lambda tid: read(f"/threads/{tid}", "id,messages(id,labelIds)"),
+            ):
+                for message in payload.get("messages") or []:
+                    labels[str(message.get("id") or "")] = list(message.get("labelIds") or [])
+            await self.require_current()
+            if not set(wanted) <= labels.keys() or not all(map(_ID.fullmatch, labels)):
+                raise GmailMetadataError("invalid_response")
+            return labels
+
+        result: dict[str, list[str]] = await self._session(body, reads_bodies=False)
         return result
 
     async def resolve_targets_by_ids(

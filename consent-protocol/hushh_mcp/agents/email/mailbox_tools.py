@@ -9,6 +9,7 @@ credentials stay inside ``GmailReceiptsService``; message IDs stay server-side.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
@@ -57,6 +58,12 @@ _READ_ERRORS = {
     "invalid_argument": "Describe which emails to change with a sender, subject, words or dates.",
     "response_too_large": "That selection is too large. Try a narrower description.",
 }
+
+
+_NOT_WHOLE = (
+    "I couldn’t get every email in that conversation, so nothing was prepared. Try again, or "
+    "change it in Gmail."
+)
 
 
 def _todo_title(value: Any) -> str:
@@ -214,6 +221,62 @@ def _resolve_offered_message_ids(
     return tuple(resolved), offer.account, offer.mailbox, None
 
 
+async def _whole_conversations(
+    tool_context: ToolContext,
+    *,
+    user_id: str,
+    ordinals: list[int],
+    account: str | None,
+    in_trash: bool,
+    require_access: Callable[[], Awaitable[None]],
+) -> tuple[tuple[str, ...], dict[str, Any] | None]:
+    """Every email in the conversations the owner chose, or why the change cannot cover them all."""
+    offer = current_mail_read_offer(
+        tool_context.state.get(_STATE_MAIL_READ_OFFER),
+        owner_id=user_id,
+        conversation_id=str(tool_context.state.get(_STATE_CONVERSATION_ID) or "").strip() or "chat",
+    )
+    if offer is None:
+        return (), {
+            "status": "source_changed",
+            "message": "That email list expired. Search for those emails again first.",
+        }
+    chosen = {message: n for n in ordinals if (message := offer.message_id_at(n))}
+    # The day's brief, and some lists, do not say which conversation an email is in.
+    paired = len(offer.thread_ids) == len(offer.message_ids)
+    known = {i: tid for i, n in chosen.items() if paired and (tid := offer.thread_id_at(n))}
+    try:
+        reader = GmailMetadataReader(
+            gmail=get_gmail_receipts_service(),
+            user_id=user_id,
+            require_access=require_access,
+            expect_account=account,
+        )
+        labels = await reader.whole_conversations(list(chosen), known)
+    except GmailApiError as exc:
+        return (), _todo_read_error(exc)
+    except GmailMetadataError as exc:
+        if exc.code in {"connect_required", "reconnect_required", "connection_changed"}:
+            return (), {"status": exc.code, "message": _READ_ERRORS[exc.code]}
+        logger.warning("one_adk_gmail_conversation_read_failed code=%s", exc.code)
+        return (), {"status": "failed", "message": _NOT_WHOLE}
+    except Exception:  # noqa: BLE001 - the model is told something failed, not why internally
+        logger.exception("one_adk_gmail_conversation_read_failed reason=unexpected")
+        return (), {"status": "failed", "message": _NOT_WHOLE}
+    found = tuple(i for i, held in labels.items() if not in_trash or "TRASH" in held)
+    if not found:
+        return (), {"status": "no_match", "message": "Nothing in that conversation is in Trash."}
+    if len(found) > _MAX_CHANGED:
+        return (), {
+            "status": "too_many",
+            "message": (
+                f"That is {len(found)} emails, and up to {_MAX_CHANGED} can be changed at a time "
+                "here. Nothing was prepared. Change the whole conversation in Gmail."
+            ),
+        }
+    return found, None
+
+
 _FRIENDLY_ACTION_MAP: dict[str, tuple[str, str]] = {
     "star": ("add_label", "STARRED"),
     "unstar": ("remove_label", "STARRED"),
@@ -272,6 +335,22 @@ async def propose_gmail_mailbox_change(
     if user_id is None:
         return {"status": "unavailable", "message": "Mailbox changes require an authorized chat."}
 
+    async def require_access() -> None:
+        if await _owner(tool_context, "gmail") != user_id:
+            raise PermissionError("Mail owner authority is unavailable")
+
+    whole = str(scope or "message").strip().lower()
+    if whole not in {"message", "thread"}:
+        return {"status": "invalid_argument", "message": "scope is message or thread."}
+    if whole == "thread" and not ordinals:
+        return {
+            "status": "invalid_argument",
+            "message": (
+                "Nothing was prepared. Search for the conversation first, then pass its position "
+                "in ordinals."
+            ),
+        }
+
     raw_action = str(action or "").strip().lower()
     raw_label = str(label or "").strip()
 
@@ -294,6 +373,17 @@ async def propose_gmail_mailbox_change(
                 "status": "invalid_argument",
                 "message": "Search Trash first (e.g. query='in:trash') and pass ordinals=[...] to recover from Trash.",
             }
+        if whole == "thread" and ordinals:
+            offered_ids, whole_error = await _whole_conversations(
+                tool_context,
+                user_id=user_id,
+                ordinals=ordinals,
+                account=offered_account,
+                in_trash=True,
+                require_access=require_access,
+            )
+            if whole_error is not None:
+                return whole_error
         if not confirmed:
             return {
                 "status": "confirmation_required",
@@ -342,35 +432,17 @@ async def propose_gmail_mailbox_change(
     if offered_ids is None and (type(limit) is not int or not 1 <= limit <= _MAX_CHANGED):
         return {"status": "invalid_argument", "message": "Choose between 1 and 25 emails."}
 
-    async def require_access() -> None:
-        if await _owner(tool_context, "gmail") != user_id:
-            raise PermissionError("Mail owner authority is unavailable")
-
-    # Optional thread-wide expansion ("apply label Work to all messages in this thread")
-    if offered_ids is not None and str(scope or "message").strip().lower() == "thread":
-        conversation_id = (
-            str(tool_context.state.get(_STATE_CONVERSATION_ID) or "").strip() or "chat"
+    if whole == "thread" and ordinals:
+        offered_ids, whole_error = await _whole_conversations(
+            tool_context,
+            user_id=user_id,
+            ordinals=ordinals,
+            account=offered_account,
+            in_trash=False,
+            require_access=require_access,
         )
-        offer = current_mail_read_offer(
-            tool_context.state.get(_STATE_MAIL_READ_OFFER),
-            owner_id=user_id,
-            conversation_id=conversation_id,
-        )
-        if offer is not None and ordinals:
-            tids = [tid for o in ordinals if type(o) is int and (tid := offer.thread_id_at(o))]
-            if tids:
-                try:
-                    expand_reader = GmailMetadataReader(
-                        gmail=get_gmail_receipts_service(),
-                        user_id=user_id,
-                        require_access=require_access,
-                        expect_account=offered_account,
-                    )
-                    expanded = await expand_reader.resolve_thread_message_ids(tids, max_items=25)
-                    if expanded:
-                        offered_ids = expanded
-                except Exception:  # noqa: BLE001 - fall back to direct offered message IDs
-                    pass
+        if whole_error is not None:
+            return whole_error
 
     # "Clean up my inbox" names no emails, so it must never take the ones that matter most.
     spare = (
@@ -435,6 +507,9 @@ async def propose_gmail_mailbox_change(
                 else "No emails matched that description, so nothing was prepared."
             ),
         }
+    if whole == "thread" and len(preview["untrusted_external_content"]) < len(offered_ids or ()):
+        # The card cannot list them all, and it may only change what it lists.
+        return {"status": "failed", "message": _NOT_WHOLE}
     note = ""
     if spare:
         note = " Emails that are starred, important or listed as open in Mail are left out."

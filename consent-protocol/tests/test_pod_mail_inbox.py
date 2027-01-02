@@ -1157,6 +1157,149 @@ async def test_undo_leaves_what_was_already_in_trash_there(gmail, client, before
     assert gmail.labels("t") == before
 
 
+def _day_offer(*message_ids: str, **changes: Any) -> Any:
+    """The day's brief numbers its emails from 41 and does not say their conversations."""
+    from hushh_mcp.services.email_delegated_read import make_mail_read_offer
+
+    return make_mail_read_offer(
+        {
+            "account": "google-b",
+            "mailbox": "inbox",
+            "message_ids": list(message_ids),
+            "first": 41,
+            **changes,
+        },
+        owner_id=h.OWNER_UID,
+        conversation_id="conv-l6",
+    )
+
+
+def _reads(gmail, kind: str) -> int:
+    return sum(f"/me/{kind}/" in r.url.path and r.method == "GET" for r in gmail.requests)
+
+
+@pytest.mark.parametrize("threads", ["not known", "known", "only some"])
+async def test_a_whole_conversation_is_changed_whole(gmail, client, threads):
+    """Review of PR 12587: only the email that was picked reached the card."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {}, {})
+    gmail.add("u", {}, {})
+    gmail.add("other")
+    known = {"not known": [], "known": ["t", "u"], "only some": ["t"]}[threads]
+    offer = _day_offer("tm2", "um1", thread_ids=known)
+    done = await _ask_one(client, "star", offer=offer, ordinals=[41, 42], scope="thread")
+    assert done["status"] == "executed" and done["count"] == 5
+    assert all("STARRED" in labels for t in ("t", "u") for labels in gmail.labels(t))
+    assert gmail.labels("other") == [{"INBOX"}]
+    # Conversations that are already known are not looked up again.
+    assert _reads(gmail, "messages") == 5 + (0 if threads == "known" else 2)
+    assert _reads(gmail, "threads") == 2
+
+
+async def test_one_email_of_a_conversation_is_changed_alone(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {}, {})
+    done = await _ask_one(client, "star", offer=_day_offer("tm2"), ordinals=[41])
+    assert done["count"] == 1
+    assert ["STARRED" in labels for labels in gmail.labels("t")] == [False, True, False]
+
+
+@pytest.mark.parametrize("action", ["star", "trash", "untrash"])
+@pytest.mark.parametrize(
+    "broken", ["email", "email gone", "conversation", "wrong conversation", "bad answer"]
+)
+async def test_a_conversation_that_cannot_be_read_whole_is_not_changed(
+    gmail, client, action, broken
+):
+    """Review of PR 12587: a failed lookup quietly changed the one email instead."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {}, {})
+    gmail.add("other")
+    known = ["other"] if broken == "wrong conversation" else []
+    if broken.startswith("email"):
+        gmail.broken["GET", "/messages/tm2"] = 404 if "gone" in broken else 500
+    elif broken == "conversation":
+        gmail.broken["GET", "/threads/t"] = 500
+    elif broken == "bad answer":
+        gmail.broken["GET", "/threads/t"] = lambda _r: gmail._json({"id": "t"})
+    terms = {"confirmed": True} if action == "untrash" else {}
+    answer = await _ask_one(
+        client,
+        action,
+        offer=_day_offer("tm2", thread_ids=known),
+        ordinals=[41],
+        scope="thread",
+        **terms,
+    )
+    assert answer["status"] == "failed" and "nothing was prepared" in answer["message"]
+    assert gmail.writes() == []
+
+
+@pytest.mark.parametrize(("size", "asked"), [(25, True), (26, False)])
+async def test_a_conversation_too_long_for_the_card_is_not_cut(gmail, client, size, asked):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", *({} for _ in range(size)))
+    answer = await _ask_one(client, "star", offer=_day_offer("tm2"), ordinals=[41], scope="thread")
+    if asked:
+        assert answer["count"] == 25
+    else:
+        assert answer["status"] == "too_many" and "26 emails" in answer["message"]
+        assert gmail.writes() == []
+
+
+async def test_a_conversation_the_card_cannot_list_is_not_cut(gmail, client):
+    """Long subjects fill the card before every email is on it."""
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    headers = [
+        {"name": "From", "value": "Ada <ada@example.test>"},
+        {"name": "Subject", "value": "ж" * 320},
+    ]
+    gmail.add(
+        "t", *({"payload": {"mimeType": "text/plain", "headers": headers}} for _ in range(25))
+    )
+    answer = await _ask_one(client, "star", offer=_day_offer("tm2"), ordinals=[41], scope="thread")
+    assert answer["status"] == "failed" and gmail.writes() == []
+
+
+async def test_a_whole_conversation_in_another_mailbox_is_refused(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {})
+    gmail.add("u", {}, {})
+    offer = _day_offer("tm1", "um1", ordinal_accounts=["default", "work"])
+    for action in ("star", "trash", "untrash"):
+        answer = await _ask_one(
+            client, action, offer=offer, ordinals=[41, 42], scope="thread", confirmed=True
+        )
+        assert answer["status"] == "invalid_argument"
+        assert "another connected mailbox" in answer["message"]
+    assert gmail.requests == []
+
+
+@pytest.mark.parametrize(
+    "terms", [{"scope": "thread", "query": "from:ada"}, {"scope": "chat", "ordinals": [41]}]
+)
+async def test_a_scope_that_cannot_be_honored_is_refused(gmail, client, terms):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {}, {})
+    for action in ("star", "untrash"):
+        answer = await _ask_one(client, action, offer=_day_offer("tm1"), **terms)
+        assert answer["status"] == "invalid_argument"
+    assert gmail.requests == []
+
+
+async def test_a_whole_conversation_comes_back_from_trash(gmail, client):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": ["TRASH"]}, {"labelIds": ["TRASH"]}, {"labelIds": ["INBOX"]})
+    terms = {"offer": _day_offer("tm1"), "ordinals": [41], "scope": "thread"}
+    assert (await _ask_one(client, "untrash", **terms))["count"] == 2
+    assert await _ask_one(client, "untrash", **terms, confirmed=True) == {
+        "status": "untrashed",
+        "count": 2,
+    }
+    assert not any("TRASH" in labels for labels in gmail.labels("t"))
+    assert (await _ask_one(client, "untrash", **terms))["status"] == "no_match"
+
+
 async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
     from hushh_mcp.services.email_delegated_read import make_mail_read_offer
 
