@@ -63,7 +63,7 @@ export function EmergencySmsNotificationToast({
           <span className="sr-only">Last known location: </span>
           {addressLoading && !address ? (
             <span
-              className="mt-0.5 h-3.5 w-40 max-w-full animate-pulse rounded bg-white/25"
+              className="mt-0.5 h-3.5 w-40 max-w-full animate-pulse rounded bg-white/25 motion-reduce:animate-none"
               aria-hidden="true"
             />
           ) : (

@@ -15396,6 +15396,72 @@ input[type="password"]::-ms-clear,
 /* Save errors must stay visible above sheets and dialogs. */
 [data-sonner-toaster] {
   z-index: 9500 !important;
+  transition: none !important;
+}
+
+.toaster [data-sonner-toast] {
+  contain: layout style;
+  transform-origin: top center !important;
+  transform: var(--y) scale(0.96);
+  transition:
+    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
+}
+
+.toaster [data-sonner-toast][data-mounted="true"] {
+  transform: var(--y) scale(1);
+}
+
+.toaster [data-sonner-toast][data-removed="true"] {
+  transition:
+    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
+}
+
+.toaster [data-sonner-toast][data-removed="true"][data-swipe-out="false"] {
+  transform: var(--y) scale(0.96);
+}
+
+.toaster [data-sonner-toast]:focus-visible {
+  outline: 2px solid var(--app-accent, currentColor);
+  outline-offset: 2px;
+}
+
+.toaster [data-sonner-toast][data-swiping="true"] {
+  transform: var(--y) translateY(var(--swipe-amount-y, 0px)) translateX(var(--swipe-amount-x, 0px));
+  transition: none !important;
+}
+
+.toaster [data-sonner-toast][data-swipe-out="true"] {
+  animation-duration: var(--morphy-spring-default-duration) !important;
+  animation-timing-function: var(--morphy-spring-default-ease) !important;
+}
+
+.toaster [data-sonner-toast][data-promise="true"] [data-icon] > svg {
+  opacity: 1 !important;
+  transform: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toaster [data-sonner-toast],
+  .toaster [data-sonner-toast][data-mounted="true"],
+  .toaster [data-sonner-toast][data-removed="true"],
+  .toaster [data-sonner-toast][data-removed="true"][data-swipe-out="false"] {
+    --y: translateY(0px) !important;
+    transform: none !important;
+    transition: opacity var(--morphy-spring-default-duration) ease !important;
+  }
+
+  .toaster [data-sonner-toast][data-swipe-out="true"] {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+
+  .toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:active,
+  .toaster [data-sonner-toast][data-styled="true"] > [data-button]:active {
+    transform: none !important;
+  }
 }
 
 .toaster [data-sonner-toast][data-styled="true"] {
@@ -15446,10 +15512,25 @@ input[type="password"]::-ms-clear,
   border: 0 !important;
   color: var(--normal-text);
   background: color-mix(in srgb, currentColor 6%, transparent) !important;
+  transition:
+    background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
 }
 
-.toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:hover {
-  background: color-mix(in srgb, currentColor 12%, transparent) !important;
+@media (hover: hover) and (pointer: fine) {
+  .toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:hover {
+    background: color-mix(in srgb, currentColor 12%, transparent) !important;
+  }
+
+  .toaster [data-sonner-toast][data-styled="true"] > [data-button]:hover {
+    opacity: 0.9;
+  }
+}
+
+.toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:active,
+.toaster [data-sonner-toast][data-styled="true"] > [data-button]:active {
+  transform: scale(0.97) !important;
 }
 
 .toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:focus-visible {
@@ -15468,6 +15549,15 @@ input[type="password"]::-ms-clear,
   min-height: 44px;
   padding-inline: 12px;
   border-radius: var(--sonner-control-radius);
+  transition:
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
+}
+
+.toaster [data-sonner-toast][data-styled="true"] > [data-button]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  box-shadow: none !important;
 }
 
 [data-agent-chat-identity-pill] {
