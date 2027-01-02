@@ -189,4 +189,43 @@ describe("One Location onboarding finale — the copy", () => {
     expect(code.className).not.toMatch(/truncate|text-ellipsis|line-clamp/u);
     expect(code.getAttribute("data-ui-truncation")).toBe("forbid");
   });
+
+  it("shows coordinate and map pills only with a real point and omits the saved location banner", () => {
+    const { unmount } = render(
+      <OneLocationOnboardingFlow
+        startAt="welcome"
+        activeScreen="ready"
+        currentUserName="Ankit"
+        nativeTest={{
+          routeId: "/one/location",
+          marker: "native-route-one-location",
+          authState: "authenticated",
+          dataState: "loaded",
+        }}
+        onBack={vi.fn()}
+        onComplete={vi.fn()}
+        onSkip={vi.fn()}
+        mapPoint={MUMBAI}
+        savedPlace
+        onPrepareOnboardingCircleInvite={vi.fn().mockResolvedValue(INVITE)}
+        onCopyOnboardingCircleCode={vi.fn()}
+        onShareOnboardingCircleCode={vi.fn()}
+        onPreviewCircleCode={vi.fn()}
+        onAcceptCircleCode={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("onboarding-live-map-coordinates"),
+    ).toHaveTextContent("19.0760° N, 72.8777° E");
+    expect(screen.getByText("One Location Map")).toBeTruthy();
+    expect(screen.queryByText("Location saved securely.")).toBeNull();
+    expect(screen.queryByTestId("onboarding-saved-place-banner")).toBeNull();
+    unmount();
+
+    renderFinale({ mapPoint: null, savedPlace: false });
+    expect(screen.queryByTestId("onboarding-live-map-coordinates")).toBeNull();
+    expect(screen.queryByText("One Location Map")).toBeNull();
+    expect(screen.queryByText("Location saved securely.")).toBeNull();
+  });
 });

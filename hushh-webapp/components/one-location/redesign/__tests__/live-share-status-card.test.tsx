@@ -195,14 +195,15 @@ describe("LiveShareStatusCard", () => {
     expect(screen.queryByTestId("one-location-live-share-audience")).toBeNull();
   });
 
-  it("shows both channel counts and explains the unique-recipient overlap", () => {
+  it("shows both channel counts without the overlap summary line", () => {
     render(<LiveShareStatusCard status={status({ count: 6, grantCount: 7, names: [], stoppableGrantId: null,
       audience: { peopleCount: 6, locationCount: 3, smsCount: 4, bothCount: 1 },
     })} onManage={vi.fn()} />);
     expect(screen.getByText("Sharing with 6 people")).toBeTruthy();
     expect(screen.getByTestId("one-location-location-count")).toHaveTextContent("3 Location shares");
     expect(screen.getByTestId("one-location-sms-count")).toHaveTextContent("4 Save My Soul alerts");
-    expect(screen.getByText("1 person receives both")).toBeTruthy();
+    expect(screen.queryByTestId("one-location-overlap-count")).toBeNull();
+    expect(screen.queryByText(/receives both/i)).toBeNull();
     expect(screen.queryByText("Different end times")).toBeNull();
   });
 
@@ -522,13 +523,14 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
       screen.getByTestId("one-location-live-share-names").textContent,
     ).toBe("Ankit Kumar, Kushal Trivedi +1");
     expect(screen.queryByTestId("one-location-live-share-audience")).toBeNull();
-    expect(screen.getByText(/Exact spot/)).toBeTruthy();
+    expect(screen.queryByTestId("one-location-live-share-precision")).toBeNull();
+    expect(screen.queryByText(/Exact spot/)).toBeNull();
 
     fireEvent.click(screen.getByTestId("one-location-live-share-stop-all"));
     expect(onStopAll).toHaveBeenCalledTimes(1);
   });
 
-  it("reports Exact spot when only SMS shares are active even under approximate precision", () => {
+  it("omits precision labels when SMS shares are active", () => {
     render(
       <LiveShareStatusCard
         status={status({
@@ -549,12 +551,9 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
       />,
     );
 
-    expect(
-      screen.getByTestId("one-location-live-share-precision"),
-    ).toHaveTextContent("Exact spot");
+    expect(screen.queryByTestId("one-location-live-share-precision")).toBeNull();
+    expect(screen.queryByText(/Exact spot/)).toBeNull();
     expect(screen.queryByText(/Nearby area \(~1 km\)/)).toBeNull();
-    // Save My Soul alert breakdown must stay inside the same text column as
-    // title, recipient names, and precision rather than indenting under avatars.
     const namesEl = screen.getByTestId("one-location-live-share-names");
     const audienceEl = screen.getByTestId("one-location-live-share-audience");
     expect(audienceEl.parentElement).toBe(namesEl.parentElement);
@@ -563,7 +562,7 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
     );
   });
 
-  it("discloses both precision levels when ordinary approximate and SMS shares coexist", () => {
+  it("omits precision labels when ordinary and SMS shares coexist", () => {
     const { rerender } = render(
       <LiveShareStatusCard
         status={status({
@@ -584,9 +583,7 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
       />,
     );
 
-    expect(
-      screen.getByTestId("one-location-live-share-precision"),
-    ).toHaveTextContent("Nearby area (~1 km) (SMS: exact spot)");
+    expect(screen.queryByTestId("one-location-live-share-precision")).toBeNull();
 
     rerender(
       <LiveShareStatusCard
@@ -608,9 +605,7 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
       />,
     );
 
-    expect(
-      screen.getByTestId("one-location-live-share-precision"),
-    ).toHaveTextContent("Exact spot");
+    expect(screen.queryByTestId("one-location-live-share-precision")).toBeNull();
   });
 
   it("withholds precision badge on cold start when server grants have not loaded yet", () => {

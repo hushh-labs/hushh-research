@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { OneMarketMovers } from "@/components/finance/cards/one-market-movers";
 import { MarketMoverDetailSurface, type MarketMoverSelection } from "@/components/finance/cards/market-mover-detail-surface";
 import { useStockHistoryLoader } from "@/lib/finance/stock-history-resource";
@@ -67,7 +68,7 @@ export function FinanceMarketMoversCard({ view, historical }: { view: MarketView
   const { title } = marketViews[view];
   const { userId } = useAuth();
   return (
-    <SurfaceCard>
+    <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <SurfaceCardContent className="space-y-3 p-4">
         <div>
           <h2 className="ui-text-section-label">{title}</h2>
@@ -77,7 +78,7 @@ export function FinanceMarketMoversCard({ view, historical }: { view: MarketView
           : userId ? <MarketMoversList key={JSON.stringify([userId, view])} userId={userId} view={view} />
           : <p>Sign in to see {title.toLowerCase()}.</p>}
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }
 

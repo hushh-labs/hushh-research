@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
-import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { useAuth } from "@/hooks/use-auth";
 import { usePortfolioSources, type StatementDeletionReview } from "@/lib/finance/brokerage/use-portfolio-sources";
 import { Button } from "@hushh/morphy/ui/button";
@@ -24,7 +25,7 @@ export function FinancePortfolioSwitchCard({ allowSwitch, mode = "switch" }: {
   const deleting = mode === "delete";
 
   return (
-    <SurfaceCard>
+    <div className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <SurfaceCardContent className="space-y-2">
         <p className="ui-text-row-label-emphasized">{deleting ? "Delete saved statement" : "Switch portfolio"}</p>
         {!allowSwitch ? (
@@ -35,7 +36,7 @@ export function FinancePortfolioSwitchCard({ allowSwitch, mode = "switch" }: {
           <PortfolioPicker key={`${userId}:${epoch}:${mode}`} {...{ userId, vaultKey, vaultOwnerToken, epoch, deleting }} />
         )}
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }
 

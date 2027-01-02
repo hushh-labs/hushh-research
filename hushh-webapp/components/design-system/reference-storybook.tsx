@@ -4,6 +4,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { A2uiCatalogMatrixSpecimen } from "./a2ui-catalog-matrix-specimen";
 import { CoreLabSpecimens } from "./core-lab-specimens";
 import { HoldingsSurfaceSpecimen } from "./holdings-surface-specimen";
+import { SubAgentMuseSpecimens } from "./sub-agent-muse-specimens";
 import {
   ArrowUpRight,
   Cloud,
@@ -296,8 +297,8 @@ html.dark [data-storybook-surface="light"] .agent-markdown blockquote,
 
 html.dark [data-storybook-surface="light"] [data-agent-table-scroll],
 [data-storybook-surface="light"] [data-agent-table-scroll] {
-  background: rgba(255, 255, 255, 0.96) !important;
-  box-shadow: 0 2px 10px -6px rgba(15, 23, 42, 0.08) !important;
+  background: color-mix(in oklab, #1d1d1f 6%, #ffffff) !important;
+  box-shadow: none !important;
 }
 
 html.dark [data-storybook-surface="light"] .agent-md-table,
@@ -309,23 +310,21 @@ html.dark [data-storybook-surface="light"] .agent-md-table thead th,
 html.dark [data-storybook-surface="light"] .agent-md-table thead tr > :first-child,
 [data-storybook-surface="light"] .agent-md-table thead th,
 [data-storybook-surface="light"] .agent-md-table thead tr > :first-child {
-  background: color-mix(in srgb, var(--app-accent) 7%, #f4f4f7) !important;
-  color: rgba(29, 29, 31, 0.68) !important;
+  background: color-mix(in oklab, #1d1d1f 10%, #ffffff) !important;
+  color: color-mix(in oklab, #1d1d1f 66%, #ffffff) !important;
 }
 
 html.dark [data-storybook-surface="light"] .agent-md-table tbody td,
 html.dark [data-storybook-surface="light"] .agent-md-table tbody tr > :first-child,
 [data-storybook-surface="light"] .agent-md-table tbody td,
 [data-storybook-surface="light"] .agent-md-table tbody tr > :first-child {
-  background: #ffffff !important;
+  background: transparent !important;
   color: #1d1d1f !important;
 }
 
-html.dark [data-storybook-surface="light"] .agent-md-table tbody tr:hover td,
-html.dark [data-storybook-surface="light"] .agent-md-table tbody tr:hover > :first-child,
-[data-storybook-surface="light"] .agent-md-table tbody tr:hover td,
-[data-storybook-surface="light"] .agent-md-table tbody tr:hover > :first-child {
-  background: color-mix(in srgb, var(--app-accent) 5%, #ffffff) !important;
+html.dark [data-storybook-surface="light"] .agent-md-table tbody tr:hover,
+[data-storybook-surface="light"] .agent-md-table tbody tr:hover {
+  background: rgba(29, 29, 31, 0.035);
 }
 
 html.dark [data-storybook-surface="light"] [data-agent-code-block],
@@ -994,6 +993,9 @@ export function ReferenceStorybook() {
                 </div>
               </div>
             </SpecimenSection>
+
+            {/* Specimen 5b: Situational & Financial Sub-Agent Muse Message Blocks */}
+            <SubAgentMuseSpecimens onAction={(label) => setLastAction(label)} />
 
             {/* Core Component & Performance Lab Specimens (06 - 11) */}
             <CoreLabSpecimens onAction={(label) => setLastAction(label)} />

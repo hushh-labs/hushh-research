@@ -15,7 +15,14 @@ import {
   type AppStreamProgressItem,
 } from "@/components/app-ui/stream-progress-panel";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
-import { AgentStructuredExperienceView, AgentTurnSurface, type InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
+import {
+  AgentStructuredExperienceView,
+  AgentTurnSurface,
+  isLiveBrowserTaskSurface,
+  type InformationRequestSubmissionReceipt,
+} from "@/components/agent/agent-structured-experience";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { isVisibleConnectorReadReceipt } from "@/components/agent/connector-read-receipt";
 import type {
   AgentStructuredExperience,
   AgentStructuredExperienceWithPresentation,
@@ -523,6 +530,36 @@ export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
   "one.vault_login_share.v1",
 ]);
 
+function isVisibleStructuredExperience(experience: AgentStructuredExperience): boolean {
+  if (experience.type === "one.connector_read.v1") {
+    return isVisibleConnectorReadReceipt(experience);
+  }
+  return true;
+}
+
+function DeferredStructuredCardsLoading({ count }: { count: number }) {
+  const label = count > 1 ? "Preparing interactive views" : "Preparing interactive view";
+  return (
+    <div
+      aria-busy="true"
+      data-testid="agent-deferred-card-loading"
+      className={`${ONE_CHAT_MUSE_CARD_CLASSNAME} mt-1 px-4 py-3`}
+    >
+      <div className="flex items-center gap-2 text-one-caption font-medium text-foreground">
+        <span
+          aria-hidden="true"
+          className="inline-block size-1.5 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+        />
+        <span>{label}</span>
+      </div>
+      <div aria-hidden="true" className="mt-2.5 space-y-2">
+        <div className="h-3 w-2/5 rounded-full bg-foreground/[0.08] motion-safe:animate-pulse dark:bg-white/[0.1]" />
+        <div className="h-3 w-4/5 rounded-full bg-foreground/[0.06] motion-safe:animate-pulse dark:bg-white/[0.08]" />
+      </div>
+    </div>
+  );
+}
+
 /** Isolated 1Hz elapsed-work timer leaf so root Markdown and A2UI trees never re-render on timer ticks. */
 const StreamingElapsedLabel = memo(function StreamingElapsedLabel({
   startedAtMs,
@@ -758,8 +795,39 @@ export function AgentTurnStreamPanel({
     isStreaming && !textSettled &&
     combinedProgressItems.length === 0 &&
     hasResponseText;
-  const hasCards = experienceItems.length > 0 || dedupedNativeSurfaces.length > 0;
-  const pendingIndicator = hasCards ? null : <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
+  const shouldDeferAfterCards = Boolean(isStreaming && !isError && leadsIntoConsentCard);
+  const immediateNativeSurfaces = shouldDeferAfterCards
+    ? dedupedNativeSurfaces.filter(([, surface]) => isLiveBrowserTaskSurface(surface))
+    : dedupedNativeSurfaces;
+  const deferredNativeSurfacesCount = shouldDeferAfterCards
+    ? dedupedNativeSurfaces.length - immediateNativeSurfaces.length
+    : 0;
+  const immediateExperienceItems = shouldDeferAfterCards
+    ? experienceItems.filter(
+        ({ experience }) =>
+          experience.type === "one.a2ui_surface.v1" && isLiveBrowserTaskSurface(experience.surface),
+      )
+    : experienceItems;
+  const deferredVisibleExperienceCount = shouldDeferAfterCards
+    ? experienceItems.filter(
+        ({ experience }) =>
+          !(experience.type === "one.a2ui_surface.v1" && isLiveBrowserTaskSurface(experience.surface)) &&
+          isVisibleStructuredExperience(experience),
+      ).length
+    : 0;
+  const deferredVisibleCardCount = deferredNativeSurfacesCount + deferredVisibleExperienceCount;
+  const hasImmediateVisibleCards =
+    immediateNativeSurfaces.length > 0 ||
+    immediateExperienceItems.some(({ experience }) => isVisibleStructuredExperience(experience));
+  const hasVisibleResponse = hasResponseText || Boolean(response);
+  const showDeferredLoadingCard = deferredVisibleCardCount > 0 && hasVisibleResponse;
+  const hasStructuredContent =
+    immediateNativeSurfaces.length > 0 ||
+    immediateExperienceItems.length > 0 ||
+    showDeferredLoadingCard;
+  const pendingIndicator = hasImmediateVisibleCards
+    ? null
+    : <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
 
   return (
     <AppStreamPanel
@@ -786,9 +854,9 @@ export function AgentTurnStreamPanel({
       responseText={responseText}
       response={response}
       structuredContent={
-        hasCards ? (
+        hasStructuredContent ? (
           <div className="space-y-3">
-            {dedupedNativeSurfaces.map(([id, surface]) => (
+            {immediateNativeSurfaces.map(([id, surface]) => (
               <AgentTurnSurface key={id} surfaceId={id} surface={surface}
                 allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
                 financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
@@ -800,7 +868,7 @@ export function AgentTurnStreamPanel({
                 onBridgeReady={onA2uiBridgeReady ? (bridge) => onA2uiBridgeReady(id, bridge) : undefined}
                 portfolioConversationId={allowNativePortfolioRead && !isError ? conversationId ?? undefined : undefined} />
             ))}
-            {experienceItems.map(({ id, experience }) => {
+            {immediateExperienceItems.map(({ id, experience }) => {
               const scopedCompilation = experience.type === "one.connector_read.v1" &&
                 experience.connector === "drive" && experience.ownerCompileQuery &&
                 experience.ownerCompileWindow && driveCompilation?.sourceKey ===
@@ -810,7 +878,7 @@ export function AgentTurnStreamPanel({
                 key={id}
                 experience={experience}
                 conversationId={conversationId}
-                  allowPortfolioUpload={!isStreaming && !isError}
+                allowPortfolioUpload={!isStreaming && !isError}
                 allowFinancePreviewStart={allowFinancePreviewStart && !isStreaming && !isError}
                 onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
                 onOpenConnections={onOpenConnections}
@@ -825,6 +893,9 @@ export function AgentTurnStreamPanel({
                 onA2uiSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
               />;
             })}
+            {showDeferredLoadingCard ? (
+              <DeferredStructuredCardsLoading count={deferredVisibleCardCount} />
+            ) : null}
           </div>
         ) : null
       }

@@ -4,7 +4,8 @@ import { useEffect, useId } from "react";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { LOCATION_PKM_DOMAIN } from "@/lib/one-location/saved-locations";
 import { CardTitle } from "@/components/app-ui/typography";
-import { SurfaceCard, SurfaceCardContent, SurfaceCardHeader } from "@/components/app-ui/surfaces";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { SurfaceCardContent, SurfaceCardHeader } from "@/components/app-ui/surfaces";
 import { SavedLocationsSection } from "@/components/one-location/saved-locations-section";
 import { PlaceRatings } from "@/components/location/ratings/place-ratings";
 import { Button } from "@/components/ui/button";
@@ -59,7 +60,7 @@ export function LocationChatWorkspace({
       onConversationReply={onConversationReply} onConversationText={onConversationText} />;
   }
   return (
-    <SurfaceCard role="region" aria-labelledby={titleId} className="w-full min-w-0">
+    <div role="region" aria-labelledby={titleId} className={ONE_CHAT_MUSE_CARD_CLASSNAME}>
       <SurfaceCardHeader className="flex items-center justify-between gap-3 space-y-0">
         <CardTitle as="h3" id={titleId}>{autoApprovalIntent ? "Automatic Location approval" : TITLES[mode]}</CardTitle>
         <Button size="sm" variant="outline" onClick={onBack}>Done</Button>
@@ -84,6 +85,6 @@ export function LocationChatWorkspace({
             autoApprovalIntent={autoApprovalIntent} autoApprovalHours={autoApprovalHours} suggestedCircles={suggestedAutoApprovalCircles} onClose={onBack} />
         )}
       </SurfaceCardContent>
-    </SurfaceCard>
+    </div>
   );
 }
