@@ -1,5 +1,10 @@
 "use client";
 
+import { Screen } from "@/components/one-ui/account-setup/Screen";
+import { Key as SetupKey } from "@/components/one-ui/account-setup/Key";
+import { Switch as SetupSwitch } from "@/components/one-ui/account-setup/Switch";
+
+import account from "@/components/one-ui/account-setup/account-setup.module.css";
 import { VAULT_CREATE_TITLE, VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { useNativeWorkspaceEvent } from "@/lib/capacitor/use-native-workspace-handoff";
@@ -2183,6 +2188,129 @@ function OwnerVaultFlow({
     );
   }
 
+  const paperCreate = setupPresentation || inlinePresentation;
+  const createFields = step === "create" && (
+    <>
+      <div className={paperCreate ? account.g : VAULT_FIELD_STACK_CLASS}>
+        <Label htmlFor="passphrase" className={paperCreate ? account.t : "type-footnote font-medium text-muted-foreground"}>
+          Password
+        </Label>
+        <div
+          data-vault-password-field
+            className={cn(
+              paperCreate ? cn(account.field, account.box) : VAULT_INPUT_SHELL_CLASS,
+              !paperCreate && "border-black/10 dark:border-white/15",
+            )}
+          >
+            {paperCreate
+              ? <Icon icon={Lock} size={18} className={account.i} />
+              : <AccentedKeyIcon size={18} className="shrink-0" />}
+            <Input
+              id="passphrase"
+              aria-invalid={createPassphraseTooShort || undefined}
+              type={showPassphrase ? "text" : "password"}
+              placeholder="Create password"
+              value={passphrase}
+              onChange={(e) => {
+                const nextValue = e.target.value;
+                setPassphrase(nextValue);
+                if (!nextValue) setPasswordAutofilled(false);
+              }}
+              onInput={(e) => {
+                const nextValue = e.currentTarget.value;
+                if (nextValue !== passphrase) setPassphrase(nextValue);
+                if (nextValue) setPasswordAutofilled(true);
+                else setPasswordAutofilled(false);
+              }}
+              onCompositionStart={() => {
+                passphraseComposingRef.current = true;
+                setPassphraseComposing(true);
+              }}
+              onCompositionEnd={(event) => {
+                passphraseComposingRef.current = false;
+                setPassphrase(event.currentTarget.value);
+                setPassphraseComposing(false);
+              }}
+              autoFocus={!setupPresentation}
+              autoComplete="new-password"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className={paperCreate ? "min-w-0" : VAULT_INPUT_CONTROL_CLASS}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassphrase((prev) => !prev)}
+              className={paperCreate ? cn(account.tool, account.in) : VAULT_INPUT_VISIBILITY_CLASS}
+              aria-label={showPassphrase ? "Hide password" : "Show password"}
+              aria-pressed={showPassphrase}
+              title={showPassphrase ? "Hide password" : "Show password"}
+            >
+              {showPassphrase ? <ProfilePanePreviewOffIcon size={18} /> : <ProfilePanePreviewIcon size={18} />}
+            </button>
+          </div>
+      </div>
+      <div className={paperCreate ? account.g : VAULT_FIELD_STACK_CLASS}>
+        <Label htmlFor="confirm" className={paperCreate ? account.t : "type-footnote font-medium text-muted-foreground"}>
+          Confirm password
+        </Label>
+        <div
+          data-vault-confirm-field
+            className={cn(
+              paperCreate ? cn(account.field, account.box) : VAULT_INPUT_SHELL_CLASS,
+              !paperCreate && "border-black/10 dark:border-white/15",
+            )}
+          >
+            {paperCreate
+              ? <Icon icon={Lock} size={18} className={account.i} />
+              : <AccentedKeyIcon size={18} className="shrink-0" />}
+            <Input
+              id="confirm"
+              aria-invalid={createPassphraseMismatch || undefined}
+              type={showConfirmPassphrase ? "text" : "password"}
+              placeholder={paperCreate ? "Type it again" : "Confirm password"}
+              value={confirmPassphrase}
+              onChange={(e) => setConfirmPassphrase(e.target.value)}
+              onCompositionStart={() => {
+                confirmPassphraseComposingRef.current = true;
+                setConfirmPassphraseComposing(true);
+              }}
+              onCompositionEnd={(event) => {
+                confirmPassphraseComposingRef.current = false;
+                setConfirmPassphrase(event.currentTarget.value);
+                setConfirmPassphraseComposing(false);
+              }}
+              autoComplete="new-password"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className={paperCreate ? "min-w-0" : VAULT_INPUT_CONTROL_CLASS}
+            />
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassphrase((prev) => !prev)}
+              className={paperCreate ? cn(account.tool, account.in) : VAULT_INPUT_VISIBILITY_CLASS}
+              aria-label={showConfirmPassphrase ? "Hide password" : "Show password"}
+              aria-pressed={showConfirmPassphrase}
+              title={showConfirmPassphrase ? "Hide password" : "Show password"}
+            >
+              {showConfirmPassphrase ? <ProfilePanePreviewOffIcon size={18} /> : <ProfilePanePreviewIcon size={18} />}
+            </button>
+          </div>
+        {createPassphraseHelperText && (
+          <p className="text-xs font-medium text-destructive" role="status">
+            {createPassphraseHelperText}
+          </p>
+        )}
+      </div>
+      <p data-vault-create-hint className={paperCreate ? cn(account.b, account.close) : "text-center type-footnote leading-snug text-muted-foreground"}>
+        {paperCreate
+          ? "At least 8 characters. Choose something only you know."
+          : "At least 8 characters. Only you know it."}
+      </p>
+    </>
+  );
+
   return (
     <>
       {nativeGateFields ? <NativeVaultGate
@@ -2197,6 +2325,7 @@ function OwnerVaultFlow({
       /> : null}
       <div
         data-vault-flow-content
+        data-account-create={paperCreate && step === "create" ? "" : undefined}
         data-vault-flow-step={step}
         className={cn(
           "space-y-4 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
@@ -2224,14 +2353,7 @@ function OwnerVaultFlow({
           {step === "create" && (
             <form
               data-vault-create-form
-              className={cn(
-                "space-y-4",
-                setupPresentation
-                  ? "w-full max-w-none"
-                  : inlinePresentation
-                    ? "mx-auto w-full max-w-[24rem]"
-                    : "mx-auto max-w-[21rem]",
-              )}
+              className={paperCreate ? account.create : "mx-auto max-w-[21rem] space-y-4"}
               onSubmit={handleCreatePassphraseSubmit}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" || !(passphraseComposingRef.current || confirmPassphraseComposingRef.current ||
@@ -2246,128 +2368,42 @@ function OwnerVaultFlow({
                 }, 0);
               }}
             >
+              {paperCreate ? (
+                <Screen first="Create" word="your vault" titleLabel={VAULT_CREATE_TITLE}
+                  sub={<>This password keeps your private information locked. Only you can open it.
+                    <span data-vault-account-identity className={cn(account.t, account.who)}>
+
+                      <EmailIdentityMark email={user.email} providerId={user.providerData?.[0]?.providerId} size={18} />
+                      <span>{user.email || user.phoneNumber || user.displayName || "Signed-in account"}</span>
+                    </span>
+                  </>}
+                  action={<SetupKey type="submit" data-vault-create-cta rises
+                    tone={canCreatePassphrase ? "black" : "pale"} disabled={!canCreatePassphrase}>
+                    {isUnlocking ? "Creating" : "Create password"}
+                  </SetupKey>}>
+                  <div className={cn(account.g, account.wide)}>{createFields}</div>
+                  {createQuickUnlockMethod && (
+                    <div data-vault-quick-unlock-option className="rounded-2xl bg-black/[0.025] p-3">
+                      <SetupSwitch
+                        testId="vault-quick-unlock-option"
+                        name={`Also unlock with ${isPasskeyQuickUnlock ? "a passkey" : createQuickUnlockLabel}`}
+                        detail="Your password still works anytime."
+                        on={createWantsQuickUnlock}
+                        onTurn={setCreateWantsQuickUnlock}
+                        disabled={isUnlocking}
+                      />
+                    </div>
+                  )}
+                  {error && <p role="alert">{error}</p>}
+                </Screen>
+              ) : <>
               <VaultFlowHeader
                 user={user}
                 icon={Lock}
                 title={VAULT_CREATE_TITLE}
                 description="This password keeps your private information locked. Only you can open it."
-                setupPresentation={setupPresentation}
               />
-              <div className={VAULT_FIELD_STACK_CLASS}>
-                <Label htmlFor="passphrase" className="type-footnote font-medium text-muted-foreground">
-                  Password
-                </Label>
-                  <div
-                    data-vault-password-field
-                    className={cn(
-                      VAULT_INPUT_SHELL_CLASS,
-                      "border-black/10 dark:border-white/15",
-                    )}
-                  >
-                    {setupPresentation
-                      ? <Icon icon={Lock} size={18} className="shrink-0" />
-                      : <AccentedKeyIcon size={18} className="shrink-0" />}
-                    <Input
-                      id="passphrase"
-                      type={showPassphrase ? "text" : "password"}
-                      placeholder="Create password"
-                      value={passphrase}
-                      onChange={(e) => {
-                        const nextValue = e.target.value;
-                        setPassphrase(nextValue);
-                        if (!nextValue) setPasswordAutofilled(false);
-                      }}
-                      onInput={(e) => {
-                        const nextValue = e.currentTarget.value;
-                        if (nextValue !== passphrase) setPassphrase(nextValue);
-                        if (nextValue) setPasswordAutofilled(true);
-                        else setPasswordAutofilled(false);
-                      }}
-                      onCompositionStart={() => {
-                        passphraseComposingRef.current = true;
-                        setPassphraseComposing(true);
-                      }}
-                      onCompositionEnd={(event) => {
-                        passphraseComposingRef.current = false;
-                        setPassphrase(event.currentTarget.value);
-                        setPassphraseComposing(false);
-                      }}
-                      autoFocus={!setupPresentation}
-                      autoComplete="new-password"
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      spellCheck={false}
-                      className={VAULT_INPUT_CONTROL_CLASS}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassphrase((prev) => !prev)}
-                      className={VAULT_INPUT_VISIBILITY_CLASS}
-                      aria-label={showPassphrase ? "Hide password" : "Show password"}
-                      aria-pressed={showPassphrase}
-                      title={showPassphrase ? "Hide password" : "Show password"}
-                    >
-                      {showPassphrase ? <ProfilePanePreviewOffIcon size={18} /> : <ProfilePanePreviewIcon size={18} />}
-                    </button>
-                  </div>
-              </div>
-              <div className={VAULT_FIELD_STACK_CLASS}>
-                <Label htmlFor="confirm" className="type-footnote font-medium text-muted-foreground">
-                  Confirm password
-                </Label>
-                  <div
-                    data-vault-confirm-field
-                    className={cn(
-                      VAULT_INPUT_SHELL_CLASS,
-                      "border-black/10 dark:border-white/15",
-                    )}
-                  >
-                    {setupPresentation
-                      ? <Icon icon={Lock} size={18} className="shrink-0" />
-                      : <AccentedKeyIcon size={18} className="shrink-0" />}
-                    <Input
-                      id="confirm"
-                      type={showConfirmPassphrase ? "text" : "password"}
-                      placeholder="Confirm password"
-                      value={confirmPassphrase}
-                      onChange={(e) => setConfirmPassphrase(e.target.value)}
-                      onCompositionStart={() => {
-                        confirmPassphraseComposingRef.current = true;
-                        setConfirmPassphraseComposing(true);
-                      }}
-                      onCompositionEnd={(event) => {
-                        confirmPassphraseComposingRef.current = false;
-                        setConfirmPassphrase(event.currentTarget.value);
-                        setConfirmPassphraseComposing(false);
-                      }}
-                      autoComplete="new-password"
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      spellCheck={false}
-                      className={VAULT_INPUT_CONTROL_CLASS}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassphrase((prev) => !prev)}
-                      className={VAULT_INPUT_VISIBILITY_CLASS}
-                      aria-label={showConfirmPassphrase ? "Hide password" : "Show password"}
-                      aria-pressed={showConfirmPassphrase}
-                      title={showConfirmPassphrase ? "Hide password" : "Show password"}
-                    >
-                      {showConfirmPassphrase ? <ProfilePanePreviewOffIcon size={18} /> : <ProfilePanePreviewIcon size={18} />}
-                    </button>
-                  </div>
-                {createPassphraseHelperText && (
-                  <p className="text-xs font-medium text-destructive" role="status">
-                    {createPassphraseHelperText}
-                  </p>
-                )}
-              </div>
-              <p data-vault-create-hint className="text-center type-footnote leading-snug text-muted-foreground">
-                {setupPresentation
-                  ? "At least 8 characters. Choose something only you know."
-                  : "At least 8 characters. Only you know it."}
-              </p>
+              {createFields}
               {createQuickUnlockMethod ? (
                 // The whole of the screen this replaced. It asked one yes/no
                 // question after the vault already existed, so the answer cost
@@ -2417,6 +2453,7 @@ function OwnerVaultFlow({
                   "Create password"
                 )}
               </Button>
+              </>}
             </form>
           )}
 

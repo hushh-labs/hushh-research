@@ -102,7 +102,11 @@ export async function buildChatOnboardingFixture(root: string) {
   const outDir = fs.mkdtempSync(path.join(tempRoot, "chat-onboarding-"));
   try {
     const { script, candidates } = await buildScript(root, outDir);
-    return { script, css: await buildStyles(root, candidates) };
+    const moduleStyles = fs.readdirSync(outDir)
+      .filter((name) => name.endsWith(".css"))
+      .map((name) => fs.readFileSync(path.join(outDir, name), "utf8"))
+      .join("\n");
+    return { script, css: await buildStyles(root, candidates) + moduleStyles };
   } finally {
     const target = fs.realpathSync(outDir);
     if (path.dirname(target) !== tempRoot || !path.basename(target).startsWith("chat-onboarding-")) {

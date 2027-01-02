@@ -1,5 +1,6 @@
 "use client";
 
+import { Switch as SetupSwitch } from "@/components/one-ui/account-setup/Switch";
 import { useEffect, useRef, useState } from "react";
 import { SettingsRow } from "@/components/profile/settings-ui";
 import { Switch } from "@/components/ui/switch";
@@ -17,9 +18,11 @@ import {
 export function PodSessionLockdownControl({
   testId = "pod-session-only-lockdown",
   asSettingsRow = false,
+  accountSetup = false,
 }: {
   testId?: string;
   asSettingsRow?: boolean;
+  accountSetup?: boolean;
 }) {
   const [available, setAvailable] = useState(false);
   const [lockedDown, setLockedDown] = useState(false);
@@ -82,6 +85,13 @@ export function PodSessionLockdownControl({
   const statusDescription = workInBackground
     ? "On · One finishes tasks, drafts, and memory updates while you are away."
     : "Off · One works only while you have the app open.";
+
+  if (accountSetup) {
+    return (
+      <SetupSwitch testId={testId} name="Work in the background" detail={statusDescription}
+        on={workInBackground} onTurn={value => void toggleBackgroundWork(value)} />
+    );
+  }
 
   if (asSettingsRow) {
     return (

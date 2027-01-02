@@ -104,7 +104,7 @@ describe("VaultFlow Create your vault visual & copy craft", () => {
       />,
     );
 
-    expect(await screen.findByText("Create your vault")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Create your vault" })).toBeVisible();
     expect(
       screen.getByText("This password keeps your private information locked. Only you can open it."),
     ).toBeVisible();
@@ -120,7 +120,7 @@ describe("VaultFlow Create your vault visual & copy craft", () => {
     const optionBox = document.querySelector(
       "[data-vault-quick-unlock-option]",
     );
-    expect(optionBox).toBeTruthy();
+    expect(optionBox).toContainElement(screen.getByRole("switch", { name: /Also unlock with/ }));
     expect(optionBox?.className).not.toContain("--app-accent-tint");
     expect(optionBox?.className).not.toContain("--app-accent-border");
     expect(optionBox?.className).toContain("bg-black/[0.025]");

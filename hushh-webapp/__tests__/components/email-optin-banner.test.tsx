@@ -169,7 +169,7 @@ afterEach(() => {
 });
 
 describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () => {
-  it("renders centered Allow email alerts? modal and persists Not now off on the server without turning any email on", async () => {
+  it("renders the email sheet and persists Keep push only off on the server without turning any email on", async () => {
     const { container } = render(<EmailOptInBanner />);
 
     const dialog = await screen.findByTestId("one-email-optin-banner");
@@ -178,20 +178,16 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     expect(container.contains(dialog)).toBe(false);
     expect(document.body.contains(dialog)).toBe(true);
     expect(screen.queryByTestId("one-email-optin-overlay")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Allow email alerts?" })).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Get alerted for urgent requests and expiring shares. You can change this anytime in Settings.",
-      ),
-    ).toBeInTheDocument();
-    expect(dialog.textContent).not.toMatch(/optional|backup/i);
-    expect(screen.queryAllByRole("switch")).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Allow email alerts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Optional email backup" })).toBeVisible();
+    const choices = screen.getAllByRole("switch");
+    expect(choices).toHaveLength(3);
+    for (const choice of choices) expect(choice).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: "Keep push only" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save choices" })).toBeInTheDocument();
 
-    // Clicking Not now closes the dialog immediately and persists explicit opt-out on the server
+    // Clicking Keep push only closes the dialog immediately and persists explicit opt-out on the server
     // (revision 0 -> 1, all flags false) quietly in the background (no toast).
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep push only" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
 
     let patchCall: [string, RequestInit] | undefined;
@@ -222,7 +218,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     });
   });
 
-  it("closes immediately on Not now before a slow server save resolves, then persists in the background", async () => {
+  it("closes immediately on Keep push only before a slow server save resolves, then persists in the background", async () => {
     let resolvePatch!: (value: Response) => void;
     mocks.fetch.mockImplementation((url: string, options?: RequestInit) => {
       if (url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH") {
@@ -239,7 +235,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     render(<EmailOptInBanner />);
     expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep push only" }));
 
     // Dialog closes immediately while the server PATCH is still pending.
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
@@ -264,7 +260,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
-  it("finishes persisting Not now in the background even if the user immediately navigates away", async () => {
+  it("finishes persisting Keep push only in the background even if the user immediately navigates away", async () => {
     let resolvePatch!: (value: Response) => void;
     mocks.fetch.mockImplementation((url: string, options?: RequestInit) => {
       if (url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH") {
@@ -281,7 +277,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     const view = render(<EmailOptInBanner />);
     expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep push only" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
 
     await waitFor(() => {
@@ -302,7 +298,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     });
   });
 
-  it("never returns after Not now, sign out (clearing browser storage), and fresh sign in", async () => {
+  it("never returns after Keep push only, sign out (clearing browser storage), and fresh sign in", async () => {
     let serverLifecycle = { ...defaultLifecycle };
     mocks.fetch.mockImplementation(async (url: string, options?: RequestInit) => {
       if (url.includes("/api/one/lifecycle-email-preferences")) {
@@ -327,7 +323,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     const firstSession = render(<EmailOptInBanner />);
     expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep push only" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     await waitFor(() => {
       expect(serverLifecycle.revision).toBe(1);
@@ -382,8 +378,8 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     expect(screen.getByTestId("one-email-optin-banner")).toBeInTheDocument();
     expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
 
-    // Even after closing Allow email alerts?, Allow notifications? stays suppressed for this visit.
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    // Even after closing the email sheet, Allow notifications? stays suppressed for this visit.
+    fireEvent.click(screen.getByRole("button", { name: "Keep push only" }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(6_000);
     });
@@ -440,10 +436,43 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
   });
 
+  it("closes a draft without persisting consent", async () => {
+    render(<EmailOptInBanner />);
+    await screen.findByTestId("one-email-optin-banner");
+    fireEvent.click(screen.getByRole("switch", { name: "Product updates and digests" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    expect(mocks.fetch.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+  });
+
+  it("retries only the failed choice when reminders succeeded before product updates failed", async () => {
+    render(<EmailOptInBanner />);
+    const save = await screen.findByRole("button", { name: "Save choices" });
+    fireEvent.click(screen.getByRole("switch", { name: "Action and request reminders" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Product updates and digests" }));
+    mocks.fetch.mockResolvedValueOnce(jsonResponse({
+      ...defaultLifecycle, enabled: true, actionRemindersEnabled: true, revision: 1,
+    })).mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
+    fireEvent.click(save);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep push only" })).toBeDisabled();
+    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh choices" }));
+    const retry = await screen.findByRole("button", { name: "Save choices" });
+    mocks.fetch.mockResolvedValueOnce(jsonResponse({ ...defaultMarketing, enabled: true, revision: 1 }));
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByTestId("one-email-optin-banner")).toBeNull());
+    const writes = mocks.fetch.mock.calls.map(([, options]) => options?.method).filter(method => method !== "GET");
+    expect(writes).toEqual(["PATCH", "PUT", "PUT"]);
+  });
+
   it("opts into action reminders only on explicit Allow tap and closes cleanly", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
+    const allowBtn = await screen.findByRole("button", { name: "Save choices" });
+    expect(allowBtn).toBeDisabled();
+    fireEvent.click(screen.getByRole("switch", { name: "Action and request reminders" }));
     expect(allowBtn).toBeEnabled();
 
     mocks.fetch.mockResolvedValueOnce(
@@ -505,7 +534,9 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
   it("resets submission and error state cleanly when the active owner changes", async () => {
     const view = render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
+    const allowBtn = await screen.findByRole("button", { name: "Save choices" });
+    expect(allowBtn).toBeDisabled();
+    fireEvent.click(screen.getByRole("switch", { name: "Action and request reminders" }));
     mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
     fireEvent.click(allowBtn);
     expect(await screen.findByRole("alert")).toBeInTheDocument();
@@ -516,7 +547,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
 
     expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Allow email alerts" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save choices" })).toBeDisabled();
   });
 
   it("stays hidden when user already made an explicit email choice or is on Account settings", async () => {
@@ -621,7 +652,9 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
   it("stays open with an alert and does not dismiss when saving Allow fails", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
+    const allowBtn = await screen.findByRole("button", { name: "Save choices" });
+    expect(allowBtn).toBeDisabled();
+    fireEvent.click(screen.getByRole("switch", { name: "Action and request reminders" }));
     mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
     fireEvent.click(allowBtn);
 

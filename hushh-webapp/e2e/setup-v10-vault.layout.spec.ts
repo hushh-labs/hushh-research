@@ -216,17 +216,15 @@ for (const scenario of scenarios) {
 
     const surface = page.locator('[data-setup-v10-stage="lock"]');
     const form = page.locator("[data-vault-create-form]");
-    const heading = form.locator('[data-vault-flow-header] [role="heading"]');
+    const heading = form.getByRole("heading", { name: "Create your vault" });
     const password = page.locator("#passphrase");
     const confirm = page.locator("#confirm");
     const create = page.locator("[data-vault-create-cta]");
     await expect(surface).toBeVisible();
-    await expect(page.getByRole("button", { name: "Account actions" })).toBeVisible();
-    await expect(heading).toHaveText("Create your vault");
-    await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
-    const mobileInput = await page.evaluate(() => matchMedia("(max-width: 767px), (any-pointer: coarse)").matches);
-    const inputSize = mobileInput ? "16px" : "14px";
-    await expect(password).toHaveCSS("font-size", inputSize);
+    await expect(page.getByRole("button", { name: "Account actions" })).toHaveCount(0);
+    await expect(heading).toBeVisible();
+    await expect(heading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+    await expect(password).toHaveCSS("font-size", "16px");
     const identity = page.getByRole("img", { name: scenario.brand, exact: true });
     await expect(identity).toBeVisible();
     if (scenario.brand === "Google account") {

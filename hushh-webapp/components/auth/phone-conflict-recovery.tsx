@@ -1,3 +1,7 @@
+import { tick } from "@/components/one-ui/account-setup/icons";
+import { Screen as SetupScreen } from "@/components/one-ui/account-setup/Screen";
+import { Key as SetupKey } from "@/components/one-ui/account-setup/Key";
+import s from "@/components/one-ui/account-setup/account-setup.module.css";
 import { useState, type ComponentProps, type CSSProperties } from "react";
 import { Button } from "@hushh/morphy/ui/button";
 import { Button as UiButton } from "@/components/ui/button";
@@ -12,7 +16,7 @@ import { ActionRow } from "../one-ui/onboarding/ActionRow";
 import { Key } from "../one-ui/onboarding/Key";
 import { Toast } from "../one-ui/onboarding/Toast";
 import { bin, devices, info, recover } from "../one-ui/onboarding/icons";
-import s from "../one-ui/onboarding/onboarding.module.css";
+import onboarding from "../one-ui/onboarding/onboarding.module.css";
 
 type Props = {
   onboarding?: boolean;
@@ -83,25 +87,50 @@ function LinkedDeletionReview(props: Props) {
   const [acknowledged, setAcknowledged] = useState(false);
   const review = props.deletionReview;
   const needsCode = review?.transport === "configured_test";
-  const ready = acknowledged && (!needsCode || /^\d{6}$/.test(code)) && !props.busy && !props.submissionBlocked;
-  return <div data-phone-conflict="delete" className={cn("space-y-4", props.className)} style={props.style}>
-    <h2 data-phone-conflict-title className={kaiAppCardTitleClassName}>Delete the account linked to {review?.phone_hint ?? "this number"}?</h2>
-    <p className="text-sm text-muted-foreground">That account and its vault are deleted permanently. You can’t undo this.</p>
-    {props.operationError ? <p role="alert" className="text-sm text-destructive">{props.operationError}</p> : null}
-    {props.deletionNeedsFreshProof ? <Button type="button" className="w-full" disabled={props.busy} data-voice-control-id="phone-flow-delete-verify-again" onClick={props.restartVerification}>Verify this number again</Button> : <>
-      {needsCode ? <label className="block space-y-2 text-sm">
-        <span>Verification code</span>
-        <input className="h-11 w-full rounded-xl border px-3" inputMode="numeric" autoComplete="one-time-code" maxLength={6}
-          value={code} disabled={props.busy} onChange={event => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-      </label> : null}
-      <label className="flex items-start gap-3 text-sm">
-        <input type="checkbox" className="mt-1" checked={acknowledged} disabled={props.busy} onChange={event => setAcknowledged(event.target.checked)} />
-        <span>I understand this can’t be undone.</span>
-      </label>
-      <Button type="button" variant="destructive" className="w-full" disabled={!ready} data-voice-control-id="phone-flow-delete-confirm" onClick={() => void props.confirmDeletion(needsCode ? code : undefined)}>{props.busy ? "Deleting" : props.deletionUnconfirmed ? "Check again" : "Delete and continue"}</Button>
-    </>}
-    <Button type="button" variant="none" disabled={props.busy} data-voice-control-id="phone-flow-delete-cancel" onClick={props.returnToPhoneNumber}>Cancel</Button>
-  </div>;
+  const ready = Boolean(review) && acknowledged && (!needsCode || /^\d{6}$/.test(code)) && !props.busy && !props.submissionBlocked;
+  const refresh = props.deletionNeedsFreshProof;
+  return (
+    <SetupScreen first="Delete previous" word="account"
+      titleLabel={`Delete the account linked to ${review?.phone_hint ?? "this number"}?`}
+      sub={<>The account linked to <b>{review?.phone_hint ?? "this number"}</b> and its vault will be <b className={s.gone}>deleted forever.</b></>}
+      action={refresh ? (
+        <SetupKey tone="black" disabled={props.busy} data-voice-control-id="phone-flow-delete-verify-again"
+          onClick={props.restartVerification}>Verify this number again</SetupKey>
+      ) : (
+        <SetupKey tone={ready ? "rust" : "pale"} bare rises disabled={!ready}
+          data-voice-control-id="phone-flow-delete-confirm"
+          onClick={() => void props.confirmDeletion(needsCode ? code : undefined)}>
+          {props.busy ? "Deleting" : props.deletionUnconfirmed ? "Check again" : "Delete and continue"}
+        </SetupKey>
+      )}>
+      {props.operationError && <p role="alert">{props.operationError}</p>}
+      {!refresh && <>
+        {needsCode && <label className={s.g}>
+          <span className={s.above}><span className={s.t}>Verification code</span><span className={s.b}>6 digits</span></span>
+          <span className={s.digits}>
+            <input inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+              aria-label="Verification code" value={code} disabled={props.busy}
+              onChange={event => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+            {Array.from({ length: 6 }, (_, index) => (
+              <span key={index} aria-hidden="true" className={cn(s.field, code.length === index && s.on)}>
+                {code[index]}
+              </span>
+            ))}
+          </span>
+        </label>}
+        <button type="button" role="checkbox" aria-checked={acknowledged}
+          className={cn(s.check, acknowledged && s.on)} disabled={props.busy}
+          onClick={() => setAcknowledged(value => !value)}>
+          <i>{tick(2.8)}</i>
+          <span className={s.t}>I understand this can’t be undone.</span>
+        </button>
+      </>}
+      <div className={s.low}>
+        <SetupKey tone="gold" bare disabled={props.busy} data-voice-control-id="phone-flow-delete-cancel"
+          onClick={props.returnToPhoneNumber}>Cancel</SetupKey>
+      </div>
+    </SetupScreen>
+  );
 }
 
 
@@ -116,7 +145,7 @@ function OnboardingChoices(props: Props & { error: string | null }) {
         onClose={() => setShowNotice(false)} />}
       sub={<>
         {!transferUnavailable && <>{transferEligible ? "Moving it keeps both accounts." : "To move it here, verify with a real SMS code."}<br /></>}
-        <button type="button" className={s.plain} disabled={blocked}
+        <button type="button" className={onboarding.plain} disabled={blocked}
           data-voice-control-id="phone-flow-change-number" onClick={props.returnToPhoneNumber}>Use a different number</button>
       </>}
       action={transferUnavailable ? null : (
@@ -126,7 +155,7 @@ function OnboardingChoices(props: Props & { error: string | null }) {
         </Key>
       )}
     >
-      <div data-phone-conflict className={s.rows}>
+      <div data-phone-conflict className={onboarding.rows}>
         <ActionRow icon={recover} disabled={busy} data-voice-control-id="phone-flow-recover"
           onClick={() => void props.recoverPrevious(false)}>Recover my previous account</ActionRow>
         <ActionRow icon={devices} disabled={busy} data-voice-control-id="phone-flow-revoke-previous"
@@ -134,8 +163,8 @@ function OnboardingChoices(props: Props & { error: string | null }) {
         <ActionRow icon={bin} disabled={busy} destructive data-voice-control-id="phone-flow-delete-previous"
           onClick={() => void props.deletePrevious()}>Delete my previous account</ActionRow>
       </div>
-      {error && <p role="alert" className={s.alert}>{error}</p>}
-      {needsSms && <div className={s.low}>
+      {error && <p role="alert" className={onboarding.alert}>{error}</p>}
+      {needsSms && <div className={onboarding.low}>
         <Key tone="gold" bare disabled={blocked} data-voice-control-id="phone-flow-fresh-sms"
           onClick={() => void props.startFreshSms()}>Send a real SMS code</Key>
       </div>}

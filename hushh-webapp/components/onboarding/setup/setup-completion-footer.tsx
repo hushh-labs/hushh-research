@@ -1,5 +1,6 @@
 "use client";
 
+import { Key } from "@/components/one-ui/account-setup/Key";
 import { Loader2 } from "@/components/icons";
 
 import { Button } from "@hushh/morphy/ui/button";
@@ -16,6 +17,7 @@ export const SETUP_FOOTER_PINNED_CLASSNAME =
   "sticky bottom-[var(--app-sticky-bottom-offset,0px)] z-20 bg-[linear-gradient(to_bottom,transparent,var(--background)_24%)] pt-3 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)]";
 
 type SetupCompletionFooterProps = {
+  accountSetup?: boolean;
   label: string;
   onComplete: () => void;
   busy?: boolean;
@@ -79,6 +81,7 @@ type SetupCompletionFooterProps = {
  * native viewports, with the same calm full-width action cadence everywhere.
  */
 export function SetupCompletionFooter({
+  accountSetup,
   label,
   onComplete,
   busy = false,
@@ -121,6 +124,23 @@ export function SetupCompletionFooter({
   // unprefixed here. Hover stays put: the container is not promising passage.
   const isBlockedTappableAction =
     blocked && !disabled && !busy && !isQuietSetupAction;
+
+  if (accountSetup) {
+    return (
+      <div data-setup-footer-placement={pinned ? "pinned" : "flow"} className="sticky bottom-[var(--app-sticky-bottom-offset,0px)]">
+        {supportingText && <p role="status" className="mb-2 text-center">{supportingText}</p>}
+        <Key tone={busy || disabled || blocked ? "pale" : "black"} disabled={busy || disabled}
+          rises onClick={onComplete} aria-busy={busy} data-testid={testId}
+            data-voice-control-id={controlId}
+            data-voice-action-id={actionId}
+            data-voice-label={label}
+            data-voice-purpose={purpose}
+        >
+          {busy ? "Saving" : label}
+        </Key>
+      </div>
+    );
+  }
 
   return (
     <div

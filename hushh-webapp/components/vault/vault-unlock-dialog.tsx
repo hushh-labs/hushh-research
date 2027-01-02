@@ -109,6 +109,7 @@ export function VaultUnlockDialog({
   }, []);
   useSessionChromeSuppression(open && !suppressedByHardGate);
   const onOpenChangeRef = useRef(onOpenChange);
+  const hasSetupNavigation = setupStage === "lock" && Boolean(onOpenChange);
   const effectiveDismissible =
     dismissible && !recoveryKeyDisclosureActive;
 
@@ -257,16 +258,16 @@ export function VaultUnlockDialog({
           <DialogDescription className="sr-only">{description}</DialogDescription>
           {setupPresentation ? <SetupV10Surface
             stage={setupStage}
-            onBack={setupStage === "lock" ? () => {
+            onBack={hasSetupNavigation ? () => {
               if (!setupCreatingRef.current && !recoveryKeyDisclosureActive) onOpenChange?.(false);
             } : undefined}
             backDisabled={setupCreating}
-            onMenu={setupStage === "lock" ? () => {
+            onMenu={hasSetupNavigation ? () => {
               if (!setupCreatingRef.current) setSetupMenuOpen((current) => !current);
             } : undefined}
             menuDisabled={setupCreating}
             menuOpen={setupMenuOpen}
-            menuContent={setupStage === "lock" ? (
+            menuContent={hasSetupNavigation ? (
               <button type="button" onClick={() => {
                 if (setupCreatingRef.current || recoveryKeyDisclosureActive) return;
                 setSetupMenuOpen(false);

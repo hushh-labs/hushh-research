@@ -62,75 +62,6 @@
   display: none;
 }
 
-.setupDialog :global([data-vault-create-form]) {
-  width: 100%;
-}
-
-.setupDialog :global([data-vault-create-form] > div > label) {
-  display: block;
-  margin-bottom: 8px;
-  color: var(--vault-v10-ink);
-  font-size: var(--one-type-label-size);
-  font-weight: var(--one-type-label-weight);
-  line-height: var(--one-type-label-line);
-}
-
-.setupDialog {
-  --type-input-value-size: var(--one-type-body-size);
-}
-
-@media (max-width: 767px), (any-pointer: coarse) {
-  .setupDialog {
-    --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
-  }
-}
-
-.setupDialog :global([data-vault-password-field]),
-.setupDialog :global([data-vault-confirm-field]) {
-  min-height: 52px;
-  height: auto;
-  border: 1px solid var(--vault-v10-line);
-  border-radius: 15px;
-  background: var(--vault-v10-field);
-  color: var(--vault-v10-muted);
-}
-
-.setupDialog :global([data-vault-password-field]:is(:hover, :focus-within)),
-.setupDialog :global([data-vault-confirm-field]:is(:hover, :focus-within)) {
-  border-color: var(--app-accent-border);
-  background: color-mix(in oklab, var(--app-accent) 8%, var(--vault-v10-field));
-}
-
-.setupDialog :global([data-vault-password-field]:focus-within),
-.setupDialog :global([data-vault-confirm-field]:focus-within) {
-  box-shadow: 0 0 0 2px var(--app-focus-ring);
-}
-
-.setupDialog :global([data-vault-password-field] input),
-.setupDialog :global([data-vault-confirm-field] input) {
-  color: var(--vault-v10-ink);
-  font-size: var(--type-input-value-size, var(--one-type-body-size)) !important;
-}
-
-.setupDialog :global([data-vault-create-hint]) {
-  color: var(--vault-v10-muted);
-  font-size: var(--one-type-caption-size);
-  line-height: var(--one-type-caption-line);
-}
-
-.setupDialog :global([data-vault-quick-unlock-option]) {
-  min-height: 69px;
-  border: 1px solid #bddbff;
-  border-radius: 16px;
-  background: #edf5ff;
-}
-
-:global(.dark) .setupDialog :global([data-vault-quick-unlock-option]) {
-  border-color: #27507a;
-  background: #18283d;
-}
-
-.setupDialog :global([data-vault-create-cta]),
 .setupDialog :global([data-vault-recovery-cta]) {
   min-height: 52px;
   border-radius: 999px;
@@ -141,9 +72,6 @@
   line-height: var(--one-type-label-line);
 }
 
-.setupDialog :global([data-vault-create-cta]) {
-  margin-top: 3px;
-}
 
 .setupDialog :global([data-vault-recovery-cta]) {
   margin-top: 22px;
@@ -153,7 +81,6 @@
   margin-top: 10px;
 }
 
-.setupDialog :global([data-vault-create-cta]:disabled),
 .setupDialog :global([data-vault-recovery-cta]:disabled) {
   background: #cadff7 !important;
   color: #7d9abb !important;
