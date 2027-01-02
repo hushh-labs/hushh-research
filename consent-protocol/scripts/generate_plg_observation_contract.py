@@ -33,6 +33,17 @@ REVIEWED_SYSTEM_FEATURE_EVENTS = frozenset(
     }
 )
 
+# How the desktop app itself is doing, for signed-in people. The action is a time
+# range and the result closed, so nothing about the person or a chat fits in.
+DESKTOP_HEALTH_EVENTS = frozenset(
+    {
+        "desktop_engine_start",
+        "desktop_first_word",
+        "desktop_download",
+        "desktop_update",
+    }
+)
+
 
 def compile_contract(source: str, *, actions_source: str = "") -> dict:
     # Only authored literal identifiers are admitted. Unsupported syntax fails
@@ -62,12 +73,13 @@ def compile_contract(source: str, *, actions_source: str = "") -> dict:
     }
     events = {}
     for name, category in names:
-        # Only reviewed metadata-only feature events and the existing sign-in
-        # prompt are exceptions. Other system/auth events remain excluded.
+        # Only reviewed metadata-only feature events, the existing sign-in
+        # prompt and the desktop app's health are exceptions. Other system/auth events remain excluded.
         if (
             category == "system"
             and name != "hushh_mail_signin_screen_view"
             and name not in REVIEWED_SYSTEM_FEATURE_EVENTS
+            and name not in DESKTOP_HEALTH_EVENTS
         ):
             continue
         body = re.search(r"^  " + re.escape(name) + r": \{([\s\S]*?)^  \};", payloads, re.M)

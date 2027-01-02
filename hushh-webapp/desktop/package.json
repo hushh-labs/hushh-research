@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Native desktop shell and hardened supervisor contracts for Puppy by hussh (macOS, Windows, Linux).",
+  "description": "One on your computer",
   "scripts": {
     "start": "npm run build && electron .",
     "build": "node scripts/build.mjs",
@@ -13,7 +13,7 @@
     "test": "node --test \"tests/*.test.mjs\"",
     "e2e": "node e2e/run.mjs",
     "test:window": "npx cross-env NEXT_PUBLIC_APP_URL=http://127.0.0.1:41999 npm run build && node --test \"tests/*.e2e.mjs\"",
-    "dist": "npm run engine && npm run build && electron-builder --config electron-builder.mjs"
+    "dist": "npm run engine && npm run build && electron-builder --config electron-builder.mjs --publish never"
   },
   "main": "out/main.mjs",
   "author": "Hussh <support@hussh.ai>",
@@ -33,9 +33,13 @@
     "app-builder-lib": {
       "minimatch": "11.0.31",
       "semver": "7.8.6"
+    },
+    "electron-updater": {
+      "semver": "7.8.6"
     }
   },
   "dependencies": {
+    "electron-updater": "6.8.12",
     "koffi": "3.6.0"
   }
 }

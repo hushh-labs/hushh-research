@@ -1,3 +1,4 @@
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { isAnalyticsExemptRoute } from "@/lib/navigation/routes";
 import { Capacitor } from "@capacitor/core";
 
@@ -55,7 +56,7 @@ const DEFAULT_DEDUPE_WINDOW_MS = 750;
 
 function resolvePlatform(): ObservabilityPlatform {
   if (!Capacitor.isNativePlatform()) {
-    return "web";
+    return isDesktopRuntime() ? "desktop" : "web";
   }
   const platform = Capacitor.getPlatform();
   return platform === "ios" ? "ios" : "android";
@@ -141,6 +142,8 @@ export function trackEvent<T extends ObservabilityEventName>(
   void import("@/lib/observability/product-activity-client").then(({ observeProductEvent }) => {
     observeProductEvent(eventName, action, result, productScope, productSurface);
   }).catch(() => undefined);
+  // The desktop app's pages never load Google's scripts, so One's server above is its only receiver.
+  if (fullPayload.platform === "desktop") return true;
   if (!shouldSample(resolveObservabilitySampleRate())) return false;
 
   const activeAdapters = ADAPTERS.filter((adapter) => adapter.isAvailable());

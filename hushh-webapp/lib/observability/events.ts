@@ -1,4 +1,4 @@
-import { ONE_MEMORY_ACTIONS, ONE_WALLET_ACTIONS, ONE_CALENDAR_ACTIONS, ONE_KYC_ACTIONS, ONE_CRM_ACTIONS, ONE_CAREER_ACTIONS, ONE_DOCUMENT_REQUEST_ACTIONS, GMAIL_CONNECT_STARTED_ACTIONS, GMAIL_CONNECT_RESULT_ACTIONS, GMAIL_SYNC_RESULT_ACTIONS, type OneLocationJourneyAction, type OneLocationJourneyEntrySurface, type OneLocationJourneyTarget } from "./actions";
+import { DESKTOP_TIME_ACTIONS, ONE_MEMORY_ACTIONS, ONE_WALLET_ACTIONS, ONE_CALENDAR_ACTIONS, ONE_KYC_ACTIONS, ONE_CRM_ACTIONS, ONE_CAREER_ACTIONS, ONE_DOCUMENT_REQUEST_ACTIONS, GMAIL_CONNECT_STARTED_ACTIONS, GMAIL_CONNECT_RESULT_ACTIONS, GMAIL_SYNC_RESULT_ACTIONS, type OneLocationJourneyAction, type OneLocationJourneyEntrySurface, type OneLocationJourneyTarget } from "./actions";
 import type { LiveActivityConsolidationPayload } from "./live-activity-telemetry";
 export * from "./actions";
 
@@ -6,7 +6,7 @@ import type { ObservabilityEnvironment } from "@/lib/observability/env";
 import type { RouteId } from "@/lib/observability/route-map";
 import type { LivingSourceInput } from "@/lib/pkm/living-source-records";
 
-export type ObservabilityPlatform = "web" | "ios" | "android";
+export type ObservabilityPlatform = "web" | "ios" | "android" | "desktop";
 export type ObservabilityEventCategory = "funnel" | "feature" | "system";
 export type GrowthJourney = "investor" | "ria" | "location";
 export type GrowthEntrySurface =
@@ -158,7 +158,15 @@ export type ObservabilityEventName =
   | "one_kyc_action"
   | "one_crm_action"
   | "one_career_action"
-  | "one_document_request_action";
+  | "one_document_request_action"
+  | DesktopHealthEvent;
+
+/** How the desktop app itself is doing. Each holds a result and a time range, nothing else. */
+export type DesktopHealthEvent =
+  | "desktop_engine_start"
+  | "desktop_first_word"
+  | "desktop_download"
+  | "desktop_update";
 
 export type StatusBucket = "2xx" | "3xx" | "4xx_expected" | "4xx_unexpected" | "5xx" | "network_error";
 
@@ -415,6 +423,10 @@ const EVENT_CATEGORY_BY_NAME: Record<
   one_crm_action: "feature",
   one_career_action: "feature",
   one_document_request_action: "feature",
+  desktop_engine_start: "system",
+  desktop_first_word: "system",
+  desktop_download: "system",
+  desktop_update: "system",
 };
 
 export function resolveObservabilityEventCategory(
@@ -424,6 +436,22 @@ export function resolveObservabilityEventCategory(
 }
 
 export interface EventPayloadMap {
+  desktop_engine_start: {
+    action: (typeof DESKTOP_TIME_ACTIONS)[number];
+    result: EventResult;
+  };
+  desktop_first_word: {
+    action: (typeof DESKTOP_TIME_ACTIONS)[number];
+    result: EventResult;
+  };
+  desktop_download: {
+    action: (typeof DESKTOP_TIME_ACTIONS)[number];
+    result: EventResult;
+  };
+  desktop_update: {
+    action: (typeof DESKTOP_TIME_ACTIONS)[number];
+    result: EventResult;
+  };
   /** Operation results only: never resume, job, document, recipient or payment data. */
   one_career_action: { action: (typeof ONE_CAREER_ACTIONS)[number]; result: EventResult };
   one_document_request_action: { action: (typeof ONE_DOCUMENT_REQUEST_ACTIONS)[number]; result: EventResult };

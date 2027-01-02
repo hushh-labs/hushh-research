@@ -74,12 +74,15 @@ const config: NextConfig = {
   trailingSlash: isStaticClientBuild,
 
   // Page Extensions Strategy for Static Client Builds (Capacitor / Desktop)
-  // Static export still needs TS resolution for App Router internals.
-  // `cap:build` and `desktop:build` apply the app-page-only build-path filter
-  // that keeps web-only app/api route handlers out of packaged bundles.
-  pageExtensions: isStaticClientBuild
-    ? ["tsx", "ts"] // Static client: Include TypeScript app-loader resolution.
-    : ["tsx", "ts", "jsx", "js"], // Web: Include everything
+  // Packaged apps leave out the web-only app/api route handlers, which are .ts.
+  // `cap:build` does that with --debug-build-paths. Desktop also builds on
+  // Windows, where that filter matches no page, so it leaves .ts out here.
+  // Next's app loader fails with fewer than two extensions.
+  pageExtensions: isDesktopBuild
+    ? ["tsx", "jsx"]
+    : isCapacitorBuild
+      ? ["tsx", "ts"]
+      : ["tsx", "ts", "jsx", "js"], // Web: Include everything
 
   images: {
     // Unoptimized for static export (Mobile / Desktop)

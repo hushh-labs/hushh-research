@@ -229,6 +229,8 @@ def test_observation_projection_follows_split_literals_and_rejects_expressions()
     assert contract["events"]["gmail_sync_requested"] == ["manual"]
     assert contract["events"]["consent_action_result"] == ["approve", "deny", "revoke"]
     assert contract["events"]["import_save_completed"] == []
+    for event in generator["DESKTOP_HEALTH_EVENTS"]:
+        assert contract["events"][event][0] == "under_1s"
     for excluded in (
         "auth_started",
         "auth_succeeded",

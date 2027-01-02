@@ -4,6 +4,7 @@
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import type { Session } from "electron";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import { addAccount } from "./account/account";
 import { addReturns } from "./account/returns";
@@ -18,6 +19,8 @@ import { addNotifications } from "./notifications";
 import { registerPageScheme, servePages } from "./pages";
 import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
+import { releaseMenu } from "./release/menu";
+import { addUpdates } from "./release/updates";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
 import { addVoice } from "./voice";
@@ -27,6 +30,7 @@ import { keepOnOne, recover } from "./window-rules";
 const MAC = process.platform === "darwin";
 /** Many Linux desktops have no tray, so a hidden window could not be found again. */
 const HIDES_ON_CLOSE = process.platform !== "linux";
+const STOP_LIMIT_MS = 10_000;
 const root = app.getAppPath();
 const packaged = (inApp: string, inRepo: string) =>
   path.join(root, app.isPackaged ? inApp : inRepo);
@@ -38,6 +42,8 @@ const account = addAccount(desktop);
 const returns = addReturns(desktop);
 let notifications: ReturnType<typeof addNotifications>;
 let tray: Tray; // A tray that is garbage collected disappears.
+let vault: ReturnType<typeof addAgent>;
+let updates: ReturnType<typeof addUpdates> = null;
 let quitting = false;
 
 app.enableSandbox();
@@ -57,7 +63,12 @@ function start() {
   app.on("second-instance", () => desktop.show());
   app.on("activate", () => desktop.show());
   app.on("before-quit", () => (quitting = true));
-  app.on("will-quit", () => desktop.quit());
+  app.on("will-quit", (event) => {
+    if (updates?.ready) {
+      event.preventDefault();
+      void finishUpdate();
+    } else desktop.quit();
+  });
   app.on("window-all-closed", () => app.quit());
 
   void app.whenReady().then(() => {
@@ -66,9 +77,19 @@ function start() {
     limitRequests(session.defaultSession, account);
     servePages(pages, (request) => answerApi(account, request));
     addParts();
-    addMenus();
     openWindow();
+    updates = addUpdates(desktop);
+    addMenus();
   });
+}
+
+/** The installer replaces the model engine, so the agent and its model servers end first. */
+async function finishUpdate() {
+  const ended = await Promise.race([vault.lock().then(() => true), setTimeout(STOP_LIMIT_MS, false)]);
+  desktop.quit();
+  // Left for the next time One quits if something still runs.
+  if (ended) updates?.install();
+  app.exit();
 }
 
 /** Chromium fetches its dictionary from Google, even with spelling off in the window. The Mac has its own. */
@@ -81,7 +102,7 @@ function turnOffSpelling(pages: Session) {
 function addParts() {
   addKeyring(desktop);
   addBank(desktop);
-  const vault = addAgent(desktop, addModels(desktop), addVoice(desktop));
+  vault = addAgent(desktop, addModels(desktop), addVoice(desktop));
   addProfile(desktop, vault);
   notifications = addNotifications(desktop, account, icon);
 }
@@ -153,6 +174,7 @@ function addMenus() {
         ],
       },
       { role: "windowMenu" as const },
+      releaseMenu(desktop, updates?.checkNow),
     ]),
   );
 }

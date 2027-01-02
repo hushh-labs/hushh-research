@@ -130,6 +130,28 @@ describe("governed observability dispatch", () => {
     expect(deriveOneFeatureDimensions("consent_pending_loaded", { result: "success", load_surface: "warm" })).toEqual({});
   });
 
+  it("keeps the desktop app's events from Google, and its health to a time range and a result", () => {
+    window.__HUSHH_DESKTOP__ = {};
+    const received: unknown[] = [];
+    const stop = subscribeTrackedEvents((_name, sanitized) => received.push(sanitized));
+    try {
+      for (const event of ["desktop_engine_start", "desktop_first_word", "desktop_download", "desktop_update"] as const) {
+        expect(trackEvent(event, { action: "under_3s", result: "success", model: "private model" } as never)).toBe(true);
+        for (const payload of [{ result: "success" }, { action: "1834", result: "success" }, { action: "under_3s", result: "offline" }])
+          expect(trackEvent(event, payload as never)).toBe(false);
+      }
+    } finally {
+      stop();
+      delete window.__HUSHH_DESKTOP__;
+    }
+    expect(received).toHaveLength(4);
+    expect(received[0]).toEqual({
+      action: "under_3s", result: "success",
+      env: "uat", platform: "desktop", event_category: "system", app_version: "test",
+    });
+    expect(adapters.webTrack).not.toHaveBeenCalled();
+  });
+
   it("rejects the entire event when a governed enum is undeclared", () => {
     const handedOff = trackEvent("one_memory_action", {
       route_id: "pkm",

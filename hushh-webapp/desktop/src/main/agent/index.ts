@@ -69,14 +69,14 @@ const NOTICES: Partial<Record<LocalNotice, string>> = {
   schedule_failed: "Something you scheduled didn't work.",
 };
 
-/** Starts the agent's process when it is needed, and ends it to lock the vault. */
+/** Starts the agent's process when it is needed, and ends it, with its model servers, to lock the vault. */
 export function addAgent(desktop: Desktop, models: LocalModels, voice: LocalModels) {
   const folder = path.join(app.getPath("userData"), "vault");
   let running: UtilityProcess | null = null;
   let server: number | null = null;
   let locking: Promise<void> | null = null;
   let lastId = 0;
-  const vault = { unlocked: false };
+  const vault = { unlocked: false, lock };
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
 
   function start() {

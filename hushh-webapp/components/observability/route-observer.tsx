@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
+import { watchDesktopHealth } from "@/lib/desktop/health";
 import { getRouteScope } from "@/lib/navigation/route-scope";
 import { isAnalyticsExemptRoute } from "@/lib/navigation/routes";
 import { captureGrowthAttribution } from "@/lib/observability/growth";
@@ -21,6 +22,8 @@ export function ObservabilityRouteObserver() {
   const lastSectionVisitRef = useRef<string | null>(null);
   const setLastKaiPath = useKaiSession((state) => state.setLastKaiPath);
   const setLastRiaPath = useKaiSession((state) => state.setLastRiaPath);
+
+  useEffect(() => watchDesktopHealth(), []);
 
   useEffect(() => {
     // Wallet Profile visitors are strangers holding someone else's QR, not our

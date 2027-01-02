@@ -19,6 +19,17 @@ export const ONE_KYC_ACTIONS = [
 export const ONE_CRM_ACTIONS = ["record_created", "record_updated", "record_deleted"] as const;
 export const ONE_CAREER_ACTIONS = ["resume_parse", "resume_save", "application_send"] as const;
 export const ONE_DOCUMENT_REQUEST_ACTIONS = ["question_send", "file_request_send", "review_request"] as const;
+/** How long something in the desktop app took, as the smallest range that holds it. */
+export const DESKTOP_TIME_ACTIONS = [
+  "under_1s",
+  "under_3s",
+  "under_10s",
+  "under_30s",
+  "under_2m",
+  "under_10m",
+  "under_1h",
+  "over_1h",
+] as const;
 export const GMAIL_CONNECT_STARTED_ACTIONS = ["incremental", "full"] as const;
 export const GMAIL_CONNECT_RESULT_ACTIONS = ["start", "complete"] as const;
 export const GMAIL_SYNC_RESULT_ACTIONS = ["queue", "already_running", "complete", "poll"] as const;

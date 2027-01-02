@@ -5,6 +5,7 @@
 
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,6 +22,9 @@ const outside = [];
 const problems = [];
 
 before(async () => {
+  // One test crashes the page. Linux can save the memory that Chromium reserves for it, over 1 TB,
+  // even with a core limit of 0. A limit of 1 stops that, and the app inherits it.
+  if (LINUX) execFileSync("prlimit", [`--pid=${process.pid}`, "--core=1:1"]);
   profile = await mkdtemp(path.join(tmpdir(), "one-desktop-"));
   app = await _electron.launch({
     executablePath: electron,

@@ -1,0 +1,44 @@
+name: One desktop
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop.yml"
+      - "hushh-webapp/desktop/**"
+      - "hushh-webapp/lib/desktop/**"
+      # What the files above import. tests/imports.test.mjs fails if one is missing.
+      - "hushh-webapp/contracts/a2ui/**"
+      - "hushh-webapp/contracts/pkm/**"
+      - "hushh-webapp/lib/a2ui/**"
+      - "hushh-webapp/lib/agent/follow-up-suggestions.ts"
+      - "hushh-webapp/lib/one-voice/audio/pcm.ts"
+      - "hushh-webapp/lib/pkm/**"
+      - "hushh-webapp/lib/vault/**"
+      - "hushh-webapp/package-lock.json"
+      - "config/release-version.json"
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: hushh-webapp/desktop
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: npm ci --prefix .. --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
+      - run: npm run check
+      - run: npm run build

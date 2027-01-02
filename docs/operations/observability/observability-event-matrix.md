@@ -94,6 +94,19 @@ Every emitted observability event carries centrally added shared params:
 | --- | --- | --- | --- | --- | --- |
 | `puppy_setup_completed` | Time from the pairing card first showing to the first local reply | `result`, `duration_bucket` | `hushh-webapp/lib/agent/puppy-setup-timing.ts` | setup completion and time to first local answer, in minute buckets only | `npm run verify:analytics`, GA DebugView |
 
+## Desktop app health
+
+Platform `desktop` is One's app for Mac, Windows and Linux. Its pages never load Google's scripts, so its events only go to One's own server through `/api/one/plg/activity`, which takes only events in `contracts/plg/observability-actions.v1.json`. Without an account nothing is sent or kept for later. That path keeps an observation for 7 days and counts it as product activity of One.
+
+Each event is a `result` and, as its `action`, the smallest time range that holds it: `under_1s`, `under_3s`, `under_10s`, `under_30s`, `under_2m`, `under_10m`, `under_1h` or `over_1h`. No content, model name or exact time.
+
+| Event | Business purpose | Required params | Primary emitter | Destination use | Proof path |
+| --- | --- | --- | --- | --- | --- |
+| `desktop_engine_start` | The model engine became ready or failed to start | `action`, `result` | `hushh-webapp/lib/desktop/health.ts` | start failures and waiting time | `npm run verify:analytics`, `__tests__/lib/desktop/health.test.ts` |
+| `desktop_first_word` | A local answer began, or failed before its first word | `action`, `result` | `hushh-webapp/lib/desktop/health.ts` | waiting time and failed answers | `__tests__/lib/desktop/health.test.ts` |
+| `desktop_download` | A model arrived and passed its check, or did not. `expected_error` means no internet or no disk space. One that the person stopped is left out | `action`, `result` | `hushh-webapp/lib/desktop/health.ts` | failed downloads | `__tests__/lib/desktop/health.test.ts` |
+| `desktop_update` | An update arrived and passed every check, or did not. It does not say that it was installed | `action`, `result` | `hushh-webapp/desktop/src/main/release/updates.ts` via `hushh-webapp/lib/desktop/health.ts` | failed updates | `__tests__/lib/desktop/health.test.ts` |
+
 ## One feature-action observability (rollout contract)
 
 These are deliberate *feature* actions, not proof that a specialist AI agent was invoked. Each event carries only a fixed `route_id`, runtime-validated bounded `action`, and `result`. The common adapter adds environment and platform. `success`, `expected_error`, and `error` are recorded on completed, canceled/no-op, and failed paths respectively. No memory text/domain, card information or reveal, calendar contents, KYC scopes, counterparty, workflow ID, email, or error message may be sent. Count distinct account IDs only when GA4 actually receives a stable User-ID; device/browser counts remain a separate diagnostic.

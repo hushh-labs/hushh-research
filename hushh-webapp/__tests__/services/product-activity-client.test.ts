@@ -62,6 +62,10 @@ describe("private product observation lifecycle", () => {
     ["import_save_completed", undefined, "returned"],
     ["consent_action_submitted", "approve", "returned"],
     ["consent_action_result", "revoke", "returned"],
+    ["desktop_engine_start", "under_10s", "returned"],
+    ["desktop_first_word", "under_3s", "returned"],
+    ["desktop_download", "under_1h", "returned"],
+    ["desktop_update", "under_2m", "returned"],
   ] as const)("records reviewed feature observation %s through the existing private path", async (event, action, phase) => {
     const client = await fixture();
     client.observeProductEvent(event, action, event === "import_quality_gate_failed" ? "expected_error" : "success");
@@ -87,6 +91,14 @@ describe("private product observation lifecycle", () => {
     client.observeProductEvent("api_request_completed", undefined, "success");
     client.observeProductEvent("gmail_connect_result", "PRIVATE_CONTACT", "success");
     client.observeProductEvent("consent_action_result", "PRIVATE_QUESTION", "success");
+    await Promise.resolve();
+    expect(mocks.token).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("sends the desktop app's health to nobody without an account", async () => {
+    const client = await import("@/lib/observability/product-activity-client");
+    client.observeProductEvent("desktop_engine_start", "under_3s", "success");
     await Promise.resolve();
     expect(mocks.token).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
