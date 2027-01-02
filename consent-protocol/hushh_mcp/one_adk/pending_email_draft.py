@@ -28,6 +28,8 @@ STATE_PENDING_EMAIL_DRAFT = "temp:hussh:pending_email_draft"
 STATE_UNSENT_CARDS = "hussh:mail_unsent_cards"
 # The personal emails opened in this chat, each with whether the owner said not to send it.
 STATE_PERSONAL_DRAFTS = "hussh:mail_personal_drafts"
+# The ids of the cards kept unsent. A card closed here may still be open in another window.
+STATE_KEPT_CARD_REFS = "hussh:mail_kept_card_refs"
 STATE_PREPARED_DRAFT_PROPOSALS = "hussh:mail_prepared_draft_proposals"
 FORWARDED_KEY = "pendingEmailDraft"
 # The same bounds open_gmail_email_draft accepts, so a revision always fits.
@@ -261,6 +263,11 @@ def personal_drafts(state_getter: Any) -> list[dict[str, Any]]:
     return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
 
 
+def _kept_refs(state_getter: Any) -> list[str]:
+    raw = state_getter(STATE_KEPT_CARD_REFS)
+    return [ref for ref in raw if isinstance(ref, str)] if isinstance(raw, list) else []
+
+
 def _card_fields(draft: str) -> dict[str, str]:
     head = draft.partition("\nBody:\n")[0]
     return {
@@ -360,6 +367,7 @@ def open_drafts(state_getter: Any, turn: Any) -> list[OpenDraft] | None:
     known, cards = personal_drafts(state_getter), personal_cards(state_getter)
     if cards is None:
         return None
+    kept = set(_kept_refs(state_getter))
     opened = [
         OpenDraft(
             ref=str(item.get("ref") or ""),
@@ -383,7 +391,7 @@ def open_drafts(state_getter: Any, turn: Any) -> list[OpenDraft] | None:
                 people=_people(card.get("to")),
                 name=draft_name(card.get("to"), card.get("subject")),
                 body=card["body"],
-                unsent=any(item.get("unsent") is True for item in records),
+                unsent=card["ref"] in kept or any(item.get("unsent") is True for item in records),
                 records=records,
                 card=card,
             )
@@ -543,6 +551,9 @@ def place_draft(
     if forgotten:
         records.insert(0, forgotten)
     state[STATE_PERSONAL_DRAFTS] = records
+    kept = _kept_refs(state.get)
+    if drafts is not None and (ref in kept) is not unsent:
+        state[STATE_KEPT_CARD_REFS] = [*kept, ref] if unsent else [r for r in kept if r != ref]
     prepared = state.get(STATE_PREPARED_DRAFT_PROPOSALS)
     if unsent and isinstance(prepared, dict) and prepared:
         # A typed yes to an earlier version is not a yes to send this one.

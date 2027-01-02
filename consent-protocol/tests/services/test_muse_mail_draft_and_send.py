@@ -1762,3 +1762,22 @@ async def test_a_deleted_draft_is_forgotten_only_once_gmail_deleted_it(monkeypat
     await workspace_tools.gmail_manage_drafts(chat, **delete)
     assert [item["draft"] for item in chat.state[_KEPT]] == ["d2"]
     assert workspace_tools._is_target_draft_only_restricted(chat, thread_id="t")
+
+
+@pytest.mark.asyncio
+async def test_a_card_kept_unsent_in_one_window_outlasts_work_in_another(monkeypatch) -> None:
+    chat = _several_drafts(monkeypatch)
+    kept = await chat.write(_DINNER, primary_action="save_draft")
+    ref = kept["draft"]["card_ref"]
+    chat.next_turn()
+    other = await chat.write(_LUNCH)
+    chat.next_turn({**_LUNCH, "cardRef": other["draft"]["card_ref"]})
+    await chat.write(_LUNCH, body="Monday?")
+    # Back in the first window, whose card never closed, and the owner has edited it since.
+    chat.next_turn({**_DINNER, "body": "At 9?", "cardRef": ref})
+    again = await chat.write(_DINNER, body="Friday at 8?")
+    assert again["draft"]["card_ref"] == ref and again["allow_send"] is False
+    chat.next_turn({**_DINNER, "body": "Friday at 8?", "cardRef": ref})
+    assert (await chat.write(_DINNER, primary_action="send"))["allow_send"] is True
+    chat.next_turn({**_DINNER, "cardRef": ref})
+    assert (await chat.write(_DINNER, body="Or 9?"))["allow_send"] is True
