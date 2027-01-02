@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterCalendarCard, calendarCardsToReview, openCalendarReviews, queueCalendarCards } from "@/lib/agent/calendar-card-queue";
+import { afterCalendarCard, calendarCardsToReview, openCalendarReviews, queueCalendarCards, queueCalendarInvitation } from "@/lib/agent/calendar-card-queue";
 
 const payload = (proposalId: string, change: Record<string, unknown> = {}) => ({ type: "calendar.execute_proposal", proposalId, ...change });
 const card = (id: string) => ({ delegateAgentId: "agent_calendar", directive: { payload: payload(id) } });
@@ -43,4 +43,14 @@ describe("calendar cards that wait their turn", () => {
     expect(openCalendarReviews(["a", 1, null])).toEqual(["a"]);
     expect(openCalendarReviews(undefined)).toBeNull();
   });
+});
+
+it("retains one invitation and the same turn's changes in either arrival order", () => {
+  const decline = { ...card(""), directive: { payload: { type: "calendar.invitations", decision: "declined" } } };
+  const move = card("move");
+  const normal = queueCalendarCards<typeof decline | typeof move>(decline, [move], []);
+  const reversed = queueCalendarInvitation<typeof decline | typeof move>(move, decline);
+  for (const queued of [normal, reversed]) {
+    expect(afterCalendarCard(queued)?.directive.payload.type).toBe("calendar.invitations");
+  }
 });

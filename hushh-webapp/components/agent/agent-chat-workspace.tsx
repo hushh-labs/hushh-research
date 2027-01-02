@@ -112,7 +112,7 @@ import {
   tapToConfirm,
 } from "@/lib/agent/typed-confirmation";
 import {
-  afterCalendarCard, calendarCardsToReview, isCalendarReview, openCalendarReviews, queueCalendarCards, type Queued,
+  afterCalendarCard, calendarCardsToReview, isCalendarReview, openCalendarReviews, queueCalendarCards, queueCalendarInvitation, type Queued,
 } from "@/lib/agent/calendar-card-queue";
 import { ALWAYS_ALLOW_LABELS, alwaysAllowCategory, approvalTier, type AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import { createTodo } from "@/lib/services/todo-list-pkm-service";
@@ -10547,8 +10547,12 @@ export function AgentChatWorkspace({
       const { payload } = received.directive;
       const changesCalendar = payload.type === "calendar.execute_proposal";
       if (!changesCalendar) {
-        setPendingSpecialistDirective(directive);
-        if (payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+        if (payload.type === "calendar.invitations") {
+          setPendingSpecialistDirective(current => queueCalendarInvitation(current, directive));
+          setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+        } else {
+          setPendingSpecialistDirective(directive);
+        }
         return;
       }
       // The newest result lists every change that still stands, so it replaces the list.
