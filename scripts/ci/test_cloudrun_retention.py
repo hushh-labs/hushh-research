@@ -3766,7 +3766,14 @@ class MaintenanceAuthorityTest(ExistingPublicationCases, LegacyPublicationCases,
     def test_production_pass_defers_only_its_services_and_commits_completion_last(self):
         release = {"status": "healthy"}
         with tempfile.TemporaryDirectory() as temporary:
-            directory = pathlib.Path(temporary)
+            directory = pathlib.Path(temporary) / "state"
+            directory.mkdir()
+            recovery = {
+                "consent-protocol": "consent-protocol-00515-vax",
+                "hushh-webapp": "hushh-webapp-00218-2g8",
+            }
+            hold = pathlib.Path(temporary) / "hold.json"
+            hold.write_text(json.dumps({"active": False, "recovery_revisions": recovery}))
             with (
                 mock.patch.dict("os.environ", {"GITHUB_REPOSITORY": "org/repo"}),
                 mock.patch.object(
@@ -3796,6 +3803,14 @@ class MaintenanceAuthorityTest(ExistingPublicationCases, LegacyPublicationCases,
                     MAINTENANCE, "latest_deploy_observation", return_value=123
                 ),
                 mock.patch.object(MAINTENANCE, "run_retention") as run,
+                mock.patch.object(MAINTENANCE, "DARK_STAGE_HOLD_FILE", hold),
+                mock.patch.object(
+                    MAINTENANCE.retention,
+                    "revision_state",
+                    side_effect=lambda service, *_: [
+                        {"metadata": {"name": recovery[service]}}
+                    ],
+                ),
             ):
                 self.assertEqual(MAINTENANCE.main(), 0)
                 restore.assert_called_once_with(
@@ -3808,6 +3823,8 @@ class MaintenanceAuthorityTest(ExistingPublicationCases, LegacyPublicationCases,
                     self.assertIn("--defer-state", command)
                     self.assertNotIn("--carry-uat-clock", command)
                     self.assertEqual(command[-2:], ["--project", "hushh-pda"])
+                    kept = command[command.index("--candidate-revision") + 1]
+                    self.assertEqual(kept, recovery[command[2]])
                 self.assertEqual(
                     json.loads((directory / "completed.json").read_text())[
                         "release_run_id"
@@ -3952,6 +3969,45 @@ class CommandLifecycleTest(unittest.TestCase):
             self.assertEqual(MAINTENANCE._active_production_dark_stage_tags(hold), ["stage"])
             hold.write_text(json.dumps({"active": True, "dark_stage_tag": "INVALID TAG!"}))
             self.assertEqual(MAINTENANCE._active_production_dark_stage_tags(hold), [])
+
+    def test_recorded_recovery_revision_survives_cleanup_of_a_healthy_release(self):
+        service = "consent-protocol"
+        way_back = f"{service}-00515-vax"
+        names = [f"{service}-00522-liv", f"{service}-00521-phr", f"{service}-00517-dub", way_back]
+        listed = [
+            {"metadata": {"name": name, "creationTimestamp": f"2027-01-02T0{9 - index}:00:00Z"}}
+            for index, name in enumerate(names)
+        ]
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+            MAINTENANCE.retention, "revision_state", return_value=listed
+        ), contextlib.redirect_stdout(io.StringIO()):
+            hold = pathlib.Path(directory) / "hold.json"
+            flags = lambda payload: (  # noqa: E731
+                hold.write_text(json.dumps(payload)),
+                MAINTENANCE._production_recovery_flags(service, hold),
+            )[1]
+            recorded = flags({"active": False, "recovery_revisions": {service: way_back}})
+            self.assertEqual(recorded, ["--candidate-revision", way_back])
+            self.assertEqual(flags({"active": False}), [])
+            self.assertEqual(
+                flags({"recovery_revisions": {service: f"{service}-00001-old"}}), []
+            )
+            for invalid in ([], {service: "hushh-webapp-00218-2g8"}, {service: 7}):
+                with self.assertRaises(MAINTENANCE.retention.UnsafeState):
+                    flags({"recovery_revisions": invalid})
+        state = {
+            "status": {
+                "latestCreatedRevisionName": names[0],
+                "latestReadyRevisionName": names[0],
+                "traffic": [{"revisionName": names[0], "percent": 100}],
+            }
+        }
+        release_only = MAINTENANCE.retention.plan_cleanup(state, listed, 2, set(names[:2]))
+        self.assertIn(way_back, release_only.delete_revisions)
+        kept = MAINTENANCE.retention.plan_cleanup(
+            state, listed, 2, {*names[:2], recorded[1]}
+        )
+        self.assertEqual(kept.delete_revisions, (names[2],))
 
 
 if __name__ == "__main__":

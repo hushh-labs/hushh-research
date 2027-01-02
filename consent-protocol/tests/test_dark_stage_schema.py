@@ -98,6 +98,10 @@ def test_production_hold_for_26_12_19():
     assert hold["train"] == "26.12.19"
     assert hold["active"] is False
     assert hold["live_baseline_sha"] == "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52"
+    assert hold["recovery_revisions"] == {
+        "consent-protocol": "consent-protocol-00515-vax",
+        "hushh-webapp": "hushh-webapp-00218-2g8",
+    }
     assert hold["dark_stage_tag"] == "stage"
     assert {
         "https://stage.one.hussh.ai",

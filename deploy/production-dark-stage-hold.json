@@ -2,6 +2,10 @@
   "active": false,
   "train": "26.12.19",
   "live_baseline_sha": "a654071b0ca0bc48a19446cc2ccde48ae0ddbf52",
+  "recovery_revisions": {
+    "consent-protocol": "consent-protocol-00515-vax",
+    "hushh-webapp": "hushh-webapp-00218-2g8"
+  },
   "dark_stage_tag": "stage",
   "dark_stage_urls": [
     "https://stage.one.hussh.ai",
