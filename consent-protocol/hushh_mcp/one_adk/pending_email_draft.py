@@ -45,6 +45,8 @@ _CARD_REF = r"card_[0-9a-f]{32}"
 _CARD_REF_LINE = rf"(?m)^Card ref: {_CARD_REF}\n"
 # More than the app can hold open, so the drafts on screen all fit.
 _RECORDS_LIMIT = 20
+# Stands for every card kept unsent that no longer fits in the list of them.
+_FORGOTTEN_REFS = "forgotten"
 _KEPT_UNSENT = " that the owner said not to send"
 _OTHER_DRAFT = "\n\nOther open draft, on its own card:\n"
 _OTHER_CARD = "Another card waits beside this one"
@@ -119,18 +121,26 @@ def _ref_line(card: Any) -> str:
     return f"Card ref: {ref}\n" if isinstance(ref, str) and re.fullmatch(_CARD_REF, ref) else ""
 
 
-def _other_drafts(value: Any, room: int) -> list[str]:
-    """The other emails on screen, whole while there is room and by envelope after that."""
+def _other_drafts(value: Any, room: int, first: str) -> list[str]:
+    """The other emails on screen, whole while there is room and by envelope after that.
+
+    An id names one card, and ``first`` is the one of the card before these. A second card with
+    the same id is left out, as one too long to describe is.
+    """
     shown: list[str] = []
+    named = {first} - {""}
     for item in value[:_OTHER_DRAFTS_LIMIT]:
         fields = {
             name: _bounded(item.get(name), limit) or "" if isinstance(item, dict) else ""
             for name, limit in _FIELD_LIMITS.items()
         }
         is_reply = isinstance(item, dict) and item.get("sourceBound") is True
+        ref_line = "" if is_reply else _ref_line(item)
+        if ref_line in named:
+            continue
         envelope = (
             f"Kind: {'reply in its own thread' if is_reply else 'personal email'}\n"
-            f"{'' if is_reply else _ref_line(item)}"
+            f"{ref_line}"
             f"To: {fields['to']}\nCc: {fields['cc']}\nBcc: {fields['bcc']}\n"
             f"Subject: {fields['subject']}\nBody:\n"
         )
@@ -138,6 +148,7 @@ def _other_drafts(value: Any, room: int) -> list[str]:
             draft = _OTHER_DRAFT + envelope + words
             if len(draft) <= room:
                 shown.append(draft)
+                named |= {ref_line} - {""}
                 room -= len(draft)
                 break
     return shown
@@ -220,7 +231,11 @@ def admit_pending_email_draft(forwarded: dict) -> str:
     draft = "\n".join(lines)
     if has_other_drafts:
         # A card too long to describe here is still there.
-        shown = _other_drafts(others, _TURN_LIMIT - len(draft) - len(_OTHER_CARD) - 1)
+        shown = _other_drafts(
+            others,
+            _TURN_LIMIT - len(draft) - len(_OTHER_CARD) - 1,
+            "" if source_bound else _ref_line(value),
+        )
         if len(shown) < len(others):
             draft = draft.replace("\nBody:\n", f"\n{_OTHER_CARD}\nBody:\n", 1)
         draft += "".join(shown)
@@ -268,6 +283,34 @@ def _kept_refs(state_getter: Any) -> list[str]:
     return [ref for ref in raw if isinstance(ref, str)] if isinstance(raw, list) else []
 
 
+def _keep_ref(state: Any, ref: str, unsent: bool) -> None:
+    """Remember whether this card may be sent, in a list that never grows past its limit.
+
+    A kept card that no longer fits stays unsent: once one is forgotten, a card that is not known
+    may be it, until the owner asks to send that one.
+    """
+    names = _kept_refs(state.get)
+    forgotten, may_send = _FORGOTTEN_REFS in names, f"send:{ref}"
+    held = [name for name in names if name not in {ref, may_send, _FORGOTTEN_REFS}]
+    if unsent or forgotten:
+        held.append(ref if unsent else may_send)
+    while len(held) + forgotten > _RECORDS_LIMIT:
+        forgotten |= not held.pop(0).startswith("send:")
+    if held != names:
+        state[STATE_KEPT_CARD_REFS] = [_FORGOTTEN_REFS] * forgotten + held
+
+
+def _is_kept_ref(kept: list[str], ref: str, records: list[dict[str, Any]]) -> bool:
+    return bool(ref) and (
+        ref in kept
+        or (
+            _FORGOTTEN_REFS in kept
+            and f"send:{ref}" not in kept
+            and all(item.get("ref") != ref for item in records)
+        )
+    )
+
+
 def _card_fields(draft: str) -> dict[str, str]:
     head = draft.partition("\nBody:\n")[0]
     return {
@@ -298,6 +341,10 @@ def personal_cards(state_getter: Any) -> list[dict[str, str]] | None:
         return []
     if not (stored := resolve_request_secret(raw)):
         return None
+    return _cards_in(stored, state_getter)
+
+
+def _cards_in(stored: str, state_getter: Any) -> list[dict[str, str]]:
     prepared = state_getter(STATE_PREPARED_DRAFT_PROPOSALS)
     return [
         _personal_card(draft, prepared)
@@ -364,10 +411,12 @@ def open_drafts(state_getter: Any, turn: Any) -> list[OpenDraft] | None:
 
     The screen is from before this answer, so what this answer already opened comes first.
     """
-    known, cards = personal_drafts(state_getter), personal_cards(state_getter)
-    if cards is None:
-        return None
-    kept = set(_kept_refs(state_getter))
+    cards = personal_cards(state_getter)
+    return None if cards is None else _drafts_on(cards, state_getter, turn)
+
+
+def _drafts_on(cards: list[dict[str, str]], state_getter: Any, turn: Any) -> list[OpenDraft]:
+    known, kept = personal_drafts(state_getter), _kept_refs(state_getter)
     opened = [
         OpenDraft(
             ref=str(item.get("ref") or ""),
@@ -391,7 +440,8 @@ def open_drafts(state_getter: Any, turn: Any) -> list[OpenDraft] | None:
                 people=_people(card.get("to")),
                 name=draft_name(card.get("to"), card.get("subject")),
                 body=card["body"],
-                unsent=card["ref"] in kept or any(item.get("unsent") is True for item in records),
+                unsent=_is_kept_ref(kept, card["ref"], records)
+                or any(item.get("unsent") is True for item in records),
                 records=records,
                 card=card,
             )
@@ -582,9 +632,8 @@ def place_draft(
     if forgotten:
         records.insert(0, forgotten)
     state[STATE_PERSONAL_DRAFTS] = records
-    kept = _kept_refs(state.get)
-    if drafts is not None and (ref in kept) is not unsent:
-        state[STATE_KEPT_CARD_REFS] = [*kept, ref] if unsent else [r for r in kept if r != ref]
+    if drafts is not None:
+        _keep_ref(state, ref, unsent)
     prepared = state.get(STATE_PREPARED_DRAFT_PROPOSALS)
     if unsent and isinstance(prepared, dict) and prepared:
         # A typed yes to an earlier version is not a yes to send this one.
@@ -709,8 +758,17 @@ def pending_email_draft_instruction(state_getter: Any) -> str:
         else ""
     )
     cards = draft.split(_OTHER_DRAFT)
-    personal = iter(open_drafts(state_getter, None) or [])
-    kept = [card.startswith(_PERSONAL_KIND) and next(personal).unsent for card in cards]
+    # Read from the words already in hand: the reference to them can expire at any moment.
+    on_cards = _cards_in(draft, state_getter)
+    opened = _drafts_on(on_cards, state_getter, None)
+    # Two blocks can name one id, so each is matched to its draft and never counted off.
+    unsent_cards = iter(
+        [
+            any(d.unsent for d in opened if d.card is card or (d.ref and d.ref == card["ref"]))
+            for card in on_cards
+        ]
+    )
+    kept = [card.startswith(_PERSONAL_KIND) and next(unsent_cards) for card in cards]
     draft = _OTHER_DRAFT.join(
         card.replace(_PERSONAL_KIND, _PERSONAL_KIND + _KEPT_UNSENT, 1) if unsent else card
         for card, unsent in zip(cards, kept, strict=True)
