@@ -15457,11 +15457,6 @@ input[type="password"]::-ms-clear,
     animation: none !important;
     opacity: 0 !important;
   }
-
-  .toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:active,
-  .toaster [data-sonner-toast][data-styled="true"] > [data-button]:active {
-    transform: none !important;
-  }
 }
 
 .toaster [data-sonner-toast][data-styled="true"] {
@@ -15514,8 +15509,7 @@ input[type="password"]::-ms-clear,
   background: color-mix(in srgb, currentColor 6%, transparent) !important;
   transition:
     background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
-    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
-    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -15528,9 +15522,12 @@ input[type="password"]::-ms-clear,
   }
 }
 
-.toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:active,
+.toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:active {
+  background: color-mix(in srgb, currentColor 18%, transparent) !important;
+}
+
 .toaster [data-sonner-toast][data-styled="true"] > [data-button]:active {
-  transform: scale(0.97) !important;
+  opacity: 0.78;
 }
 
 .toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:focus-visible {
@@ -15549,9 +15546,7 @@ input[type="password"]::-ms-clear,
   min-height: 44px;
   padding-inline: 12px;
   border-radius: var(--sonner-control-radius);
-  transition:
-    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
-    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
 }
 
 .toaster [data-sonner-toast][data-styled="true"] > [data-button]:focus-visible {
