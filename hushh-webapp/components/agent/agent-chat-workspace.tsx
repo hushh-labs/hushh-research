@@ -15536,6 +15536,7 @@ export function AgentChatWorkspace({
             status: "done",
             actionReceipt: "completed" as const,
             actionArea: directiveArea(directive.delegateAgentId),
+            ...(result.mailboxUndo ? { mailboxUndo: result.mailboxUndo } : {}),
             ...(result.calendarUndo ? { calendarUndo: result.calendarUndo } : {}),
             ...(result.guestChange ? { guestChange: result.guestChange } : {}),
           }));
@@ -22041,10 +22042,11 @@ export function AgentChatWorkspace({
                         );
                         return;
                       }
-                      enqueueGmailMailboxDirective(directive, {
-                        firebaseIdToken: await user.getIdToken(),
-                        vaultOwnerToken,
-                      });
+                      const epoch = chatSessionRef.current.value;
+                      const firebaseIdToken = await user.getIdToken();
+                      if (!chatSessionRef.current.isCurrent(epoch) || !applicationOwnerId ||
+                          workspaceOwnerIdRef.current !== applicationOwnerId || vaultOwnerToken !== getVaultOwnerToken()) return;
+                      enqueueGmailMailboxDirective(directive, { firebaseIdToken, vaultOwnerToken });
                     }}
                     busyLabel={
                       directiveConnectWaiting ? "Waiting for Google" : undefined

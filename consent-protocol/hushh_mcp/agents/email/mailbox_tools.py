@@ -299,6 +299,45 @@ async def propose_gmail_mailbox_change(
     else:
         resolved_action, resolved_label = raw_action, raw_label
 
+    if resolved_action == "remove_label" and resolved_label.upper() == "INBOX":
+        resolved_action, resolved_label = "archive", ""
+    if resolved_action == "archive":
+        from hushh_mcp.one_adk.turn_dispatch import archive_matches, current_plan
+
+        plan = current_plan(tool_context)
+        offer = current_mail_read_offer(
+            tool_context.state.get(_STATE_MAIL_READ_OFFER),
+            owner_id=user_id,
+            conversation_id=str(tool_context.state.get(_STATE_CONVERSATION_ID) or "").strip()
+            or "chat",
+        )
+        scoped = bool(ordinals or query.strip())
+        if plan and plan.get("unavailable") is True:
+            # A failed planner cannot supply a quote. Keep an explicit search
+            # or bind the selected positions to the list seen before planning.
+            if ordinals:
+                scoped = (
+                    isinstance(ordinals, list)
+                    and len(ordinals) <= 25
+                    and archive_matches(
+                        {"shown": plan.get("shown", []), "archive_ordinals": ordinals},
+                        offer,
+                        ordinals,
+                        query,
+                    )
+                )
+        elif plan:
+            scoped = (
+                scoped
+                and plan.get("scoped") is True
+                and archive_matches(plan, offer, ordinals, query)
+            )
+        if not scoped:
+            return {
+                "status": "input_required",
+                "reason_code": "archive_scope_required",
+                "message": "Which emails should I archive? Choose messages or specify a sender, subject or date range.",
+            }
     if resolved_action not in MAILBOX_ACTIONS:
         return {"status": "invalid_action", "message": "Choose one mailbox change."}
     if (resolved_action in LABEL_ACTIONS) != bool(resolved_label):

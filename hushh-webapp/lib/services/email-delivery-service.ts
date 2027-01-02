@@ -888,7 +888,7 @@ export class EmailDeliveryService {
   /** Apply the exact reviewed mailbox change; the server holds its messages and labels. */
   static async executeMailboxProposal(
     input: EmailDeliveryAuth & { proposalId: string },
-  ): Promise<{ action: string; count: number }> {
+  ): Promise<{ action: string; count: number; undo?: MailboxUndo }> {
     let payload: Record<string, unknown> | null;
     try {
       payload = await ownerUsesPrivateConnectorCustody()
@@ -924,7 +924,15 @@ export class EmailDeliveryService {
         safeErrorMessage("GMAIL_MAILBOX_OUTCOME_UNKNOWN", 502), 502, "GMAIL_MAILBOX_OUTCOME_UNKNOWN",
       );
     }
-    return { action: stringValue(payload, "action"), count };
+    const action = stringValue(payload, "action");
+    const undo = asRecord(payload.undo);
+    if (action === "archive" && count > 0 && count <= 25 && undo &&
+        typeof undo.proposal_id === "string" && /^gmod_[A-Za-z0-9_-]{8,128}$/.test(undo.proposal_id) &&
+        undo.proposal_id !== input.proposalId && typeof undo.expires_at === "string" &&
+        Date.parse(undo.expires_at) > Date.now()) {
+      return { action, count, undo: { proposalId: undo.proposal_id, expiresAt: undo.expires_at, count } };
+    }
+    return { action, count };
   }
   static async draft(input: EmailDeliveryAuth & {
     instruction: string;

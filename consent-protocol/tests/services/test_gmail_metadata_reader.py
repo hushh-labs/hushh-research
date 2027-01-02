@@ -1334,9 +1334,10 @@ async def test_mailbox_change_runs_only_after_review_with_exact_labels(
 ):
     # Opaque random proposals can legitimately contain a short provider-ID
     # substring. Reproduce that collision without making privacy depend on luck.
+    ids = iter(("synthetic_m-1_m-2_confirmation", "synthetic_inverse"))
     monkeypatch.setattr(
         "hushh_mcp.services.gmail_mailbox_actions.secrets.token_urlsafe",
-        lambda _: "synthetic_m-1_m-2_confirmation",
+        lambda _: next(ids),
     )
     writes = []
     labels = [
@@ -1372,6 +1373,12 @@ async def test_mailbox_change_runs_only_after_review_with_exact_labels(
         assert_private_targets_absent(leaked)
 
     result = await service.execute(user_id="owner", proposal_id=proposal["proposal_id"])
+    if action == "archive":
+        undo = result.pop("undo")
+        assert undo["proposal_id"] != proposal["proposal_id"]
+        reverse = db.rows[undo["proposal_id"]]
+        assert reverse["action"] == "add_label" and reverse["label_id"] == "INBOX"
+        assert json.loads(reverse["message_ids"]) == ["m-1", "m-2"]
     assert result == {"status": "executed", "action": action, "count": 2}
     assert db.executed_receipts == [proposal["proposal_id"]]
     assert len(writes) == 1
@@ -1458,7 +1465,7 @@ async def test_batch_modify_503_is_unknown_and_cannot_be_replayed():
     proposal = await service.propose(
         user_id="owner",
         action="archive",
-        query="",
+        query="from:alice",
         mailbox="inbox",
         limit=2,
         label="",
@@ -1562,6 +1569,31 @@ async def test_mailbox_receipt_outage_preserves_provider_success_and_prevents_re
     assert len(writes) == 1
 
 
+async def test_archive_fails_before_provider_write_if_undo_cannot_be_reserved(monkeypatch):
+    from hushh_mcp.services.gmail_mailbox_actions import GmailApiError
+
+    writes = []
+    service = _mailbox(_ModifyGmail(), _ProposalDb(), _mailbox_provider(writes))
+    review = await service.propose(
+        user_id="owner",
+        action="archive",
+        query="from:alice",
+        mailbox="inbox",
+        limit=2,
+        label="",
+        require_access=_allowed,
+    )
+
+    async def unavailable(*args, **kwargs):
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(service, "_restore_proposal", unavailable)
+    with pytest.raises(GmailApiError) as error:
+        await service.execute(user_id="owner", proposal_id=review["proposal_id"])
+    assert error.value.code == "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE"
+    assert not writes
+
+
 async def test_mailbox_change_without_modify_grant_asks_for_it_before_any_read(monkeypatch):
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
     from hushh_mcp.services import gmail_mailbox_actions
@@ -1636,6 +1668,60 @@ def _mailbox_context(monkeypatch, *, sdk_owner="owner", authorized=True):
     )
 
 
+@pytest.mark.parametrize("case", ["query", "ordinal", "label_alias", "empty", "mixed", "replaced"])
+async def test_archive_when_planning_is_unavailable_still_reviews_only_explicit_targets(
+    monkeypatch, case
+):
+    """A timeout can neither block a scoped review nor broaden an offered selection."""
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.agents.email import mailbox_tools
+    from hushh_mcp.one_adk import turn_dispatch as dispatch
+    from hushh_mcp.services.email_delegated_read import make_mail_read_offer
+
+    db, writes = _ProposalDb(), []
+    service = _mailbox(_ModifyGmail(), db, _mailbox_provider(writes))
+    monkeypatch.setattr(mailbox_tools, "get_gmail_mailbox_actions", lambda: service)
+    context = _mailbox_context(monkeypatch)
+    context.invocation_id = "turn"
+    context.state["hussh:conversation_id"] = "chat"
+    offer = make_mail_read_offer(
+        {"account": "synthetic-account", "mailbox": "inbox", "message_ids": ["m-1", "m-2"]},
+        owner_id="owner",
+        conversation_id="chat",
+    )
+    assert offer
+    context.state["hussh:mail_read_offer"] = offer
+    monkeypatch.setattr(dispatch, "_read", AsyncMock(side_effect=TimeoutError))
+    text = "Archive from Alice" + "x" * 6000 if case == "query" else "Archive the second one"
+    from google.genai import types
+
+    context.user_content = types.Content(role="user", parts=[types.Part(text=text)])
+    assert (await dispatch._prepare(context, text))["unavailable"]
+    if case == "replaced":
+        offer["message_ids"].reverse()
+
+    alias = case == "label_alias"
+    answer = await mailbox_tools.propose_gmail_mailbox_change(
+        context,
+        action="remove_label" if alias else "archive",
+        label="INBOX" if alias else "",
+        query="from:alice" if case in {"query", "mixed"} else "",
+        ordinals=None if case in {"query", "empty"} else [2],
+    )
+    card = context.state.get("hussh:pending_directive:gmail_mailbox")
+    assert not writes
+    if case in {"empty", "mixed", "replaced"}:
+        assert answer["reason_code"] == "archive_scope_required"
+        assert not card and not db.rows
+        return
+    assert answer["status"] == "confirmation_required"
+    assert card["payload"]["action"] == "archive"
+    saved = db.rows[card["payload"]["proposalId"]]
+    assert saved["status"] == "pending"
+    assert json.loads(saved["message_ids"]) == (["m-1", "m-2"] if case == "query" else ["m-2"])
+
+
 @pytest.mark.parametrize("tool", ["propose_gmail_mailbox_change", "propose_gmail_todo"])
 @pytest.mark.parametrize("sdk_owner,authorized", [("other", True), ("owner", False)])
 async def test_mailbox_proposal_refuses_unbound_or_revoked_owner(
@@ -1661,7 +1747,7 @@ async def test_mailbox_execution_rechecks_account_after_token_refresh(monkeypatc
     proposal = await service.propose(
         user_id="owner",
         action="archive",
-        query="",
+        query="from:alice",
         mailbox="inbox",
         limit=2,
         label="",
@@ -1705,7 +1791,7 @@ async def test_mailbox_never_retries_an_ambiguous_or_completed_write(failure):
     proposal = await service.propose(
         user_id="owner",
         action="trash" if failure == "partial_trash" else "archive",
-        query="",
+        query="from:alice",
         mailbox="inbox",
         limit=2,
         label="",
